@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.44.0 - 2026-11-30
+
+- After a changelog-only GitHub PR fixup, reviewers can consult earlier test assessments without carrying approval over to the new head.
+
 ## 1.43.0 - 2026-11-30
 
 - Reviewers can request nearby unchanged lines to understand a changed hunk without making those lines finding targets.

@@ -67,6 +67,8 @@ Run `node {{OMP_VERIFIER_CLI}} automatic --base <actual-PR-base> --reporter text
 
 For routine GitHub tip checks, pass `--github-pr <confirmed-PR-URL>`. Skip optional matches marked viewed by the authenticated viewer; this is not a PASS. If the viewed-file list is unavailable, review the usual scope. Omit the option for an explicit review of named files or checks. Required checks and cumulative final review do not use viewed state.
 
+For GitHub final review, pass `--github-pr <confirmed-PR-URL> --target-branch <actual-target-branch>`. After a changelog-only fixup, a test check may present the prior assessment and matching current citations. Decide the rubric on this head; do not copy the verdict. Use `review <current-request> --reporter json` for the complete current evidence.
+
 Use `--whole-file <path...>` only in a separate direct manual cleanup requested by the user. Do not attach it to commit or final PR verification. A request to review code is not authorization to audit an entire file or repository.
 
 Use ordinary inline Bash output for every `automatic` invocation: add `--progress` to the command, set `pty: false` and `async: false` on the Bash call, and keep the existing deadline. Verification does not read keyboard input. Do not open a Console or launch a second process to display progress. If Bash returns a background job ID, await that original job's terminal output. A job notice is not a verdict or a timeout. Preserve actual failure diagnostics; if the original result cannot be retrieved, identify that missing result rather than guessing or rerunning.

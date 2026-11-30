@@ -6,6 +6,7 @@ import { prepareSemanticEvaluation } from "#root/omp-plugin/semantic-evaluations
 import { defaultPackageDirectory, discoverAutomaticVerification, discoverVerificationChecks, projectPath } from "#root/omp-plugin/verification-catalog.js";
 import { captureDeliveryScope } from "#root/omp-plugin/delivery-scope.js";
 import { readViewedPaths } from "#root/omp-plugin/github-viewed-paths.js";
+import { confirmFreshReviewerTarget } from "#root/omp-plugin/fresh-reviewer-target.js";
 import { deliveryFindingEligibility, verificationScope } from "#root/omp-plugin/finding-scope.js";
 import { MAX_FILE_EVIDENCE_BYTES, MAX_INVENTORY_FILE_BYTES } from "#root/omp-plugin/semantic-project-source.js";
 import { markVerificationTimeout, recordRestoredCheck, timeVerificationCheck, verificationCancellationSignal } from "#root/omp-plugin/run-timings.js";
@@ -343,6 +344,7 @@ export async function runAutomaticVerification({
   lintBudgetMs,
   delivery,
   viewedPaths,
+  priorEvidenceTarget,
   workLevel = "normal",
   reuseExisting = false,
   selectionReason = "automatic-normal",
@@ -364,6 +366,7 @@ export async function runAutomaticVerification({
   const automaticScope = delivery ? {
     packageDirectory: selectedDirectory,
     delivery,
+    ...(priorEvidenceTarget ? { priorEvidenceTarget } : {}),
     ...(workLevel === "quick-tweak" ? { workLevel } : {}),
   } : undefined;
   const hunkScoped = delivery?.reviewScope !== undefined;
@@ -422,6 +425,7 @@ export async function runAutomaticVerificationForPaths({
   baseRef,
   reviewScope,
   githubPr,
+  priorReview,
   wholeFilePaths = [],
   packageDirectory,
   maxSourceBytes,
@@ -462,6 +466,17 @@ export async function runAutomaticVerificationForPaths({
     const paths = await readViewedPaths(root.repositoryRoot, githubPr, delivery);
     if (paths.length) viewedPaths = new Set(paths);
   }
+  let priorEvidenceTarget;
+  if (delivery?.reviewScope === "final" && priorReview?.pullRequest.startsWith("https://github.com/")) {
+    try {
+      const { url, targetBranch } = await confirmFreshReviewerTarget({
+        cwd: root.repositoryRoot, delivery, ...priorReview,
+      });
+      priorEvidenceTarget = { url, targetBranch };
+    } catch {
+      // Without confirmed identity, prepare the full current evidence instead.
+    }
+  }
   return runAutomaticVerification({
     cwd,
     changedPaths,
@@ -471,6 +486,7 @@ export async function runAutomaticVerificationForPaths({
     lintBudgetMs,
     delivery,
     viewedPaths,
+    priorEvidenceTarget,
     workLevel,
     reuseExisting,
     selectionReason,

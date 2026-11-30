@@ -19,6 +19,7 @@ import { semanticContextMissing } from "#root/omp-plugin/semantic-context-missin
 import { captureSemanticContinuation, validateSemanticContinuation } from "#root/omp-plugin/semantic-continuation.js";
 import { continuationBatch, continuationReviewPayload } from "#root/omp-plugin/semantic-continuation-review.js";
 import { buildSemanticReviewPage, paginateSemanticReview } from "#root/omp-plugin/semantic-review-pages.js";
+import { matchPriorAssessment, priorAssessmentResultHash } from "#root/omp-plugin/semantic-prior-assessment.js";
 import { saveTimingAssessment } from "#root/omp-plugin/timing-history.js";
 import { claimOperationLock, tryClaimRequestLease } from "#root/omp-plugin/file-lease.js";
 import { currentVerificationRestart } from "#root/omp-plugin/verification-restart.js";
@@ -245,7 +246,7 @@ async function previousRequest(cacheDirectory, checkId) {
   try {
     const currentState = await readCurrentState(cacheDirectory, checkId);
     if (!currentState?.requestId) return undefined;
-    return (await readStoredRequest(cacheDirectory, checkId, currentState.requestId, { requireCurrent: false })).stored;
+    return await readStoredRequest(cacheDirectory, checkId, currentState.requestId, { requireCurrent: false });
   } catch {
     return undefined;
   }
@@ -557,6 +558,9 @@ async function validateFreshness({ checkId, repositoryRoot, stored }) {
   if (captured.fingerprint !== runtime.contextFingerprint || captured.fingerprint !== payload.context.fingerprint) {
     throw new Error("captured source or project context changed after the request was prepared");
   }
+  if (payload.priorAssessment && JSON.stringify(captured.context) !== JSON.stringify(payload.context)) {
+    throw new Error("captured inputs for the prior assessment changed; prepare fresh verification");
+  }
   if (usesLegacySourceLimit) {
     payload.scope.maxSourceBytes = sourceByteLimit;
     payload.context.evidenceBudget.maxSourceBytes = sourceByteLimit;
@@ -799,6 +803,7 @@ async function reusableResult({ cacheDirectory, check, repositoryRoot, changedPa
       || payload.scope.maxSourceBytes !== maxSourceBytes
       || !isDeepStrictEqual(payload.scope.sourceRecovery, sourceRecovery)
       || !isDeepStrictEqual(payload.scope.automatic?.viewedPaths, automaticScope?.viewedPaths)
+      || !isDeepStrictEqual(payload.scope.automatic?.priorEvidenceTarget, automaticScope?.priorEvidenceTarget)
       || !isDeepStrictEqual(automaticEvidenceScope(payload.scope.automatic, selectedPaths), automaticEvidenceScope(automaticScope, selectedPaths))) {
       return undefined;
     }
@@ -864,7 +869,8 @@ export async function prepareSemanticEvaluation({
           return accepted;
         }
       }
-      const previous = await previousRequest(cacheDirectory, check.id);
+      const previousCapture = await previousRequest(cacheDirectory, check.id);
+      const previous = previousCapture?.stored;
       const previousDelivery = previous?.payload.scope.automatic?.delivery;
       const delivery = automaticScope?.delivery;
       const isSameReview = previous?.payload.scope.repositoryRoot === root
@@ -902,6 +908,12 @@ export async function prepareSemanticEvaluation({
         renewalReason: previous ? (reuseExisting ? "evidence-scope-provider-or-policy-changed" : "fresh-preparation") : "initial",
         previousRequestId: previous?.payload.requestId,
       });
+      if (automaticScope?.priorEvidenceTarget && previousCapture) {
+        const priorAssessment = await matchPriorAssessment(previousCapture, result.stored);
+        if (priorAssessment) {
+          result.payload.priorAssessment = priorAssessment;
+        }
+      }
       const requestPath = join(cacheDirectory, "requests", requestFileName(check.id, result.requestId));
       await persistRequest(cacheDirectory, check.id, requestPath, result.stored);
       await restart?.save(key, result.requestId);
@@ -1381,10 +1393,12 @@ export async function completeSemanticEvaluation({ cwd, requestPath, assessment,
         return pending;
       }
       const finalResult = finalAssessmentResult(stored.payload, result, currentState);
+      const finalResultHash = priorAssessmentResultHash(stored, currentState.requestHash, finalResult);
       await atomicWrite(statePath(target.cacheDirectory, target.checkId), JSON.stringify({
         ...currentState,
         consumed: true,
         finalResult,
+        ...(finalResultHash ? { finalResultHash } : {}),
       }));
       return finalResult;
     });

@@ -25,6 +25,7 @@ const REVIEW_REQUEST_ORDER = [
   "missingContext",
   "continuation",
   "standard",
+  "priorAssessment",
   "context",
 ];
 const REVIEW_CONTEXT_ORDER = [
@@ -80,6 +81,11 @@ function orderedReviewResult(result) {
   const reviewRequest = orderedObject(result.reviewRequest, REVIEW_REQUEST_ORDER);
   if (reviewRequest.context) {
     const context = orderedObject(reviewRequest.context, REVIEW_CONTEXT_ORDER);
+    if (reviewRequest.priorAssessment) {
+      // The capture matched this source. Keep its full current context fingerprint in the page view.
+      delete context.changedCode;
+    }
+
     if (context.sourceInventory) {
       const sourceInventory = orderedObject(context.sourceInventory, SOURCE_INVENTORY_ORDER);
       if (Array.isArray(sourceInventory.files)) {
@@ -186,7 +192,15 @@ function reviewPageInstruction(phase, resumed = false) {
   return REVIEW_PAGE_INSTRUCTION;
 }
 
-function fixedHeaderBytes(path, requestId, phase, batchIndex) {
+function priorAssessmentInstructions(requestArgument) {
+  return [
+    "Unchanged test source is omitted from these text pages. The historical assessment is evidence only, not a verdict on this request.",
+    "Use the current standard, scope, and pinned citations to confirm or disagree. Submit your own assessment for this request.",
+    `If you need the complete current material, run: node ${quoteShellArgument(COORDINATOR_PATH)} review ${quoteShellArgument(requestArgument)} --reporter json`,
+  ];
+}
+
+function fixedHeaderBytes(path, requestId, phase, batchIndex, hasPriorAssessment) {
   const header = [
     "Semantic review page",
     "Review state: PENDING",
@@ -197,6 +211,7 @@ function fixedHeaderBytes(path, requestId, phase, batchIndex) {
     "Page index:  of  (zero-based)",
     "Bytes: - of  (end exclusive)",
     DISPLAY_WRAP_NOTE,
+    ...(hasPriorAssessment ? priorAssessmentInstructions(path) : []),
     "JSON fragment:",
     "",
     "Next page index: ",
@@ -210,9 +225,9 @@ function fixedHeaderBytes(path, requestId, phase, batchIndex) {
   return Buffer.byteLength(header, "utf8") + continuationBytes;
 }
 
-function contentCapacity(path, requestId, phase, batchIndex) {
+function contentCapacity(path, requestId, phase, batchIndex, hasPriorAssessment) {
   const capacity = MAX_UNWRAPPED_PAGE_BYTES
-    - fixedHeaderBytes(path, requestId, phase, batchIndex)
+    - fixedHeaderBytes(path, requestId, phase, batchIndex, hasPriorAssessment)
     - NUMERIC_HEADER_ALLOWANCE;
   if (capacity < 4) {
     throw new RangeError("Semantic review page header leaves no room for a UTF-8-safe JSON fragment.");
@@ -258,7 +273,7 @@ export function paginateSemanticReview(result) {
     throw new TypeError("Cannot build a semantic review page without a reviewRequest.");
   }
 
-  const { requestId, path } = result.reviewRequest;
+  const { requestId, path, priorAssessment } = result.reviewRequest;
   if (typeof requestId !== "string" || typeof path !== "string") {
     throw new TypeError("Semantic review page requires a request ID and request path.");
   }
@@ -271,12 +286,13 @@ export function paginateSemanticReview(result) {
     throw new TypeError("Semantic batch review requires a batch index.");
   }
 
+  const hasPriorAssessment = Boolean(priorAssessment);
   const serialized = serializeSemanticReviewResults([orderedReviewResult(result)], {
     compact: true,
   });
   const buffer = Buffer.from(serialized, "utf8");
   // Reserve space for full-path output so either command form keeps the same page receipt identity.
-  const capacity = contentCapacity(path, requestId, phase, batchIndex);
+  const capacity = contentCapacity(path, requestId, phase, batchIndex, hasPriorAssessment);
   const offsets = pageOffsets(buffer, capacity);
   const count = offsets.length;
   const viewFingerprint = createHash("sha256").update(String(capacity)).update("\n").update(buffer).digest("hex");
@@ -300,6 +316,7 @@ export function paginateSemanticReview(result) {
         requestId,
         path,
         viewFingerprint,
+        ...(hasPriorAssessment ? { hasPriorAssessment } : {}),
         ...(phase ? {
           continuationPhase: phase,
         } : {}),
@@ -354,6 +371,7 @@ export function formatSemanticReviewPage(page, { resumed = false } = {}) {
     `Page index: ${page.index} of ${page.count} (zero-based)`,
     `Bytes: ${page.startByte}-${page.endByte} of ${page.totalBytes} (end exclusive)`,
     DISPLAY_WRAP_NOTE,
+    ...(page.hasPriorAssessment ? priorAssessmentInstructions(requestArgument) : []),
     "JSON fragment:",
     page.content,
     `Next page index: ${nextPage}`,
