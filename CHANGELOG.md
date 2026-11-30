@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.44.1 - 2026-11-30
+
+- Commit and final reviews make fewer Git calls when checking changed files, without changing which lines are reviewed.
+
 ## 1.44.0 - 2026-11-30
 
 - After a changelog-only GitHub PR fixup, reviewers can consult earlier test assessments without carrying approval over to the new head.
