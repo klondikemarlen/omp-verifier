@@ -2,7 +2,7 @@
 
 ## 1.41.4 - 2026-11-30
 
-- Commit and final reviews use fewer Git commands to locate changed files. The reviewed lines and freshness checks are unchanged.
+- Commit and final reviews use fewer Git commands to locate changed files.
 
 ## 1.41.3 - 2026-11-30
 
