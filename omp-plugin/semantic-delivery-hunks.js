@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 import { deliveryGit, gitFields } from "#root/omp-plugin/delivery-git.js";
-import { normalizedProjectPath } from "#root/omp-plugin/semantic-project-source.js";
+import { MAX_FILE_EVIDENCE_BYTES, normalizedProjectPath } from "#root/omp-plugin/semantic-project-source.js";
 
 const execFileAsync = promisify(execFile);
 const MAX_BLOB_SCAN_BYTES = 8_000_000;
@@ -51,10 +51,9 @@ export async function readDeliveryHunks(root, path, delivery, maxBytes) {
     reference: `${comparisonCommit}:${sourcePath}`,
   };
   const budget = { remainingBytes: maxBytes, maxBytes };
-  const records = [
-    ...excerptRecords(after, afterRanges, afterSource, budget),
-    ...excerptRecords(before, beforeRanges, beforeSource, budget),
-  ];
+  const records = [];
+  appendExcerptRecords(records, after, afterRanges, afterSource, budget);
+  appendExcerptRecords(records, before, beforeRanges, beforeSource, budget);
   if (!records.length) {
     return [{ path, state: "no-text-hunks", source: "changed-code" }];
   }
@@ -115,47 +114,67 @@ async function textBlob(root, object) {
   return stdout;
 }
 
-function excerptRecords(blob, ranges, identity, budget) {
+function appendExcerptRecords(records, blob, ranges, identity, budget) {
+  function appendChunk(startLine, endLine, startOffset, endOffset) {
+    records.push({
+      ...identity,
+      source: "changed-code",
+      partial: true,
+      startLine,
+      endLine,
+      content: blob.toString("utf8", startOffset, endOffset).replaceAll("\r\n", "\n"),
+    });
+  }
+
   let line = 1;
   let offset = 0;
-  const records = [];
   for (const [startLine, endLine] of ranges) {
     while (line < startLine) {
       const newline = blob.indexOf(10, offset);
-      if (newline === -1) throw new Error("changed hunk coordinates are outside the committed source");
+      if (newline === -1) {
+        throw new Error("changed hunk coordinates are outside the committed source");
+      }
       offset = newline + 1;
       line += 1;
     }
-    const start = offset;
-    let crlfCount = 0;
+
+    let chunkStartLine = startLine;
+    let chunkStartOffset = offset;
+    let chunkBytes = 0;
+    let contentEnd = offset;
     while (line <= endLine) {
-      if (offset >= blob.length) throw new Error("changed hunk coordinates are outside the committed source");
+      if (offset >= blob.length) {
+        throw new Error("changed hunk coordinates are outside the committed source");
+      }
 
       const newline = blob.indexOf(10, offset);
-      const end = newline === -1 ? blob.length : newline;
-      offset = newline === -1 ? blob.length : newline + 1;
-      const crlf = newline !== -1 && blob[end - 1] === 13;
-      if (crlf) crlfCount += 1;
-      if (line === endLine) {
-        budget.remainingBytes -= end - start - crlfCount;
-        if (budget.remainingBytes < 0) {
-          throw new Error(`changed hunks exceed the ${budget.maxBytes}-byte changed-source evidence limit`);
-        }
-        const contentEnd = crlf ? end - 1 : end;
-        const content = blob.toString("utf8", start, contentEnd).replaceAll("\r\n", "\n");
-        records.push({
-          ...identity,
-          source: "changed-code",
-          partial: true,
-          startLine,
-          endLine,
-          content,
-        });
+      const lineEnd = newline === -1 ? blob.length : newline;
+      const crlf = newline !== -1 && blob[lineEnd - 1] === 13;
+      const lineContentEnd = crlf ? lineEnd - 1 : lineEnd;
+      const lineBytes = lineContentEnd - offset;
+      if (lineBytes > MAX_FILE_EVIDENCE_BYTES) {
+        throw new Error(`changed source line ${line} exceeds the ${MAX_FILE_EVIDENCE_BYTES}-byte hunk chunk limit`);
       }
+
+      // Count the same LF-normalized hunk bytes regardless of where records split.
+      budget.remainingBytes -= lineBytes + (line === startLine ? 0 : 1);
+      if (budget.remainingBytes < 0) {
+        throw new Error(`changed hunks exceed the ${budget.maxBytes}-byte changed-source evidence limit`);
+      }
+
+      if (line > chunkStartLine && chunkBytes + 1 + lineBytes > MAX_FILE_EVIDENCE_BYTES) {
+        appendChunk(chunkStartLine, line - 1, chunkStartOffset, contentEnd);
+        chunkStartLine = line;
+        chunkStartOffset = offset;
+        chunkBytes = 0;
+      }
+      chunkBytes += lineBytes + (line === chunkStartLine ? 0 : 1);
+      contentEnd = lineContentEnd;
+      offset = newline === -1 ? blob.length : newline + 1;
       line += 1;
     }
+    appendChunk(chunkStartLine, endLine, chunkStartOffset, contentEnd);
   }
-  return records;
 }
 
 export default readDeliveryHunks;
