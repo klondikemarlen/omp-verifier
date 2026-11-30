@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.41.4 - 2026-11-30
+
+- Commit and final reviews use fewer Git commands to locate changed files.
+
 ## 1.41.3 - 2026-11-30
 
 - A single independent semantic blocker now comes with a ready-to-send note and a link to its recorded evidence. The reviewer need not request a second report.

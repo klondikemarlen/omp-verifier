@@ -3,7 +3,7 @@ import { realpath } from "node:fs/promises";
 
 import { pinnedExternalSource, readExternalText } from "#root/omp-plugin/external-context.js";
 import { deliveryFindingEligibility } from "#root/omp-plugin/finding-scope.js";
-import { readDeliveryHunks } from "#root/omp-plugin/semantic-delivery-hunks.js";
+import { hasExactGitPathSegments, prepareDeliveryHunks } from "#root/omp-plugin/semantic-delivery-hunks.js";
 import { SemanticEvidenceBudget, sourceEvidenceRecord } from "#root/omp-plugin/semantic-evidence-budget.js";
 import { captureProjectGuidance, selectBindingGuidance } from "#root/omp-plugin/semantic-guidance-evidence.js";
 import { captureNearbyEvidence } from "#root/omp-plugin/semantic-nearby-evidence.js";
@@ -111,6 +111,16 @@ export async function captureSemanticContext({
     continuationBundle,
   });
 
+  let readHunks;
+  if (hunkScoped) {
+    const supportingPaths = normalizedContextPaths.filter(path => !supportingPathRejections.has(path));
+    readHunks = await prepareDeliveryHunks(root, {
+      changedPaths: normalizedChangedPaths,
+      supportingPaths,
+      delivery,
+    });
+  }
+
   const { changedCode, changedCodeCoverage, missingChangedPaths, recoveredSelectorPaths } = await captureChangedSource(root, {
     changedPaths: normalizedChangedPaths,
     requestedContext,
@@ -119,14 +129,15 @@ export async function captureSemanticContext({
     sourceByteLimit,
     recovery,
     delivery,
+    readHunks,
     legacyRequest,
   }, budget);
   let capturedContext;
   if (hunkScoped) {
-    capturedContext = await captureSupportingHunks(root, {
+    capturedContext = await captureSupportingHunks({
       paths: normalizedContextPaths,
       rejections: supportingPathRejections,
-      delivery,
+      readHunks,
       sourceByteLimit,
     }, budget);
   } else {
@@ -279,7 +290,7 @@ function validateSupportingPaths({ contextPaths, changedPaths, deliveryPaths, re
   const rejections = new Map();
   for (const path of contextPaths) {
     let reason;
-    if (path.includes("\0") || path.split("/").some(part => !part || part === ".")) {
+    if (!hasExactGitPathSegments(path)) {
       reason = "supporting context must be an exact project-relative path";
     } else if (!deliveryPaths.has(path)) {
       reason = "supporting context path is outside the current delivery";
@@ -308,7 +319,7 @@ function validateSupportingPaths({ contextPaths, changedPaths, deliveryPaths, re
   return rejections;
 }
 
-async function captureSupportingHunks(root, { paths, rejections, delivery, sourceByteLimit }, budget) {
+async function captureSupportingHunks({ paths, rejections, readHunks, sourceByteLimit }, budget) {
   const targetedContext = [];
   const missingContextPaths = [];
   const source = "supporting-hunk";
@@ -324,7 +335,7 @@ async function captureSupportingHunks(root, { paths, rejections, delivery, sourc
     }
     let records;
     try {
-      records = await readDeliveryHunks(root, path, delivery, sourceByteLimit);
+      records = await readHunks(path, sourceByteLimit);
     } catch (error) {
       markUnavailable(path, error.message);
       continue;
