@@ -6,6 +6,7 @@ import { prepareSemanticEvaluation } from "#root/omp-plugin/semantic-evaluations
 import { defaultPackageDirectory, discoverAutomaticVerification, discoverVerificationChecks, projectPath } from "#root/omp-plugin/verification-catalog.js";
 import { captureDeliveryScope } from "#root/omp-plugin/delivery-scope.js";
 import { deliveryFindingEligibility, verificationScope } from "#root/omp-plugin/finding-scope.js";
+import { MAX_FILE_EVIDENCE_BYTES, MAX_INVENTORY_FILE_BYTES } from "#root/omp-plugin/semantic-project-source.js";
 import { markVerificationTimeout, recordRestoredCheck, timeVerificationCheck, verificationCancellationSignal } from "#root/omp-plugin/run-timings.js";
 import { currentVerificationRestart } from "#root/omp-plugin/verification-restart.js";
 import { waivedVerificationResult } from "#root/omp-plugin/waived-verification-result.js";
@@ -20,8 +21,8 @@ export const MAX_PROJECT_LINT_BUDGET_MS = 600_000;
 const PROJECT_LINT_PROVIDER_ALLOWANCE_MS = 20_000;
 const PROJECT_LINT_ENTRY = "omp-plugin/project-lint-check.mjs";
 const AUTOMATIC_SOURCE_RECOVERY = Object.freeze({
-  chunkBytes: 16_000,
-  maxSourceBytes: 256_000,
+  chunkBytes: MAX_FILE_EVIDENCE_BYTES,
+  maxSourceBytes: MAX_INVENTORY_FILE_BYTES,
   modelContext: "unavailable",
 });
 
@@ -357,7 +358,12 @@ export async function runAutomaticVerification({
     delivery,
     ...(workLevel === "quick-tweak" ? { workLevel } : {}),
   } : undefined;
-  const sourceRecovery = maxSourceBytes === undefined ? AUTOMATIC_SOURCE_RECOVERY : undefined;
+  const hunkScoped = delivery?.reviewScope !== undefined;
+  let sourceByteLimit = maxSourceBytes;
+  if (hunkScoped && sourceByteLimit === undefined) {
+    sourceByteLimit = AUTOMATIC_SOURCE_RECOVERY.maxSourceBytes;
+  }
+  const sourceRecovery = hunkScoped || maxSourceBytes === undefined ? AUTOMATIC_SOURCE_RECOVERY : undefined;
 
   for (const { check, matches, skippedResults } of selections) {
     if (check.id === waiver?.id) {
@@ -375,7 +381,7 @@ export async function runAutomaticVerification({
       cwd,
       selectedPaths,
       repositoryRoot,
-      maxSourceBytes,
+      sourceByteLimit,
       {
         automaticScope,
         sourceRecovery,

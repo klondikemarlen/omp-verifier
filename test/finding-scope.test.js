@@ -93,6 +93,33 @@ async function fixture(t) {
   return { root, provider, packageDirectory, baseRef, headCommit, git, prepare };
 }
 
+function numberedLines(count, formatLine) {
+  return Array.from({ length: count }, (_, index) => formatLine(index + 1));
+}
+
+function commitFiles(git, message, ...paths) {
+  git("add", ...paths);
+  git("commit", "--quiet", "-m", message);
+}
+
+function runAutomatic(root, base, ...args) {
+  return spawnSync(process.execPath, [CLI, "automatic", "--base", base, ...args], {
+    cwd: root,
+    encoding: "utf8",
+    env: { ...process.env, PI_CODING_AGENT_DIR: join(root, "agent") },
+  });
+}
+
+function assertCompleteBindingGuide(context, guide) {
+  assert.deepEqual(context.missingGuidancePaths, []);
+  assert.ok(context.guidanceRequirements.some(record =>
+    record.path === "README.md" && record.requiredBy.includes(CHANGED.path)));
+  const chunks = context.projectGuidance.filter(record => record.path === "README.md");
+  assert.ok(chunks.length > 1, "the binding README must be admitted in chunks");
+  assert.ok(chunks.every(chunk => Buffer.byteLength(chunk.content) <= 16_000));
+  assert.equal(chunks.map(chunk => chunk.content).join("\n"), guide);
+}
+
 function failure(prepared, findings, citations = [CHANGED]) {
   return {
     requestId: prepared.reviewRequest.requestId,
@@ -654,7 +681,135 @@ test("when changed source is binary, other citable hunks cannot make the review 
   assert.equal(prepared.reviewRequest.context.changedCode.find(record => record.path === path).content, undefined);
 });
 
-test("when a changed hunk exceeds its evidence budget, automatic recovery does not substitute whole-file evidence", async t => {
+test("when automatic review admits large committed hunks, it captures both pinned sides and the complete binding README", async t => {
+  // Arrange
+  const f = await fixture(t);
+  const guide = [
+    "# Exported values",
+    ...numberedLines(300, line =>
+      `${line}. Review both source revisions before certifying an exported value as nonnegative.`),
+    "",
+  ].join("\n");
+  const valueRule = "review the applicable boundary before exporting a value and before exposing it to consumers.";
+  const before = [
+    ...numberedLines(180, line => `// Previous rule ${line}: ${valueRule}`),
+    UNCHANGED.quote,
+    "export const value = 1;",
+  ];
+  const after = [
+    ...numberedLines(180, line => `// Updated rule ${line}: ${valueRule}`),
+    UNCHANGED.quote,
+    "export const value = 2;",
+  ];
+
+  await writeFile(join(f.root, "README.md"), guide);
+  await writeFile(join(f.root, CHANGED.path), `${before.join("\n")}\n`);
+  commitFiles(f.git, "add the binding guide and baseline source", "README.md", CHANGED.path);
+  const base = f.git("rev-parse", "HEAD");
+
+  await writeFile(join(f.root, CHANGED.path), `${after.join("\n")}\n`);
+  await writeFile(join(f.root, LEGACY.path), "export const legacy = 10;\n");
+  commitFiles(f.git, "update two ranges around an unchanged line", CHANGED.path, LEGACY.path);
+  const head = f.git("rev-parse", "HEAD");
+
+  const reviewCases = [
+    { name: "default commit", args: [], reviewScope: "commit" },
+    { name: "default final", args: ["--final-review"], reviewScope: "final" },
+    { name: "final with a 64 KB changed-source cap", args: ["--final-review", "--max-source-bytes", "64000"], reviewScope: "final" },
+  ];
+
+  for (const { name, args, reviewScope } of reviewCases) {
+    await t.test(name, () => {
+      // Act
+      const run = runAutomatic(f.root, base, ...args);
+
+      // Assert
+      assert.equal(run.status, 0, run.stderr);
+      const [prepared] = JSON.parse(run.stdout);
+      assert.equal(prepared.status, "PENDING", prepared.evidence);
+      assert.equal(prepared.scope.reviewScope, reviewScope);
+      assert.deepEqual(prepared.reviewRequest.missingContext, []);
+      const { context } = prepared.reviewRequest;
+      const hunks = context.changedCode.filter(record => record.path === CHANGED.path);
+      for (const { state, source, commit } of [
+        { state: "present", source: after, commit: head },
+        { state: "deleted", source: before, commit: base },
+      ]) {
+        const side = hunks.filter(record => record.state === state);
+        assert.ok(side.every(record => record.reference === `${commit}:${CHANGED.path}`));
+        const capturedLines = side.flatMap(record =>
+          record.content.split("\n").map((line, index) => [record.startLine + index, line]));
+        const changedLines = source
+          .map((line, index) => [index + 1, line])
+          .filter(([, line]) => line !== UNCHANGED.quote);
+        assert.deepEqual(capturedLines, changedLines);
+      }
+      assert.ok(!JSON.stringify(context).includes(UNCHANGED.quote));
+      assertCompleteBindingGuide(context, guide);
+    });
+  }
+});
+
+test("when an explicit hunk cap is too low, automatic review still captures binding guidance but cannot pass", async t => {
+  // Arrange
+  const f = await fixture(t);
+  const guide = [
+    "# Exported values",
+    ...numberedLines(300, line =>
+      `${line}. Review both source revisions before certifying an exported value as nonnegative.`),
+    "",
+  ].join("\n");
+  const valueRule = "review the applicable boundary before exporting a value and before exposing it to consumers.";
+  const before = [
+    ...numberedLines(180, line => `// Previous rule ${line}: ${valueRule}`),
+    UNCHANGED.quote,
+    "export const value = 1;",
+  ];
+  const after = [
+    ...numberedLines(180, line => `// Updated rule ${line}: ${valueRule}`),
+    UNCHANGED.quote,
+    "export const value = 2;",
+  ];
+  const legacyUpdate = {
+    ...LEGACY,
+    quote: "export const legacy = 10;",
+  };
+
+  await writeFile(join(f.root, "README.md"), guide);
+  await writeFile(join(f.root, CHANGED.path), `${before.join("\n")}\n`);
+  commitFiles(f.git, "add the binding guide and baseline source", "README.md", CHANGED.path);
+  const base = f.git("rev-parse", "HEAD");
+
+  await writeFile(join(f.root, CHANGED.path), `${after.join("\n")}\n`);
+  await writeFile(join(f.root, legacyUpdate.path), `${legacyUpdate.quote}\n`);
+  commitFiles(f.git, "update two ranges around an unchanged line", CHANGED.path, legacyUpdate.path);
+
+  // Act
+  const run = runAutomatic(f.root, base, "--max-source-bytes", "16000");
+  const [prepared] = JSON.parse(run.stdout);
+  const result = await evaluate(f, prepared, {
+    requestId: prepared.reviewRequest.requestId,
+    status: "PASS",
+    summary: "The changed legacy export is nonnegative.",
+    rationale: "The updated declaration exports the positive constant 10.",
+    citations: [legacyUpdate],
+  });
+
+  // Assert
+  assert.equal(run.status, 0, run.stderr);
+  const { context } = prepared.reviewRequest;
+  assert.deepEqual(context.missingChangedPaths, [CHANGED.path]);
+  assert.deepEqual(context.changedCode.filter(record => record.path === CHANGED.path), [{
+    path: CHANGED.path,
+    state: "unavailable",
+    reason: "changed hunks exceed the 16000-byte changed-source evidence limit",
+  }]);
+  assertCompleteBindingGuide(context, guide);
+  assert.equal(result.status, "BLOCKED");
+  assert.match(result.evidence, /could not capture changed files: src\/value\.js/);
+});
+
+test("when a single changed line exceeds the hunk chunk limit, automatic recovery does not substitute whole-file evidence", async t => {
   // Arrange
   const f = await fixture(t);
   await writeFile(join(f.root, CHANGED.path), `// ${"x".repeat(17_000)}\n${UNCHANGED_SOURCE}`);
@@ -665,11 +820,11 @@ test("when a changed hunk exceeds its evidence budget, automatic recovery does n
   const prepared = await f.prepare({ reviewScope: "commit" });
 
   // Assert
-  assert.match(prepared.evidence, /changed hunks exceed the 16000-byte changed-source evidence limit/);
+  assert.match(prepared.evidence, /changed source line 1 exceeds the 16000-byte hunk chunk limit/);
   assert.deepEqual(prepared.reviewRequest.context.changedCode, [{
     path: CHANGED.path,
     state: "unavailable",
-    reason: "changed hunks exceed the 16000-byte changed-source evidence limit",
+    reason: "changed source line 1 exceeds the 16000-byte hunk chunk limit",
   }]);
 });
 

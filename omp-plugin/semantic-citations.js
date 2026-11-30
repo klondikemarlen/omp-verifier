@@ -44,21 +44,24 @@ export function validateSemanticCitations(citations, context) {
       const actualLines = excerpt.content.split(/\r?\n/).slice(capturedLine, capturedLine + quoteLines.length);
       return actualLines.length === quoteLines.length && actualLines.join("\n").includes(quote);
     });
-    let record = matches[0];
+    let hunk;
     if (hunkScoped) {
-      const hunks = matches.filter(match => match.source === "changed-code" && match.reference && match.endLine);
-      if (hunks.some(hunk => hunk.state !== hunks[0].state)) {
+      const hunks = matches.filter(match => (match.source === "changed-code" || match.source === "supporting-hunk")
+        && match.reference && match.endLine);
+      hunk = hunks[0];
+      if (hunks.some(match => match.state !== hunk.state)) {
         throw new Error(`citation ${path}:${citation.line} requires state "present" or "deleted" to identify the captured side`);
       }
-      record = hunks[0] ?? record;
     }
+    const record = hunk ?? matches[0];
     if (!record) throw new Error(`citation ${path}:${citation.line} does not match the captured source excerpt`);
     return {
       path,
       line: citation.line,
       quote: citation.quote,
       ...(record.state === "deleted" ? { state: "deleted" } : {}),
-      ...(hunkScoped && record.source === "changed-code" && record.endLine ? { reference: record.reference } : {}),
+      ...(hunk ? { reference: hunk.reference } : {}),
+      ...(hunk?.source === "supporting-hunk" ? { source: hunk.source } : {}),
     };
   });
 }

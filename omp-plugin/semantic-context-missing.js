@@ -14,7 +14,7 @@ export function semanticContextMissing(requiredContext, captured) {
     (evidenceBudget.boundedBatch && record.source !== "callers" && record.source !== "siblings")
     || (record.source === "changed-code" && requiresChanges)
     || (record.source === "project-guidance" && requiresGuidance)
-    || ["targeted-context", "caller-context", "external-context"].includes(record.source));
+    || ["targeted-context", "caller-context", "external-context", "supporting-hunk"].includes(record.source));
   if (requiredRejections.length && evidenceBudget.requiredFiles > evidenceBudget.maxFiles) {
     missing.push(`required-scope capacity exceeded: ${evidenceBudget.requiredFiles} distinct required paths cannot fit the ${evidenceBudget.maxFiles}-file / ${evidenceBudget.maxBytes}-byte evidence budget. Smaller excerpts cannot reduce required file cardinality. Use review --continue to renew the complete obligation into bounded checkpoints and one final whole-scope assessment; never substitute independent fragment verdicts or drop required evidence.`);
   } else if (requiredRejections.length && hunkScoped) {
@@ -48,7 +48,7 @@ export function semanticContextMissing(requiredContext, captured) {
   }
   if (requiresGuidance) {
     const unavailableGuidance = context.missingGuidancePaths.filter(path =>
-      !targetedRecords.some(record => record.path === path));
+      !targetedRecords.some(record => record.path === path && record.source !== "supporting-hunk"));
     if (unavailableGuidance.length) {
       const details = unavailableGuidance.map(path => {
         const requirement = context.guidanceRequirements.find(record => record.path === path);
@@ -61,7 +61,13 @@ export function semanticContextMissing(requiredContext, captured) {
     }
   }
   if (context.missingContextPaths.length) {
-    missing.push(`could not capture targeted context: ${context.missingContextPaths.join(", ")}`);
+    if (hunkScoped) {
+      const details = context.targetedContext.filter(record => record.source === "supporting-hunk" && record.state === "unavailable")
+        .map(record => `${record.path} (${record.reason})`);
+      missing.push(`could not capture supporting hunks: ${details.join("; ")}. This request cannot PASS. If a retained selector is no longer needed or applicable, renew with review --remove-context '<exact-selector>' from scope.contextPaths.`);
+    } else {
+      missing.push(`could not capture targeted context: ${context.missingContextPaths.join(", ")}`);
+    }
   }
   for (const record of context.externalContext ?? []) {
     if (record.state === "unavailable") {

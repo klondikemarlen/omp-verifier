@@ -169,6 +169,10 @@ function isChangedCitation(citation, changedPaths, delivery) {
     return false;
   }
   if (delivery.reviewScope !== undefined) {
+    if (citation.source === "supporting-hunk") {
+      return false;
+    }
+
     const ranges = citation.state === "deleted" ? delivery.removedLineRanges : delivery.lineRanges;
     const expectedReference = citation.state === "deleted"
       ? `${delivery.comparisonCommit}:${delivery.renames?.find(rename => rename.to === citation.path)?.from ?? citation.path}`
