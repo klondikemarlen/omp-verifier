@@ -116,13 +116,14 @@ async function textBlob(root, object) {
 
 function appendExcerptRecords(records, blob, ranges, identity, budget) {
   function appendChunk(startLine, endLine, startOffset, endOffset) {
+    const content = blob.toString("utf8", startOffset, endOffset).replaceAll("\r\n", "\n");
     records.push({
       ...identity,
       source: "changed-code",
       partial: true,
       startLine,
       endLine,
-      content: blob.toString("utf8", startOffset, endOffset).replaceAll("\r\n", "\n"),
+      content,
     });
   }
 

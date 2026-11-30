@@ -121,19 +121,23 @@ export async function captureSemanticContext({
     delivery,
     legacyRequest,
   }, budget);
-  const { targetedContext, missingContextPaths } = hunkScoped
-    ? await captureSupportingHunks(root, {
+  let capturedContext;
+  if (hunkScoped) {
+    capturedContext = await captureSupportingHunks(root, {
       paths: normalizedContextPaths,
       rejections: supportingPathRejections,
       delivery,
       sourceByteLimit,
-    }, budget)
-    : await captureTargetedContext(root, {
+    }, budget);
+  } else {
+    capturedContext = await captureTargetedContext(root, {
       requestedContext,
       recoveredSelectorPaths,
       callerSourcePaths,
       deliveryScoped,
     }, budget);
+  }
+  const { targetedContext, missingContextPaths } = capturedContext;
 
   const { projectGuidance, deferredGuidance, guidanceRequirements, missingGuidancePaths } = await captureProjectGuidance(root, {
     bindingGuidancePaths,
@@ -289,7 +293,9 @@ function validateSupportingPaths({ contextPaths, changedPaths, deliveryPaths, re
         reason = "supporting context must identify a separate delivery path, not this check's selected changed source";
       }
     }
-    if (!reason) continue;
+    if (!reason) {
+      continue;
+    }
 
     // Keep a formerly valid request explicit when the delivery changes. It must
     // be removable, but cannot silently stop being required or be read as source.
