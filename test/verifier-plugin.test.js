@@ -43,6 +43,7 @@ await verifier.handler("", { ...ctx, cwd: startupProject });
 const retainedStatus = registrations.messages.at(-1);
 assert.equal(retainedStatus.message.customType, "verifier-status");
 assert.equal(retainedStatus.message.display, true);
+assert.equal(retainedStatus.message.attribution, "user");
 assert.equal(retainedStatus.options.triggerTurn, false);
 assert.match(retainedStatus.message.content, /^Verifier status\nLoaded plugin: \d+\.\d+\.\d+\n/);
 assert.match(retainedStatus.message.content, /Global verifier: Configured/);
@@ -419,7 +420,7 @@ assert.doesNotMatch(globalWatchdog, /# omp-verifier: generated/);
 assert.match(globalWatchdog, /name: learner/);
 
 await verifier.handler("status --details", { ...ctx, cwd: repo, agentDir });
-const statusMessage = registrations.messages.at(-1).message.content;
+const { content: statusMessage, details: statusDetails } = registrations.messages.at(-1).message;
 assert.match(statusMessage, /^Verifier status details\n/);
 assert.match(statusMessage, /Global advisors: default, verifier, learner/);
 assert.match(statusMessage, /Project advisors: Roster not present/);
@@ -427,7 +428,8 @@ assert.ok(statusMessage.includes(`Global roster path: ${globalWatchdogPath}`));
 assert.ok(statusMessage.includes(`Project roster path: ${join(repo, "WATCHDOG.yml")}`));
 assert.ok(statusMessage.includes(`Guidance path: ${guidancePath}`));
 assert.match(statusMessage, /Generation ID: [\da-f-]{36}\nGeneration digest: [\da-f]{64}/);
-assert.equal(registrations.messages.at(-1).message.details.lines.join("\n"), statusMessage.split("\n").slice(1).join("\n"));
+assert.equal(statusDetails.title, "Verifier status details");
+assert.equal(statusMessage, [statusDetails.title, ...statusDetails.lines].join("\n"));
 
 await writeFile(join(repo, "WATCHDOG.yml"), "advisors:\n  - name: learner\n");
 await verifier.handler("status", { ...ctx, cwd: repo, agentDir });
