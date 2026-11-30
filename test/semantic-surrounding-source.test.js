@@ -98,6 +98,26 @@ test("a heading's surrounding evidence comes from a bounded window of the pinned
   ]);
 });
 
+test("an unterminated changed line at EOF captures only its available neighbors", async t => {
+  const fixture = await captureFixture(t,
+    { "single.js": "// old", "pair.js": "// stable\n// old" },
+    { "single.js": "// new", "pair.js": "// stable\n// new" },
+  );
+
+  const { context } = await captureSemanticContext({
+    repositoryRoot: fixture.repositoryRoot,
+    delivery: fixture.delivery,
+    changedPaths: ["single.js", "pair.js"],
+    surroundingPaths: ["present:single.js#L1", "present:pair.js#L2"],
+  });
+
+  assert.deepEqual(context.missingContextPaths, []);
+  assert.deepEqual(context.targetedContext.map(({ path, startLine, endLine, content }) =>
+    ({ path, startLine, endLine, content })), [
+    { path: "pair.js", startLine: 1, endLine: 1, content: "// stable" },
+  ]);
+});
+
 test("a removed line in a renamed file uses the old blob at original preimage coordinates", async t => {
   // Arrange
   const source = "before #L9.js";
