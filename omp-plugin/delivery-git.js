@@ -162,15 +162,17 @@ async function reserveBlobBytes(repositoryRoot, path, object, reserveBytes) {
   reserveBytes(size);
 }
 
-export async function committedFileRanges(repositoryRoot, path, { oldObject, newObject, reserveBytes }) {
+export async function committedFileRanges(repositoryRoot, path, { oldObject, headFile, reserveBytes }) {
+  const newObject = headFile?.object;
   if (oldObject === newObject) {
     return { lineRanges: [], removedLineRanges: [] };
   }
   if (oldObject) {
     await reserveBlobBytes(repositoryRoot, path, oldObject, reserveBytes);
   }
-  if (newObject) {
-    await reserveBlobBytes(repositoryRoot, path, newObject, reserveBytes);
+  if (headFile) {
+    // The worktree size was bounded and its blob hash matched the committed head.
+    reserveBytes(Number(headFile.stats.size));
   }
 
   let inputObject;

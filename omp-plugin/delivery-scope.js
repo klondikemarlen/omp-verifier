@@ -435,14 +435,14 @@ async function captureCommittedPaths({ repositoryRoot, comparisonCommit, mergeBa
   const entriesByPath = new Map(entries.map(entry => [entry.path, entry]));
   let rangeCount = 0;
   const ranges = await mapPaths([...entriesByPath.keys()], async path => {
-    const { oldMode, oldObject, newMode, newObject } = entriesByPath.get(path);
+    const { oldMode, oldObject } = entriesByPath.get(path);
     const workspace = worktree.get(path);
     if (workspace?.binary) {
       return { lineRanges: [], removedLineRanges: [] };
     }
     const pathRanges = await committedFileRanges(repositoryRoot, path, {
       oldObject: isRegular({ mode: oldMode }) ? oldObject : undefined,
-      newObject: isRegular({ mode: newMode }) ? newObject : undefined,
+      headFile: isRegular(workspace) ? workspace : undefined,
       reserveBytes,
     });
     rangeCount += pathRanges.lineRanges.length + pathRanges.removedLineRanges.length;
