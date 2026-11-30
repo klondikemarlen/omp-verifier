@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -679,6 +679,85 @@ test("when changed source is binary, other citable hunks cannot make the review 
   assert.equal(result.status, "BLOCKED");
   assert.match(result.evidence, /src\/binary\.js.*binary or is not UTF-8 text/);
   assert.equal(prepared.reviewRequest.context.changedCode.find(record => record.path === path).content, undefined);
+});
+
+test("when a delivery mixes edits, additions, removals, and renames, hunk evidence stays exact and unavailable paths stay isolated", async t => {
+  // Arrange
+  const f = await fixture(t);
+  const edited = "src/edited [1]\tvalue.js";
+  const unselected = "src/edited 1\tvalue.js";
+  const added = "src/z added.js";
+  const renamedFrom = "src/old [2]\tname.js";
+  const renamedTo = "src/renamed [2] name.js";
+  const changedLink = "src/link.js";
+  const supportingLink = "src/a supporting link.js";
+  const omittedText = "export const unselected = 'must not enter the review';";
+  const renameSource = value => [
+    "// This implementation detail is unchanged across both sides of the rename.",
+    `export const setting = ${value};`,
+    "// Its consumers stay unchanged even though the exported setting changes.",
+    "",
+  ].join("\n");
+
+  await writeFile(join(f.root, edited), "export const edited = 1;\n");
+  await writeFile(join(f.root, unselected), "export const unselected = 'old';\n");
+  await writeFile(join(f.root, renamedFrom), renameSource(1));
+  commitFiles(f.git, "record original files", ".");
+  const base = f.git("rev-parse", "HEAD");
+
+  await writeFile(join(f.root, edited), "export const edited = 2;\n");
+  await writeFile(join(f.root, unselected), `${omittedText}\n`);
+  await writeFile(join(f.root, added), "export const added = true;\n");
+  await rm(join(f.root, LEGACY.path));
+  await rm(join(f.root, renamedFrom));
+  await writeFile(join(f.root, renamedTo), renameSource(2));
+  await symlink("value.js", join(f.root, changedLink));
+  await symlink("value.js", join(f.root, supportingLink));
+  commitFiles(f.git, "deliver mixed source changes", ".");
+  const head = f.git("rev-parse", "HEAD");
+  const delivery = await captureDeliveryScope({ repositoryRoot: f.root, baseRef: base, reviewScope: "final" });
+
+  // Act
+  const changedPaths = [edited, changedLink, added];
+  const { context } = await captureSemanticContext({
+    repositoryRoot: f.root,
+    delivery,
+    changedPaths,
+    contextPaths: [supportingLink, LEGACY.path, renamedTo],
+  });
+
+  // Assert
+  assert.deepEqual(context.changedPaths, changedPaths);
+  assert.deepEqual(context.missingChangedPaths, [changedLink]);
+  assert.deepEqual(context.missingContextPaths, [supportingLink]);
+  assert.deepEqual(context.changedCode, [{
+    path: edited, state: "present", reference: `${head}:${edited}`, source: "changed-code",
+    partial: true, startLine: 1, endLine: 1, content: "export const edited = 2;",
+  }, {
+    path: edited, state: "deleted", reference: `${base}:${edited}`, source: "changed-code",
+    partial: true, startLine: 1, endLine: 1, content: "export const edited = 1;",
+  }, {
+    path: changedLink, state: "unavailable",
+    reason: `changed hunk source is not a supported regular Git blob: ${changedLink}`,
+  }, {
+    path: added, state: "present", reference: `${head}:${added}`, source: "changed-code",
+    partial: true, startLine: 1, endLine: 1, content: "export const added = true;",
+  }]);
+  assert.deepEqual(context.targetedContext, [{
+    path: supportingLink, state: "unavailable", source: "supporting-hunk",
+    reason: `changed hunk source is not a supported regular Git blob: ${supportingLink}`,
+  }, {
+    path: LEGACY.path, state: "deleted", reference: `${base}:${LEGACY.path}`, source: "supporting-hunk",
+    partial: true, startLine: 1, endLine: 1, content: LEGACY.quote,
+  }, {
+    path: renamedTo, state: "present", reference: `${head}:${renamedTo}`, source: "supporting-hunk",
+    partial: true, startLine: 2, endLine: 2, content: "export const setting = 2;",
+  }, {
+    path: renamedTo, state: "deleted", reference: `${base}:${renamedFrom}`, source: "supporting-hunk",
+    partial: true, startLine: 2, endLine: 2, content: "export const setting = 1;",
+  }]);
+  assert.ok(delivery.changedPaths.includes(unselected));
+  assert.ok(!JSON.stringify(context).includes(omittedText));
 });
 
 test("when automatic review admits large committed hunks, it captures both pinned sides and the complete binding README", async t => {

@@ -8,22 +8,99 @@ import { MAX_FILE_EVIDENCE_BYTES, normalizedProjectPath } from "#root/omp-plugin
 const execFileAsync = promisify(execFile);
 const MAX_BLOB_SCAN_BYTES = 8_000_000;
 const GIT_OBJECT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+const MAX_TREE_PATH_ARGUMENT_BYTES = 96_000;
+// With at most one record per exact path and less than 80 bytes of metadata
+// per record, this also keeps each response well below deliveryGit's buffer.
+const MAX_TREE_BATCH_PATHS = 2_000;
 
-export async function readDeliveryHunks(root, path, delivery, maxBytes) {
+export async function prepareDeliveryHunks(root, { changedPaths, supportingPaths, delivery }) {
   const { comparisonCommit, headCommit, deletedPaths, lineRanges, removedLineRanges } = delivery;
-  if (!GIT_OBJECT_ID.test(comparisonCommit) || !GIT_OBJECT_ID.test(headCommit)) {
-    throw new Error("changed hunks require pinned comparison and head revisions");
+  const changed = new Set(changedPaths);
+  const deleted = new Set(deletedPaths);
+  const renameSources = new Map();
+  const renameDestinations = new Map();
+
+  for (const { from, to } of delivery.renames ?? []) {
+    if (!renameSources.has(to)) {
+      renameSources.set(to, from);
+    }
+    if (!renameDestinations.has(from)) {
+      renameDestinations.set(from, to);
+    }
   }
-  const deleted = deletedPaths.includes(path);
-  const sourcePath = delivery.renames?.find(rename => rename.to === path)?.from ?? path;
-  if (normalizedProjectPath(sourcePath, "rename source") !== sourcePath
-    || sourcePath.split("/").some(part => !part || part === ".") || sourcePath.includes("\0")) {
-    throw new Error("unsupported Git rename source path");
+
+  const selections = new Map();
+  const comparisonPaths = new Set();
+  const headPaths = new Set();
+  const hasPinnedRevisions = GIT_OBJECT_ID.test(comparisonCommit) && GIT_OBJECT_ID.test(headCommit);
+
+  for (const path of [...changedPaths, ...supportingPaths]) {
+    try {
+      if (changed.has(path) && renameDestinations.has(path) && !Object.hasOwn(lineRanges, path) && !deleted.has(path)) {
+        const renamedTo = renameDestinations.get(path);
+        if (!changed.has(renamedTo)) {
+          throw new Error(`rename destination ${renamedTo} is outside this check's selected paths; its hunks cannot be reviewed under the old name`);
+        }
+        selections.set(path, { renamedTo });
+        continue;
+      }
+      if (!hasPinnedRevisions) {
+        throw new Error("changed hunks require pinned comparison and head revisions");
+      }
+      if (normalizedProjectPath(path, "changed hunk path") !== path || !hasExactGitPathSegments(path)) {
+        throw new Error("unsupported Git changed hunk path");
+      }
+
+      const sourcePath = renameSources.get(path) ?? path;
+      if (sourcePath !== path
+        && (normalizedProjectPath(sourcePath, "rename source") !== sourcePath || !hasExactGitPathSegments(sourcePath))) {
+        throw new Error("unsupported Git rename source path");
+      }
+
+      const beforeRanges = scopedRanges(removedLineRanges, path);
+      const afterRanges = scopedRanges(lineRanges, path);
+      selections.set(path, { sourcePath, beforeRanges, afterRanges });
+      comparisonPaths.add(sourcePath);
+      headPaths.add(path);
+    } catch (error) {
+      selections.set(path, error);
+    }
   }
-  const beforeRanges = scopedRanges(removedLineRanges, path);
-  const afterRanges = scopedRanges(lineRanges, path);
-  const beforeObject = await treeBlob(root, comparisonCommit, sourcePath);
-  const afterObject = await treeBlob(root, headCommit, path);
+
+  const comparisonBlobs = await readRevisionBlobs(root, comparisonCommit, comparisonPaths);
+  const headBlobs = await readRevisionBlobs(root, headCommit, headPaths);
+
+  return async function readHunks(path, maxBytes) {
+    const selection = selections.get(path);
+    if (selection instanceof Error) {
+      throw selection;
+    }
+    if (Object.hasOwn(selection, "renamedTo")) {
+      return [{ path, state: "renamed", renamedTo: selection.renamedTo, source: "changed-code" }];
+    }
+
+    const beforeObject = selectedBlob(comparisonBlobs, selection.sourcePath);
+    const afterObject = selectedBlob(headBlobs, path);
+    return readDeliveryHunks(root, {
+      path,
+      selection,
+      delivery,
+      deleted: deleted.has(path),
+      beforeObject,
+      afterObject,
+      maxBytes,
+    });
+  };
+}
+
+// Callers use normalizedProjectPath to enforce the project boundary first.
+export function hasExactGitPathSegments(path) {
+  return path.isWellFormed() && !path.includes("\0") && !path.split("/").some(part => !part || part === ".");
+}
+
+async function readDeliveryHunks(root, { path, selection, delivery, deleted, beforeObject, afterObject, maxBytes }) {
+  const { comparisonCommit, headCommit, lineRanges } = delivery;
+  const { sourcePath, beforeRanges, afterRanges } = selection;
   if (deleted !== !afterObject || ((!afterObject || sourcePath !== path) && !beforeObject)
     || (beforeRanges.length && !beforeObject) || (afterRanges.length && !afterObject)
     || (afterObject && !Object.hasOwn(lineRanges, path))) {
@@ -80,15 +157,109 @@ function scopedRanges(ranges, path) {
   return selected;
 }
 
-async function treeBlob(root, revision, path) {
-  const entries = gitFields(await deliveryGit(root, ["ls-tree", "-z", revision, "--", path]));
-  if (!entries.length) return null;
+async function readRevisionBlobs(root, revision, paths) {
+  const pathsBySelectedAncestorCount = new Map();
 
-  const match = /^100(?:644|755) blob ([a-f0-9]+)\t([\s\S]+)$/.exec(entries[0]);
-  if (entries.length !== 1 || !match || !GIT_OBJECT_ID.test(match[1]) || match[2] !== path) {
-    throw new Error(`changed hunk source is not a supported regular Git blob: ${path}`);
+  for (const path of paths) {
+    // ls-tree expands a selected directory when a descendant is also selected
+    // in that invocation. Put ancestors and descendants in separate batches.
+    let selectedAncestorCount = 0;
+    for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
+      if (paths.has(path.slice(0, slash))) {
+        selectedAncestorCount++;
+      }
+    }
+
+    let separatePaths = pathsBySelectedAncestorCount.get(selectedAncestorCount);
+    if (!separatePaths) {
+      separatePaths = [];
+      pathsBySelectedAncestorCount.set(selectedAncestorCount, separatePaths);
+    }
+    separatePaths.push(path);
   }
-  return match[1];
+
+  const blobs = new Map();
+
+  for (const separatePaths of pathsBySelectedAncestorCount.values()) {
+    let batch = new Set();
+    let batchBytes = 0;
+
+    for (const path of separatePaths) {
+      const argumentBytes = Buffer.byteLength(path) + 1;
+      if (argumentBytes > MAX_TREE_PATH_ARGUMENT_BYTES) {
+        blobs.set(path, new Error(`changed hunk path exceeds the ${MAX_TREE_PATH_ARGUMENT_BYTES}-byte Git tree lookup limit`));
+        continue;
+      }
+      if (batchBytes + argumentBytes > MAX_TREE_PATH_ARGUMENT_BYTES || batch.size === MAX_TREE_BATCH_PATHS) {
+        await readTreeBatch(root, revision, batch, blobs);
+        batch = new Set();
+        batchBytes = 0;
+      }
+      batch.add(path);
+      batchBytes += argumentBytes;
+    }
+
+    if (batch.size) {
+      await readTreeBatch(root, revision, batch, blobs);
+    }
+  }
+
+  return blobs;
+}
+
+async function readTreeBatch(root, revision, batch, blobs) {
+  let entries;
+  try {
+    const output = await deliveryGit(root, ["ls-tree", "-z", revision, "--", ...batch]);
+    entries = parseTreeBatch(output, batch);
+  } catch (error) {
+    // Isolate failures from a particular path (or a platform argv limit)
+    // without discarding metadata for unrelated paths in the same command.
+    if (batch.size === 1) {
+      const [path] = batch;
+      blobs.set(path, error);
+      return;
+    }
+
+    const paths = [...batch];
+    const midpoint = Math.floor(paths.length / 2);
+    await readTreeBatch(root, revision, new Set(paths.slice(0, midpoint)), blobs);
+    await readTreeBatch(root, revision, new Set(paths.slice(midpoint)), blobs);
+    return;
+  }
+
+  for (const [path, entry] of entries) {
+    blobs.set(path, entry);
+  }
+}
+
+function parseTreeBatch(output, batch) {
+  const entries = new Map();
+
+  for (const field of gitFields(output)) {
+    const tab = field.indexOf("\t");
+    const path = field.slice(tab + 1);
+    if (tab === -1 || !batch.has(path)) {
+      throw new Error("changed hunk source tree lookup did not return exact Git paths");
+    }
+
+    const match = /^100(?:644|755) blob ([a-f0-9]+)$/.exec(field.slice(0, tab));
+    if (entries.has(path) || !match || !GIT_OBJECT_ID.test(match[1])) {
+      entries.set(path, new Error(`changed hunk source is not a supported regular Git blob: ${path}`));
+    } else {
+      entries.set(path, match[1]);
+    }
+  }
+
+  return entries;
+}
+
+function selectedBlob(blobs, path) {
+  const entry = blobs.get(path);
+  if (entry instanceof Error) {
+    throw entry;
+  }
+  return entry ?? null;
 }
 
 async function textBlob(root, object) {
@@ -178,4 +349,4 @@ function appendExcerptRecords(records, blob, ranges, identity, budget) {
   }
 }
 
-export default readDeliveryHunks;
+export default prepareDeliveryHunks;
