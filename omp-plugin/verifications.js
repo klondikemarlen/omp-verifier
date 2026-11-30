@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { prepareSemanticEvaluation } from "#root/omp-plugin/semantic-evaluations.js";
 import { defaultPackageDirectory, discoverAutomaticVerification, discoverVerificationChecks, projectPath } from "#root/omp-plugin/verification-catalog.js";
 import { captureDeliveryScope } from "#root/omp-plugin/delivery-scope.js";
+import { readViewedPaths } from "#root/omp-plugin/github-viewed-paths.js";
 import { deliveryFindingEligibility, verificationScope } from "#root/omp-plugin/finding-scope.js";
 import { MAX_FILE_EVIDENCE_BYTES, MAX_INVENTORY_FILE_BYTES } from "#root/omp-plugin/semantic-project-source.js";
 import { markVerificationTimeout, recordRestoredCheck, timeVerificationCheck, verificationCancellationSignal } from "#root/omp-plugin/run-timings.js";
@@ -341,6 +342,7 @@ export async function runAutomaticVerification({
   maxSourceBytes,
   lintBudgetMs,
   delivery,
+  viewedPaths,
   workLevel = "normal",
   reuseExisting = false,
   selectionReason = "automatic-normal",
@@ -351,7 +353,13 @@ export async function runAutomaticVerification({
   }
 
   const { results, selections, packageDirectory: selectedDirectory } = await discoverAutomaticVerification({
-    repositoryRoot, changedPaths, packageDirectory, workLevel, isDelivery: Boolean(delivery), reviewScope: delivery?.reviewScope,
+    repositoryRoot,
+    changedPaths,
+    packageDirectory,
+    workLevel,
+    isDelivery: Boolean(delivery),
+    reviewScope: delivery?.reviewScope,
+    viewedPaths,
   });
   const automaticScope = delivery ? {
     packageDirectory: selectedDirectory,
@@ -365,7 +373,7 @@ export async function runAutomaticVerification({
   }
   const sourceRecovery = hunkScoped || maxSourceBytes === undefined ? AUTOMATIC_SOURCE_RECOVERY : undefined;
 
-  for (const { check, matches, skippedResults } of selections) {
+  for (const { check, matches, skippedResults, viewedPaths: skippedViewedPaths } of selections) {
     if (check.id === waiver?.id) {
       results.push(waivedVerificationResult(waiver));
       continue;
@@ -375,6 +383,10 @@ export async function runAutomaticVerification({
     if (matches.length === 0) continue;
     const selectedPaths = matches.map(match => match.path);
     const projectLint = isInstalledProjectLint(check, selectedDirectory);
+    let selectedAutomaticScope = automaticScope;
+    if (skippedViewedPaths) {
+      selectedAutomaticScope = { ...automaticScope, viewedPaths: skippedViewedPaths };
+    }
 
     const result = await runVerificationCheckWithRoot(
       check,
@@ -383,7 +395,7 @@ export async function runAutomaticVerification({
       repositoryRoot,
       sourceByteLimit,
       {
-        automaticScope,
+        automaticScope: selectedAutomaticScope,
         sourceRecovery,
         reuseExisting,
         selectionReason,
@@ -409,6 +421,7 @@ export async function runAutomaticVerificationForPaths({
   changedPaths = [],
   baseRef,
   reviewScope,
+  githubPr,
   wholeFilePaths = [],
   packageDirectory,
   maxSourceBytes,
@@ -444,6 +457,11 @@ export async function runAutomaticVerificationForPaths({
       return [automaticSelectionBlocker(waiver, "Could not inspect base changes", error.message)];
     }
   }
+  let viewedPaths;
+  if (githubPr && delivery?.reviewScope === "commit" && (workLevel === undefined || workLevel === "normal")) {
+    const paths = await readViewedPaths(root.repositoryRoot, githubPr, delivery);
+    if (paths.length) viewedPaths = new Set(paths);
+  }
   return runAutomaticVerification({
     cwd,
     changedPaths,
@@ -452,6 +470,7 @@ export async function runAutomaticVerificationForPaths({
     maxSourceBytes,
     lintBudgetMs,
     delivery,
+    viewedPaths,
     workLevel,
     reuseExisting,
     selectionReason,

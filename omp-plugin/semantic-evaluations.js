@@ -531,6 +531,12 @@ async function reconcileAutomaticScope(target, current) {
     wholeFilePaths: automatic.delivery.wholeFilePaths,
     reviewScope: automatic.delivery.reviewScope,
   });
+  let viewedPaths;
+  if (delivery.reviewScope === "commit" && automatic.viewedPaths
+    && delivery.baseCommit === automatic.delivery.baseCommit && delivery.headCommit === automatic.delivery.headCommit) {
+    // The request stores only paths it actually skipped, on the captured revisions.
+    viewedPaths = new Set(automatic.viewedPaths);
+  }
   const plan = await discoverAutomaticVerification({
     repositoryRoot: target.repositoryRoot,
     changedPaths: delivery.changedPaths,
@@ -538,6 +544,7 @@ async function reconcileAutomaticScope(target, current) {
     workLevel: automatic.workLevel,
     isDelivery: true,
     reviewScope: delivery.reviewScope,
+    viewedPaths,
   });
   const selection = plan.selections.find(({ check }) => check.id === target.checkId);
   const blockers = [...plan.results, ...(selection?.skippedResults ?? [])].filter(result => result.status === "BLOCKED");
@@ -583,7 +590,12 @@ async function reconcileAutomaticScope(target, current) {
     maxContextPaths: payload.scope.maxContextPaths,
     sourceRecovery: payload.scope.sourceRecovery,
     continuation: Boolean(payload.continuation),
-    automaticScope: { packageDirectory: plan.packageDirectory, delivery, ...(automatic.workLevel ? { workLevel: automatic.workLevel } : {}) },
+    automaticScope: {
+      packageDirectory: plan.packageDirectory,
+      delivery,
+      ...(automatic.workLevel ? { workLevel: automatic.workLevel } : {}),
+      ...(selection.viewedPaths ? { viewedPaths: selection.viewedPaths } : {}),
+    },
     selectionReason: current.stored.diagnostics?.selectionReason,
     renewalReason: sameScope ? "evidence-or-provider-changed" : "delivery-scope-changed",
     previousRequestId: payload.requestId,
@@ -603,8 +615,7 @@ async function reconcileRequest(target) {
   const current = await readStoredRequest(target.cacheDirectory, target.checkId, currentState.requestId, {
     requireCurrent: false,
   });
-  const currentReviewScope = current.stored.payload.scope.automatic?.delivery.reviewScope;
-  if (!isCurrent && !(await sameReviewScope(target, currentReviewScope))) {
+  if (!isCurrent && !(await replacementCoversReviewScope(target, current.stored.payload.scope.automatic))) {
     return { result: {
       id: target.checkId,
       status: "SUPERSEDED",
@@ -651,12 +662,29 @@ async function reconcileRequest(target) {
   } };
 }
 
-async function sameReviewScope(target, currentReviewScope) {
-  // A stale file is not evidence. Read it only to prevent redirecting the old handle across review modes.
+async function replacementCoversReviewScope(target, currentAutomatic) {
+  // A stale file is not evidence. Read it only to prevent redirecting the old handle to a different or narrower scope.
   try {
     const { payload } = JSON.parse(await readFile(target.absoluteRequestPath, "utf8"));
-    return payload?.requestId === target.requestId && payload?.check?.id === target.checkId
-      && payload.scope.automatic?.delivery.reviewScope === currentReviewScope;
+    if (payload?.requestId !== target.requestId || payload?.check?.id !== target.checkId) {
+      return false;
+    }
+
+    const previousAutomatic = payload.scope.automatic;
+    const previousDelivery = previousAutomatic?.delivery;
+    const currentDelivery = currentAutomatic?.delivery;
+    if (previousDelivery?.reviewScope !== currentDelivery?.reviewScope) {
+      return false;
+    }
+    if (!currentAutomatic?.viewedPaths) {
+      return true;
+    }
+    if (previousDelivery?.baseCommit !== currentDelivery.baseCommit || previousDelivery?.headCommit !== currentDelivery.headCommit) {
+      return false;
+    }
+
+    const previouslySkipped = new Set(previousAutomatic.viewedPaths);
+    return currentAutomatic.viewedPaths.every(path => previouslySkipped.has(path));
   } catch {
     return false;
   }
@@ -685,6 +713,7 @@ async function reusableResult({ cacheDirectory, check, repositoryRoot, changedPa
       || !contextPaths.every(selector => payload.scope.contextPaths.includes(selector))
       || payload.scope.maxSourceBytes !== maxSourceBytes
       || !isDeepStrictEqual(payload.scope.sourceRecovery, sourceRecovery)
+      || !isDeepStrictEqual(payload.scope.automatic?.viewedPaths, automaticScope?.viewedPaths)
       || !isDeepStrictEqual(automaticEvidenceScope(payload.scope.automatic, selectedPaths), automaticEvidenceScope(automaticScope, selectedPaths))) {
       return undefined;
     }
