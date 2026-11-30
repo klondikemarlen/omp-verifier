@@ -27,7 +27,7 @@ export class SemanticEvidenceBudget {
     }
   }
 
-  admit(records, record) {
+  admit(records, record, { expandRequiredCapacity = true } = {}) {
     if (records.some(existing => existing.path === record.path
       && existing.state === record.state
       && existing.reference === record.reference
@@ -40,7 +40,7 @@ export class SemanticEvidenceBudget {
 
     // Optional discovery cannot itself grow the required-evidence allowance.
     const required = record.source !== "callers" && record.source !== "siblings";
-    if (!this.#boundedBatch && required && this.#usedBytes + bytes > MAX_TOTAL_EVIDENCE_BYTES) {
+    if (expandRequiredCapacity && !this.#boundedBatch && required && this.#usedBytes + bytes > MAX_TOTAL_EVIDENCE_BYTES) {
       this.#maxFiles = MAX_LARGE_SCOPE_EVIDENCE_FILES;
       this.#maxBytes = MAX_LARGE_SCOPE_EVIDENCE_BYTES;
     }
@@ -54,6 +54,7 @@ export class SemanticEvidenceBudget {
       this.reject({
         path: record.path,
         source: record.source,
+        ...(record.source === "supporting-hunk" && record.selector ? { selector: record.selector } : {}),
         bytes,
         reason: `${limits.join(" and ")} reached; ${this.#usedBytes} bytes across ${this.#paths.size} files already admitted`,
       });

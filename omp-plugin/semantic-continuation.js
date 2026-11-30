@@ -17,6 +17,7 @@ function continuationFingerprint(options, requiredContext, batches, captures) {
     contextPaths: options.contextPaths ?? [],
     callerContextPaths: options.callerContextPaths ?? [],
     externalContextPaths: options.externalContextPaths ?? [],
+    ...(options.surroundingPaths?.length ? { surroundingPaths: options.surroundingPaths } : {}),
     maxSourceBytes: options.maxSourceBytes ?? batches[0].context.evidenceBudget.maxSourceBytes,
     maxContextPaths: options.maxContextPaths,
     sourceRecovery: options.sourceRecovery ? {
@@ -255,6 +256,7 @@ export async function validateSemanticContinuation(payload) {
       contextPaths: scope.contextPaths,
       callerContextPaths: scope.callerContextPaths,
       externalContextPaths: scope.externalContextPaths,
+      surroundingPaths: scope.surroundingPaths,
       externalSnapshot: previousContext.externalContext,
       previousContext,
       maxSourceBytes: scope.maxSourceBytes,

@@ -176,6 +176,48 @@ test("when a final documentation review requests supporting hunks, it can cite b
   assert.deepEqual(result.scope.changedPaths, [DOC.path]);
 });
 
+test("when a heading is inserted, the CLI returns the nearby declaration without making it a finding target", async t => {
+  // Arrange
+  const path = "src/retry.js";
+  const heading = "// Retry policy";
+  const declaration = "export const retryLimit = 3;";
+  const original = `${declaration}\n// 2\n// 3\n// distant sentinel\n`;
+  const fixture = await createDocumentationDelivery(t, {
+    policy: {
+      standard: "Headings must describe the declarations beneath them.",
+      pathTriggers: ["src/*.js"],
+      requiredContext: ["changed-code"],
+      question: "Does the heading describe the declaration?",
+    },
+    before: { [path]: original },
+    after: { [path]: `${heading}\n${original}` },
+  });
+  const prepared = await fixture.prepare("final");
+
+  // Act
+  const command = spawnSync(process.execPath, [
+    CLI, "review", prepared.reviewRequest.path, "--surrounding", `present:${path}#L1`,
+  ], { cwd: fixture.root, encoding: "utf8" });
+  assert.equal(command.status, 0, command.stderr || command.stdout);
+  const [renewed] = JSON.parse(command.stdout);
+
+  // Assert
+  const [support] = renewed.reviewRequest.context.targetedContext;
+  assert.equal(support.content[2], declaration);
+  assert.equal(support.reference, `${fixture.head}:${path}`);
+  assert.equal(support.endLine, 4);
+  const citations = [{ path, line: 1, quote: heading }, { path, line: 2, quote: declaration }];
+  const invalid = await assess(fixture, renewed, {
+    status: "FAIL", citations, findings: [{ path, line: 2, summary: "The declaration should be renamed." }],
+  });
+  assert.equal(invalid.status, "BLOCKED");
+  const valid = await assess(fixture, renewed, {
+    summary: "The heading labels retry policy.", rationale: "The declaration immediately below sets the retry limit.", citations,
+  });
+  assert.equal(valid.status, "PASS", valid.evidence);
+  assert.equal(valid.citations[1].source, "supporting-hunk");
+});
+
 test("when hunk review receives unsupported selectors, it rejects them without replacing the request", async t => {
   // Arrange
   const fixture = await createDocumentationDelivery(t, {

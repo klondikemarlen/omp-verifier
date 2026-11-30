@@ -12,8 +12,9 @@ const MAX_TREE_PATH_ARGUMENT_BYTES = 96_000;
 // With at most one record per exact path and less than 80 bytes of metadata
 // per record, this also keeps each response well below deliveryGit's buffer.
 const MAX_TREE_BATCH_PATHS = 2_000;
+const SURROUNDING_RADIUS = 3;
 
-export async function prepareDeliveryHunks(root, { changedPaths, supportingPaths, delivery }) {
+export async function prepareDeliveryHunks(root, { changedPaths, supportingPaths, surroundingSelectors, delivery }) {
   const { comparisonCommit, headCommit, deletedPaths, lineRanges, removedLineRanges } = delivery;
   const changed = new Set(changedPaths);
   const deleted = new Set(deletedPaths);
@@ -67,10 +68,17 @@ export async function prepareDeliveryHunks(root, { changedPaths, supportingPaths
     }
   }
 
+  for (const anchor of surroundingSelectors) {
+    validateSurroundingAnchor(anchor, selections.get(anchor.path));
+  }
+
   const comparisonBlobs = await readRevisionBlobs(root, comparisonCommit, comparisonPaths);
   const headBlobs = await readRevisionBlobs(root, headCommit, headPaths);
 
-  return async function readHunks(path, maxBytes) {
+  let lastSurroundingBlob;
+  let lastSurroundingObject;
+
+  async function readHunks(path, maxBytes) {
     const selection = selections.get(path);
     if (selection instanceof Error) {
       throw selection;
@@ -90,7 +98,45 @@ export async function prepareDeliveryHunks(root, { changedPaths, supportingPaths
       afterObject,
       maxBytes,
     });
-  };
+  }
+
+  async function readSurrounding({ path, state, line, selector }, maxBytes, admitted) {
+    const selection = selections.get(path);
+    const { sourcePath, beforeRanges, afterRanges } = selection;
+    const beforeObject = selectedBlob(comparisonBlobs, sourcePath);
+    const afterObject = selectedBlob(headBlobs, path);
+    validateHunkBlobs({ path, selection, delivery, deleted: deleted.has(path), beforeObject, afterObject });
+
+    let object = afterObject;
+    let changedRanges = afterRanges;
+    let reference = `${headCommit}:${path}`;
+    if (state === "deleted") {
+      object = beforeObject;
+      changedRanges = beforeRanges;
+      reference = `${comparisonCommit}:${sourcePath}`;
+    }
+    if (object !== lastSurroundingObject) {
+      lastSurroundingBlob = await textBlob(root, object);
+      lastSurroundingObject = object;
+    }
+    const alreadyCaptured = admitted.filter(record =>
+      record.selector && record.reference === reference && record.path === path && record.state === state);
+    const ranges = surroundingRanges(lastSurroundingBlob, line, changedRanges, alreadyCaptured);
+    const records = [];
+    appendExcerptRecords(records, lastSurroundingBlob, ranges, {
+      path,
+      state,
+      reference,
+      source: "supporting-hunk",
+      selector,
+    }, {
+      remainingBytes: maxBytes,
+      exceeded: `surrounding lines exceed the remaining ${maxBytes}-byte surrounding evidence allowance`,
+    });
+    return records.filter(record => record.content.trim());
+  }
+
+  return { readHunks, readSurrounding };
 }
 
 // Callers use normalizedProjectPath to enforce the project boundary first.
@@ -98,17 +144,55 @@ export function hasExactGitPathSegments(path) {
   return path.isWellFormed() && !path.includes("\0") && !path.split("/").some(part => !part || part === ".");
 }
 
+function validateSurroundingAnchor({ state, line, selector }, selection) {
+  if (selection instanceof Error) {
+    throw new Error(`cannot select --surrounding ${selector}: ${selection.message}`, { cause: selection });
+  }
+  if (selection.renamedTo) {
+    throw new Error(`--surrounding ${selector} must use the selected rename destination: ${selection.renamedTo}`);
+  }
+
+  const ranges = state === "deleted" ? selection.beforeRanges : selection.afterRanges;
+  if (!ranges.some(([start, end]) => start <= line && line <= end)) {
+    throw new Error(`--surrounding requires an exact changed line on the selected side: ${selector}`);
+  }
+}
+
+function surroundingRanges(blob, anchor, changedRanges, admitted) {
+  const lastRequestedLine = anchor + SURROUNDING_RADIUS;
+  let lastLine = 0;
+  let offset = 0;
+  while (lastLine < lastRequestedLine && offset < blob.length) {
+    lastLine += 1;
+    const newline = blob.indexOf(10, offset);
+    if (newline === -1) break;
+
+    offset = newline + 1;
+  }
+  if (lastLine < anchor) {
+    throw new Error("surrounding anchor is outside the committed source");
+  }
+
+  const ranges = [];
+  for (let line = Math.max(1, anchor - SURROUNDING_RADIUS); line <= lastLine; line += 1) {
+    if (changedRanges.some(([start, end]) => start <= line && line <= end)
+      || admitted.some(record => record.startLine <= line && line <= record.endLine)) {
+      continue;
+    }
+    const lastRange = ranges.at(-1);
+    if (lastRange && lastRange[1] + 1 === line) {
+      lastRange[1] = line;
+    } else {
+      ranges.push([line, line]);
+    }
+  }
+  return ranges;
+}
+
 async function readDeliveryHunks(root, { path, selection, delivery, deleted, beforeObject, afterObject, maxBytes }) {
-  const { comparisonCommit, headCommit, lineRanges } = delivery;
+  const { comparisonCommit, headCommit } = delivery;
   const { sourcePath, beforeRanges, afterRanges } = selection;
-  if (deleted !== !afterObject || ((!afterObject || sourcePath !== path) && !beforeObject)
-    || (beforeRanges.length && !beforeObject) || (afterRanges.length && !afterObject)
-    || (afterObject && !Object.hasOwn(lineRanges, path))) {
-    throw new Error("changed hunk metadata does not match the committed source paths");
-  }
-  if (beforeObject === afterObject && (beforeRanges.length || afterRanges.length)) {
-    throw new Error("changed hunk metadata names ranges in identical source");
-  }
+  validateHunkBlobs({ path, selection, delivery, deleted, beforeObject, afterObject });
 
   const after = afterObject ? await textBlob(root, afterObject) : null;
   const before = beforeObject === afterObject ? after : beforeObject ? await textBlob(root, beforeObject) : null;
@@ -121,13 +205,18 @@ async function readDeliveryHunks(root, { path, selection, delivery, deleted, bef
     path,
     state: "present",
     reference: `${headCommit}:${path}`,
+    source: "changed-code",
   };
   const beforeSource = {
     path,
     state: "deleted",
     reference: `${comparisonCommit}:${sourcePath}`,
+    source: "changed-code",
   };
-  const budget = { remainingBytes: maxBytes, maxBytes };
+  const budget = {
+    remainingBytes: maxBytes,
+    exceeded: `changed hunks exceed the ${maxBytes}-byte changed-source evidence limit`,
+  };
   const records = [];
   appendExcerptRecords(records, after, afterRanges, afterSource, budget);
   appendExcerptRecords(records, before, beforeRanges, beforeSource, budget);
@@ -135,6 +224,18 @@ async function readDeliveryHunks(root, { path, selection, delivery, deleted, bef
     return [{ path, state: "no-text-hunks", source: "changed-code" }];
   }
   return records;
+}
+
+function validateHunkBlobs({ path, selection, delivery, deleted, beforeObject, afterObject }) {
+  const { sourcePath, beforeRanges, afterRanges } = selection;
+  if (deleted !== !afterObject || ((!afterObject || sourcePath !== path) && !beforeObject)
+    || (beforeRanges.length && !beforeObject) || (afterRanges.length && !afterObject)
+    || (afterObject && !Object.hasOwn(delivery.lineRanges, path))) {
+    throw new Error("changed hunk metadata does not match the committed source paths");
+  }
+  if (beforeObject === afterObject && (beforeRanges.length || afterRanges.length)) {
+    throw new Error("changed hunk metadata names ranges in identical source");
+  }
 }
 
 function scopedRanges(ranges, path) {
@@ -290,7 +391,6 @@ function appendExcerptRecords(records, blob, ranges, identity, budget) {
     const content = blob.toString("utf8", startOffset, endOffset).replaceAll("\r\n", "\n");
     records.push({
       ...identity,
-      source: "changed-code",
       partial: true,
       startLine,
       endLine,
@@ -331,7 +431,7 @@ function appendExcerptRecords(records, blob, ranges, identity, budget) {
       // Count the same LF-normalized hunk bytes regardless of where records split.
       budget.remainingBytes -= lineBytes + (line === startLine ? 0 : 1);
       if (budget.remainingBytes < 0) {
-        throw new Error(`changed hunks exceed the ${budget.maxBytes}-byte changed-source evidence limit`);
+        throw new Error(budget.exceeded);
       }
 
       if (line > chunkStartLine && chunkBytes + 1 + lineBytes > MAX_FILE_EVIDENCE_BYTES) {

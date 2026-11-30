@@ -17,6 +17,7 @@ import {
 import { captureChangedSource, MAX_TARGETED_RANGE_BYTES, validateSourceRecovery } from "#root/omp-plugin/semantic-required-source.js";
 import { discoverSourceCandidates } from "#root/omp-plugin/semantic-source-candidates.js";
 import { deliveryGuidance, inventoryProjectSource, readUnavailableSourceStates } from "#root/omp-plugin/semantic-source-inventory.js";
+import { captureSurroundingHunks, selectSurroundingPaths } from "#root/omp-plugin/semantic-surrounding-source.js";
 
 const DEFAULT_MAX_SOURCE_BYTES = MAX_FILE_EVIDENCE_BYTES;
 const MAX_SOURCE_BYTES = MAX_INVENTORY_FILE_BYTES;
@@ -27,6 +28,7 @@ export async function captureSemanticContext({
   repositoryRoot,
   changedPaths,
   contextPaths = [],
+  surroundingPaths = [],
   callerContextPaths = [],
   externalContextPaths = [],
   externalSnapshot,
@@ -66,6 +68,7 @@ export async function captureSemanticContext({
     contextPathLimit,
     hunkScoped,
   });
+  const surroundingSelectors = selectSurroundingPaths(surroundingPaths, normalizedChangedPaths, hunkScoped);
 
   let inventory;
   let supportingPathRejections;
@@ -112,13 +115,15 @@ export async function captureSemanticContext({
   });
 
   let readHunks;
+  let readSurrounding;
   if (hunkScoped) {
     const supportingPaths = normalizedContextPaths.filter(path => !supportingPathRejections.has(path));
-    readHunks = await prepareDeliveryHunks(root, {
+    ({ readHunks, readSurrounding } = await prepareDeliveryHunks(root, {
       changedPaths: normalizedChangedPaths,
       supportingPaths,
+      surroundingSelectors,
       delivery,
-    });
+    }));
   }
 
   const { changedCode, changedCodeCoverage, missingChangedPaths, recoveredSelectorPaths } = await captureChangedSource(root, {
@@ -167,6 +172,15 @@ export async function captureSemanticContext({
     } : {}),
     deliveryScoped,
   }, budget);
+  if (surroundingSelectors.length) {
+    await captureSurroundingHunks({
+      selectors: surroundingSelectors,
+      readSurrounding,
+      sourceByteLimit,
+      targetedContext,
+      missingContextPaths,
+    }, budget);
+  }
   const externalContext = await captureExternalContext(externalSelectors, externalSnapshot, boundedBatch, budget);
   const nearbyEvidence = deliveryScoped
     ? deliveryEvidence(normalizedChangedPaths, normalizedContextPaths)
@@ -205,7 +219,7 @@ export async function captureSemanticContext({
     callerRetrieval: {
       ...callerInventory,
       recovery: hunkScoped
-        ? "When material evidence is missing, renew with review --context '<exact-other-changed-path>' if that path contains the evidence in this delivery. Inspect the renewed request; it captures only pinned changed hunks, for supporting citations rather than findings. Do not search for other source or use ranges, caller or external context. If the material evidence is still unavailable, report BLOCKED with the missing prerequisite; broader source requires an explicit manual audit."
+        ? "When material evidence is missing, renew with review --context '<exact-other-changed-path>' to capture another path's pinned changed hunks, or --surrounding '<present|deleted>:<exact-selected-path>#L<changed-line>' to capture up to three unchanged lines before and after a selected changed line on its pinned side. Both supply supporting citations, not finding targets. Do not search for other source or use ranges, caller or external context. If the material evidence is still unavailable, report BLOCKED with the missing prerequisite; broader source requires an explicit manual audit."
         : deliveryScoped
         ? "Do not search outside the delivery for candidates. If the user explicitly authorizes more evidence, use review --context, --caller-context or --external-context with only the named selectors. If an unresolved relationship materially prevents assessment, name the missing prerequisite and report BLOCKED; absence here does not establish global caller completeness."
         : "Use review --context for material source callers, or --caller-context for real runner configuration/discovery source. Assess runtime applicability from captured source; this does not establish global caller completeness.",
@@ -217,7 +231,7 @@ export async function captureSemanticContext({
     evidenceTruncated,
     notes: [
       ...(budget.truncated ? [hunkScoped
-        ? "Some required evidence exceeded the bounded evidence capacity; use bounded continuation without widening the changed hunks."
+        ? "Some evidence exceeded the bounded evidence capacity; inspect evidenceBudget.rejections. Use bounded continuation for required changed-scope evidence without widening the changed hunks."
         : "Some context evidence was omitted within the bounded evidence-size or file-count limit; request material files or ranges explicitly."] : []),
       ...(!sourceInventory.complete ? ["Source inventory is incomplete; callers or siblings may be omitted."] : []),
     ],
