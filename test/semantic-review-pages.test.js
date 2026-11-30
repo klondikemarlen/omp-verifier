@@ -120,11 +120,93 @@ test("when review evidence spans pages, the projected request is reconstructed w
   // Assert
   assert.ok(pages.length > 1);
   assert.deepEqual(JSON.parse(reconstructed), expectedView);
+  assert.doesNotMatch(formatted[0], /Unchanged test source is omitted/);
   assert.equal(pages[0].startByte, 0);
   assert.equal(pages.at(-1).endByte, pages[0].totalBytes);
   assert.equal(pages.every((page, index) => page.endByte === pages[index + 1]?.startByte
     || index === pages.length - 1), true);
   assert.ok(formatted.every(page => Buffer.byteLength(page, "utf8") <= 24_000));
+});
+
+test("when a prior assessment is attached, compact pages preserve current review authority and omit only the matched changed source", () => {
+  // Arrange
+  const sourceContent = Array.from({ length: 1_000 }, (_, index) =>
+    `test("policy ${index} is applied", () => assert.equal(applyPolicy(${index}), true));`).join("\n");
+  const result = reviewResult({ sourceContent, startLine: 31 });
+  const request = result.reviewRequest;
+  const path = "test/policy.test.js";
+  request.scope.changedPaths = [path];
+  request.context.changedPaths = [path];
+  request.context.changedCode[0].path = path;
+  request.context.changedCodeCoverage[0].path = path;
+  request.context.sourceInventory.files[0].path = path;
+  request.context.projectGuidance = {
+    status: "captured",
+    files: [{ path: "AGENTS.md", content: "Tests must assert an observable outcome." }],
+  };
+  request.scope.automatic = {
+    priorEvidenceTarget: { url: "https://github.com/example/project/pull/12", targetBranch: "main" },
+    delivery: { reviewScope: "final", baseCommit: "a".repeat(40), headCommit: "c".repeat(40) },
+  };
+  const fullPages = collectPages(result);
+  request.priorAssessment = {
+    requestId: "request-older",
+    headCommit: "b".repeat(40),
+    summary: "The policy test asserts the applied policy.",
+    evidence: "The assertion fails when the policy is not applied.",
+    citations: [{ path, line: 31, quote: 'test("policy 0 is applied", () => assert.equal(applyPolicy(0), true));' }],
+  };
+
+  // Act
+  const compactPages = collectPages(result);
+  const [compactView] = JSON.parse(compactPages.map(page => page.content).join(""));
+  const [fullView] = JSON.parse(serializeSemanticReviewResults([result]));
+  const rendered = formatSemanticReviewPage(compactPages[0]);
+
+  // Assert
+  assert.ok(fullPages.length > 3);
+  assert.equal(compactPages.length, 1);
+  assert.ok(compactPages[0].totalBytes < fullPages[0].totalBytes / 4);
+  assert.notEqual(compactPages[0].viewFingerprint, fullPages[0].viewFingerprint);
+  assert.equal(compactView.status, "PENDING");
+  assert.equal(compactView.reviewRequest.requestId, request.requestId);
+  assert.deepEqual(compactView.reviewRequest.check, fullView.reviewRequest.check);
+  assert.deepEqual(compactView.reviewRequest.scope, request.scope);
+  assert.deepEqual(compactView.reviewRequest.standard, fullView.reviewRequest.standard);
+  assert.deepEqual(compactView.reviewRequest.priorAssessment, request.priorAssessment);
+  const { changedCode, ...remainingContext } = fullView.reviewRequest.context;
+  remainingContext.sourceInventory.files = [path];
+  assert.deepEqual(compactView.reviewRequest.context, remainingContext);
+  assert.equal(changedCode[0].content[31], request.priorAssessment.citations[0].quote);
+  assert.equal(changedCode[0].content[1030], sourceContent.split("\n").at(-1));
+  assert.match(rendered, /^Review state: PENDING$/m);
+  assert.match(rendered, /historical assessment is evidence only, not a verdict on this request/);
+  assert.match(rendered, /confirm or disagree/);
+  assert.ok(rendered.includes(` review '${request.path}' --reporter json`));
+  assert.ok(rendered.includes(` evaluate '${request.path}' --assessment -`));
+});
+
+test("when omitted test source has a different current material fingerprint, prior-evidence page receipts cannot match", () => {
+  // Arrange
+  const result = reviewResult({ sourceContent: "assert.equal(applyPolicy(), true);" });
+  const request = result.reviewRequest;
+  request.priorAssessment = {
+    requestId: "request-older",
+    headCommit: "b".repeat(40),
+    summary: "Policy behavior is asserted.",
+    evidence: "The expected policy is compared with the applied policy.",
+    citations: [{ path: "src/policy.js", line: 1, quote: "assert.equal(applyPolicy(), true);" }],
+  };
+  const originalPage = buildSemanticReviewPage(result);
+  request.context.changedCode[0].content += "\nassert.ok(recordedPolicy());";
+  request.context.fingerprint = "different-full-context-fingerprint";
+
+  // Act
+  const newPage = buildSemanticReviewPage(result);
+
+  // Assert
+  assert.doesNotMatch(newPage.content, /recordedPolicy/);
+  assert.notEqual(newPage.viewFingerprint, originalPage.viewFingerprint);
 });
 
 test("when the inventory is large, bounded review omits successful integrity metadata but retains paths and diagnostics", () => {
