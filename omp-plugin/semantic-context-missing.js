@@ -10,11 +10,11 @@ export function semanticContextMissing(requiredContext, captured) {
   const requiresChanges = deliveryScoped || requiredContext.includes("changed-code");
   const requiresGuidance = deliveryScoped || requiredContext.includes("project-guidance");
   const { evidenceBudget } = context;
-  const requiredRejections = evidenceBudget.rejections.filter(record =>
+  const requiredRejections = evidenceBudget.rejections.filter(record => !record.selector && (
     (evidenceBudget.boundedBatch && record.source !== "callers" && record.source !== "siblings")
     || (record.source === "changed-code" && requiresChanges)
     || (record.source === "project-guidance" && requiresGuidance)
-    || ["targeted-context", "caller-context", "external-context", "supporting-hunk"].includes(record.source));
+    || ["targeted-context", "caller-context", "external-context", "supporting-hunk"].includes(record.source)));
   if (requiredRejections.length && evidenceBudget.requiredFiles > evidenceBudget.maxFiles) {
     missing.push(`required-scope capacity exceeded: ${evidenceBudget.requiredFiles} distinct required paths cannot fit the ${evidenceBudget.maxFiles}-file / ${evidenceBudget.maxBytes}-byte evidence budget. Smaller excerpts cannot reduce required file cardinality. Use review --continue to renew the complete obligation into bounded checkpoints and one final whole-scope assessment; never substitute independent fragment verdicts or drop required evidence.`);
   } else if (requiredRejections.length && hunkScoped) {
@@ -62,9 +62,17 @@ export function semanticContextMissing(requiredContext, captured) {
   }
   if (context.missingContextPaths.length) {
     if (hunkScoped) {
-      const details = context.targetedContext.filter(record => record.source === "supporting-hunk" && record.state === "unavailable")
-        .map(record => `${record.path} (${record.reason})`);
-      missing.push(`could not capture supporting hunks: ${details.join("; ")}. This request cannot PASS. If a retained selector is no longer needed or applicable, renew with review --remove-context '<exact-selector>' from scope.contextPaths.`);
+      const unavailableSupport = context.targetedContext.filter(record => record.source === "supporting-hunk" && record.state === "unavailable");
+      const hunks = unavailableSupport.filter(record => !record.selector);
+      if (hunks.length) {
+        const details = hunks.map(record => `${record.path} (${record.reason})`);
+        missing.push(`could not capture supporting hunks: ${details.join("; ")}. This request cannot PASS. If a retained selector is no longer needed or applicable, renew with review --remove-context '<exact-selector>' from scope.contextPaths.`);
+      }
+      for (const record of unavailableSupport) {
+        if (record.selector) {
+          missing.push(`could not capture surrounding lines for ${record.selector}: ${record.reason}. For pending review, remove an unnecessary selector with review --remove-context '<exact-selector>'; otherwise the requested evidence must be available before PASS.`);
+        }
+      }
     } else {
       missing.push(`could not capture targeted context: ${context.missingContextPaths.join(", ")}`);
     }

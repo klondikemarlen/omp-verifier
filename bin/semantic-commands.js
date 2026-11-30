@@ -21,6 +21,7 @@ export function registerSemanticCommands(program) {
     .description("Read a semantic review request and recover supporting context")
     .argument("<request>", requestArgument)
     .option("--context <path>", "Add source context: exact other changed path for commit/final hunks; manual audits may use #Lstart-Lend", appendContext, [])
+    .option("--surrounding <side:path#Lline>", "Read up to three unchanged lines on either side of a selected present or deleted hunk line", appendContext, [])
     .option("--caller-context <path>", "Add caller source context (not for commit/final hunk reviews)", appendContext, [])
     .option("--external-context <path>", "Add external source context (not for commit/final hunk reviews)", appendContext, [])
     .option("--remove-context <path>", "Remove a retained context selector", appendContext, [])
@@ -69,6 +70,7 @@ async function reviewRequest(requestPath, options) {
   }
   const hasContextOptions = options.context.length > 0 || options.callerContext.length > 0
     || options.externalContext.length > 0 || options.removeContext.length > 0
+    || options.surrounding.length > 0
     || options.maxContextPaths !== undefined;
   if (options.resume && options.reporter !== "text") {
     throw new Error("--resume requires review --reporter text");
@@ -99,6 +101,7 @@ async function reviewRequest(requestPath, options) {
     cwd,
     requestPath,
     contextPaths: options.context,
+    surroundingPaths: options.surrounding,
     callerContextPaths: options.callerContext,
     externalContextPaths: options.externalContext,
     removeContextPaths: options.removeContext,
