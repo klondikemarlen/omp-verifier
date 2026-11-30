@@ -5,8 +5,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 
+import { captureDeliveryScope } from "#root/omp-plugin/delivery-scope.js";
 import verifierPlugin from "#root/omp-plugin/index.js";
-import { runAutomaticVerificationForPaths, runVerificationCheck } from "#root/omp-plugin/verifications.js";
+import { runAutomaticVerification, runAutomaticVerificationForPaths, runVerificationCheck } from "#root/omp-plugin/verifications.js";
 
 test("when OMP is the host executable, closeout reports the coordinator's receipt finding", async context => {
   // Arrange
@@ -419,6 +420,76 @@ console.log(JSON.stringify({
   assert.deepEqual(blockedAlias?.matches, [{ path: "old.js", trigger: "**/*.js" }]);
   assert.match(blockedAlias.evidence, /renamed source old\.js.*unselected destination new\.js/);
   assert.ok(!oldAliasReview.some(result => result.status === "PASS"));
+});
+
+test("when optional matches are viewed, a routine provider only checks the remaining paths", async t => {
+  // Arrange
+  const { projectDirectory, packageDirectory, commit } = await baseScopeFixture(t, { executionScope: "changed-lines" });
+  await writeFile(join(projectDirectory, "notes.txt"), "baseline\n");
+  const baseRef = commit("baseline");
+  await writeFile(join(projectDirectory, "first-viewed.js"), "const invalid = ;\n");
+  await writeFile(join(projectDirectory, "second-viewed.js"), "const invalid = ;\n");
+  await writeFile(join(projectDirectory, "unviewed.js"), "export const valid = true;\n");
+  commit("add optional paths");
+  const commitDelivery = await captureDeliveryScope({ repositoryRoot: projectDirectory, baseRef, reviewScope: "commit" });
+  const finalDelivery = await captureDeliveryScope({ repositoryRoot: projectDirectory, baseRef, reviewScope: "final" });
+  const review = (delivery, viewedPaths) => runAutomaticVerification({
+    cwd: projectDirectory,
+    packageDirectory: dirname(packageDirectory),
+    changedPaths: delivery.changedPaths,
+    delivery,
+    viewedPaths,
+  });
+  const viewedPaths = new Set(["first-viewed.js", "second-viewed.js"]);
+
+  // Act
+  const partial = await review(commitDelivery, viewedPaths);
+  const complete = await review(commitDelivery, new Set([...viewedPaths, "unviewed.js"]));
+  const final = await review(finalDelivery, viewedPaths);
+
+  // Assert
+  assert.deepEqual(partial.map(result => result.status), ["SUPPRESSED", "PASS"]);
+  assert.deepEqual(partial[0].matches.map(match => match.path), ["first-viewed.js", "second-viewed.js"]);
+  assert.deepEqual(partial[1].matches.map(match => match.path), ["unviewed.js"]);
+  assert.deepEqual(complete.map(result => result.status), ["SUPPRESSED"]);
+  assert.deepEqual(complete[0].matches.map(match => match.path), ["first-viewed.js", "second-viewed.js", "unviewed.js"]);
+  assert.deepEqual(final.map(result => result.status), ["FAIL"]);
+  assert.match(final[0].evidence, /first-viewed\.js/);
+  assert.match(final[0].evidence, /second-viewed\.js/);
+});
+
+test("when a viewed file requires verification, runnable requirements and missing providers still report their outcome", async t => {
+  // Arrange
+  const { projectDirectory, packageDirectory, commit } = await baseScopeFixture(t, { executionScope: "changed-lines" });
+  await writeFile(join(projectDirectory, ".omp-verifier.json"), JSON.stringify({
+    requirements: [
+      { id: "publisher:syntax", path: "required.js" },
+      { id: "publisher:missing", path: "required.js" },
+    ],
+  }));
+  const baseRef = commit("baseline policy");
+  await writeFile(join(projectDirectory, "optional.js"), "const invalid = ;\n");
+  await writeFile(join(projectDirectory, "required.js"), "const invalid = ;\n");
+  commit("add optional and required paths");
+  const delivery = await captureDeliveryScope({ repositoryRoot: projectDirectory, baseRef, reviewScope: "commit" });
+
+  // Act
+  const results = await runAutomaticVerification({
+    cwd: projectDirectory,
+    packageDirectory: dirname(packageDirectory),
+    changedPaths: delivery.changedPaths,
+    delivery,
+    viewedPaths: new Set(["optional.js", "required.js"]),
+  });
+
+  // Assert
+  assert.deepEqual(results.map(({ id, status, matches }) => ({ id, status, paths: matches.map(match => match.path) })), [
+    { id: "publisher:missing", status: "BLOCKED", paths: ["required.js"] },
+    { id: "publisher:syntax", status: "SUPPRESSED", paths: ["optional.js"] },
+    { id: "publisher:syntax", status: "FAIL", paths: ["required.js"] },
+  ]);
+  assert.match(results[2].evidence, /required\.js/);
+  assert.doesNotMatch(results[2].evidence, /optional\.js/);
 });
 
 test("when an executable provider applies the PR scope, only an explicit cleanup selection admits a legacy violation", async t => {

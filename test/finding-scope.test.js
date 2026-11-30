@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,7 +10,7 @@ import { captureDeliveryScope } from "#root/omp-plugin/delivery-scope.js";
 import { formatVerificationResults } from "#root/omp-plugin/reporters.js";
 import { captureSemanticContext } from "#root/omp-plugin/semantic-context.js";
 import { completeSemanticEvaluation, readSemanticEvaluation } from "#root/omp-plugin/semantic-evaluations.js";
-import { runAutomaticVerificationForPaths } from "#root/omp-plugin/verifications.js";
+import { runAutomaticVerification, runAutomaticVerificationForPaths } from "#root/omp-plugin/verifications.js";
 
 const CLI = fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
 const ID = "publisher:values";
@@ -622,6 +622,87 @@ test("when commit and final reviews cover identical hunks, final review cannot r
   assert.equal(outdated.status, "SUPERSEDED");
   assert.equal(outdated.reviewRequest, undefined);
 });
+
+async function viewedTipFixture(t) {
+  const f = await fixture(t);
+  const baseRef = "target";
+  f.git("branch", baseRef, f.baseRef);
+  await writeFile(join(f.root, CHANGED.path), `export const value = 2;\n${UNCHANGED_SOURCE}`);
+  await writeFile(join(f.root, LEGACY.path), "export const legacy = 11;\n");
+  await writeFile(join(f.root, "notes.txt"), "Other changed source\n");
+  commitFiles(f.git, "change three paths", CHANGED.path, LEGACY.path, "notes.txt");
+  const delivery = await captureDeliveryScope({ repositoryRoot: f.root, baseRef, reviewScope: "commit" });
+  const prepareViewed = async () => (await runAutomaticVerification({
+    cwd: f.root,
+    packageDirectory: f.packageDirectory,
+    changedPaths: delivery.changedPaths,
+    delivery,
+    viewedPaths: new Set([LEGACY.path, "notes.txt"]),
+  })).find(result => result.status === "PENDING");
+  return { ...f, baseRef, prepareViewed };
+}
+
+test("when a narrowed semantic request resumes on the same revisions, only previously skipped matches stay skipped", async t => {
+  // Arrange
+  const { root, provider, prepareViewed } = await viewedTipFixture(t);
+  const prepared = await prepareViewed();
+  const requestPath = prepared.reviewRequest.path;
+
+  // Act
+  const resumed = await readSemanticEvaluation({ cwd: root, requestPath, resume: true });
+  const manifestPath = join(provider, "package.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  manifest.omp.verifications[0].pathTriggers.push("notes.txt");
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  const reconciled = await readSemanticEvaluation({ cwd: root, requestPath, resume: true });
+
+  // Assert
+  assert.equal(resumed.status, "PENDING", resumed.evidence);
+  assert.equal(resumed.reviewRequest.path, requestPath);
+  assert.deepEqual(resumed.reviewRequest.scope.changedPaths, [CHANGED.path]);
+  assert.equal(reconciled.status, "PENDING", reconciled.evidence);
+  assert.notEqual(reconciled.reviewRequest.path, requestPath);
+  assert.deepEqual(reconciled.reviewRequest.scope.changedPaths, ["notes.txt", CHANGED.path]);
+});
+
+test("when a newer automatic request skips viewed matches, an older full tip request cannot resume it", async t => {
+  // Arrange
+  const f = await viewedTipFixture(t);
+  const full = await f.prepare({ baseRef: f.baseRef, reviewScope: "commit" });
+  const routine = await f.prepareViewed();
+
+  // Act
+  const resumed = await readSemanticEvaluation({ cwd: f.root, requestPath: full.reviewRequest.path, resume: true });
+
+  // Assert
+  assert.deepEqual(full.reviewRequest.scope.changedPaths, [LEGACY.path, CHANGED.path]);
+  assert.deepEqual(routine.reviewRequest.scope.changedPaths, [CHANGED.path]);
+  assert.equal(resumed.status, "SUPERSEDED");
+  assert.equal(resumed.reviewRequest, undefined);
+});
+
+for (const movedRevision of ["base", "head"]) {
+  test(`when the delivery ${movedRevision} changes, a semantic request restores previously skipped files`, async t => {
+    // Arrange
+    const { root, git, baseRef, headCommit, prepareViewed } = await viewedTipFixture(t);
+    const prepared = await prepareViewed();
+    if (movedRevision === "base") {
+      git("update-ref", `refs/heads/${baseRef}`, headCommit);
+    } else {
+      await writeFile(join(root, CHANGED.path), `export const value = 3;\n${UNCHANGED_SOURCE}`);
+      await writeFile(join(root, LEGACY.path), "export const legacy = 12;\n");
+      commitFiles(git, "change source again", CHANGED.path, LEGACY.path);
+    }
+
+    // Act
+    const reconciled = await readSemanticEvaluation({ cwd: root, requestPath: prepared.reviewRequest.path, resume: true });
+
+    // Assert
+    assert.equal(reconciled.status, "PENDING", reconciled.evidence);
+    assert.notEqual(reconciled.reviewRequest.path, prepared.reviewRequest.path);
+    assert.deepEqual(reconciled.reviewRequest.scope.changedPaths, [LEGACY.path, CHANGED.path]);
+  });
+}
 
 test("when an automatic hunk review is renewed, context cannot widen it and continuation retains both captured sides", async t => {
   // Arrange

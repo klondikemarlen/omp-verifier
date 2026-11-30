@@ -56,6 +56,7 @@ export function registerVerificationCommands(program) {
     .option("--progress", "report coordinator and check progress to stderr even when piped")
     .option("--worktree", "inspect current worktree changes instead of supplied paths")
     .addOption(base)
+    .option("--github-pr <url>", "use this GitHub PR's viewed files for optional tip checks")
     .option("--final-review", "review cumulative PR hunks instead of just the tip commit; requires --base")
     .option("--whole-file <path...>", "include unchanged lines in these selected PR files for cleanup; requires --base")
     .option("--full", "select all applicable checks without widening the source scope; requires --request")
@@ -213,6 +214,10 @@ async function verifyAutomatic(paths, options) {
     return;
   }
 
+  let githubPr;
+  if (options.base && !paths.length && !options.wholeFile && !options.full && !options.finalReview) {
+    githubPr = options.githubPr;
+  }
   let selectedPaths = paths;
   if (options.base !== undefined && intent) {
     // Host-supplied paths describe the transcript; they do not authorize a draft audit.
@@ -231,6 +236,7 @@ async function verifyAutomatic(paths, options) {
     paths: selectedPaths,
     worktree: options.worktree,
     base: options.base,
+    githubPr,
     finalReview: options.finalReview,
     wholeFile: options.wholeFile,
     request: options.request,
@@ -244,7 +250,7 @@ async function verifyAutomatic(paths, options) {
     "automatic",
     scope,
     options,
-    () => automaticResults(cwd, selectedPaths, options, intent, waiver),
+    () => automaticResults(cwd, selectedPaths, options, intent, waiver, githubPr),
     progress,
   );
   await writeResults(results, options);
@@ -287,7 +293,7 @@ function deliveryReviewScope(options, intent, paths) {
   if (intent || (!paths.length && !options.wholeFile)) return "commit";
 }
 
-async function automaticResults(cwd, paths, options, intent, waiver) {
+async function automaticResults(cwd, paths, options, intent, waiver, githubPr) {
   let selectionReason = intent?.selectionReason ?? "manual-automatic";
   if (options.finalReview) selectionReason = "full-delivery";
   else if (intent?.selectionReason === "explicit-work-level") selectionReason = `explicit-${intent.level}`;
@@ -311,6 +317,7 @@ async function automaticResults(cwd, paths, options, intent, waiver) {
       ...verification,
       changedPaths: paths,
       baseRef: options.base,
+      githubPr,
       reviewScope: deliveryReviewScope(options, intent, paths),
       wholeFilePaths: options.wholeFile,
     });

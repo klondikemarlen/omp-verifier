@@ -349,15 +349,23 @@ export async function discoverAutomaticVerification({
   workLevel = "normal",
   isDelivery = false,
   reviewScope,
+  viewedPaths,
 }) {
   packageDirectory = resolve(packageDirectory);
   let paths;
+  let exactViewedPaths;
   try {
     if (!["normal", "quick-tweak", "rearchitecture"].includes(workLevel)) throw new Error("Unknown request work level");
     if (reviewScope !== undefined && reviewScope !== "commit" && reviewScope !== "final") {
       throw new Error("Unknown delivery review scope");
     }
-    paths = [...new Set(changedPaths.map(path => projectPath(path, "changed path")))];
+    const normalizedPaths = changedPaths.map(path => projectPath(path, "changed path"));
+    paths = [...new Set(normalizedPaths)];
+    if (reviewScope === "commit" && workLevel === "normal" && viewedPaths?.size
+      && normalizedPaths.every((path, index) => path === changedPaths[index])) {
+      // A rewritten path could collide with a different exact GitHub path.
+      exactViewedPaths = viewedPaths;
+    }
   } catch (error) {
     return {
       results: [blocked("verifier:auto-selection", "Could not select verification checks", error.message)],
@@ -378,6 +386,7 @@ export async function discoverAutomaticVerification({
     workLevel,
     isDelivery,
     reviewScope,
+    viewedPaths: exactViewedPaths,
   });
   return {
     results: [...blockedResults, ...policyBlocks, ...plan.results],

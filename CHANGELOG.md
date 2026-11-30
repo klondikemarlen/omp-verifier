@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.42.0 - 2026-11-30
+
+- Routine GitHub PR checks skip optional files you have marked viewed. Required checks and final PR review still include them.
+
 ## 1.41.4 - 2026-11-30
 
 - Commit and final reviews use fewer Git commands to locate changed files.

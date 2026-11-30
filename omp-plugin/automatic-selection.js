@@ -58,19 +58,33 @@ function unscopedProviderResult(check, matches, required, executionScope) {
   };
 }
 
-function selectCheckMatches({ check, matches }, { repositoryRoot, suppressions, requiredPathKeys, executionScope }) {
+function viewedResult(checkId, matches) {
+  return {
+    id: checkId,
+    status: "SUPPRESSED",
+    summary: "Optional automatic verification skipped for files marked viewed on GitHub",
+    matches,
+  };
+}
+
+function selectCheckMatches({ check, matches }, { repositoryRoot, suppressions, requiredPathKeys, executionScope, viewedPaths }) {
   const lacksDeliveryScope = executionScope !== undefined && check.mode !== "agentic" && check.executionScope !== executionScope;
   const runnableMatches = [];
   const skippedResults = [];
   const optionalUnscopedMatches = [];
   const requiredUnscopedMatches = [];
+  let viewedMatches;
 
   for (const match of matches) {
     const suppression = suppressionFor(check.id, repositoryRoot, match.path, suppressions);
     if (suppression) {
       skippedResults.push(suppressedResult(check.id, match, suppression));
     } else if (!lacksDeliveryScope) {
-      runnableMatches.push(match);
+      if (viewedPaths?.has(match.path) && !requiredPathKeys.has(`${check.id}\\0${match.path}`)) {
+        (viewedMatches ??= []).push(match);
+      } else {
+        runnableMatches.push(match);
+      }
     } else if (requiredPathKeys.has(`${check.id}\\0${match.path}`)) {
       requiredUnscopedMatches.push(match);
     } else {
@@ -86,8 +100,16 @@ function selectCheckMatches({ check, matches }, { repositoryRoot, suppressions, 
     skippedResults.push(unscopedProviderResult(check, requiredUnscopedMatches, true, executionScope));
   }
 
+  if (viewedMatches) {
+    skippedResults.push(viewedResult(check.id, viewedMatches));
+  }
+
   // Keep these results beside their check so execution preserves reporting order and waivers.
-  return { check, matches: runnableMatches, skippedResults };
+  const selection = { check, matches: runnableMatches, skippedResults };
+  if (viewedMatches && check.mode === "agentic" && runnableMatches.length) {
+    selection.viewedPaths = viewedMatches.map(match => match.path);
+  }
+  return selection;
 }
 
 // Inputs are already validated by manifest/project discovery and path normalization.
@@ -102,6 +124,7 @@ export function planAutomaticVerification({
   workLevel = "normal",
   isDelivery = false,
   reviewScope,
+  viewedPaths,
 }) {
   const checksById = new Map(checks.map(check => [check.id, check]));
   const declaredRequirementIds = new Set(requirements.map(requirement => requirement.id));
@@ -175,7 +198,7 @@ export function planAutomaticVerification({
   }
 
   const selections = Array.from(selectedById.values(), selection => selectCheckMatches(selection, {
-    repositoryRoot, suppressions, requiredPathKeys, executionScope,
+    repositoryRoot, suppressions, requiredPathKeys, executionScope, viewedPaths,
   }));
   return { results, selections };
 }
