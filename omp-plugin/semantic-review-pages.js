@@ -138,7 +138,7 @@ function nextReviewCommand(requestArgument, nextPageIndex, batchIndex) {
   const coordinator = `node ${quoteShellArgument(COORDINATOR_PATH)}`;
   const request = quoteShellArgument(requestArgument);
   if (nextPageIndex === null) {
-    return `${coordinator} evaluate ${request} --assessment - --reporter text --failures-only`;
+    return `OMP_VERIFIER_RETAIN_FINDINGS=1 ${coordinator} evaluate ${request} --assessment - --reporter text --failures-only`;
   }
 
   const batchOption = batchIndex === undefined ? "" : ` --batch ${batchIndex}`;

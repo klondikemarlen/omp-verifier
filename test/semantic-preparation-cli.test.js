@@ -66,11 +66,18 @@ async function preparationFixture(t, {
     pagedSourcePaths = PAGED_SOURCE_PATHS;
   }
 
-  const root = await mkdtemp(join(tmpdir(), "omp-verifier-preparation-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const provider = join(root, "plugins", "node_modules", "publisher");
+  const sandbox = await mkdtemp(join(tmpdir(), "omp-verifier-preparation-"));
+  t.after(() => rm(sandbox, { recursive: true, force: true }));
+  const root = join(sandbox, "project");
+  const packageDirectory = join(root, "plugins", "node_modules");
+  const env = {
+    ...process.env,
+    PI_CODING_AGENT_DIR: join(sandbox, "agent"),
+    OMP_VERIFIER_PACKAGE_DIRECTORY: packageDirectory,
+  };
+  const provider = join(packageDirectory, "publisher");
   await mkdir(provider, { recursive: true });
-  await mkdir(join(root, "src"));
+  await mkdir(join(root, "src"), { recursive: true });
   await writeFile(join(root, "src", "policy.js"), policySource);
   for (const [index, path] of pagedSourcePaths.entries()) {
     await writeFile(join(root, path), `export const context${index} = "baseline";\n`);
@@ -134,20 +141,20 @@ process.exitCode = 1;
     run: args => spawnSync(process.execPath, [CLI, ...args], {
       cwd: root,
       encoding: "utf8",
-      env: { ...process.env, PI_CODING_AGENT_DIR: join(root, "agent") },
+      env,
     }),
     runInput: (args, input) => spawnSync(process.execPath, [CLI, ...args], {
       cwd: root,
       encoding: "utf8",
       input,
-      env: { ...process.env, PI_CODING_AGENT_DIR: join(root, "agent") },
+      env,
     }),
     runCommand: (command, input) => spawnSync(command, {
       shell: true,
       cwd: root,
       encoding: "utf8",
       input,
-      env: { ...process.env, PI_CODING_AGENT_DIR: join(root, "agent") },
+      env,
     }),
     pagedSourcePaths,
   };
@@ -449,6 +456,40 @@ test("when a final review page supplies evaluation, acceptance and exact retry b
   assert.equal(evaluated.stdout, "");
   assert.equal(replay.status, 0, replay.stderr);
   assert.equal(replay.stdout, "");
+});
+
+test("when an independent assessment is blocked, the evaluation returns a deliverable note linked to the recorded evidence", async t => {
+  // Arrange
+  const fixture = await preparationFixture(t);
+  const prepared = fixture.run(["automatic", "src/policy.js", "--reporter", "text"]);
+  const request = reviewPageDetails(prepared.stdout);
+  const command = prepared.stdout.match(/^Next command: (.+)$/m)[1];
+  const assessment = {
+    requestId: request.requestId,
+    status: "BLOCKED",
+    summary: "The deployment configuration is unavailable.",
+    rationale: "The captured policy alone cannot establish the deployed input.",
+    citations: [{ path: "src/policy.js", line: 1, quote: POLICY_SOURCE.trim() }],
+    nextCheck: "Supply the deployment configuration.",
+  };
+
+  // Act
+  const evaluated = fixture.runCommand(command, JSON.stringify(assessment));
+  const note = evaluated.stderr.split("Single-check blocker note:\n")[1];
+
+  // Assert
+  assert.equal(evaluated.status, 1, evaluated.stderr);
+  assert.match(note, /Independent verification · BLOCKED/);
+  const id = note.match(/ ([a-f0-9]{64}) --reporter text\n$/)[1];
+  const report = JSON.parse(fixture.run(["report", "show", id]).stdout);
+  assert.equal(`${report.note}\n`, note);
+  const [{ result }] = report.groups[0].checks;
+  assert.equal(result.id, "publisher:alignment");
+  assert.equal(result.status, assessment.status);
+  assert.equal(result.evaluation.requestId, request.requestId);
+  assert.equal(result.summary, assessment.summary);
+  assert.equal(result.nextCheck, assessment.nextCheck);
+  assert.match(result.evidence, /captured policy alone cannot establish the deployed input/);
 });
 
 test("when pending review and final blocked checks are mixed, failure-only retains both and final BLOCKED wins", async t => {

@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
 import { openFindingsReportStore } from "#root/omp-plugin/findings-report-store.js";
@@ -23,7 +24,7 @@ export async function retainFindingsResults(results) {
   return references;
 }
 
-export async function composeFindingsReport(specification, detailCommand) {
+export async function composeFindingsReport(specification) {
   if (!Array.isArray(specification) || specification.length === 0) {
     throw new Error("Report composition requires an array of groups with check captures");
   }
@@ -57,12 +58,13 @@ export async function composeFindingsReport(specification, detailCommand) {
     });
   }
 
+  const coordinator = process.env.OMP_VERIFIER_COORDINATOR ?? fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
   const report = {
     version: 1,
     kind: "report",
     groups,
     summary: formatFindingsSummary(groups),
-    detailCommand,
+    detailCommand: `node '${coordinator.replaceAll("'", "'\"'\"'")}' report show`,
   };
   const id = await store.write(report);
   return findingsReportWithNote(id, report);
