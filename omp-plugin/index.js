@@ -44,7 +44,7 @@ const SUBCOMMANDS = [
     name: "timings",
     description: "Show recent run and check durations",
   },
-  { name: "demo", description: "Preview actual advisor cards without running checks" },
+  { name: "demo", description: "Preview sample verifier findings without running checks" },
   { name: "uninstall", description: "Remove the verifier advisor" },
   {
     name: "generation",
@@ -132,22 +132,20 @@ async function buildVerification(cwd, ids, packageDirectory) {
 }
 
 async function showDemo(ctx) {
-  if (!ctx.hasUI) {
+  if (!ctx.hasUI || ctx.mode === "rpc") {
     return ctx.ui.notify("Verifier preview unavailable.\nOpen an interactive OMP terminal to run /verifier demo.", "warning");
   }
 
-  let advisor;
   let ui;
   try {
-    [advisor, ui] = await Promise.all([
-      import("@oh-my-pi/pi-tui/chat/advisor-message"),
-      import("@oh-my-pi/pi-tui"),
-    ]);
-    if (typeof advisor.createAdvisorMessageCard !== "function") {
-      throw new Error("OMP does not export its advisor-card renderer.");
-    }
+    ui = await import("@oh-my-pi/pi-tui");
   } catch (error) {
-    return ctx.ui.notify(`Verifier preview unavailable: ${error.message}\nUse an OMP version with the advisor-card renderer.`, "warning");
+    return ctx.ui.notify(`Verifier preview unavailable: ${error.message}\nUse OMP 19.4 or later.`, "warning");
+  }
+
+  const { jsx, signal } = ui;
+  if (typeof jsx !== "function" || typeof signal !== "function") {
+    return ctx.ui.notify("Verifier preview unavailable.\nUse OMP 19.4 or later.", "warning");
   }
 
   const samples = [
@@ -166,47 +164,59 @@ async function showDemo(ctx) {
       nextCheck: "Example action: restore the documented dependencies and retry.",
     },
   ];
-  return ctx.ui.custom((tui, theme, _keybindings, done) => {
-    const preview = new ui.Box(1, 0, undefined, {
-      chars: { topLeft: "╭", topRight: "╮", bottomLeft: "╰", bottomRight: "╯", horizontal: "─", vertical: "│" },
-      color: text => theme.fg("border", text),
-    });
-    let sampleIndex = 0;
-    const showSample = () => {
-      const sample = samples[sampleIndex];
-      preview.clear();
-      preview.addChild(new ui.Text(
-        `Verifier demo — sample ${sampleIndex + 1}/${samples.length}: ${sample.status}`,
-        0, 0,
-      ));
-      preview.addChild(new ui.Text(
-        `${theme.bold("Controls")}  ${theme.bold(theme.fg("accent", "[Tab]"))} Next sample    `
-        + `${theme.bold(theme.fg("accent", "[Esc] / [Enter]"))} Close`,
-        0, 0,
-      ));
-      preview.addChild(advisor.createAdvisorMessageCard({
-        notes: [{
-          advisor: "verifier",
-          severity: "blocker",
-          note: `SAMPLE — not a project finding\n${formatVerificationResults([sample])}`,
-        }],
-      }, () => true, theme));
-      preview.addChild(new ui.Text(
-        "PASS is normally silent, not proof of success.\nPreview only: no checks run, advice sent, or verdicts recorded.",
-        0, 0,
-      ));
-    };
-    showSample();
-    preview.handleInput = data => {
-      if (ui.matchesKey(data, "escape") || ui.matchesKey(data, "enter") || ui.matchesKey(data, "ctrl+c")) {
-        done();
-      } else if (ui.matchesKey(data, "tab")) {
-        sampleIndex = (sampleIndex + 1) % samples.length;
-        showSample();
-        tui.requestRender();
+  return ctx.ui.custom((_host, _theme, _keybindings, done) => {
+    const sampleIndex = signal(0);
+
+    function handleKey(key) {
+      if (key.kind === "release") {
+        return false;
       }
-    };
-    return preview;
+
+      switch (key.id) {
+        case "escape":
+        case "enter":
+        case "ctrl+c":
+          done(undefined);
+          return true;
+        case "tab":
+          sampleIndex.set((sampleIndex() + 1) % samples.length);
+          return true;
+        default:
+          return false;
+      }
+    }
+
+    const title = jsx("text", {
+      spans: () => [{
+        t: `Verifier demo — sample ${sampleIndex() + 1}/${samples.length}: ${samples[sampleIndex()].status}`,
+        s: "strong",
+      }],
+      wrap: "word",
+    });
+    const controls = jsx("text", {
+      spans: [
+        { t: "Controls  ", s: "strong" },
+        { t: "[Tab]", s: "accent strong" },
+        { t: " Next sample    " },
+        { t: "[Esc] / [Enter]", s: "accent strong" },
+        { t: " Close" },
+      ],
+      wrap: "word",
+    });
+    const finding = jsx("text", {
+      text: () => `SAMPLE — not a project finding\n${formatVerificationResults([samples[sampleIndex()]])}`,
+      wrap: "word",
+    });
+    const notice = jsx("text", {
+      text: "PASS is normally silent, not proof of success.\nPreview only: no checks run, advice sent, or verdicts recorded.",
+      wrap: "word",
+    });
+
+    return jsx("card", {
+      tone: () => samples[sampleIndex()].status === "FAIL" ? "error" : "warning",
+      onKey: handleKey,
+      children: [title, controls, finding, notice],
+    });
   });
 }
 
