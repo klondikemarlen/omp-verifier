@@ -69,13 +69,11 @@ node "<agent-dir>/verifier/omp-verifier.mjs" report show <report-id> --evidence 
 
 `--evidence` writes one check's literal retained evidence, with no added whitespace. Its one-based check number is shown in the text detail view. Retrieval reads the same OMP profile's owner-only report, does not run any check or require the original checkout, and does not certify current code. If the report is missing or has changed, retrieval fails rather than falling back to a recent check. The existing Ctrl+O path for older lint-only notes remains available where OMP supports it; a compact findings note links to the exact report regardless of that setting.
 
-## Preview advisor cards
+## Preview verifier findings
 
-Run `/verifier demo` in an interactive OMP terminal to preview sample `FAIL` and `BLOCKED` findings using OMP's actual advisor-card renderer, including native Tern cards and ordinary terminal rendering. A bordered preview temporarily replaces the input editor instead of floating over the conversation. It shows one sample at a time: press **Tab** to switch samples and **Escape** or **Enter** to close and restore the editor. Automatic `PASS` and inapplicable checks are normally silent; the demo does not invent a success card.
+Run `/verifier demo` in an interactive OMP terminal to preview sample `FAIL` and `BLOCKED` findings. Press **Tab** to switch samples and **Escape** or **Enter** to close the preview and return to the editor. The preview illustrates finding content, not the exact appearance of a live advisor note.
 
 The preview is display-only: it runs no checks, sends no advisor messages, records no verdicts, and changes no verification state. Every card is labeled as a sample, not a finding about your project. Normal `/verifier verify` remains a plain manual-result notification. Internal request coordination stays hidden, and automatic advisor silence is not proof of success.
-
-The preview requires an OMP host exposing the public advisor-card renderer (verified with OMP 18.20.0). If that capability is unavailable, the command reports the limitation instead of substituting a look-alike.
 
 ## Request-sized work
 

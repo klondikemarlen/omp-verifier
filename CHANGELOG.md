@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.41.1 - 2026-11-30
+
+- Restore `/verifier` on OMP 19.4. Status and demo no longer depend on retired terminal components.
+
 ## 1.41.0 - 2026-11-28
 
 - Routine PR verification reviews changed hunks in the published tip commit. `--final-review` reviews cumulative PR hunks before merge; `--full` selects checks without widening their scope.
