@@ -93,40 +93,21 @@ async function fixture(t) {
   return { root, provider, packageDirectory, baseRef, headCommit, git, prepare };
 }
 
-async function largeHunkFixture(t) {
-  const f = await fixture(t);
-  const guide = [
-    "# Exported values",
-    ...Array.from({ length: 300 }, (_, index) =>
-      `${index + 1}. Review both source revisions before certifying an exported value as nonnegative.`),
-    "",
-  ].join("\n");
-  const sourceLines = (revision, value) => [
-    ...Array.from({ length: 180 }, (_, index) =>
-      `// ${revision} rule ${index + 1}: review the applicable boundary before exporting a value and before exposing it to consumers.`),
-    UNCHANGED.quote,
-    `export const value = ${value};`,
-  ];
-  const before = sourceLines("Previous", 1);
-  const after = sourceLines("Updated", 2);
-  const otherChange = { ...LEGACY, quote: "export const legacy = 10;" };
+function numberedLines(count, formatLine) {
+  return Array.from({ length: count }, (_, index) => formatLine(index + 1));
+}
 
-  await writeFile(join(f.root, "README.md"), guide);
-  await writeFile(join(f.root, CHANGED.path), `${before.join("\n")}\n`);
-  f.git("add", "README.md", CHANGED.path);
-  f.git("commit", "--quiet", "-m", "add the binding guide and baseline source");
-  const base = f.git("rev-parse", "HEAD");
+function commitFiles(git, message, ...paths) {
+  git("add", ...paths);
+  git("commit", "--quiet", "-m", message);
+}
 
-  await writeFile(join(f.root, CHANGED.path), `${after.join("\n")}\n`);
-  await writeFile(join(f.root, otherChange.path), `${otherChange.quote}\n`);
-  f.git("add", CHANGED.path, otherChange.path);
-  f.git("commit", "--quiet", "-m", "update two ranges around an unchanged line");
-  const head = f.git("rev-parse", "HEAD");
-
-  const automatic = (...args) => spawnSync(process.execPath, [CLI, "automatic", "--base", base, ...args], {
-    cwd: f.root, encoding: "utf8", env: { ...process.env, PI_CODING_AGENT_DIR: join(f.root, "agent") },
+function runAutomatic(root, base, ...args) {
+  return spawnSync(process.execPath, [CLI, "automatic", "--base", base, ...args], {
+    cwd: root,
+    encoding: "utf8",
+    env: { ...process.env, PI_CODING_AGENT_DIR: join(root, "agent") },
   });
-  return { root: f.root, automatic, guide, before, after, otherChange, base, head };
 }
 
 function assertCompleteBindingGuide(context, guide) {
@@ -702,7 +683,35 @@ test("when changed source is binary, other citable hunks cannot make the review 
 
 test("when automatic review admits large committed hunks, it captures both pinned sides and the complete binding README", async t => {
   // Arrange
-  const f = await largeHunkFixture(t);
+  const f = await fixture(t);
+  const guide = [
+    "# Exported values",
+    ...numberedLines(300, line =>
+      `${line}. Review both source revisions before certifying an exported value as nonnegative.`),
+    "",
+  ].join("\n");
+  const valueRule = "review the applicable boundary before exporting a value and before exposing it to consumers.";
+  const before = [
+    ...numberedLines(180, line => `// Previous rule ${line}: ${valueRule}`),
+    UNCHANGED.quote,
+    "export const value = 1;",
+  ];
+  const after = [
+    ...numberedLines(180, line => `// Updated rule ${line}: ${valueRule}`),
+    UNCHANGED.quote,
+    "export const value = 2;",
+  ];
+
+  await writeFile(join(f.root, "README.md"), guide);
+  await writeFile(join(f.root, CHANGED.path), `${before.join("\n")}\n`);
+  commitFiles(f.git, "add the binding guide and baseline source", "README.md", CHANGED.path);
+  const base = f.git("rev-parse", "HEAD");
+
+  await writeFile(join(f.root, CHANGED.path), `${after.join("\n")}\n`);
+  await writeFile(join(f.root, LEGACY.path), "export const legacy = 10;\n");
+  commitFiles(f.git, "update two ranges around an unchanged line", CHANGED.path, LEGACY.path);
+  const head = f.git("rev-parse", "HEAD");
+
   const reviewCases = [
     { name: "default commit", args: [], reviewScope: "commit" },
     { name: "default final", args: ["--final-review"], reviewScope: "final" },
@@ -712,7 +721,7 @@ test("when automatic review admits large committed hunks, it captures both pinne
   for (const { name, args, reviewScope } of reviewCases) {
     await t.test(name, () => {
       // Act
-      const run = f.automatic(...args);
+      const run = runAutomatic(f.root, base, ...args);
 
       // Assert
       assert.equal(run.status, 0, run.stderr);
@@ -723,8 +732,8 @@ test("when automatic review admits large committed hunks, it captures both pinne
       const { context } = prepared.reviewRequest;
       const hunks = context.changedCode.filter(record => record.path === CHANGED.path);
       for (const { state, source, commit } of [
-        { state: "present", source: f.after, commit: f.head },
-        { state: "deleted", source: f.before, commit: f.base },
+        { state: "present", source: after, commit: head },
+        { state: "deleted", source: before, commit: base },
       ]) {
         const side = hunks.filter(record => record.state === state);
         assert.ok(side.every(record => record.reference === `${commit}:${CHANGED.path}`));
@@ -736,24 +745,54 @@ test("when automatic review admits large committed hunks, it captures both pinne
         assert.deepEqual(capturedLines, changedLines);
       }
       assert.ok(!JSON.stringify(context).includes(UNCHANGED.quote));
-      assertCompleteBindingGuide(context, f.guide);
+      assertCompleteBindingGuide(context, guide);
     });
   }
 });
 
 test("when an explicit hunk cap is too low, automatic review still captures binding guidance but cannot pass", async t => {
   // Arrange
-  const f = await largeHunkFixture(t);
+  const f = await fixture(t);
+  const guide = [
+    "# Exported values",
+    ...numberedLines(300, line =>
+      `${line}. Review both source revisions before certifying an exported value as nonnegative.`),
+    "",
+  ].join("\n");
+  const valueRule = "review the applicable boundary before exporting a value and before exposing it to consumers.";
+  const before = [
+    ...numberedLines(180, line => `// Previous rule ${line}: ${valueRule}`),
+    UNCHANGED.quote,
+    "export const value = 1;",
+  ];
+  const after = [
+    ...numberedLines(180, line => `// Updated rule ${line}: ${valueRule}`),
+    UNCHANGED.quote,
+    "export const value = 2;",
+  ];
+  const legacyUpdate = {
+    ...LEGACY,
+    quote: "export const legacy = 10;",
+  };
+
+  await writeFile(join(f.root, "README.md"), guide);
+  await writeFile(join(f.root, CHANGED.path), `${before.join("\n")}\n`);
+  commitFiles(f.git, "add the binding guide and baseline source", "README.md", CHANGED.path);
+  const base = f.git("rev-parse", "HEAD");
+
+  await writeFile(join(f.root, CHANGED.path), `${after.join("\n")}\n`);
+  await writeFile(join(f.root, legacyUpdate.path), `${legacyUpdate.quote}\n`);
+  commitFiles(f.git, "update two ranges around an unchanged line", CHANGED.path, legacyUpdate.path);
 
   // Act
-  const run = f.automatic("--max-source-bytes", "16000");
+  const run = runAutomatic(f.root, base, "--max-source-bytes", "16000");
   const [prepared] = JSON.parse(run.stdout);
   const result = await evaluate(f, prepared, {
     requestId: prepared.reviewRequest.requestId,
     status: "PASS",
     summary: "The changed legacy export is nonnegative.",
     rationale: "The updated declaration exports the positive constant 10.",
-    citations: [f.otherChange],
+    citations: [legacyUpdate],
   });
 
   // Assert
@@ -765,7 +804,7 @@ test("when an explicit hunk cap is too low, automatic review still captures bind
     state: "unavailable",
     reason: "changed hunks exceed the 16000-byte changed-source evidence limit",
   }]);
-  assertCompleteBindingGuide(context, f.guide);
+  assertCompleteBindingGuide(context, guide);
   assert.equal(result.status, "BLOCKED");
   assert.match(result.evidence, /could not capture changed files: src\/value\.js/);
 });

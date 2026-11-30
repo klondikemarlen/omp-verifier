@@ -19,34 +19,49 @@ const SENTINEL = "// unchanged implementation sentinel";
 const HEAD_COMMENT = "// Retry limit applies per request.";
 const UNRELATED = "src/format.js";
 
-async function documentationDelivery(t, { padding = 0 } = {}) {
+async function createDocumentationDelivery(t, { policy, before, after }) {
   const root = await mkdtemp(join(tmpdir(), "omp-verifier-supporting-hunks-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const write = (path, content) => writeFile(join(root, path), content);
+  const writeFiles = async files => {
+    for (const [path, content] of Object.entries(files)) {
+      await write(path, content);
+    }
+  };
   const packageDirectory = join(root, "plugins", "node_modules");
   const provider = "plugins/node_modules/publisher";
   await mkdir(join(root, provider), { recursive: true });
   await mkdir(join(root, "docs"));
   await mkdir(join(root, "src"));
   await write(`${provider}/package.json`, JSON.stringify({
-    name: "publisher", version: "1.0.0", omp: {
+    name: "publisher",
+    version: "1.0.0",
+    omp: {
       extensions: ["./index.js"],
       verifications: [{
-        id: CHECK_ID, label: "Documentation accuracy", description: "Check documented retry behavior.",
-        mode: "agentic", contract: "./contract.json", pathTriggers: ["docs/*.md"],
+        id: CHECK_ID,
+        label: "Documentation accuracy",
+        description: "Check documented retry behavior.",
+        mode: "agentic",
+        contract: "./contract.json",
+        pathTriggers: policy.pathTriggers,
       }],
     },
   }));
-  const standard = "Document the retry limit implemented by the delivery.";
-  await write(`${provider}/standard.md`, `${standard}\n`);
+  await write(`${provider}/standard.md`, `${policy.standard}\n`);
   await write(`${provider}/contract.json`, JSON.stringify({
-    version: 1, standardId: CHECK_ID, source: "./standard.md", gold: standard,
-    requiredContext: ["changed-code"], rubric: [{ id: "accuracy", question: "Does the retry limit match?" }],
+    version: 1,
+    standardId: CHECK_ID,
+    source: "./standard.md",
+    gold: policy.standard,
+    requiredContext: policy.requiredContext,
+    rubric: [{
+      id: "accuracy",
+      question: policy.question,
+    }],
   }));
-  const suffix = padding ? ` // ${"x".repeat(padding)}` : "";
-  await write(DOC.path, "Requests retry once.\n");
-  await write(SOURCE, `${SENTINEL}\n${BEFORE.quote}${suffix}\n`);
-  await write(UNRELATED, "export const format = 'plain';\n");
+
+  await writeFiles(before);
   const git = (...args) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-C", root, ...args], {
     encoding: "utf8",
   }).trim();
@@ -54,24 +69,20 @@ async function documentationDelivery(t, { padding = 0 } = {}) {
   git("config", "user.name", "Supporting hunk tests");
   git("config", "user.email", "supporting-hunks@example.invalid");
   git("add", ".");
-  git("commit", "--quiet", "-m", "document one retry");
+  git("commit", "--quiet", "-m", "record base files");
   const base = git("rev-parse", "HEAD");
 
-  const headSource = `${SENTINEL}\n${HEAD_COMMENT}\n${HEAD.quote}${suffix}\n`;
-  await write(DOC.path, `${DOC.quote}\n`);
-  await write(SOURCE, headSource);
-  git("add", DOC.path, SOURCE);
-  git("commit", "--quiet", "-m", "increase and document the retry limit");
+  await writeFiles(after);
+  git("add", "--", ...Object.keys(after));
+  git("commit", "--quiet", "-m", "record delivery changes");
   const head = git("rev-parse", "HEAD");
   const prepare = async (reviewScope, options) => {
     const results = await runAutomaticVerificationForPaths({
       cwd: root, packageDirectory, baseRef: base, reviewScope, ...options,
     });
-    const prepared = results.find(result => result.id === CHECK_ID);
-    assert.equal(prepared?.status, "PENDING", JSON.stringify(results));
-    return prepared;
+    return results.find(result => result.id === CHECK_ID);
   };
-  return { root, write, git, base, head, headSource, prepare };
+  return { root, write, git, base, head, prepare };
 }
 
 function review(fixture, { reviewRequest }, options) {
@@ -93,11 +104,23 @@ function assess(fixture, { reviewRequest }, options) {
 
 test("when a final documentation review requests supporting hunks, it can cite both sides without widening findings", async t => {
   // Arrange
-  const fixture = await documentationDelivery(t);
+  const fixture = await createDocumentationDelivery(t, {
+    policy: {
+      standard: "Document the retry limit implemented by the delivery.",
+      pathTriggers: ["docs/*.md"],
+      requiredContext: ["changed-code"],
+      question: "Does the retry limit match?",
+    },
+    before: {
+      [DOC.path]: "Requests retry once.\n",
+      [SOURCE]: `${SENTINEL}\nexport const retryLimit = 1;\n`,
+    },
+    after: {
+      [DOC.path]: "Requests retry up to three times.\n",
+      [SOURCE]: `${SENTINEL}\n// Retry limit applies per request.\nexport const retryLimit = 3;\n`,
+    },
+  });
   const prepared = await fixture.prepare("final");
-  assert.deepEqual(prepared.reviewRequest.scope.changedPaths, [DOC.path]);
-  assert.deepEqual(prepared.reviewRequest.context.targetedContext, []);
-  assert.doesNotMatch(JSON.stringify(prepared.reviewRequest.context), /export const retryLimit/);
 
   // Act: renew the request with the changed implementation.
   const run = spawnSync(process.execPath, [
@@ -105,6 +128,10 @@ test("when a final documentation review requests supporting hunks, it can cite b
   ], { cwd: fixture.root, encoding: "utf8", env: { ...process.env, PI_CODING_AGENT_DIR: join(fixture.root, "agent") } });
 
   // Assert: supporting evidence is pinned and the selected scope is unchanged.
+  assert.equal(prepared.status, "PENDING", prepared.evidence);
+  assert.deepEqual(prepared.reviewRequest.scope.changedPaths, [DOC.path]);
+  assert.deepEqual(prepared.reviewRequest.context.targetedContext, []);
+  assert.doesNotMatch(JSON.stringify(prepared.reviewRequest.context), /export const retryLimit/);
   assert.equal(run.status, 0, run.stderr || run.stdout);
   const [renewed] = JSON.parse(run.stdout);
   assert.equal(renewed.status, "PENDING", renewed.evidence);
@@ -151,7 +178,23 @@ test("when a final documentation review requests supporting hunks, it can cite b
 
 test("when hunk review receives unsupported selectors, it rejects them without replacing the request", async t => {
   // Arrange
-  const fixture = await documentationDelivery(t);
+  const fixture = await createDocumentationDelivery(t, {
+    policy: {
+      standard: "Document the retry limit implemented by the delivery.",
+      pathTriggers: ["docs/*.md"],
+      requiredContext: ["changed-code"],
+      question: "Does the retry limit match?",
+    },
+    before: {
+      [DOC.path]: "Requests retry once.\n",
+      [SOURCE]: `${SENTINEL}\nexport const retryLimit = 1;\n`,
+      [UNRELATED]: "export const format = 'plain';\n",
+    },
+    after: {
+      [DOC.path]: "Requests retry up to three times.\n",
+      [SOURCE]: `${SENTINEL}\n// Retry limit applies per request.\nexport const retryLimit = 3;\n`,
+    },
+  });
   const prepared = await fixture.prepare("commit");
 
   // Act and assert: each rejected selector leaves the original request current.
@@ -168,19 +211,37 @@ test("when hunk review receives unsupported selectors, it rejects them without r
   const retained = await review(fixture, prepared);
 
   // Assert
+  assert.equal(prepared.status, "PENDING", prepared.evidence);
   assert.equal(retained.reviewRequest.requestId, prepared.reviewRequest.requestId);
   assert.deepEqual(retained.reviewRequest.context.targetedContext, []);
 });
 
 test("when supporting hunks exceed the changed-source byte limit, assessment remains blocked", async t => {
   // Arrange
-  const fixture = await documentationDelivery(t, { padding: 9_000 });
+  const largeSourceComment = `// ${"x".repeat(9_000)}`;
+  const fixture = await createDocumentationDelivery(t, {
+    policy: {
+      standard: "Document the retry limit implemented by the delivery.",
+      pathTriggers: ["docs/*.md"],
+      requiredContext: ["changed-code"],
+      question: "Does the retry limit match?",
+    },
+    before: {
+      [DOC.path]: "Requests retry once.\n",
+      [SOURCE]: `${SENTINEL}\nexport const retryLimit = 1; ${largeSourceComment}\n`,
+    },
+    after: {
+      [DOC.path]: "Requests retry up to three times.\n",
+      [SOURCE]: `${SENTINEL}\n// Retry limit applies per request.\nexport const retryLimit = 3; ${largeSourceComment}\n`,
+    },
+  });
   const prepared = await fixture.prepare("commit", { maxSourceBytes: 16_000 });
 
   // Act
   const renewed = await review(fixture, prepared, { contextPaths: [SOURCE] });
 
   // Assert: an unavailable supporting path also blocks a verdict.
+  assert.equal(prepared.status, "PENDING", prepared.evidence);
   assert.equal(renewed.status, "PENDING", renewed.evidence);
   assert.deepEqual(renewed.reviewRequest.context.missingContextPaths, [SOURCE]);
   assert.equal(renewed.reviewRequest.context.targetedContext.some(record => record.content), false);
@@ -191,20 +252,37 @@ test("when supporting hunks exceed the changed-source byte limit, assessment rem
 
 test("when support is dirty or falls outside a new commit tip, review cannot reuse it", async t => {
   // Arrange
-  const fixture = await documentationDelivery(t);
+  const headSource = `${SENTINEL}\n// Retry limit applies per request.\nexport const retryLimit = 3;\n`;
+  const fixture = await createDocumentationDelivery(t, {
+    policy: {
+      standard: "Document the retry limit implemented by the delivery.",
+      pathTriggers: ["docs/*.md"],
+      requiredContext: ["changed-code"],
+      question: "Does the retry limit match?",
+    },
+    before: {
+      [DOC.path]: "Requests retry once.\n",
+      [SOURCE]: `${SENTINEL}\nexport const retryLimit = 1;\n`,
+    },
+    after: {
+      [DOC.path]: "Requests retry up to three times.\n",
+      [SOURCE]: headSource,
+    },
+  });
   const prepared = await fixture.prepare("commit");
   const withSupport = await review(fixture, prepared, { contextPaths: [SOURCE] });
-  assert.equal(withSupport.status, "PENDING", withSupport.evidence);
 
   await fixture.write(SOURCE, `${SENTINEL}\nexport const retryLimit = 99;\n`);
 
   // Act and assert: a dirty supporting path blocks the verdict.
   const dirty = await assess(fixture, withSupport);
+  assert.equal(prepared.status, "PENDING", prepared.evidence);
+  assert.equal(withSupport.status, "PENDING", withSupport.evidence);
   assert.equal(dirty.status, "BLOCKED");
   assert.match(dirty.evidence, /working source differs from committed delivery at src\/retry\.js/);
 
   // Arrange: restore the support and make a new doc-only tip.
-  await fixture.write(SOURCE, fixture.headSource);
+  await fixture.write(SOURCE, headSource);
   await fixture.write(DOC.path, `Retry policy: ${DOC.quote}\n`);
   fixture.git("add", DOC.path);
   fixture.git("commit", "--quiet", "-m", "clarify the retry policy wording");
