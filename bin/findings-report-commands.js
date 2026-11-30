@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 
 import { addReportingOptions, parseWholeNumber } from "#root/bin/cli-options.js";
 import { writeJson } from "#root/bin/cli-output.js";
@@ -22,9 +21,7 @@ export function registerFindingsReportCommands(program) {
 
 async function composeReport(spec) {
   const json = spec === "-" ? readFileSync(0, "utf8") : spec;
-  const coordinator = process.env.OMP_VERIFIER_COORDINATOR ?? fileURLToPath(new URL("./omp-verifier.js", import.meta.url));
-  const detailCommand = `node '${coordinator.replaceAll("'", "'\"'\"'")}' report show`;
-  const { note } = await composeFindingsReport(JSON.parse(json), detailCommand);
+  const { note } = await composeFindingsReport(JSON.parse(json));
   process.stdout.write(`${note}\n`);
 }
 

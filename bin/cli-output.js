@@ -1,4 +1,4 @@
-import { retainFindingsResults } from "#root/omp-plugin/findings-report.js";
+import { composeFindingsReport, retainFindingsResults } from "#root/omp-plugin/findings-report.js";
 import { formatVerificationResults } from "#root/omp-plugin/reporters.js";
 import { recordSemanticReviewPage } from "#root/omp-plugin/semantic-evaluations.js";
 import {
@@ -70,13 +70,13 @@ export async function writeResults(results, {
       });
     }
     if (process.env.OMP_VERIFIER_RETAIN_FINDINGS === "1") {
-      await retainFindingsForAdvice(reported);
+      await retainFindingsForAdvice(reported, reporter);
     }
   }
   process.exitCode = hasFailures ? 1 : 0;
 }
 
-async function retainFindingsForAdvice(results) {
+async function retainFindingsForAdvice(results, reporter) {
   let captures;
   try {
     captures = await retainFindingsResults(results);
@@ -87,5 +87,16 @@ async function retainFindingsForAdvice(results) {
 
   for (const { id, checkId } of captures) {
     process.stderr.write(`Verifier findings capture ${id} (${checkId})\n`);
+  }
+
+  if (reporter !== "text" || results.length !== 1 || captures.length !== 1) return;
+  const [result] = results;
+  if (result.evaluation?.mode !== "agentic" || result.scope?.baseCommit) return;
+
+  try {
+    const report = await composeFindingsReport([{ captures: [captures[0].id] }]);
+    process.stderr.write(`Single-check blocker note:\n${report.note}\n`);
+  } catch {
+    process.stderr.write("Single-check report unavailable; use the original result above.\n");
   }
 }
