@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.41.2 - 2026-11-30
+
+- Commit and final review can capture larger changes without including unchanged lines. Setting a changed-source byte limit no longer drops required project guidance.
+
 ## 1.41.1 - 2026-11-30
 
 - Restore `/verifier` on OMP 19.4. Status and demo no longer depend on retired terminal components.
