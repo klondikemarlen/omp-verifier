@@ -39,7 +39,9 @@ export function normalizeSemanticAssessment(assessment, request, state) {
   if (assessment.status === "PASS" || assessment.status === "FAIL") {
     if (payload.missingContext.length) throw new Error(`required context is unavailable: ${payload.missingContext.join("; ")}`);
     const validatedCitations = validateSemanticCitations(citations, payload.context);
-    if (batchIndex === undefined && payload.context.deliveryIdentity && !validatedCitations.some(citation => citation.reference)) {
+    if (batchIndex === undefined && payload.context.deliveryIdentity
+      && !validatedCitations.some(citation => citation.reference && citation.source !== "supporting-hunk"
+        && payload.scope.changedPaths.includes(citation.path))) {
       throw new Error("PASS and FAIL assessments must cite captured changed hunk evidence");
     }
     if (batchIndex === undefined && !validatedCitations.some(citation => payload.scope.changedPaths.includes(citation.path))) {

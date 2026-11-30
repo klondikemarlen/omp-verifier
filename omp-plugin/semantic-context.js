@@ -3,6 +3,7 @@ import { realpath } from "node:fs/promises";
 
 import { pinnedExternalSource, readExternalText } from "#root/omp-plugin/external-context.js";
 import { deliveryFindingEligibility } from "#root/omp-plugin/finding-scope.js";
+import { readDeliveryHunks } from "#root/omp-plugin/semantic-delivery-hunks.js";
 import { SemanticEvidenceBudget, sourceEvidenceRecord } from "#root/omp-plugin/semantic-evidence-budget.js";
 import { captureProjectGuidance, selectBindingGuidance } from "#root/omp-plugin/semantic-guidance-evidence.js";
 import { captureNearbyEvidence } from "#root/omp-plugin/semantic-nearby-evidence.js";
@@ -49,8 +50,8 @@ export async function captureSemanticContext({
 
   const deliveryScoped = Boolean(delivery);
   const hunkScoped = delivery?.reviewScope !== undefined;
-  if (hunkScoped && (contextPaths.length || callerContextPaths.length || externalContextPaths.length)) {
-    throw new Error("commit and final reviews only capture changed hunks and binding guidance; use an explicit manual audit for additional context");
+  if (hunkScoped && (callerContextPaths.length || externalContextPaths.length)) {
+    throw new Error("commit and final reviews allow --context only for another changed delivery path; caller or external context requires an explicit manual audit");
   }
   if (hunkScoped) deliveryFindingEligibility(delivery, changedPaths);
 
@@ -63,16 +64,28 @@ export async function captureSemanticContext({
     callerContextPaths,
     externalContextPaths,
     contextPathLimit,
+    hunkScoped,
   });
 
   let inventory;
+  let supportingPathRejections;
   if (deliveryScoped) {
     const deliveryPaths = new Set(delivery.changedPaths);
     const outsideDelivery = normalizedChangedPaths.find(path => !deliveryPaths.has(path));
     if (outsideDelivery !== undefined) {
       throw new Error(`changed source is outside the current delivery: ${outsideDelivery}`);
     }
-    inventory = await deliveryGuidance(root, normalizedChangedPaths, normalizedContextPaths);
+    if (hunkScoped) {
+      supportingPathRejections = validateSupportingPaths({
+        contextPaths: normalizedContextPaths,
+        changedPaths: normalizedChangedPaths,
+        deliveryPaths,
+        renames: delivery.renames ?? [],
+        previousContext,
+      });
+    }
+    // Supporting excerpts do not introduce new boundaries for full guidance reads.
+    inventory = await deliveryGuidance(root, normalizedChangedPaths, hunkScoped ? [] : normalizedContextPaths);
   } else {
     inventory = await inventoryProjectSource(root, {
       changedPaths: normalizedChangedPaths,
@@ -82,7 +95,7 @@ export async function captureSemanticContext({
   }
   const { bindingGuidancePaths, deferredGuides } = selectBindingGuidance(inventory, {
     changedPaths: normalizedChangedPaths,
-    selectedPaths: normalizedContextPaths,
+    selectedPaths: hunkScoped ? [] : normalizedContextPaths,
     delivery,
     legacyRequest,
   });
@@ -108,12 +121,19 @@ export async function captureSemanticContext({
     delivery,
     legacyRequest,
   }, budget);
-  const { targetedContext, missingContextPaths } = await captureTargetedContext(root, {
-    requestedContext,
-    recoveredSelectorPaths,
-    callerSourcePaths,
-    deliveryScoped,
-  }, budget);
+  const { targetedContext, missingContextPaths } = hunkScoped
+    ? await captureSupportingHunks(root, {
+      paths: normalizedContextPaths,
+      rejections: supportingPathRejections,
+      delivery,
+      sourceByteLimit,
+    }, budget)
+    : await captureTargetedContext(root, {
+      requestedContext,
+      recoveredSelectorPaths,
+      callerSourcePaths,
+      deliveryScoped,
+    }, budget);
 
   const { projectGuidance, deferredGuidance, guidanceRequirements, missingGuidancePaths } = await captureProjectGuidance(root, {
     bindingGuidancePaths,
@@ -170,7 +190,7 @@ export async function captureSemanticContext({
     callerRetrieval: {
       ...callerInventory,
       recovery: hunkScoped
-        ? "Do not search outside the captured hunks or add context. If a material relationship cannot be assessed, report BLOCKED; a broader audit requires explicit user authorization."
+        ? "When material evidence is missing, renew with review --context '<exact-other-changed-path>' if that path contains the evidence in this delivery. Inspect the renewed request; it captures only pinned changed hunks, for supporting citations rather than findings. Do not search for other source or use ranges, caller or external context. If the material evidence is still unavailable, report BLOCKED with the missing prerequisite; broader source requires an explicit manual audit."
         : deliveryScoped
         ? "Do not search outside the delivery for candidates. If the user explicitly authorizes more evidence, use review --context, --caller-context or --external-context with only the named selectors. If an unresolved relationship materially prevents assessment, name the missing prerequisite and report BLOCKED; absence here does not establish global caller completeness."
         : "Use review --context for material source callers, or --caller-context for real runner configuration/discovery source. Assess runtime applicability from captured source; this does not establish global caller completeness.",
@@ -191,7 +211,9 @@ export async function captureSemanticContext({
     missingGuidancePaths,
   };
   if (boundedBatch) {
-    const unavailablePaths = [...new Set([...missingChangedPaths, ...missingContextPaths, ...missingGuidancePaths])].sort();
+    // Supporting source is pinned Git evidence; never inspect its working file to fingerprint an omission.
+    const workingContextPaths = hunkScoped ? [] : missingContextPaths;
+    const unavailablePaths = [...new Set([...missingChangedPaths, ...workingContextPaths, ...missingGuidancePaths])].sort();
     context.unavailableSourceStates = await readUnavailableSourceStates(root, unavailablePaths);
   }
   context.fingerprint = contextFingerprint(context, !legacyRequest);
@@ -220,17 +242,19 @@ function deliveryEvidence(changedPaths, contextPaths) {
   };
 }
 
-function selectContextPaths({ changedPaths, contextPaths, callerContextPaths, externalContextPaths, contextPathLimit }) {
+function selectContextPaths({ changedPaths, contextPaths, callerContextPaths, externalContextPaths, contextPathLimit, hunkScoped }) {
   const normalizedChangedPaths = [...new Set(changedPaths.map(path => normalizedProjectPath(path, "changed path")))].sort();
   const callerSourcePaths = new Set(callerContextPaths.map(contextRange).map(context =>
     normalizedProjectPath(context.path, "caller context path")));
   if ([...callerSourcePaths].some(path => normalizedChangedPaths.includes(path))) {
     throw new Error("caller context must identify separate caller or runtime discovery source, not the changed file itself");
   }
-  const selectors = [...new Set([...contextPaths, ...callerContextPaths])].map(contextRange).map(context => ({
-    ...context,
-    path: normalizedProjectPath(context.path, "context path"),
-  }));
+  const selectors = [...new Set([...contextPaths, ...callerContextPaths])].map(contextRange).map(context => {
+    if (hunkScoped && (context.startLine || /^[a-z][a-z0-9+.-]*:\/\//i.test(context.path))) {
+      throw new Error("commit and final --context requires an exact changed delivery path without a range or URL; other source requires an explicit manual audit");
+    }
+    return { ...context, path: normalizedProjectPath(context.path, "context path") };
+  });
   const externalSelectors = [...new Set(externalContextPaths)].map(selector => {
     const range = contextRange(selector);
     return { selector, ...range, ...pinnedExternalSource(range.path) };
@@ -245,6 +269,72 @@ function selectContextPaths({ changedPaths, contextPaths, callerContextPaths, ex
     context.startLine || !selectors.some(other => other.path === context.path && other.startLine));
   const normalizedContextPaths = [...new Set(requestedContext.map(context => context.path))].sort();
   return { normalizedChangedPaths, normalizedContextPaths, callerSourcePaths, requestedContext, externalSelectors };
+}
+
+function validateSupportingPaths({ contextPaths, changedPaths, deliveryPaths, renames, previousContext }) {
+  const rejections = new Map();
+  for (const path of contextPaths) {
+    let reason;
+    if (path.includes("\0") || path.split("/").some(part => !part || part === ".")) {
+      reason = "supporting context must be an exact project-relative path";
+    } else if (!deliveryPaths.has(path)) {
+      reason = "supporting context path is outside the current delivery";
+    } else {
+      const destinations = renames.filter(rename => rename.to === path);
+      const rename = destinations[0];
+      if (renames.some(entry => entry.from === path) || destinations.length > 1
+        || (rename && renames.some(entry => entry !== rename && entry.from === rename.from))) {
+        reason = "supporting context cannot use an ambiguous rename or an old rename path; select the exact destination path";
+      } else if (changedPaths.includes(path) || (rename && changedPaths.includes(rename.from))) {
+        reason = "supporting context must identify a separate delivery path, not this check's selected changed source";
+      }
+    }
+    if (!reason) continue;
+
+    // Keep a formerly valid request explicit when the delivery changes. It must
+    // be removable, but cannot silently stop being required or be read as source.
+    const retained = previousContext?.targetedContext?.some(record => record.path === path && record.source === "supporting-hunk");
+    if (!retained) {
+      throw new Error(`${reason}: ${path}. Evidence outside the permitted changed hunks requires an explicit manual audit.`);
+    }
+    rejections.set(path, reason);
+  }
+  return rejections;
+}
+
+async function captureSupportingHunks(root, { paths, rejections, delivery, sourceByteLimit }, budget) {
+  const targetedContext = [];
+  const missingContextPaths = [];
+  const source = "supporting-hunk";
+  function markUnavailable(path, reason) {
+    targetedContext.push({ path, source, state: "unavailable", reason });
+    missingContextPaths.push(path);
+  }
+
+  for (const path of paths) {
+    if (rejections.has(path)) {
+      markUnavailable(path, rejections.get(path));
+      continue;
+    }
+    let records;
+    try {
+      records = await readDeliveryHunks(root, path, delivery, sourceByteLimit);
+    } catch (error) {
+      markUnavailable(path, error.message);
+      continue;
+    }
+    if (!records.some(record => record.content?.trim())) {
+      markUnavailable(path, "supporting change contains no citable text hunks");
+      continue;
+    }
+    for (const record of records) {
+      if (!budget.admit(targetedContext, { ...record, source })) {
+        markUnavailable(path, budget.lastRejectionReason);
+        break;
+      }
+    }
+  }
+  return { targetedContext, missingContextPaths };
 }
 
 async function captureTargetedContext(root, { requestedContext, recoveredSelectorPaths, callerSourcePaths, deliveryScoped }, budget) {

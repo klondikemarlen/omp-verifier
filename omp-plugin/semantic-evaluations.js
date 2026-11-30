@@ -751,15 +751,22 @@ export async function prepareSemanticEvaluation({
         }
       }
       const previous = await previousRequest(cacheDirectory, check.id);
-      const isSameEvidenceScope = previous?.payload.scope.repositoryRoot === root
+      const previousDelivery = previous?.payload.scope.automatic?.delivery;
+      const delivery = automaticScope?.delivery;
+      const isSameReview = previous?.payload.scope.repositoryRoot === root
         && previous.runtime.manifestPath === check.manifestPath && previous.runtime.packagePath === check.packagePath
-        && Boolean(previous.payload.scope.automatic) === Boolean(automaticScope)
-        && previous.payload.scope.automatic?.delivery.baseRef === automaticScope?.delivery.baseRef
-        && previous.payload.scope.automatic?.delivery.mergeBaseCommit === automaticScope?.delivery.mergeBaseCommit
-        && previous.payload.scope.automatic?.delivery.reviewScope === automaticScope?.delivery.reviewScope
-        && previous.payload.scope.automatic?.delivery.comparisonCommit === automaticScope?.delivery.comparisonCommit
+        && Boolean(previousDelivery) === Boolean(delivery)
+        && previousDelivery?.baseRef === delivery?.baseRef
+        && previousDelivery?.reviewScope === delivery?.reviewScope;
+      const isSameEvidenceScope = isSameReview
+        && previousDelivery?.mergeBaseCommit === delivery?.mergeBaseCommit
+        && previousDelivery?.comparisonCommit === delivery?.comparisonCommit
         && isDeepStrictEqual(previous.payload.scope.changedPaths, [...new Set(changedPaths)].sort());
-      const retainSelectors = reuseExisting && isSameEvidenceScope
+      // Repeat automatic committed reviews retain requested support across
+      // revisions, but must revalidate its membership and recapture its hunks.
+      const hasRetainedSupportingHunks = isSameReview && delivery?.reviewScope !== undefined
+        && previous.payload.context.targetedContext?.some(record => record.source === "supporting-hunk");
+      const retainSelectors = reuseExisting && (isSameEvidenceScope || hasRetainedSupportingHunks)
         && (!automaticScope || previous.payload.context.sourceInventory.scope === "delivery");
       const retainedScope = retainSelectors ? previous.payload.scope : undefined;
       const result = await captureRequest({
@@ -774,7 +781,7 @@ export async function prepareSemanticEvaluation({
         maxContextPaths: retainedScope?.maxContextPaths,
         sourceRecovery,
         automaticScope,
-        continuation: isSameEvidenceScope && Boolean(previous?.payload.continuation),
+        continuation: (isSameEvidenceScope || retainSelectors) && Boolean(previous?.payload.continuation),
         selectionReason,
         renewalReason: previous ? (reuseExisting ? "evidence-scope-provider-or-policy-changed" : "fresh-preparation") : "initial",
         previousRequestId: previous?.payload.requestId,

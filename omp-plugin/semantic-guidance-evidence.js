@@ -59,7 +59,7 @@ export async function captureProjectGuidance(root, {
 
   for (const requirement of guidanceRequirements) {
     const { path } = requirement;
-    if (targetedContext.some(record => record.path === path && record.content)) continue;
+    if (targetedContext.some(record => record.path === path && record.source !== "supporting-hunk" && record.content)) continue;
 
     // A complete changed guide is already admitted; partial source cannot discharge its guidance requirement.
     if (!deletedDeliveryPaths && !missingChangedPaths.includes(path)
