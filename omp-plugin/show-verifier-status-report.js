@@ -16,35 +16,45 @@ export function showVerifierStatusReport(pi, ctx, { title, lines }) {
 }
 
 export async function registerVerifierStatusReport(pi) {
-  let ui;
+  let jsx;
   try {
-    ui = await import("@oh-my-pi/pi-tui");
+    ({ jsx } = await import("@oh-my-pi/pi-tui"));
   } catch {
-    // The host's ordinary custom message renderer can show the saved text.
+    // Outside the host, the saved status text does not need a renderer.
     return;
   }
 
-  pi.registerMessageRenderer(STATUS_REPORT_TYPE, (message, _options, theme) => {
+  if (typeof jsx !== "function") {
+    return;
+  }
+
+  pi.registerMessageRenderer(STATUS_REPORT_TYPE, message => {
     const { title, lines } = message.details ?? {};
     if (typeof title !== "string" || !Array.isArray(lines)) {
       return undefined;
     }
 
-    const card = new ui.Box(1, 0, undefined, {
-      chars: theme.boxRound,
-      color: text => theme.fg("borderMuted", text),
+    return jsx("card", {
+      children: [
+        jsx("text", { spans: [{ t: title, s: "accent strong" }], wrap: "word" }),
+        ...lines.map(line => renderStatusLine(jsx, line)),
+      ],
     });
-    card.addChild(new ui.Text(theme.bold(theme.fg("accent", title)), 0, 0));
-    card.addChild(new ui.Text(lines.map(line => {
-      const separator = line.indexOf(": ");
-      if (separator < 0) {
-        return line;
-      }
+  });
+}
 
-      const label = line.slice(0, separator + 1);
-      return theme.bold(label) + line.slice(separator + 1);
-    }).join("\n"), 0, 0));
-    return card;
+function renderStatusLine(jsx, line) {
+  const separator = line.indexOf(": ");
+  if (separator < 0) {
+    return jsx("text", { text: line, wrap: "word" });
+  }
+
+  return jsx("text", {
+    spans: [
+      { t: line.slice(0, separator + 1), s: "strong" },
+      { t: line.slice(separator + 1) },
+    ],
+    wrap: "word",
   });
 }
 
