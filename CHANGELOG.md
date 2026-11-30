@@ -3,6 +3,7 @@
 ## 1.41.2 - 2026-11-30
 
 - Commit and final review can capture larger changes without including unchanged lines. Setting a changed-source byte limit no longer drops required project guidance.
+- A reviewer can cite a related change from the same PR without auditing the whole supporting file or reporting findings against it.
 
 ## 1.41.1 - 2026-11-30
 
