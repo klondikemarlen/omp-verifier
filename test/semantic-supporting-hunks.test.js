@@ -381,7 +381,11 @@ const RETRY_POLICY = {
 
 test("a blocked final review can cite new public dependency lines but cannot report findings against them", async t => {
   // Arrange
-  const fixture = await createPinnedRangeDelivery(t);
+  const fixture = await createDocumentationDelivery(t, {
+    policy: RETRY_POLICY,
+    before: { [DOC.path]: "Requests do not retry.\n" },
+    after: { [DOC.path]: `${DOC.quote}\n` },
+  });
   const prepared = await fixture.prepare("final");
   const prior = await assess(fixture, prepared, {
     status: "BLOCKED",
