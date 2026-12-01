@@ -53,8 +53,8 @@ export async function captureSemanticContext({
 
   const deliveryScoped = Boolean(delivery);
   const hunkScoped = delivery?.reviewScope !== undefined;
-  if (hunkScoped && (callerContextPaths.length || externalContextPaths.length)) {
-    throw new Error("commit and final reviews allow --context only for another changed delivery path; caller or external context requires an explicit manual audit");
+  if (hunkScoped && (callerContextPaths.length || (externalContextPaths.length && delivery.reviewScope !== "final"))) {
+    throw new Error("caller context requires a manual audit; external context requires a manual audit or a final review with pinned public line ranges");
   }
   if (hunkScoped) deliveryFindingEligibility(delivery, changedPaths);
 
@@ -69,6 +69,9 @@ export async function captureSemanticContext({
     contextPathLimit,
     hunkScoped,
   });
+  if (hunkScoped && externalSelectors.some(source => source.repositoryRoot || !source.startLine)) {
+    throw new Error("final --external-context requires a commit-pinned raw GitHub URL with an explicit line range");
+  }
   const pinnedSupport = selectPinnedSupport(pinnedSupportSelectors, normalizedChangedPaths, hunkScoped);
 
   let inventory;
@@ -182,7 +185,7 @@ export async function captureSemanticContext({
       missingContextPaths,
     }, budget);
   }
-  const externalContext = await captureExternalContext(externalSelectors, externalSnapshot, boundedBatch, budget);
+  const externalContext = await captureExternalContext(externalSelectors, externalSnapshot, boundedBatch, budget, delivery?.reviewScope);
   const nearbyEvidence = deliveryScoped
     ? deliveryEvidence(normalizedChangedPaths, normalizedContextPaths)
     : captureNearbyEvidence(discoverSourceCandidates({
@@ -220,7 +223,7 @@ export async function captureSemanticContext({
     callerRetrieval: {
       ...callerInventory,
       recovery: hunkScoped
-        ? "When material evidence is missing, use review --context '<exact-other-changed-path>' for pinned changed hunks, --surrounding '<present|deleted>:<exact-selected-path>#L<changed-line>' for up to three adjacent unchanged lines on that side, or --supporting-range '<exact/repo/path#Lstart-Lend>' for up to 64 exact lines of regular text at the pinned delivery head. Use only named material evidence. These are supporting citations, not finding targets; do not scan for source or use caller or external context. If required evidence is still unavailable, report BLOCKED."
+        ? "Use --context for other changed hunks, --surrounding for adjacent lines, or --supporting-range for exact regular text at the pinned head. Final review can also request --external-context with an exact line range at a known public raw GitHub commit. Use these only as supporting citations; do not scan for source. If required evidence is unavailable, report BLOCKED."
         : deliveryScoped
         ? "Do not search outside the delivery for candidates. If the user explicitly authorizes more evidence, use review --context, --caller-context or --external-context with only the named selectors. If an unresolved relationship materially prevents assessment, name the missing prerequisite and report BLOCKED; absence here does not establish global caller completeness."
         : "Use review --context for material source callers, or --caller-context for real runner configuration/discovery source. Assess runtime applicability from captured source; this does not establish global caller completeness.",
@@ -394,7 +397,7 @@ async function captureTargetedContext(root, { requestedContext, recoveredSelecto
   return { targetedContext, missingContextPaths };
 }
 
-async function captureExternalContext(externalSelectors, externalSnapshot, boundedBatch, budget) {
+async function captureExternalContext(externalSelectors, externalSnapshot, boundedBatch, budget, reviewScope) {
   const externalContext = [];
   for (const source of externalSelectors) {
     // Stored requests are integrity-checked before reuse. Immutable remote snapshots
@@ -407,6 +410,10 @@ async function captureExternalContext(externalSelectors, externalSnapshot, bound
     if (!record) {
       const result = await readExternalText(source, source.startLine ? source : undefined);
       const identity = { path: source.url, selector: source.selector, revision: source.revision, source: "external-context" };
+      if (reviewScope === "final") {
+        identity.startLine = source.startLine;
+        identity.endLine = source.endLine;
+      }
       record = result.error
         ? { ...identity, state: "unavailable", reason: result.error }
         : { ...sourceEvidenceRecord(source.url, result, "external-context"), ...identity };

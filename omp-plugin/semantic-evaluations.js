@@ -10,6 +10,7 @@ import { finalAssessmentResult, isSemanticVerdict, normalizeSemanticAssessment, 
 import { captureSemanticContext, validateContextPathLimit, validateSourceByteLimit } from "#root/omp-plugin/semantic-context.js";
 import { semanticContextMissing } from "#root/omp-plugin/semantic-context-missing.js";
 import { pinnedSupportScope, requestedPinnedSupport, retainedPinnedSupport } from "#root/omp-plugin/semantic-pinned-support.js";
+import { requireAdmittedPinnedSupport, requireNewExternalEvidence } from "#root/omp-plugin/semantic-support-admission.js";
 import { captureSemanticContinuation, requestRenewalReason, validateSemanticContinuation } from "#root/omp-plugin/semantic-continuation.js";
 import { continuationBatch, continuationReviewPayload } from "#root/omp-plugin/semantic-continuation-review.js";
 import { buildSemanticReviewPage, paginateSemanticReview } from "#root/omp-plugin/semantic-review-pages.js";
@@ -396,15 +397,16 @@ async function reconcileAutomaticScope(target, current, { explicitSupport }) {
 
   // Older automatic captures may have enrolled source without user authorization.
   const retainedScope = payload.context.sourceInventory.scope === "delivery" ? payload.scope : undefined;
+  const retainPinnedSupport = samePinnedDelivery(automatic.delivery, delivery)
+    && isDeepStrictEqual(changedPaths, payload.scope.changedPaths);
   const captured = await captureRequest({
     check: selection.check,
     repositoryRoot: target.repositoryRoot,
     changedPaths,
     contextPaths: retainedScope?.contextPaths ?? [],
     callerContextPaths: retainedScope?.callerContextPaths,
-    externalContextPaths: retainedScope?.externalContextPaths,
-    pinnedSupportSelectors: samePinnedDelivery(automatic.delivery, delivery)
-      && isDeepStrictEqual(changedPaths, payload.scope.changedPaths) ? retainedPinnedSupport(retainedScope) : undefined,
+    externalContextPaths: delivery.reviewScope === "final" && !retainPinnedSupport ? undefined : retainedScope?.externalContextPaths,
+    pinnedSupportSelectors: retainPinnedSupport ? retainedPinnedSupport(retainedScope) : undefined,
     previousContext: previousSourceContext(payload),
     maxSourceBytes: payload.scope.maxSourceBytes,
     maxContextPaths: payload.scope.maxContextPaths,
@@ -427,7 +429,7 @@ async function reconcileAutomaticScope(target, current, { explicitSupport }) {
   };
 }
 
-async function reconcileRequest(target, { explicitSupport, showHistorical = false } = {}) {
+async function reconcileRequest(target, { explicitSupport, externalRequested, showHistorical = false } = {}) {
   const currentState = await readCurrentState(target.cacheDirectory, target.checkId);
   const isCurrent = currentState?.requestId === target.requestId;
   if (!isCurrent && showHistorical) {
@@ -439,18 +441,21 @@ async function reconcileRequest(target, { explicitSupport, showHistorical = fals
   if (!currentState) {
     throw new MissingSemanticRequestState();
   }
+  const current = await readStoredRequest(target.cacheDirectory, target.checkId, currentState.requestId, {
+    requireCurrent: false,
+  });
+  if (externalRequested && current.stored.payload.scope.automatic?.delivery?.reviewScope === "final") {
+    explicitSupport = "--external-context";
+  }
   if (!isCurrent && explicitSupport) {
     return { result: {
       id: target.checkId,
       status: "SUPERSEDED",
-      summary: `${explicitSupport === "--supporting-range" ? explicitSupport : "Surrounding lines"} cannot renew an obsolete request; review the current request first`,
+      summary: `${explicitSupport === "surrounding lines" ? "Surrounding lines" : explicitSupport} cannot renew an obsolete request; review the current request first`,
       evaluation: { mode: "agentic", requestId: target.requestId },
     } };
   }
 
-  const current = await readStoredRequest(target.cacheDirectory, target.checkId, currentState.requestId, {
-    requireCurrent: false,
-  });
   if (explicitSupport && current.stored.payload.scope.automatic?.delivery?.reviewScope === undefined) {
     throw new Error(`${explicitSupport} can only be used with a commit or final hunk review`);
   }
@@ -640,15 +645,15 @@ export async function prepareSemanticEvaluation({
       const retainSelectors = reuseExisting && (isSameEvidenceScope || hasRetainedSupportingHunks)
         && (!automaticScope || previous.payload.context.sourceInventory.scope === "delivery");
       const retainedScope = retainSelectors ? previous.payload.scope : undefined;
+      const retainPinnedSupport = samePinnedDelivery(previousDelivery, delivery) && isSameEvidenceScope;
       const result = await captureRequest({
         check,
         repositoryRoot: root,
         changedPaths,
         contextPaths: [...new Set([...(retainedScope?.contextPaths ?? []), ...contextPaths])],
         callerContextPaths: retainedScope?.callerContextPaths,
-        externalContextPaths: retainedScope?.externalContextPaths,
-        pinnedSupportSelectors: samePinnedDelivery(previousDelivery, delivery)
-          && isSameEvidenceScope ? retainedPinnedSupport(retainedScope) : undefined,
+        externalContextPaths: delivery?.reviewScope === "final" && !retainPinnedSupport ? undefined : retainedScope?.externalContextPaths,
+        pinnedSupportSelectors: retainPinnedSupport ? retainedPinnedSupport(retainedScope) : undefined,
         previousContext: previousSourceContext(previous?.payload),
         maxSourceBytes: sourceByteLimit,
         maxContextPaths: retainedScope?.maxContextPaths,
@@ -672,73 +677,6 @@ export async function prepareSemanticEvaluation({
   } catch (error) {
     return requestBlock(check.id, error);
   }
-}
-
-function reviewEvidenceContexts(payload) {
-  return payload.continuation?.batches.map(batch => batch.context) ?? [payload.context];
-}
-
-function addsPinnedLines(excerpt, previousContexts, includeChangedHunks) {
-  if (!excerpt.content?.trim()) {
-    return false;
-  }
-
-  const { path, state, reference, startLine, endLine } = excerpt;
-  const priorExcerpts = [];
-  const overlaps = record => record.path === path && record.state === state
-    && record.reference === reference && typeof record.content === "string"
-    && record.startLine <= endLine && record.endLine >= startLine;
-  for (const context of previousContexts) {
-    for (const record of context.targetedContext) {
-      if (record.source === "supporting-hunk" && (includeChangedHunks || record.selector) && overlaps(record)) {
-        priorExcerpts.push(record);
-      }
-    }
-    if (includeChangedHunks) {
-      for (const record of context.changedCode) {
-        if (overlaps(record)) {
-          priorExcerpts.push(record);
-        }
-      }
-    }
-  }
-  if (!priorExcerpts.length) {
-    return true;
-  }
-
-  return excerpt.content.split("\n").some((text, offset) => {
-    const line = startLine + offset;
-    return text.trim() && !priorExcerpts.some(record => record.startLine <= line && line <= record.endLine);
-  });
-}
-
-function requireAdmittedPinnedSupport(previous, next, newSelectors, completed) {
-  const hasNewRanges = newSelectors.some(({ kind }) => kind === "range");
-  const optionsBySelector = new Map(newSelectors.map(({ selector, kind }) => [selector, kind]));
-  const unavailable = new Set();
-  const previousContexts = reviewEvidenceContexts(previous);
-  let canRenew = hasNewRanges && !completed;
-  for (const context of reviewEvidenceContexts(next)) {
-    for (const record of context.targetedContext) {
-      const kind = optionsBySelector.get(record.selector);
-      if (!kind) {
-        continue;
-      }
-      if (record.reason) {
-        if (kind === "range") {
-          throw new Error(`cannot select --supporting-range ${record.selector}: ${record.reason}`);
-        }
-        unavailable.add(`${record.selector}: ${record.reason}`);
-      } else if (!canRenew) {
-        canRenew = addsPinnedLines(record, previousContexts, kind === "range");
-      }
-    }
-  }
-  if (canRenew) return;
-
-  const details = unavailable.size ? ` ${[...unavailable].join("; ")}` : "";
-  const evidence = hasNewRanges ? "pinned supporting" : "surrounding";
-  throw new Error(`No new ${evidence} source lines were admitted; the previous request was retained.${details}`);
 }
 
 export async function readSemanticEvaluation({
@@ -792,6 +730,7 @@ export async function readSemanticEvaluation({
 
       const { result: reconciled, stored, currentState, finalResult } = await reconcileRequest(target, {
         explicitSupport,
+        externalRequested: externalContextPaths.length > 0,
         showHistorical: !resume && !hasReviewOptions,
       });
       if (reconciled) {
@@ -819,7 +758,8 @@ export async function readSemanticEvaluation({
       if (!Array.isArray(callerContextPaths)) throw new Error("callerContextPaths must be an array of project-relative paths");
       if (!Array.isArray(externalContextPaths)) throw new Error("externalContextPaths must be an array of pinned external selectors");
       if (!Array.isArray(removeContextPaths)) throw new Error("removeContextPaths must be an array of retained selectors");
-      if (finalResult && (contextPaths.length || callerContextPaths.length || externalContextPaths.length
+      if (finalResult && (contextPaths.length || callerContextPaths.length
+        || (externalContextPaths.length && stored.payload.scope.automatic?.delivery?.reviewScope !== "final")
         || removeContextPaths.length || maxContextPaths !== undefined || batchIndex !== undefined)) {
         throw new Error("renewing a completed BLOCKED request must preserve its context, budgets, and complete review scope");
       }
@@ -871,7 +811,8 @@ export async function readSemanticEvaluation({
       if (batchIndex !== undefined && (continuation || hasContextChanges || hasLimitChange)) {
         throw new Error("batch selection cannot be combined with continuation renewal, context changes, or selector-limit changes");
       }
-      if (finalResult && !newPinnedSelectors.length) {
+      const newExternalSelectors = externalContextPaths.filter(selector => !previousExternalContext.includes(selector));
+      if (finalResult && !newPinnedSelectors.length && !newExternalSelectors.length) {
         return finalResult;
       }
       if (!hasContextChanges && !continuation && !hasLimitChange) {
@@ -906,6 +847,9 @@ export async function readSemanticEvaluation({
       });
       if (newPinnedSelectors.length) {
         requireAdmittedPinnedSupport(stored.payload, result.payload, newPinnedSelectors, Boolean(finalResult));
+      }
+      if (finalResult && newExternalSelectors.length) {
+        requireNewExternalEvidence(stored.payload, result.payload, newExternalSelectors);
       }
       const nextRequestPath = await persistRequest(target.cacheDirectory, target.checkId, result.stored, finalResult);
       const pending = requestEnvelope(result.payload, nextRequestPath);
