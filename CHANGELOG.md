@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.45.0 - 2026-12-01
+
+- Reviewers can use `--supporting-range` to check unchanged code that explains a PR change, without asking the operator to widen the review or turning those lines into finding targets.
+
 ## 1.44.2 - 2026-12-01
 
 - Scoped readability handoffs now ask the primary to pass along the accepted task and its source, so the reviewer can distinguish an intentional change from unrelated edits.
