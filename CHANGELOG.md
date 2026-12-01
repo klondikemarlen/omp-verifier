@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.46.1 - 2026-12-01
+
+- When a standard requires runtime proof, the handoff now identifies the narrow project command and the behavior to prove. Reviewers are asked to compare the revision, entrypoint and calls actually observed with those required.
+
 ## 1.46.0 - 2026-12-01
 
 - Final PR reviewers can cite exact lines from a public dependency pinned to a GitHub commit without adding that dependency to the review scope.
