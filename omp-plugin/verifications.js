@@ -344,6 +344,7 @@ export async function runAutomaticVerification({
   lintBudgetMs,
   delivery,
   viewedPaths,
+  tipReviewTarget,
   priorEvidenceTarget,
   workLevel = "normal",
   reuseExisting = false,
@@ -366,6 +367,7 @@ export async function runAutomaticVerification({
   const automaticScope = delivery ? {
     packageDirectory: selectedDirectory,
     delivery,
+    ...(tipReviewTarget ? { tipReviewTarget } : {}),
     ...(priorEvidenceTarget ? { priorEvidenceTarget } : {}),
     ...(workLevel === "quick-tweak" ? { workLevel } : {}),
   } : undefined;
@@ -425,6 +427,7 @@ export async function runAutomaticVerificationForPaths({
   baseRef,
   reviewScope,
   githubPr,
+  tipTargetBranch,
   priorReview,
   wholeFilePaths = [],
   packageDirectory,
@@ -466,6 +469,24 @@ export async function runAutomaticVerificationForPaths({
     const paths = await readViewedPaths(root.repositoryRoot, githubPr, delivery);
     if (paths.length) viewedPaths = new Set(paths);
   }
+  let tipReviewTarget;
+  if (githubPr && tipTargetBranch && delivery?.reviewScope === "commit") {
+    try {
+      tipReviewTarget = await confirmFreshReviewerTarget({
+        cwd: root.repositoryRoot, delivery, pullRequest: githubPr, targetBranch: tipTargetBranch,
+      });
+    } catch (error) {
+      const id = "verifier:pr-eligibility";
+      const result = waiver?.id === id
+        ? waivedVerificationResult(waiver)
+        : blocked(id, "Could not confirm GitHub tip review", error.message);
+      return [result];
+    }
+
+    // The confirmed target and revisions, not the local ref spelling, identify the review.
+    delivery.baseRef = delivery.baseCommit;
+  }
+
   let priorEvidenceTarget;
   if (delivery?.reviewScope === "final" && priorReview?.pullRequest.startsWith("https://github.com/")) {
     try {
@@ -486,6 +507,7 @@ export async function runAutomaticVerificationForPaths({
     lintBudgetMs,
     delivery,
     viewedPaths,
+    tipReviewTarget,
     priorEvidenceTarget,
     workLevel,
     reuseExisting,
