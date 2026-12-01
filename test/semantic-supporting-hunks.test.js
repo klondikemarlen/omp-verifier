@@ -379,6 +379,57 @@ const RETRY_POLICY = {
   question: "Does the retry limit match?",
 };
 
+test("a blocked final review can cite new public dependency lines but cannot report findings against them", async t => {
+  // Arrange
+  const fixture = await createPinnedRangeDelivery(t);
+  const prepared = await fixture.prepare("final");
+  const prior = await assess(fixture, prepared, {
+    status: "BLOCKED",
+    summary: "The dependency default is missing.",
+    rationale: "The changed note does not establish the upstream default.",
+    citations: [],
+  });
+  assert.equal(prior.evaluation.requestId, prepared.reviewRequest.requestId);
+
+  const url = `https://raw.githubusercontent.com/example/dependency/${fixture.base}/defaults.js`;
+  const external = { path: url, line: 2, quote: "export const retries = 3;" };
+  for (const selector of [url, `${url.replace(fixture.base, "main")}#L2-L2`,
+    `git+file://${fixture.root}?revision=${fixture.base}&path=defaults.js#L2-L2`,
+    `${url.replace("https://", "https://secret@")}#L2-L2`]) {
+    const rejected = await review(fixture, prepared, { externalContextPaths: [selector] });
+    assert.equal(rejected.status, "BLOCKED", selector);
+    assert.match(rejected.evidence, /external context|external-context/);
+  }
+
+  // Act: a failed fetch leaves the accepted blocker available for recovery.
+  const selector = `${url}#L2-L2`;
+  const fetch = t.mock.method(globalThis, "fetch", async () => new Response("", { status: 404 }));
+  const missing = await review(fixture, prepared, { externalContextPaths: [selector] });
+  assert.equal(missing.status, "BLOCKED");
+  assert.match(missing.evidence, /404/);
+  fetch.mock.mockImplementation(async () => new Response(`// defaults\n${external.quote}\n`));
+  const renewed = await review(fixture, prepared, { externalContextPaths: [selector] });
+  assert.equal(renewed.status, "PENDING", renewed.evidence);
+  assert.equal(renewed.evaluation.supersededBy, renewed.reviewRequest.requestId);
+  const [record] = renewed.reviewRequest.context.externalContext;
+  assert.equal(record.revision, fixture.base);
+  assert.equal(record.startLine, 2);
+  assert.equal(record.endLine, 2);
+  assert.equal(record.content, external.quote);
+  // Assert: the consumer remains the only finding target.
+  assert.deepEqual(renewed.reviewRequest.scope.changedPaths, [DOC.path]);
+
+  const citations = [DOC, external];
+  const outside = await assess(fixture, renewed, {
+    status: "FAIL",
+    citations,
+    findings: [{ path: url, line: 2, summary: "Change the dependency default." }],
+  });
+  assert.equal(outside.status, "BLOCKED");
+  const accepted = await assess(fixture, renewed, { citations });
+  assert.equal(accepted.status, "PASS", accepted.evidence);
+});
+
 function runRangeReview(fixture, { reviewRequest }, selectors = []) {
   const run = spawnSync(process.execPath, [
     CLI, "review", reviewRequest.path, "--reporter", "json",
