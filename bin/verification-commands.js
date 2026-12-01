@@ -7,6 +7,7 @@ import { formatRunTimings, formatVerificationInventory } from "#root/omp-plugin/
 import { verifyProjectLint } from "#root/omp-plugin/project-lint.js";
 import { verifyResourceCloseout } from "#root/omp-plugin/resource-closeout.js";
 import { timeVerificationCheck, timeVerificationRun, verificationCancellationSignal } from "#root/omp-plugin/run-timings.js";
+import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
 import { validateSourceByteLimit } from "#root/omp-plugin/semantic-context.js";
 import { readTimingHistory } from "#root/omp-plugin/timing-history.js";
 import { defaultPackageDirectory, discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";
@@ -76,7 +77,7 @@ async function showTimings(options) {
   }
   const runs = await readTimingHistory(process.cwd(), options.limit);
   if (options.reporter === "text") {
-    process.stdout.write(`${formatRunTimings(runs)}\n`);
+    process.stdout.write(`${formatRunTimings(runs, runtimePaths().launcher)}\n`);
   } else {
     writeJson(runs);
   }
