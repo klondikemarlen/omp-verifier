@@ -218,14 +218,17 @@ function preparedTip(result) {
   return check.reviewRequest;
 }
 
-test("an open GitHub tip keeps its current request when the base ref and SHA identify the same confirmed review", async t => {
+test("when a ref and SHA identify the same confirmed GitHub tip, preserves the current request", async t => {
+  // Arrange
   const { automatic, git, run } = await githubTipFixture(t);
-
   const first = preparedTip(automatic({ ref: "main" }));
+
+  // Act
   const repeated = preparedTip(automatic());
   git("branch", "-f", "main", "HEAD");
   const resumed = run(["review", first.path]);
 
+  // Assert
   assert.equal(repeated.requestId, first.requestId);
   assert.equal(resumed.status, 0, resumed.stderr);
   assert.equal(JSON.parse(resumed.stdout)[0].reviewRequest.requestId, first.requestId);
@@ -237,64 +240,79 @@ for (const [description, change] of [
   ["confirmation", { bindTarget: false }],
   ["review scope", { finalReview: true }],
 ]) {
-  test(`changing GitHub tip ${description} cannot reuse or resume the earlier request`, async t => {
+  test(`when GitHub tip ${description} changes, does not reuse or resume the earlier request`, async t => {
+    // Arrange
     const { automatic, run } = await githubTipFixture(t);
-
     const first = preparedTip(automatic());
+
+    // Act
     const different = preparedTip(automatic(change));
     const [old] = JSON.parse(run(["review", first.path]).stdout);
 
+    // Assert
     assert.notEqual(different.requestId, first.requestId);
     assert.equal(old.status, "SUPERSEDED");
     assert.equal(old.reviewRequest, undefined);
   });
 }
 
-test("changed provider guidance needs a fresh GitHub tip request even with the same confirmed revisions", async t => {
+test("when provider guidance changes, a GitHub tip needs a fresh request even on unchanged revisions", async t => {
+  // Arrange
   const { automatic, provider } = await githubTipFixture(t);
   const first = preparedTip(automatic());
   const newGuidance = "Explain why the value guard runs before the return.\n";
   await writeFile(join(provider, "standard.md"), newGuidance);
 
+  // Act
   const repeated = preparedTip(automatic({ ref: "main" }));
 
+  // Assert
   assert.notEqual(repeated.requestId, first.requestId);
   assert.equal(repeated.standard.sourceDetails.text, newGuidance);
 });
 
-test("a changed verifier generation needs a fresh GitHub tip request", async t => {
+test("when the verifier generation changes, a GitHub tip needs a fresh request", async t => {
+  // Arrange
   const { automatic } = await githubTipFixture(t);
   const generation = { id: randomUUID(), digest: "a".repeat(64), packages: [] };
   const first = preparedTip(automatic({ generation }));
 
+  // Act
   const repeated = preparedTip(automatic({
     ref: "main",
     generation: { ...generation, id: randomUUID(), digest: "b".repeat(64) },
   }));
 
+  // Assert
   assert.notEqual(repeated.requestId, first.requestId);
 });
 
-test("resuming a GitHub tip request cannot move it to a new checkout head", async t => {
+test("when the checkout head moves, an existing GitHub tip request cannot resume it", async t => {
+  // Arrange
   const { automatic, git, run } = await githubTipFixture(t);
   const first = preparedTip(automatic());
   git("commit", "--quiet", "--allow-empty", "-m", "Advance topic");
 
+  // Act
   const resumed = run(["review", first.path]);
 
+  // Assert
   assert.equal(resumed.status, 0, resumed.stderr);
   const [old] = JSON.parse(resumed.stdout);
   assert.equal(old.status, "SUPERSEDED");
   assert.equal(old.reviewRequest, undefined);
 });
 
-test("an unconfirmed intended target blocks the automatic tip instead of consuming a pending request", async t => {
+test("when the intended target is unconfirmed, blocks the automatic tip without consuming the pending request", async t => {
+  // Arrange
   const { automatic } = await githubTipFixture(t);
   const first = preparedTip(automatic());
 
+  // Act
   const mismatched = automatic({ observedTarget: "release" });
   const repeated = preparedTip(automatic({ ref: "main" }));
 
+  // Assert
   assert.equal(mismatched.status, 1);
   const [block] = JSON.parse(mismatched.stdout);
   assert.equal(block.id, "verifier:pr-eligibility");
