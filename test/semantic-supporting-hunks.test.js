@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,7 +19,7 @@ const SENTINEL = "// unchanged implementation sentinel";
 const HEAD_COMMENT = "// Retry limit applies per request.";
 const UNRELATED = "src/format.js";
 
-async function createDocumentationDelivery(t, { policy, before, after }) {
+async function createDocumentationDelivery(t, { policy, before, after, symlinks = {} }) {
   const root = await mkdtemp(join(tmpdir(), "omp-verifier-supporting-hunks-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const write = (path, content) => writeFile(join(root, path), content);
@@ -62,6 +62,11 @@ async function createDocumentationDelivery(t, { policy, before, after }) {
   }));
 
   await writeFiles(before);
+
+  for (const [path, target] of Object.entries(symlinks)) {
+    await symlink(target, join(root, path));
+  }
+
   const git = (...args) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-C", root, ...args], {
     encoding: "utf8",
   }).trim();
@@ -346,4 +351,244 @@ test("when support is dirty or falls outside a new commit tip, review cannot reu
   assert.equal(withoutSupport.status, "PENDING", withoutSupport.evidence);
   assert.deepEqual(withoutSupport.reviewRequest.context.missingContextPaths, []);
   assert.deepEqual(withoutSupport.reviewRequest.context.targetedContext, []);
+});
+
+const PINNED_DEFAULTS = "src/retry-defaults.js";
+const PINNED_DEFAULT_LINES = [
+  "// Defaults for request handlers.",
+  "export const retryLimit = 3;",
+  "export const retryDelay = 250;",
+  "// End of defaults.",
+];
+const DISTANT_NOTES = [
+  "Retries are counted per request.",
+  "Retry delays are measured in milliseconds.",
+];
+
+function createPinnedRangeDelivery(t, { before = {}, symlinks } = {}) {
+  const notes = [
+    ...Array.from({ length: 68 }, (_, index) => `Retry example ${index + 1}.`),
+    "Additional retry notes:",
+    ...DISTANT_NOTES,
+    "End of retry notes.",
+    "",
+  ].join("\n");
+  return createDocumentationDelivery(t, {
+    policy: {
+      standard: "Document the retry limit implemented by the delivery.",
+      pathTriggers: ["docs/*.md"],
+      requiredContext: ["changed-code"],
+      question: "Does the retry limit match?",
+    },
+    before: {
+      [DOC.path]: `Requests retry once.\n${notes}`,
+      [PINNED_DEFAULTS]: `${PINNED_DEFAULT_LINES.join("\n")}\n`,
+      ...before,
+    },
+    after: {
+      [DOC.path]: `${DOC.quote}\n${notes}`,
+    },
+    symlinks,
+  });
+}
+
+function runRangeReview(fixture, { reviewRequest }, selectors = []) {
+  const run = spawnSync(process.execPath, [
+    CLI, "review", reviewRequest.path, "--reporter", "json",
+    ...selectors.flatMap(selector => ["--supporting-range", selector]),
+  ], {
+    cwd: fixture.root,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      PI_CODING_AGENT_DIR: join(fixture.root, "agent"),
+    },
+  });
+  const [reviewResult] = JSON.parse(run.stdout);
+  return {
+    exitCode: run.status,
+    reviewResult,
+  };
+}
+
+test("new pinned ranges renew a completed BLOCKED review without widening finding scope", async t => {
+  const fixture = await createPinnedRangeDelivery(t);
+  const prepared = await fixture.prepare("final");
+  const distantSelector = `${DOC.path}#L71-L72`;
+  const defaultsSelector = `${PINNED_DEFAULTS}#L2-L3`;
+  const { reviewResult: withNotes } = runRangeReview(fixture, prepared, [distantSelector]);
+  const prior = await assess(fixture, withNotes, {
+    status: "BLOCKED",
+    summary: "The retry default is still unknown.",
+    rationale: "The notes confirm the unit of measurement but not the default.",
+    citations: [],
+  });
+  assert.equal(prior.status, "BLOCKED", prior.evidence);
+
+  await fixture.write(PINNED_DEFAULTS, "export const retryLimit = 99;\n");
+  const { reviewResult: duplicate } = runRangeReview(fixture, withNotes, [distantSelector, distantSelector]);
+  assert.equal(duplicate.status, "BLOCKED", duplicate.evidence);
+  assert.equal(duplicate.evaluation.requestId, prior.evaluation.requestId);
+  assert.equal(duplicate.summary, prior.summary);
+
+  const { exitCode, reviewResult: renewed } = runRangeReview(fixture, withNotes, [defaultsSelector, distantSelector]);
+  assert.equal(exitCode, 0, renewed.evidence);
+  assert.equal(renewed.status, "PENDING", renewed.evidence);
+  assert.notEqual(renewed.reviewRequest.requestId, withNotes.reviewRequest.requestId);
+  assert.equal(renewed.evaluation.supersededBy, renewed.reviewRequest.requestId);
+  assert.deepEqual(renewed.reviewRequest.scope.changedPaths, [DOC.path]);
+  assert.deepEqual(renewed.reviewRequest.context.changedCode, withNotes.reviewRequest.context.changedCode);
+  const reviewedExcerpts = renewed.reviewRequest.context.targetedContext
+    .map(({ reference, content }) => ({
+      reference,
+      content,
+    }))
+    .sort((left, right) => left.reference.localeCompare(right.reference));
+  assert.deepEqual(reviewedExcerpts, [
+    {
+      reference: `${fixture.head}:${DOC.path}`,
+      content: {
+        71: DISTANT_NOTES[0],
+        72: DISTANT_NOTES[1],
+      },
+    },
+    {
+      reference: `${fixture.head}:${PINNED_DEFAULTS}`,
+      content: {
+        2: PINNED_DEFAULT_LINES[1],
+        3: PINNED_DEFAULT_LINES[2],
+      },
+    },
+  ]);
+  const { reviewResult: history } = runRangeReview(fixture, withNotes);
+  assert.equal(history.status, "SUPERSEDED", history.evidence);
+  assert.equal(history.historicalResult.summary, prior.summary);
+
+  const supportCitations = [
+    {
+      path: DOC.path,
+      line: 71,
+      quote: DISTANT_NOTES[0],
+    },
+    {
+      path: PINNED_DEFAULTS,
+      line: 2,
+      quote: PINNED_DEFAULT_LINES[1],
+    },
+  ];
+  const citations = [DOC, ...supportCitations];
+
+  for (const { path, line } of supportCitations) {
+    const rejected = await assess(fixture, renewed, {
+      status: "FAIL",
+      rationale: "The location should identify the retry limit.",
+      citations,
+      findings: [{
+        path,
+        line,
+        summary: "State the retry limit here.",
+      }],
+    });
+    assert.equal(rejected.status, "BLOCKED");
+    assert.match(rejected.evidence, /finding.*(changed hunk|selected|scope|target)/i);
+  }
+
+  const accepted = await assess(fixture, renewed, {
+    rationale: "The shipped default of three retries agrees with the changed documentation.",
+    citations,
+  });
+  assert.equal(accepted.status, "PASS", accepted.evidence);
+  assert.deepEqual(accepted.citations.slice(1), supportCitations.map(citation => ({
+    ...citation,
+    reference: `${fixture.head}:${citation.path}`,
+    source: "supporting-hunk",
+  })));
+});
+
+test("invalid pinned range selections are rejected without replacing the request", async t => {
+  const symlinkPath = "src/defaults-link.js";
+  const binaryPath = "src/defaults.bin";
+  const untrackedPath = "src/local-defaults.js";
+  const fixture = await createPinnedRangeDelivery(t, {
+    before: {
+      [binaryPath]: "first line looks like text\n\x00binary payload\n",
+    },
+    symlinks: {
+      [symlinkPath]: "retry-defaults.js",
+    },
+  });
+  const prepared = await fixture.prepare("commit");
+  await fixture.write(untrackedPath, "Local-only value.\n");
+  const validSelector = `${PINNED_DEFAULTS}#L2-L2`;
+  const invalidSelectors = [
+    PINNED_DEFAULTS,
+    `${PINNED_DEFAULTS}#L3-L2`,
+    `src/../${PINNED_DEFAULTS}#L1-L1`,
+    `${symlinkPath}#L1-L1`,
+    `${binaryPath}#L1-L1`,
+    `${untrackedPath}#L1-L1`,
+    `${PINNED_DEFAULTS}#L4-L5`,
+  ];
+
+  for (const selector of invalidSelectors) {
+    const { exitCode, reviewResult: rejected } = runRangeReview(fixture, prepared, [validSelector, selector]);
+    assert.equal(exitCode, 1, selector);
+    assert.match(rejected.evidence, /--supporting-range/, selector);
+  }
+
+  const { reviewResult: retained } = runRangeReview(fixture, prepared);
+  assert.equal(retained.reviewRequest.requestId, prepared.reviewRequest.requestId);
+  assert.deepEqual(retained.reviewRequest.context.targetedContext, []);
+});
+
+test("pinned range review accepts eight selectors and 64 lines but rejects more", async t => {
+  const fixture = await createPinnedRangeDelivery(t);
+  const prepared = await fixture.prepare("commit");
+  const selectors = [
+    `${DOC.path}#L2-L65`,
+    ...Array.from({ length: 7 }, (_, index) => {
+      const line = index + 66;
+      return `${DOC.path}#L${line}-L${line}`;
+    }),
+  ];
+  const { reviewResult: tooMany } = runRangeReview(fixture, prepared, [...selectors, `${DOC.path}#L73-L73`]);
+  assert.equal(tooMany.status, "BLOCKED", tooMany.evidence);
+  assert.match(tooMany.evidence, /\b8\b/);
+  const { reviewResult: tooLong } = runRangeReview(fixture, prepared, [`${DOC.path}#L2-L66`]);
+  assert.equal(tooLong.status, "BLOCKED", tooLong.evidence);
+  assert.match(tooLong.evidence, /\b64\b/);
+
+  const { reviewResult: accepted } = runRangeReview(fixture, prepared, selectors);
+  assert.equal(accepted.status, "PENDING", accepted.evidence);
+  const { targetedContext } = accepted.reviewRequest.context;
+  assert.deepEqual(targetedContext.map(record => record.startLine).sort((left, right) => left - right), [2, 66, 67, 68, 69, 70, 71, 72]);
+  const largest = targetedContext.find(record => record.startLine === 2);
+  assert.equal(Object.keys(largest.content).length, 64);
+  assert.equal(largest.content[65], "Retry example 64.");
+});
+
+test("pinned ranges share a 16000-byte evidence budget across files", async t => {
+  const firstPath = "src/first-policy.txt";
+  const secondPath = "src/second-policy.txt";
+  const extraPath = "src/retry-mode.txt";
+  const fixture = await createPinnedRangeDelivery(t, {
+    before: {
+      [firstPath]: `${"x".repeat(8_000)}\n`,
+      [secondPath]: `${"é".repeat(4_000)}\n`,
+      [extraPath]: "y\n",
+    },
+  });
+  const prepared = await fixture.prepare("commit");
+  const { reviewResult: atLimit } = runRangeReview(fixture, prepared, [`${firstPath}#L1-L1`, `${secondPath}#L1-L1`]);
+  assert.equal(atLimit.status, "PENDING", atLimit.evidence);
+  assert.deepEqual(atLimit.reviewRequest.context.missingContextPaths, []);
+  assert.deepEqual(atLimit.reviewRequest.context.targetedContext.map(record => Buffer.byteLength(record.content[1])), [8_000, 8_000]);
+
+  const { reviewResult: rejected } = runRangeReview(fixture, atLimit, [`${extraPath}#L1-L1`]);
+  assert.equal(rejected.status, "BLOCKED", rejected.evidence);
+  assert.match(rejected.evidence, /--supporting-range.*byte.*evidence allowance/i);
+
+  const { reviewResult: retained } = runRangeReview(fixture, atLimit);
+  assert.equal(retained.reviewRequest.requestId, atLimit.reviewRequest.requestId);
+  assert.deepEqual(retained.reviewRequest.context.targetedContext, atLimit.reviewRequest.context.targetedContext);
 });
