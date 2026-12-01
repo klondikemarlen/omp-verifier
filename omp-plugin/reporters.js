@@ -106,14 +106,13 @@ export function formatVerificationInventory({ checks, blockedResults }) {
   return lines.join("\n");
 }
 
-export function formatRunTimings(runs) {
+export function formatRunTimings(runs, launcher) {
   if (!runs.length) {
     return "No recorded verification runs in this working directory.";
   }
 
   const now = Date.now();
   const report = [];
-  let hasPendingRequest = false;
   for (const run of runs) {
     const started = new Date(run.startedAt).toISOString();
     const lines = [`${started}  ${run.command} (run ${run.id})`];
@@ -130,7 +129,7 @@ export function formatRunTimings(runs) {
     for (const check of run.checks) {
       lines.push(formatCheckTiming(check, now));
       if (check.status === "PENDING" && check.requestId && !check.finalStatus) {
-        hasPendingRequest = true;
+        lines.push(`    Reviewer action: ${resumeReviewCommand(check.requestId, launcher)}`);
       }
     }
 
@@ -139,12 +138,6 @@ export function formatRunTimings(runs) {
     }
 
     report.push(lines.join("\n"));
-  }
-
-  if (hasPendingRequest) {
-    report.push(
-      "Saved reviews: Use `diagnostics <request-file>` for the next action. Resume a current pending review with `review <request-file> --resume --reporter text`.",
-    );
   }
 
   return report.join("\n\n");
@@ -162,8 +155,6 @@ function formatCheckTiming(check, now) {
 
   if (check.finalStatus) {
     outcome += ` → ${check.finalStatus} at +${formatDuration(check.elapsedMs)}`;
-  } else if (check.requestId) {
-    detail += `; saved review request ${check.requestId}`;
   }
 
   if (check.timedOut) {
