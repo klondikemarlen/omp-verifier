@@ -7,11 +7,7 @@ import { discoverAutomaticVerification } from "#root/omp-plugin/verification-cat
 import { captureDeliveryScope } from "#root/omp-plugin/delivery-scope.js";
 import { automaticEvidenceScope, deliveryFindingMode } from "#root/omp-plugin/finding-scope.js";
 import { finalAssessmentResult, isSemanticVerdict, normalizeSemanticAssessment, validSemanticText } from "#root/omp-plugin/semantic-assessment.js";
-import {
-  captureSemanticContext,
-  validateContextPathLimit,
-  validateSourceByteLimit,
-} from "#root/omp-plugin/semantic-context.js";
+import { captureSemanticContext, validateContextPathLimit, validateSourceByteLimit } from "#root/omp-plugin/semantic-context.js";
 import { semanticContextMissing } from "#root/omp-plugin/semantic-context-missing.js";
 import { pinnedSupportScope, requestedPinnedSupport, retainedPinnedSupport } from "#root/omp-plugin/semantic-pinned-support.js";
 import { captureSemanticContinuation, requestRenewalReason, validateSemanticContinuation } from "#root/omp-plugin/semantic-continuation.js";
@@ -79,14 +75,16 @@ async function currentDefinition(check) {
     packagePath: check.packagePath,
     contractReference: entry.contract,
   });
+  const label = validSemanticText(entry.label, "label");
+  const description = validSemanticText(entry.description, "description");
+  const manifestHash = createHash("sha256").update(manifestContents).digest("hex");
   return {
-    label: validSemanticText(entry.label, "label"),
-    description: validSemanticText(entry.description, "description"),
-    manifestHash: createHash("sha256").update(manifestContents).digest("hex"),
+    label,
+    description,
+    manifestHash,
     contract,
   };
 }
-
 
 function previousSourceContext(payload) {
   if (!payload?.continuation) return payload?.context;

@@ -73,7 +73,13 @@ export function selectPinnedSupport(selectors, changedPaths, hunkScoped) {
       continue;
     }
     seenSelectors.add(selector);
-    selections.push(kind === "range" ? exactSupportingRange(selector) : surroundingAnchor(selector, changedPaths));
+    let selection;
+    if (kind === "range") {
+      selection = exactSupportingRange(selector);
+    } else {
+      selection = surroundingAnchor(selector, changedPaths);
+    }
+    selections.push(selection);
   }
   return selections;
 }
