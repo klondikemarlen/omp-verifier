@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.46.3 - 2026-12-01
+
+- A routine GitHub tip review preserves current semantic requests when a branch and its commit SHA name the same confirmed PR base. Pending requests still need a reviewer and a verdict.
+
 ## 1.46.2 - 2026-12-01
 
 - `/verifier timings` shows a copyable resume command beside each pending review so the reviewer can continue in the same checkout.

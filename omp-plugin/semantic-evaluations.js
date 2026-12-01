@@ -343,6 +343,15 @@ async function reconcileAutomaticScope(target, current, { explicitSupport }) {
     wholeFilePaths: automatic.delivery.wholeFilePaths,
     reviewScope: automatic.delivery.reviewScope,
   });
+  if (automatic.tipReviewTarget && delivery.headCommit !== automatic.tipReviewTarget.headCommit) {
+    return {
+      id: target.checkId,
+      status: "SUPERSEDED",
+      summary: "The confirmed GitHub tip review no longer matches the checkout HEAD",
+      evaluation: { mode: "agentic", requestId: target.requestId },
+    };
+  }
+
   let viewedPaths;
   if (delivery.reviewScope === "commit" && automatic.viewedPaths
     && delivery.baseCommit === automatic.delivery.baseCommit && delivery.headCommit === automatic.delivery.headCommit) {
@@ -415,6 +424,7 @@ async function reconcileAutomaticScope(target, current, { explicitSupport }) {
     automaticScope: {
       packageDirectory: plan.packageDirectory,
       delivery,
+      ...(automatic.tipReviewTarget ? { tipReviewTarget: automatic.tipReviewTarget } : {}),
       ...(automatic.workLevel ? { workLevel: automatic.workLevel } : {}),
       ...(selection.viewedPaths ? { viewedPaths: selection.viewedPaths } : {}),
     },
@@ -521,6 +531,10 @@ async function replacementCoversReviewScope(target, currentAutomatic) {
     if (previousDelivery?.reviewScope !== currentDelivery?.reviewScope) {
       return false;
     }
+    if (!isDeepStrictEqual(previousAutomatic?.tipReviewTarget, currentAutomatic?.tipReviewTarget)) {
+      return false;
+    }
+
     if (!currentAutomatic?.viewedPaths) {
       return true;
     }
@@ -553,6 +567,7 @@ async function reusableResult({ cacheDirectory, check, repositoryRoot, changedPa
 
     const selectedPaths = [...new Set(changedPaths)].sort();
     if (payload.scope.repositoryRoot !== repositoryRoot
+      || !isDeepStrictEqual(payload.generation, GENERATION)
       || runtime.manifestPath !== check.manifestPath || runtime.packagePath !== check.packagePath
       || !isDeepStrictEqual(payload.scope.changedPaths, selectedPaths)
       || !contextPaths.every(selector => payload.scope.contextPaths.includes(selector))
@@ -560,6 +575,7 @@ async function reusableResult({ cacheDirectory, check, repositoryRoot, changedPa
       || !isDeepStrictEqual(payload.scope.sourceRecovery, sourceRecovery)
       || !isDeepStrictEqual(payload.scope.automatic?.viewedPaths, automaticScope?.viewedPaths)
       || !isDeepStrictEqual(payload.scope.automatic?.priorEvidenceTarget, automaticScope?.priorEvidenceTarget)
+      || !isDeepStrictEqual(payload.scope.automatic?.tipReviewTarget, automaticScope?.tipReviewTarget)
       || !isDeepStrictEqual(automaticEvidenceScope(payload.scope.automatic, selectedPaths), automaticEvidenceScope(automaticScope, selectedPaths))) {
       return undefined;
     }
@@ -633,6 +649,7 @@ export async function prepareSemanticEvaluation({
         && previous.runtime.manifestPath === check.manifestPath && previous.runtime.packagePath === check.packagePath
         && Boolean(previousDelivery) === Boolean(delivery)
         && previousDelivery?.baseRef === delivery?.baseRef
+        && isDeepStrictEqual(previous.payload.scope.automatic?.tipReviewTarget, automaticScope?.tipReviewTarget)
         && previousDelivery?.reviewScope === delivery?.reviewScope;
       const isSameEvidenceScope = isSameReview
         && previousDelivery?.mergeBaseCommit === delivery?.mergeBaseCommit

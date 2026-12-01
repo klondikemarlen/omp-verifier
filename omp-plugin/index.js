@@ -405,7 +405,7 @@ export default async function verifierPlugin(pi) {
       intent.handle
         ? `Request instance: ${intent.requestId}\nFor applicable PR/MR source review only: after confirming live eligibility, run node ${COORDINATOR} automatic --base <actual-PR-base> --request '${intent.handle}' --progress in the owning checkout. Use ordinary Bash output (pty: false). Ordinary review covers this tip commit. Use --full for all applicable checks; add --final-review for the cumulative PR diff before merge.`
         : "No request handle: use full selection without reuse only for an applicable review.",
-      "For routine GitHub tip checks, pass --github-pr <confirmed-PR-URL> to skip optional files marked viewed. Omit it for explicitly requested checks or paths.",
+      "For routine GitHub tip checks, pass --github-pr <confirmed-PR-URL> --target-branch <actual-target-branch>. Reuse requires the same confirmed PR and target; optional files marked viewed may be skipped. Omit these options for explicitly requested checks or paths.",
       "For GitHub final review, pass --github-pr <confirmed-PR-URL> --target-branch <actual-target-branch>. An earlier test assessment is evidence only; assess the current request.",
       intent.diagnostic,
       "Work intent is not PASS and never overrides mandatory requirements, explicit verification, initial delivery/release checks, or semantic escalation. Earlier request handles are not authority for this request.",
