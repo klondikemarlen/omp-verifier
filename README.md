@@ -157,7 +157,7 @@ omp-verifier verify <check-id...> [--max-source-bytes <bytes>]
 omp-verifier automatic [--progress] [--base <actual-PR-base>] [--github-pr <url>] [<changed-path>...] [--whole-file <cleanup-path>...] [--max-source-bytes <bytes>]
 omp-verifier automatic --base <actual-PR-base> --final-review --github-pr <url> --target-branch <name>
 omp-verifier lint --budget-ms <milliseconds> <changed-path>... [--reporter json|text] [--failures-only]
-omp-verifier review <request-file> [--continue|--batch <index>] [--max-context-paths <30-256>] [--context <path[#Lstart-Lend]>...] [--surrounding <side:path#Lline>...] [--caller-context <path[#Lstart-Lend]>...] [--external-context <pinned-source-URL[#Lstart-Lend]>...] [--remove-context <retained-selector>...] [--reporter json|text] [--page <index>]
+omp-verifier review <request-file> [--continue|--batch <index>] [--max-context-paths <30-256>] [--context <path[#Lstart-Lend]>...] [--surrounding <side:path#Lline>...] [--supporting-range <path#Lstart-Lend>...] [--caller-context <path[#Lstart-Lend]>...] [--external-context <pinned-source-URL[#Lstart-Lend]>...] [--remove-context <retained-selector>...] [--reporter json|text] [--page <index>]
 omp-verifier evaluate <request-file> --assessment <JSON|->
 omp-verifier diagnostics <request-file> [--reporter json|text]
 omp-verifier report show <report-id> [--reporter json|text] [--evidence <check-number>]
@@ -206,7 +206,7 @@ FAIL marlens-rules:test-alignment
 
 Evidence and next-check text come from the check, not a model rewrite. Multiline fields retain line breaks and indentation. Selection metadata remains available through JSON.
 
-**PR verification targets changed files.** `--full` selects all applicable checks, not all files. An unchanged caller, sibling or test is not an automatic target. Verifier may read the rules and tool configuration governing a changed file. If the verdict requires other source, identify the missing file rather than silently adding it. A user-requested file, directory or repository cleanup is a separate, explicitly scoped audit. Independent CI and a project's release commands are not PR-scoped Verifier runs.
+**PR verification targets changed files.** `--full` selects all applicable checks, not all files. If a verdict depends on unchanged code, request the relevant lines with `review <request> --supporting-range 'path#Lstart-Lend'`. A reviewer can use the pinned assertion that consumes a changed test case, for example, without auditing the entire test file. Supporting lines are not finding targets. Independent CI and project release checks remain separate.
 
 ## Verification manifests
 

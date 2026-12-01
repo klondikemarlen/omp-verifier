@@ -17,7 +17,7 @@ import {
 import { captureChangedSource, MAX_TARGETED_RANGE_BYTES, validateSourceRecovery } from "#root/omp-plugin/semantic-required-source.js";
 import { discoverSourceCandidates } from "#root/omp-plugin/semantic-source-candidates.js";
 import { deliveryGuidance, inventoryProjectSource, readUnavailableSourceStates } from "#root/omp-plugin/semantic-source-inventory.js";
-import { captureSurroundingHunks, selectSurroundingPaths } from "#root/omp-plugin/semantic-surrounding-source.js";
+import { capturePinnedSupport, requestedPinnedSupport, selectPinnedSupport } from "#root/omp-plugin/semantic-pinned-support.js";
 
 const DEFAULT_MAX_SOURCE_BYTES = MAX_FILE_EVIDENCE_BYTES;
 const MAX_SOURCE_BYTES = MAX_INVENTORY_FILE_BYTES;
@@ -29,6 +29,7 @@ export async function captureSemanticContext({
   changedPaths,
   contextPaths = [],
   surroundingPaths = [],
+  pinnedSupportSelectors = requestedPinnedSupport(surroundingPaths, []),
   callerContextPaths = [],
   externalContextPaths = [],
   externalSnapshot,
@@ -68,7 +69,7 @@ export async function captureSemanticContext({
     contextPathLimit,
     hunkScoped,
   });
-  const surroundingSelectors = selectSurroundingPaths(surroundingPaths, normalizedChangedPaths, hunkScoped);
+  const pinnedSupport = selectPinnedSupport(pinnedSupportSelectors, normalizedChangedPaths, hunkScoped);
 
   let inventory;
   let supportingPathRejections;
@@ -115,13 +116,13 @@ export async function captureSemanticContext({
   });
 
   let readHunks;
-  let readSurrounding;
+  let readPinnedSupport;
   if (hunkScoped) {
     const supportingPaths = normalizedContextPaths.filter(path => !supportingPathRejections.has(path));
-    ({ readHunks, readSurrounding } = await prepareDeliveryHunks(root, {
+    ({ readHunks, readPinnedSupport } = await prepareDeliveryHunks(root, {
       changedPaths: normalizedChangedPaths,
       supportingPaths,
-      surroundingSelectors,
+      pinnedSupport,
       delivery,
     }));
   }
@@ -172,10 +173,10 @@ export async function captureSemanticContext({
     } : {}),
     deliveryScoped,
   }, budget);
-  if (surroundingSelectors.length) {
-    await captureSurroundingHunks({
-      selectors: surroundingSelectors,
-      readSurrounding,
+  if (pinnedSupport.length) {
+    await capturePinnedSupport({
+      selectors: pinnedSupport,
+      readPinnedSupport,
       sourceByteLimit,
       targetedContext,
       missingContextPaths,
@@ -219,7 +220,7 @@ export async function captureSemanticContext({
     callerRetrieval: {
       ...callerInventory,
       recovery: hunkScoped
-        ? "When material evidence is missing, renew with review --context '<exact-other-changed-path>' to capture another path's pinned changed hunks, or --surrounding '<present|deleted>:<exact-selected-path>#L<changed-line>' to capture up to three unchanged lines before and after a selected changed line on its pinned side. Both supply supporting citations, not finding targets. Do not search for other source or use ranges, caller or external context. If the material evidence is still unavailable, report BLOCKED with the missing prerequisite; broader source requires an explicit manual audit."
+        ? "When material evidence is missing, use review --context '<exact-other-changed-path>' for pinned changed hunks, --surrounding '<present|deleted>:<exact-selected-path>#L<changed-line>' for up to three adjacent unchanged lines on that side, or --supporting-range '<exact/repo/path#Lstart-Lend>' for up to 64 exact lines of regular text at the pinned delivery head. Use only named material evidence. These are supporting citations, not finding targets; do not scan for source or use caller or external context. If required evidence is still unavailable, report BLOCKED."
         : deliveryScoped
         ? "Do not search outside the delivery for candidates. If the user explicitly authorizes more evidence, use review --context, --caller-context or --external-context with only the named selectors. If an unresolved relationship materially prevents assessment, name the missing prerequisite and report BLOCKED; absence here does not establish global caller completeness."
         : "Use review --context for material source callers, or --caller-context for real runner configuration/discovery source. Assess runtime applicability from captured source; this does not establish global caller completeness.",
@@ -324,7 +325,8 @@ function validateSupportingPaths({ contextPaths, changedPaths, deliveryPaths, re
 
     // Keep a formerly valid request explicit when the delivery changes. It must
     // be removable, but cannot silently stop being required or be read as source.
-    const retained = previousContext?.targetedContext?.some(record => record.path === path && record.source === "supporting-hunk");
+    const retained = previousContext?.targetedContext?.some(record =>
+      record.path === path && record.source === "supporting-hunk" && !record.selector);
     if (!retained) {
       throw new Error(`${reason}: ${path}. Evidence outside the permitted changed hunks requires an explicit manual audit.`);
     }

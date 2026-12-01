@@ -70,7 +70,8 @@ export function semanticContextMissing(requiredContext, captured) {
       }
       for (const record of unavailableSupport) {
         if (record.selector) {
-          missing.push(`could not capture surrounding lines for ${record.selector}: ${record.reason}. For pending review, remove an unnecessary selector with review --remove-context '<exact-selector>'; otherwise the requested evidence must be available before PASS.`);
+          const evidence = record.kind === "range" ? "supporting range" : "surrounding lines";
+          missing.push(`could not capture ${evidence} for ${record.selector}: ${record.reason}. For pending review, remove an unnecessary selector with review --remove-context '<exact-selector>'; otherwise the requested evidence must be available before PASS.`);
         }
       }
     } else {

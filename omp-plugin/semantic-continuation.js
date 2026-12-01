@@ -2,9 +2,26 @@ import { createHash } from "node:crypto";
 
 import { captureSemanticContext } from "#root/omp-plugin/semantic-context.js";
 import { semanticContextMissing } from "#root/omp-plugin/semantic-context-missing.js";
+import { pinnedSupportScope, retainedPinnedSupport } from "#root/omp-plugin/semantic-pinned-support.js";
 
 const LIMITS = Object.freeze({ maxBatchBytes: 256_000, maxBatchFiles: 256, maxBatches: 32 });
 const SOURCE_GROUPS = ["changedCode", "projectGuidance", "targetedContext", "externalContext", "callers", "siblings"];
+
+export function requestRenewalReason(newPinnedSelectors, hasLimitChange, hasContextChanges) {
+  if (newPinnedSelectors.some(({ kind }) => kind === "range")) {
+    return "supporting-range-evidence";
+  }
+  if (newPinnedSelectors.length) {
+    return "surrounding-evidence";
+  }
+  if (hasLimitChange) {
+    return "selector-limit-changed";
+  }
+  if (hasContextChanges) {
+    return "context-enrichment";
+  }
+  return "bounded-continuation";
+}
 
 function requiredCapacityRejections(context) {
   return context.evidenceBudget.rejections.filter(record => record.source !== "callers" && record.source !== "siblings");
@@ -17,7 +34,7 @@ function continuationFingerprint(options, requiredContext, batches, captures) {
     contextPaths: options.contextPaths ?? [],
     callerContextPaths: options.callerContextPaths ?? [],
     externalContextPaths: options.externalContextPaths ?? [],
-    ...(options.surroundingPaths?.length ? { surroundingPaths: options.surroundingPaths } : {}),
+    ...pinnedSupportScope(retainedPinnedSupport(options)),
     maxSourceBytes: options.maxSourceBytes ?? batches[0].context.evidenceBudget.maxSourceBytes,
     maxContextPaths: options.maxContextPaths,
     sourceRecovery: options.sourceRecovery ? {
@@ -256,7 +273,7 @@ export async function validateSemanticContinuation(payload) {
       contextPaths: scope.contextPaths,
       callerContextPaths: scope.callerContextPaths,
       externalContextPaths: scope.externalContextPaths,
-      surroundingPaths: scope.surroundingPaths,
+      pinnedSupportSelectors: retainedPinnedSupport(scope),
       externalSnapshot: previousContext.externalContext,
       previousContext,
       maxSourceBytes: scope.maxSourceBytes,
