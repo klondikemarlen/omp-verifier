@@ -239,7 +239,9 @@ function retainedFinalResult(result, checkId, requestId) {
 
 async function historicalReview(target) {
   const history = await readHistoricalRequest(target);
-  if (history === undefined) return undefined;
+  if (history === undefined) {
+    return undefined;
+  }
 
   const { result, supersededBy } = history;
   return {
@@ -679,7 +681,9 @@ function reviewEvidenceContexts(payload) {
 }
 
 function addsPinnedLines(excerpt, previousContexts, includeChangedHunks) {
-  if (!excerpt.content?.trim()) return false;
+  if (!excerpt.content?.trim()) {
+    return false;
+  }
 
   const { path, state, reference, startLine, endLine } = excerpt;
   const priorExcerpts = [];
@@ -700,7 +704,9 @@ function addsPinnedLines(excerpt, previousContexts, includeChangedHunks) {
       }
     }
   }
-  if (!priorExcerpts.length) return true;
+  if (!priorExcerpts.length) {
+    return true;
+  }
 
   return excerpt.content.split("\n").some((text, offset) => {
     const line = startLine + offset;
@@ -775,8 +781,12 @@ export async function readSemanticEvaluation({
       const requestedSupport = requestedPinnedSupport(surroundingPaths, supportingRanges);
       const hasContextOptions = [contextPaths, callerContextPaths, externalContextPaths, requestedSupport, removeContextPaths]
         .some(paths => !Array.isArray(paths) || paths.length > 0);
-      const explicitSupport = supportingRanges.length ? "--supporting-range"
-        : surroundingPaths.length ? "surrounding lines" : undefined;
+      let explicitSupport;
+      if (supportingRanges.length) {
+        explicitSupport = "--supporting-range";
+      } else if (surroundingPaths.length) {
+        explicitSupport = "surrounding lines";
+      }
       const hasReviewOptions = continuation || batchIndex !== undefined || maxContextPaths !== undefined || hasContextOptions;
       if (resume && hasReviewOptions) {
         throw new Error("resume cannot be combined with continuation renewal, batch selection, or context options");
