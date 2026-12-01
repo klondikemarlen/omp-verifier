@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.46.2 - 2026-12-01
+
+- `/verifier timings` shows a copyable resume command beside each pending review so the reviewer can continue in the same checkout.
+
 ## 1.46.1 - 2026-12-01
 
 - When a standard requires runtime proof, the handoff now identifies the narrow project command and the behavior to prove. Reviewers are asked to compare the revision, entrypoint and calls actually observed with those required.
