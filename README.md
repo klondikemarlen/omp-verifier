@@ -206,7 +206,7 @@ FAIL marlens-rules:test-alignment
 
 Evidence and next-check text come from the check, not a model rewrite. Multiline fields retain line breaks and indentation. Selection metadata remains available through JSON.
 
-**PR verification targets changed files.** `--full` selects all applicable checks, not all files. If a verdict depends on unchanged code, request the relevant lines with `review --supporting-range 'path#Lstart-Lend'`. A reviewer can use the pinned assertion that consumes a changed test case, for example, without auditing the entire test file. Supporting lines are not finding targets. Independent CI and project release checks remain separate.
+**PR verification targets changed files.** `--full` selects all applicable checks, not all files. If a verdict depends on unchanged code, request the relevant lines with `review <request> --supporting-range 'path#Lstart-Lend'`. A reviewer can use the pinned assertion that consumes a changed test case, for example, without auditing the entire test file. Supporting lines are not finding targets. Independent CI and project release checks remain separate.
 
 ## Verification manifests
 
