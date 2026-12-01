@@ -14,7 +14,7 @@ import {
 } from "#root/omp-plugin/semantic-context.js";
 import { semanticContextMissing } from "#root/omp-plugin/semantic-context-missing.js";
 import { pinnedSupportScope, requestedPinnedSupport, retainedPinnedSupport } from "#root/omp-plugin/semantic-pinned-support.js";
-import { captureSemanticContinuation, validateSemanticContinuation } from "#root/omp-plugin/semantic-continuation.js";
+import { captureSemanticContinuation, requestRenewalReason, validateSemanticContinuation } from "#root/omp-plugin/semantic-continuation.js";
 import { continuationBatch, continuationReviewPayload } from "#root/omp-plugin/semantic-continuation-review.js";
 import { buildSemanticReviewPage, paginateSemanticReview } from "#root/omp-plugin/semantic-review-pages.js";
 import { matchPriorAssessment, priorAssessmentResultHash } from "#root/omp-plugin/semantic-prior-assessment.js";
@@ -861,7 +861,6 @@ export async function readSemanticEvaluation({
           newPinnedSelectors.push(selection);
         }
       }
-      const hasNewRanges = newPinnedSelectors.some(({ kind }) => kind === "range");
       const requestedContextPathLimit = maxContextPaths === undefined ? stored.payload.scope.maxContextPaths : maxContextPaths;
       const contextPathLimit = validateContextPathLimit(requestedContextPathLimit);
       const hasLimitChange = maxContextPaths !== undefined && maxContextPaths !== stored.payload.scope.maxContextPaths;
@@ -888,6 +887,7 @@ export async function readSemanticEvaluation({
         packagePath: stored.runtime.packagePath,
         packageName: stored.payload.standard.sourceDetails.package,
       };
+      const renewalReason = requestRenewalReason(newPinnedSelectors, hasLimitChange, hasContextChanges);
       const result = await captureRequest({
         check,
         repositoryRoot: target.repositoryRoot,
@@ -903,8 +903,7 @@ export async function readSemanticEvaluation({
         automaticScope: stored.payload.scope.automatic,
         continuation: continuation || Boolean(stored.payload.continuation),
         selectionReason: stored.diagnostics?.selectionReason,
-        renewalReason: hasNewRanges ? "supporting-range-evidence" : newPinnedSelectors.length ? "surrounding-evidence"
-          : hasLimitChange ? "selector-limit-changed" : hasContextChanges ? "context-enrichment" : "bounded-continuation",
+        renewalReason,
         previousRequestId: stored.payload.requestId,
       });
       if (newPinnedSelectors.length) {

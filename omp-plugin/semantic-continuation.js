@@ -7,6 +7,22 @@ import { pinnedSupportScope, retainedPinnedSupport } from "#root/omp-plugin/sema
 const LIMITS = Object.freeze({ maxBatchBytes: 256_000, maxBatchFiles: 256, maxBatches: 32 });
 const SOURCE_GROUPS = ["changedCode", "projectGuidance", "targetedContext", "externalContext", "callers", "siblings"];
 
+export function requestRenewalReason(newPinnedSelectors, hasLimitChange, hasContextChanges) {
+  if (newPinnedSelectors.some(({ kind }) => kind === "range")) {
+    return "supporting-range-evidence";
+  }
+  if (newPinnedSelectors.length) {
+    return "surrounding-evidence";
+  }
+  if (hasLimitChange) {
+    return "selector-limit-changed";
+  }
+  if (hasContextChanges) {
+    return "context-enrichment";
+  }
+  return "bounded-continuation";
+}
+
 function requiredCapacityRejections(context) {
   return context.evidenceBudget.rejections.filter(record => record.source !== "callers" && record.source !== "siblings");
 }
