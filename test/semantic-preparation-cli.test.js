@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
+
+import { createRequestIntent } from "#root/omp-plugin/request-intent.js";
 
 const CLI = join(process.cwd(), "bin", "omp-verifier.js");
 const POLICY_SOURCE = "export function positive(value) { if (value <= 0) throw new RangeError(); return value; }\n";
@@ -74,6 +77,7 @@ async function preparationFixture(t, {
     ...process.env,
     PI_CODING_AGENT_DIR: join(sandbox, "agent"),
     OMP_VERIFIER_PACKAGE_DIRECTORY: packageDirectory,
+    OMP_VERIFIER_SEMANTIC_CACHE: join(sandbox, "semantic-cache"),
   };
   const provider = join(packageDirectory, "publisher");
   await mkdir(provider, { recursive: true });
@@ -138,10 +142,12 @@ process.exitCode = 1;
   }
   await rm(join(root, "src", "obsolete.js"));
   return {
-    run: args => spawnSync(process.execPath, [CLI, ...args], {
+    root,
+    provider,
+    run: (args, envOverrides) => spawnSync(process.execPath, [CLI, ...args], {
       cwd: root,
       encoding: "utf8",
-      env,
+      env: { ...env, ...envOverrides },
     }),
     runInput: (args, input) => spawnSync(process.execPath, [CLI, ...args], {
       cwd: root,
@@ -159,6 +165,142 @@ process.exitCode = 1;
     pagedSourcePaths,
   };
 }
+
+async function githubTipFixture(t) {
+  const { root, provider, run } = await preparationFixture(t, {
+    changedPolicySource: POLICY_SOURCE.replace("value <= 0", "value < 1"),
+  });
+  const git = (...args) => execFileSync("git", [
+    "-c", "user.name=Verifier Tests", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args,
+  ], { cwd: root, encoding: "utf8" }).trim();
+  const base = git("rev-parse", "HEAD");
+  git("switch", "--quiet", "--create", "topic");
+  git("branch", "-f", "main", base);
+  git("commit", "--quiet", "-am", "Change validation");
+  git("remote", "add", "origin", "https://github.com/example/project.git");
+  const head = git("rev-parse", "HEAD");
+  const tools = join(root, "tools");
+  await mkdir(tools);
+  await writeFile(join(tools, "gh"), `#!/bin/sh
+if [ "$*" != "api --hostname github.com $VERIFIER_FIXTURE_PR_PATH" ]; then exit 1; fi
+printf '%s\\n' "$VERIFIER_FIXTURE_PR_RESPONSE"
+`, { mode: 0o700 });
+  const intent = await createRequestIntent({ sessionId: randomUUID(), prompt: "Review the published tip." });
+  t.after(() => rm(dirname(intent.path), { recursive: true, force: true }));
+
+  function automatic({
+    ref = base, targetBranch = "main", number = 42, observedTarget = targetBranch,
+    bindTarget = true, finalReview = false, generation,
+  } = {}) {
+    const url = `https://github.com/example/project/pull/${number}`;
+    const args = ["automatic", "--base", ref, "--request", intent.handle, "--github-pr", url];
+    if (bindTarget) args.push("--target-branch", targetBranch);
+    if (finalReview) args.push("--final-review");
+    return run(args, {
+      PATH: [tools, process.env.PATH].join(delimiter),
+      OMP_VERIFIER_GENERATION: generation && JSON.stringify(generation),
+      VERIFIER_FIXTURE_PR_PATH: `repos/example/project/pulls/${number}`,
+      VERIFIER_FIXTURE_PR_RESPONSE: JSON.stringify({
+        number, html_url: url, state: "open",
+        base: { ref: observedTarget, sha: base, repo: { full_name: "example/project" } },
+        head: { sha: head, repo: { full_name: "example/project" } },
+      }),
+    });
+  }
+
+  return { automatic, git, provider, run };
+}
+
+function preparedTip(result) {
+  assert.equal(result.status, 0, result.stderr);
+  const [check] = JSON.parse(result.stdout);
+  assert.equal(check.status, "PENDING", check.evidence);
+  return check.reviewRequest;
+}
+
+test("an open GitHub tip keeps its current request when the base ref and SHA identify the same confirmed review", async t => {
+  const { automatic, git, run } = await githubTipFixture(t);
+
+  const first = preparedTip(automatic({ ref: "main" }));
+  const repeated = preparedTip(automatic());
+  git("branch", "-f", "main", "HEAD");
+  const resumed = run(["review", first.path]);
+
+  assert.equal(repeated.requestId, first.requestId);
+  assert.equal(resumed.status, 0, resumed.stderr);
+  assert.equal(JSON.parse(resumed.stdout)[0].reviewRequest.requestId, first.requestId);
+});
+
+for (const [description, change] of [
+  ["target branch", { targetBranch: "release" }],
+  ["pull request", { number: 43 }],
+  ["confirmation", { bindTarget: false }],
+  ["review scope", { finalReview: true }],
+]) {
+  test(`changing GitHub tip ${description} cannot reuse or resume the earlier request`, async t => {
+    const { automatic, run } = await githubTipFixture(t);
+
+    const first = preparedTip(automatic());
+    const different = preparedTip(automatic(change));
+    const [old] = JSON.parse(run(["review", first.path]).stdout);
+
+    assert.notEqual(different.requestId, first.requestId);
+    assert.equal(old.status, "SUPERSEDED");
+    assert.equal(old.reviewRequest, undefined);
+  });
+}
+
+test("changed provider guidance needs a fresh GitHub tip request even with the same confirmed revisions", async t => {
+  const { automatic, provider } = await githubTipFixture(t);
+  const first = preparedTip(automatic());
+  const newGuidance = "Explain why the value guard runs before the return.\n";
+  await writeFile(join(provider, "standard.md"), newGuidance);
+
+  const repeated = preparedTip(automatic({ ref: "main" }));
+
+  assert.notEqual(repeated.requestId, first.requestId);
+  assert.equal(repeated.standard.sourceDetails.text, newGuidance);
+});
+
+test("a changed verifier generation needs a fresh GitHub tip request", async t => {
+  const { automatic } = await githubTipFixture(t);
+  const generation = { id: randomUUID(), digest: "a".repeat(64), packages: [] };
+  const first = preparedTip(automatic({ generation }));
+
+  const repeated = preparedTip(automatic({
+    ref: "main",
+    generation: { ...generation, id: randomUUID(), digest: "b".repeat(64) },
+  }));
+
+  assert.notEqual(repeated.requestId, first.requestId);
+});
+
+test("resuming a GitHub tip request cannot move it to a new checkout head", async t => {
+  const { automatic, git, run } = await githubTipFixture(t);
+  const first = preparedTip(automatic());
+  git("commit", "--quiet", "--allow-empty", "-m", "Advance topic");
+
+  const resumed = run(["review", first.path]);
+
+  assert.equal(resumed.status, 0, resumed.stderr);
+  const [old] = JSON.parse(resumed.stdout);
+  assert.equal(old.status, "SUPERSEDED");
+  assert.equal(old.reviewRequest, undefined);
+});
+
+test("an unconfirmed intended target blocks the automatic tip instead of consuming a pending request", async t => {
+  const { automatic } = await githubTipFixture(t);
+  const first = preparedTip(automatic());
+
+  const mismatched = automatic({ observedTarget: "release" });
+  const repeated = preparedTip(automatic({ ref: "main" }));
+
+  assert.equal(mismatched.status, 1);
+  const [block] = JSON.parse(mismatched.stdout);
+  assert.equal(block.id, "verifier:pr-eligibility");
+  assert.equal(block.status, "BLOCKED");
+  assert.equal(repeated.requestId, first.requestId);
+});
 
 test("when automatic receives a larger source cap, it recovers a full authenticated historical deletion", async t => {
   // Arrange

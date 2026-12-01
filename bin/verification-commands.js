@@ -57,8 +57,8 @@ export function registerVerificationCommands(program) {
     .option("--progress", "report coordinator and check progress to stderr even when piped")
     .option("--worktree", "inspect current worktree changes instead of supplied paths")
     .addOption(base)
-    .option("--github-pr <url>", "identify the GitHub PR for viewed files or prior test evidence")
-    .option("--target-branch <name>", "confirm the final review target for prior test evidence")
+    .option("--github-pr <url>", "identify the GitHub PR for routine tip scope or prior test evidence")
+    .option("--target-branch <name>", "identify the exact GitHub PR target for tip scope or prior test evidence")
     .option("--final-review", "review cumulative PR hunks instead of just the tip commit; requires --base")
     .option("--whole-file <path...>", "include unchanged lines in these selected PR files for cleanup; requires --base")
     .option("--full", "select all applicable checks without widening the source scope; requires --request")
@@ -224,6 +224,7 @@ async function verifyAutomatic(paths, options) {
   if (options.base && !paths.length && !options.wholeFile && !options.full && !options.finalReview) {
     githubPr = options.githubPr;
   }
+  const tipTargetBranch = githubPr ? options.targetBranch : undefined;
   let selectedPaths = paths;
   if (options.base !== undefined && intent) {
     // Host-supplied paths describe the transcript; they do not authorize a draft audit.
@@ -243,6 +244,7 @@ async function verifyAutomatic(paths, options) {
     worktree: options.worktree,
     base: options.base,
     githubPr,
+    tipTargetBranch,
     priorReview,
     finalReview: options.finalReview,
     wholeFile: options.wholeFile,
@@ -257,7 +259,7 @@ async function verifyAutomatic(paths, options) {
     "automatic",
     scope,
     options,
-    () => automaticResults(cwd, selectedPaths, options, intent, waiver, githubPr, priorReview),
+    () => automaticResults(cwd, selectedPaths, options, intent, waiver, { githubPr, tipTargetBranch, priorReview }),
     progress,
   );
   await writeResults(results, options);
@@ -300,7 +302,7 @@ function deliveryReviewScope(options, intent, paths) {
   if (intent || (!paths.length && !options.wholeFile)) return "commit";
 }
 
-async function automaticResults(cwd, paths, options, intent, waiver, githubPr, priorReview) {
+async function automaticResults(cwd, paths, options, intent, waiver, { githubPr, tipTargetBranch, priorReview }) {
   let selectionReason = intent?.selectionReason ?? "manual-automatic";
   if (options.finalReview) selectionReason = "full-delivery";
   else if (intent?.selectionReason === "explicit-work-level") selectionReason = `explicit-${intent.level}`;
@@ -325,6 +327,7 @@ async function automaticResults(cwd, paths, options, intent, waiver, githubPr, p
       changedPaths: paths,
       baseRef: options.base,
       githubPr,
+      tipTargetBranch,
       priorReview,
       reviewScope: deliveryReviewScope(options, intent, paths),
       wholeFilePaths: options.wholeFile,
