@@ -490,7 +490,7 @@ export default async function verifierPlugin(pi) {
 
       if (action === "timings" && rest.length === 0) {
         const result = await runtimeCommand(agentDir, cwd, ["timings", "--reporter", "json"]);
-        return notifyRuntimeReport(ctx, result, formatSlashTimings);
+        return notifyRuntimeReport(ctx, result, runs => formatSlashTimings(runs, runtimePaths(agentDir).launcher));
       }
 
       if (action === "demo" && rest.length === 0) {

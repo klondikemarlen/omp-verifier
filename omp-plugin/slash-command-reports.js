@@ -73,12 +73,12 @@ export function formatSlashChecks({ checks, blockedResults }) {
   return lines.join("\n");
 }
 
-export function formatSlashTimings(runs) {
+export function formatSlashTimings(runs, launcher) {
   if (runs.length === 0) {
     return "No recorded verification runs in this working directory.\nRun checks: /verifier verify";
   }
 
-  return `Recent verification runs in this directory: ${runs.length}\n\n${formatRunTimings(runs)}`;
+  return `Recent verification runs in this directory: ${runs.length}\n\n${formatRunTimings(runs, launcher)}`;
 }
 
 export function formatSlashGeneration(action, result) {

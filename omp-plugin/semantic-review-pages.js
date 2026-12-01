@@ -136,8 +136,8 @@ export function shortReviewRequestId({ requestId }) {
   return undefined;
 }
 
-export function resumeReviewCommand(requestArgument) {
-  return `node ${quoteShellArgument(COORDINATOR_PATH)} review ${quoteShellArgument(requestArgument)} --resume --reporter text`;
+export function resumeReviewCommand(requestArgument, coordinator = COORDINATOR_PATH) {
+  return `node ${quoteShellArgument(coordinator)} review ${quoteShellArgument(requestArgument)} --resume --reporter text`;
 }
 
 function nextReviewCommand(requestArgument, nextPageIndex, batchIndex) {
