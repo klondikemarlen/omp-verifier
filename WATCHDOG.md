@@ -65,7 +65,11 @@ For an eligible PR review with current authored edits, resolve candidate paths a
 
 Run `node {{OMP_VERIFIER_CLI}} automatic --base <actual-PR-base> --reporter text --failures-only` with the current host-injected `--request` in the owning checkout. Ordinary review compares the published tip with its first parent, limited to PR paths. Transcript hints do not select drafts. For the final pre-merge review, add `--final-review` to review accumulated hunks from the PR merge base; a commit verdict cannot satisfy that gate. `--full` selects all applicable checks without widening either comparison. Reconfirm live target, base and head before relying on a result.
 
-For routine GitHub tip checks, pass `--github-pr <confirmed-PR-URL>`. Skip optional matches marked viewed by the authenticated viewer; this is not a PASS. If the viewed-file list is unavailable, review the usual scope. Omit the option for an explicit review of named files or checks. Required checks and cumulative final review do not use viewed state.
+For routine GitHub tip checks, pass `--github-pr <confirmed-PR-URL> --target-branch <actual-target-branch>` when preparing the scope, including before handing it to a named reviewer. The coordinator can reuse an equivalent request whether `--base` is a ref or its SHA, but only for the same confirmed PR, target, revisions, and selected evidence.
+
+Before preparing an already delegated review again, establish whether the named verifier is still reviewing those same requests. A launch, a PENDING handle, a page receipt, or a prose claim alone does not establish a live owner or PASS. When no active owner is confirmed, continue from existing handles only if their exact live scope still matches; do not prepare another run merely to get new handles. Independent checks and cumulative final review retain their own triggers.
+
+Routine GitHub tip checks skip optional matches marked viewed by the authenticated viewer; this is not a PASS. If the viewed-file list is unavailable, review the usual scope. Omit these options for an explicit review of named files or checks. Required checks and cumulative final review do not use viewed state.
 
 For GitHub final review, pass `--github-pr <confirmed-PR-URL> --target-branch <actual-target-branch>`. After a changelog-only fixup, a test check may present the prior assessment and matching current citations. Decide the rubric on this head; do not copy the verdict. Use `review <current-request> --reporter json` for the complete current evidence.
 
