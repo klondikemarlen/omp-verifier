@@ -14,7 +14,7 @@ const MAX_TREE_PATH_ARGUMENT_BYTES = 96_000;
 const MAX_TREE_BATCH_PATHS = 2_000;
 const SURROUNDING_RADIUS = 3;
 
-export async function prepareDeliveryHunks(root, { changedPaths, supportingPaths, surroundingSelectors, delivery }) {
+export async function prepareDeliveryHunks(root, { changedPaths, supportingPaths, pinnedSupport, delivery }) {
   const { comparisonCommit, headCommit, deletedPaths, lineRanges, removedLineRanges } = delivery;
   const changed = new Set(changedPaths);
   const deleted = new Set(deletedPaths);
@@ -68,15 +68,30 @@ export async function prepareDeliveryHunks(root, { changedPaths, supportingPaths
     }
   }
 
-  for (const anchor of surroundingSelectors) {
-    validateSurroundingAnchor(anchor, selections.get(anchor.path));
+  for (const selection of pinnedSupport) {
+    if (selection.kind === "surrounding") {
+      validateSurroundingAnchor(selection, selections.get(selection.path));
+    } else {
+      if (!hasPinnedRevisions) {
+        throw new Error("--supporting-range requires pinned comparison and head revisions");
+      }
+      headPaths.add(selection.path);
+    }
   }
 
   const comparisonBlobs = await readRevisionBlobs(root, comparisonCommit, comparisonPaths);
   const headBlobs = await readRevisionBlobs(root, headCommit, headPaths);
 
-  let lastSurroundingBlob;
-  let lastSurroundingObject;
+  let lastSupportBlob;
+  let lastSupportObject;
+
+  async function readSupportBlob(object) {
+    if (object !== lastSupportObject) {
+      lastSupportBlob = await textBlob(root, object);
+      lastSupportObject = object;
+    }
+    return lastSupportBlob;
+  }
 
   async function readHunks(path, maxBytes) {
     const selection = selections.get(path);
@@ -100,6 +115,32 @@ export async function prepareDeliveryHunks(root, { changedPaths, supportingPaths
     });
   }
 
+  async function readPinnedSupport(selection, maxBytes, admitted) {
+    if (selection.kind === "surrounding") {
+      return readSurrounding(selection, maxBytes, admitted);
+    }
+
+    const { path, startLine, endLine, selector } = selection;
+    const object = selectedBlob(headBlobs, path);
+    if (!object) {
+      throw new Error("path is not tracked at the pinned delivery head");
+    }
+    const blob = await readSupportBlob(object);
+    const records = [];
+    appendExcerptRecords(records, blob, [[startLine, endLine]], {
+      path,
+      state: "present",
+      reference: `${headCommit}:${path}`,
+      source: "supporting-hunk",
+      selector,
+    }, {
+      remainingBytes: maxBytes,
+      exceeded: `supporting range exceeds the remaining ${maxBytes}-byte pinned evidence allowance`,
+      outOfBounds: "line range is outside the committed source",
+    });
+    return records;
+  }
+
   async function readSurrounding({ path, state, line, selector }, maxBytes, admitted) {
     const selection = selections.get(path);
     const { sourcePath, beforeRanges, afterRanges } = selection;
@@ -115,15 +156,12 @@ export async function prepareDeliveryHunks(root, { changedPaths, supportingPaths
       changedRanges = beforeRanges;
       reference = `${comparisonCommit}:${sourcePath}`;
     }
-    if (object !== lastSurroundingObject) {
-      lastSurroundingBlob = await textBlob(root, object);
-      lastSurroundingObject = object;
-    }
+    const blob = await readSupportBlob(object);
     const alreadyCaptured = admitted.filter(record =>
       record.selector && record.reference === reference && record.path === path && record.state === state);
-    const ranges = surroundingRanges(lastSurroundingBlob, line, changedRanges, alreadyCaptured);
+    const ranges = surroundingRanges(blob, line, changedRanges, alreadyCaptured);
     const records = [];
-    appendExcerptRecords(records, lastSurroundingBlob, ranges, {
+    appendExcerptRecords(records, blob, ranges, {
       path,
       state,
       reference,
@@ -136,7 +174,7 @@ export async function prepareDeliveryHunks(root, { changedPaths, supportingPaths
     return records.filter(record => record.content.trim());
   }
 
-  return { readHunks, readSurrounding };
+  return { readHunks, readPinnedSupport };
 }
 
 // Callers use normalizedProjectPath to enforce the project boundary first.
@@ -398,13 +436,14 @@ function appendExcerptRecords(records, blob, ranges, identity, budget) {
     });
   }
 
+  const outOfBounds = budget.outOfBounds ?? "changed hunk coordinates are outside the committed source";
   let line = 1;
   let offset = 0;
   for (const [startLine, endLine] of ranges) {
     while (line < startLine) {
       const newline = blob.indexOf(10, offset);
       if (newline === -1) {
-        throw new Error("changed hunk coordinates are outside the committed source");
+        throw new Error(outOfBounds);
       }
       offset = newline + 1;
       line += 1;
@@ -416,7 +455,7 @@ function appendExcerptRecords(records, blob, ranges, identity, budget) {
     let contentEnd = offset;
     while (line <= endLine) {
       if (offset >= blob.length) {
-        throw new Error("changed hunk coordinates are outside the committed source");
+        throw new Error(outOfBounds);
       }
 
       const newline = blob.indexOf(10, offset);

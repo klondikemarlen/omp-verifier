@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import { captureSemanticContext } from "#root/omp-plugin/semantic-context.js";
 import { semanticContextMissing } from "#root/omp-plugin/semantic-context-missing.js";
+import { pinnedSupportScope, retainedPinnedSupport } from "#root/omp-plugin/semantic-pinned-support.js";
 
 const LIMITS = Object.freeze({ maxBatchBytes: 256_000, maxBatchFiles: 256, maxBatches: 32 });
 const SOURCE_GROUPS = ["changedCode", "projectGuidance", "targetedContext", "externalContext", "callers", "siblings"];
@@ -17,7 +18,7 @@ function continuationFingerprint(options, requiredContext, batches, captures) {
     contextPaths: options.contextPaths ?? [],
     callerContextPaths: options.callerContextPaths ?? [],
     externalContextPaths: options.externalContextPaths ?? [],
-    ...(options.surroundingPaths?.length ? { surroundingPaths: options.surroundingPaths } : {}),
+    ...pinnedSupportScope(retainedPinnedSupport(options)),
     maxSourceBytes: options.maxSourceBytes ?? batches[0].context.evidenceBudget.maxSourceBytes,
     maxContextPaths: options.maxContextPaths,
     sourceRecovery: options.sourceRecovery ? {
@@ -256,7 +257,7 @@ export async function validateSemanticContinuation(payload) {
       contextPaths: scope.contextPaths,
       callerContextPaths: scope.callerContextPaths,
       externalContextPaths: scope.externalContextPaths,
-      surroundingPaths: scope.surroundingPaths,
+      pinnedSupportSelectors: retainedPinnedSupport(scope),
       externalSnapshot: previousContext.externalContext,
       previousContext,
       maxSourceBytes: scope.maxSourceBytes,
