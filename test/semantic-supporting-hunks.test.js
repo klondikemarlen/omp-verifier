@@ -365,32 +365,19 @@ const DISTANT_NOTES = [
   "Retry delays are measured in milliseconds.",
 ];
 
-function createPinnedRangeDelivery(t, { before = {}, symlinks } = {}) {
-  const notes = [
-    ...Array.from({ length: 68 }, (_, index) => `Retry example ${index + 1}.`),
-    "Additional retry notes:",
-    ...DISTANT_NOTES,
-    "End of retry notes.",
-    "",
-  ].join("\n");
-  return createDocumentationDelivery(t, {
-    policy: {
-      standard: "Document the retry limit implemented by the delivery.",
-      pathTriggers: ["docs/*.md"],
-      requiredContext: ["changed-code"],
-      question: "Does the retry limit match?",
-    },
-    before: {
-      [DOC.path]: `Requests retry once.\n${notes}`,
-      [PINNED_DEFAULTS]: `${PINNED_DEFAULT_LINES.join("\n")}\n`,
-      ...before,
-    },
-    after: {
-      [DOC.path]: `${DOC.quote}\n${notes}`,
-    },
-    symlinks,
-  });
-}
+const RETRY_NOTES = [
+  ...Array.from({ length: 68 }, (_, index) => `Retry example ${index + 1}.`),
+  "Additional retry notes:",
+  ...DISTANT_NOTES,
+  "End of retry notes.",
+  "",
+].join("\n");
+const RETRY_POLICY = {
+  standard: "Document the retry limit implemented by the delivery.",
+  pathTriggers: ["docs/*.md"],
+  requiredContext: ["changed-code"],
+  question: "Does the retry limit match?",
+};
 
 function runRangeReview(fixture, { reviewRequest }, selectors = []) {
   const run = spawnSync(process.execPath, [
@@ -412,7 +399,16 @@ function runRangeReview(fixture, { reviewRequest }, selectors = []) {
 }
 
 test("new pinned ranges renew a completed BLOCKED review without widening finding scope", async t => {
-  const fixture = await createPinnedRangeDelivery(t);
+  const fixture = await createDocumentationDelivery(t, {
+    policy: RETRY_POLICY,
+    before: {
+      [DOC.path]: `Requests retry once.\n${RETRY_NOTES}`,
+      [PINNED_DEFAULTS]: `${PINNED_DEFAULT_LINES.join("\n")}\n`,
+    },
+    after: {
+      [DOC.path]: `${DOC.quote}\n${RETRY_NOTES}`,
+    },
+  });
   const prepared = await fixture.prepare("final");
   const distantSelector = `${DOC.path}#L71-L72`;
   const defaultsSelector = `${PINNED_DEFAULTS}#L2-L3`;
@@ -509,9 +505,15 @@ test("invalid pinned range selections are rejected without replacing the request
   const symlinkPath = "src/defaults-link.js";
   const binaryPath = "src/defaults.bin";
   const untrackedPath = "src/local-defaults.js";
-  const fixture = await createPinnedRangeDelivery(t, {
+  const fixture = await createDocumentationDelivery(t, {
+    policy: RETRY_POLICY,
     before: {
+      [DOC.path]: "Requests retry once.\n",
+      [PINNED_DEFAULTS]: `${PINNED_DEFAULT_LINES.join("\n")}\n`,
       [binaryPath]: "first line looks like text\n\x00binary payload\n",
+    },
+    after: {
+      [DOC.path]: `${DOC.quote}\n`,
     },
     symlinks: {
       [symlinkPath]: "retry-defaults.js",
@@ -542,7 +544,15 @@ test("invalid pinned range selections are rejected without replacing the request
 });
 
 test("pinned range review accepts eight selectors and 64 lines but rejects more", async t => {
-  const fixture = await createPinnedRangeDelivery(t);
+  const fixture = await createDocumentationDelivery(t, {
+    policy: RETRY_POLICY,
+    before: {
+      [DOC.path]: `Requests retry once.\n${RETRY_NOTES}`,
+    },
+    after: {
+      [DOC.path]: `${DOC.quote}\n${RETRY_NOTES}`,
+    },
+  });
   const prepared = await fixture.prepare("commit");
   const selectors = [
     `${DOC.path}#L2-L65`,
@@ -571,11 +581,16 @@ test("pinned ranges share a 16000-byte evidence budget across files", async t =>
   const firstPath = "src/first-policy.txt";
   const secondPath = "src/second-policy.txt";
   const extraPath = "src/retry-mode.txt";
-  const fixture = await createPinnedRangeDelivery(t, {
+  const fixture = await createDocumentationDelivery(t, {
+    policy: RETRY_POLICY,
     before: {
+      [DOC.path]: "Requests retry once.\n",
       [firstPath]: `${"x".repeat(8_000)}\n`,
       [secondPath]: `${"é".repeat(4_000)}\n`,
       [extraPath]: "y\n",
+    },
+    after: {
+      [DOC.path]: `${DOC.quote}\n`,
     },
   });
   const prepared = await fixture.prepare("commit");
