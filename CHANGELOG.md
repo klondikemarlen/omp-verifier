@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.44.2 - 2026-12-01
+
+- Scoped readability handoffs now ask the primary to pass along the accepted task and its source, so the reviewer can distinguish an intentional change from unrelated edits.
+
 ## 1.44.1 - 2026-11-30
 
 - Commit and final reviews make fewer Git calls when checking changed files, without changing which lines are reviewed.
