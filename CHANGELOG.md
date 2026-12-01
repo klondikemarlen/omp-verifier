@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.46.0 - 2026-12-01
+
+- Final PR reviewers can cite exact lines from a public dependency pinned to a GitHub commit without adding that dependency to the review scope.
+
 ## 1.45.0 - 2026-12-01
 
 - Reviewers can use `--supporting-range` to check unchanged code that explains a PR change, without asking the operator to widen the review or turning those lines into finding targets.
