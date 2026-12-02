@@ -867,24 +867,30 @@ export async function readSemanticEvaluation({
         packageName: stored.payload.standard.sourceDetails.package,
       };
       const renewalReason = requestRenewalReason(newPinnedSelectors, hasLimitChange, hasContextChanges);
-      const result = await captureRequest({
-        check,
-        repositoryRoot: target.repositoryRoot,
-        changedPaths: stored.payload.scope.changedPaths,
-        contextPaths: additionalContextPaths,
-        callerContextPaths: additionalCallerContext,
-        externalContextPaths: additionalExternalContext,
-        pinnedSupportSelectors: additionalPinnedSupport,
-        maxSourceBytes: stored.payload.scope.maxSourceBytes,
-        maxContextPaths: maxContextPaths === undefined ? stored.payload.scope.maxContextPaths : contextPathLimit,
-        sourceRecovery: stored.payload.scope.sourceRecovery,
-        previousContext: previousSourceContext(stored.payload),
-        automaticScope: stored.payload.scope.automatic,
-        continuation: continuation || Boolean(stored.payload.continuation),
-        selectionReason: stored.diagnostics?.selectionReason,
-        renewalReason,
-        previousRequestId: stored.payload.requestId,
-      });
+      let result;
+      try {
+        result = await captureRequest({
+          check,
+          repositoryRoot: target.repositoryRoot,
+          changedPaths: stored.payload.scope.changedPaths,
+          contextPaths: additionalContextPaths,
+          callerContextPaths: additionalCallerContext,
+          externalContextPaths: additionalExternalContext,
+          pinnedSupportSelectors: additionalPinnedSupport,
+          maxSourceBytes: stored.payload.scope.maxSourceBytes,
+          maxContextPaths: maxContextPaths === undefined ? stored.payload.scope.maxContextPaths : contextPathLimit,
+          sourceRecovery: stored.payload.scope.sourceRecovery,
+          previousContext: previousSourceContext(stored.payload),
+          automaticScope: stored.payload.scope.automatic,
+          continuation: continuation || Boolean(stored.payload.continuation),
+          selectionReason: stored.diagnostics?.selectionReason,
+          renewalReason,
+          previousRequestId: stored.payload.requestId,
+        });
+      } catch (error) {
+        return reviewRequestBlock(target, error);
+      }
+
       if (newPinnedSelectors.length) {
         requireAdmittedPinnedSupport(stored.payload, result.payload, newPinnedSelectors, Boolean(finalResult));
       }
@@ -905,7 +911,7 @@ export async function readSemanticEvaluation({
       return pending;
     });
   } catch (error) {
-    return reviewRequestBlock(target, error, contextPaths);
+    return requestBlock(target.checkId, error);
   }
 }
 

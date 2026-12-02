@@ -1,4 +1,4 @@
-import { isUnchangedPinnedFile } from "#root/omp-plugin/semantic-delivery-hunks.js";
+import { classifyPinnedContextPaths } from "#root/omp-plugin/semantic-delivery-hunks.js";
 
 export class MissingSemanticRequestState extends Error {
   constructor() {
@@ -6,10 +6,10 @@ export class MissingSemanticRequestState extends Error {
   }
 }
 
-export class OutsideDeliveryContextPath extends Error {
-  constructor(path, delivery) {
-    super(`supporting context path is outside the current delivery: ${path}. Evidence outside the permitted changed hunks requires an explicit manual audit.`);
-    this.path = path;
+export class OutsideDeliveryContextPaths extends Error {
+  constructor(paths, delivery) {
+    super(`Supporting context outside the current delivery: ${[...paths].join(", ")}.`);
+    this.paths = paths;
     this.delivery = delivery;
   }
 }
@@ -28,20 +28,28 @@ export function requestBlock(id, error) {
   return result;
 }
 
-export async function reviewRequestBlock({ checkId, repositoryRoot }, error, contextPaths) {
-  if (!(error instanceof OutsideDeliveryContextPath) || !contextPaths.includes(error.path)
-    || !await isUnchangedPinnedFile(repositoryRoot, error.path, error.delivery)) {
+export async function reviewRequestBlock({ checkId, repositoryRoot }, error) {
+  if (!(error instanceof OutsideDeliveryContextPaths)) {
     return requestBlock(checkId, error);
   }
 
-  const selector = `${error.path}#Lstart-Lend`;
+  const { unchanged, unavailable } = await classifyPinnedContextPaths(repositoryRoot, error.paths, error.delivery);
+  const evidence = ["--context requires another changed hunk. No part of this batch was admitted."];
+  const nextCheck = ["Use the same current request in the owning checkout."];
+  if (unavailable.length) {
+    evidence.push(`Not established as unchanged regular files in the pinned comparison: ${unavailable.map(path => JSON.stringify(path)).join(", ")}.`);
+    nextCheck.push("Omit those paths from the retry. If their evidence remains necessary, name the missing prerequisite separately.");
+  }
+  if (unchanged.length) {
+    const selectors = unchanged.map(path => JSON.stringify(`${path}#Lstart-Lend`));
+    nextCheck.push(`Locate the material lines at the pinned head, then retry with --supporting-range for the relevant selectors: ${selectors.join(", ")}. Replace start and end with actual line numbers before assessing.`);
+  }
+
   return {
     id: checkId,
     status: "BLOCKED",
     summary: "Ordinary context rejected",
-    evidence: `--context requires another changed hunk; ${error.path} is unchanged in the pinned comparison.`,
-    nextCheck: "Use the same current request in the owning checkout. If you can identify the exact relevant lines of committed text, "
-      + `replace --context for this file with review --supporting-range using the selector ${JSON.stringify(selector)}. `
-      + "If the lines cannot be located or admitted, report that specific prerequisite.",
+    evidence: evidence.join(" "),
+    nextCheck: nextCheck.join(" "),
   };
 }

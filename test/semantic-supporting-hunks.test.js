@@ -455,7 +455,7 @@ function runRangeReview(fixture, { reviewRequest }, selectors = []) {
 }
 
 for (const reviewScope of ["commit", "final"]) {
-  test(`when ordinary context rejects an unchanged file in a ${reviewScope} hunk review, the reviewer can recover exact pinned lines`, async t => {
+  test(`when a ${reviewScope} context batch mixes pinned and unavailable files, the reviewer can recover exact pinned lines`, async t => {
     // Arrange
     const fixture = await createDocumentationDelivery(t, {
       policy: RETRY_POLICY,
@@ -467,10 +467,13 @@ for (const reviewScope of ["commit", "final"]) {
     });
     const prepared = await fixture.prepare(reviewScope);
     await fixture.write(PINNED_DEFAULTS, "export const retryLimit = 99;\n");
+    const dependency = "node_modules/retry/index.d.ts";
+    await mkdir(join(fixture.root, "node_modules/retry"), { recursive: true });
+    await fixture.write(dependency, "export const privateDependency = true;\n");
 
-    // Act: request ordinary context before locating the exact relevant lines.
+    // Act: the unavailable dependency sorts before the tracked file.
     const rejected = spawnSync(process.execPath, [
-      CLI, "review", prepared.reviewRequest.path, "--reporter", "text", "--context", PINNED_DEFAULTS,
+      CLI, "review", prepared.reviewRequest.path, "--reporter", "text", "--context", `./${PINNED_DEFAULTS}`, "--context", dependency,
     ], { cwd: fixture.root, encoding: "utf8", env: { ...process.env, PI_CODING_AGENT_DIR: join(fixture.root, "agent") } });
 
     // Assert: the operation failed without replacing the current request or returning source.
@@ -478,7 +481,9 @@ for (const reviewScope of ["commit", "final"]) {
     const rejectionText = rejected.stdout.replace(/\s+/g, " ");
     assert.match(rejectionText, /^BLOCKED\b/);
     assert.match(rejectionText, /same current request/);
-    assert.ok(rejectionText.includes(`review --supporting-range using the selector "${PINNED_DEFAULTS}#Lstart-Lend"`));
+    assert.ok(rejectionText.includes(`Not established as unchanged regular files in the pinned comparison: "${dependency}"`));
+    assert.ok(rejectionText.includes(`--supporting-range for the relevant selectors: "${PINNED_DEFAULTS}#Lstart-Lend"`));
+    assert.ok(!rejectionText.includes(`${dependency}#L`));
     assert.doesNotMatch(rejectionText, /manual audit|prepare fresh verification|export const/);
     const { reviewResult: retained } = runRangeReview(fixture, prepared);
     assert.equal(retained.reviewRequest.requestId, prepared.reviewRequest.requestId);
