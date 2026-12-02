@@ -19,7 +19,7 @@ import { matchPriorAssessment, priorAssessmentResultHash } from "#root/omp-plugi
 import { tryClaimRequestLease } from "#root/omp-plugin/file-lease.js";
 import { currentVerificationRestart } from "#root/omp-plugin/verification-restart.js";
 import { waivedVerificationResult } from "#root/omp-plugin/waived-verification-result.js";
-import { blocked, MissingSemanticRequestState, requestBlock } from "#root/omp-plugin/semantic-request-errors.js";
+import { blocked, MissingSemanticRequestState, requestBlock, reviewRequestBlock } from "#root/omp-plugin/semantic-request-errors.js";
 import {
   GENERATION,
   InvalidSemanticRequestFilename,
@@ -905,7 +905,7 @@ export async function readSemanticEvaluation({
       return pending;
     });
   } catch (error) {
-    return requestBlock(target.checkId, error);
+    return reviewRequestBlock(target, error, contextPaths);
   }
 }
 
