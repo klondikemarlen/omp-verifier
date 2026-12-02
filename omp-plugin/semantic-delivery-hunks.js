@@ -182,14 +182,24 @@ export function hasExactGitPathSegments(path) {
   return path.isWellFormed() && !path.includes("\0") && !path.split("/").some(part => !part || part === ".");
 }
 
-export async function isUnchangedPinnedFile(root, path, { comparisonCommit, headCommit }) {
-  const paths = new Set([path]);
+export async function classifyPinnedContextPaths(root, paths, { comparisonCommit, headCommit }) {
   const [comparison, head] = await Promise.all([
     readRevisionBlobs(root, comparisonCommit, paths),
     readRevisionBlobs(root, headCommit, paths),
   ]);
-  const headBlob = head.get(path);
-  return typeof headBlob === "string" && comparison.get(path) === headBlob;
+  const unchanged = [];
+  const unavailable = [];
+
+  for (const path of paths) {
+    const headBlob = head.get(path);
+    if (typeof headBlob === "string" && comparison.get(path) === headBlob) {
+      unchanged.push(path);
+    } else {
+      unavailable.push(path);
+    }
+  }
+
+  return { unchanged, unavailable };
 }
 
 function validateSurroundingAnchor({ state, line, selector }, selection) {

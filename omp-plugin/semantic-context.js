@@ -14,7 +14,7 @@ import {
   readDeliveryProjectText,
   readProjectText,
 } from "#root/omp-plugin/semantic-project-source.js";
-import { OutsideDeliveryContextPath } from "#root/omp-plugin/semantic-request-errors.js";
+import { OutsideDeliveryContextPaths } from "#root/omp-plugin/semantic-request-errors.js";
 import { captureChangedSource, MAX_TARGETED_RANGE_BYTES, validateSourceRecovery } from "#root/omp-plugin/semantic-required-source.js";
 import { discoverSourceCandidates } from "#root/omp-plugin/semantic-source-candidates.js";
 import { deliveryGuidance, inventoryProjectSource, readUnavailableSourceStates } from "#root/omp-plugin/semantic-source-inventory.js";
@@ -308,6 +308,7 @@ function selectContextPaths({ changedPaths, contextPaths, callerContextPaths, ex
 function validateSupportingPaths({ contextPaths, changedPaths, deliveryPaths, delivery, previousContext }) {
   const renames = delivery.renames ?? [];
   const rejections = new Map();
+  const outsidePaths = new Set();
   for (const path of contextPaths) {
     const exactPath = hasExactGitPathSegments(path);
     const outsideDelivery = !deliveryPaths.has(path);
@@ -336,12 +337,17 @@ function validateSupportingPaths({ contextPaths, changedPaths, deliveryPaths, de
       record.path === path && record.source === "supporting-hunk" && !record.selector);
     if (!retained) {
       if (exactPath && outsideDelivery) {
-        throw new OutsideDeliveryContextPath(path, delivery);
+        outsidePaths.add(path);
+        continue;
       }
 
       throw new Error(`${reason}: ${path}. Evidence outside the permitted changed hunks requires an explicit manual audit.`);
     }
     rejections.set(path, reason);
+  }
+
+  if (outsidePaths.size) {
+    throw new OutsideDeliveryContextPaths(outsidePaths, delivery);
   }
   return rejections;
 }
