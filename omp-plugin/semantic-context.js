@@ -14,6 +14,7 @@ import {
   readDeliveryProjectText,
   readProjectText,
 } from "#root/omp-plugin/semantic-project-source.js";
+import { OutsideDeliveryContextPath } from "#root/omp-plugin/semantic-request-errors.js";
 import { captureChangedSource, MAX_TARGETED_RANGE_BYTES, validateSourceRecovery } from "#root/omp-plugin/semantic-required-source.js";
 import { discoverSourceCandidates } from "#root/omp-plugin/semantic-source-candidates.js";
 import { deliveryGuidance, inventoryProjectSource, readUnavailableSourceStates } from "#root/omp-plugin/semantic-source-inventory.js";
@@ -87,7 +88,7 @@ export async function captureSemanticContext({
         contextPaths: normalizedContextPaths,
         changedPaths: normalizedChangedPaths,
         deliveryPaths,
-        renames: delivery.renames ?? [],
+        delivery,
         previousContext,
       });
     }
@@ -304,13 +305,16 @@ function selectContextPaths({ changedPaths, contextPaths, callerContextPaths, ex
   return { normalizedChangedPaths, normalizedContextPaths, callerSourcePaths, requestedContext, externalSelectors };
 }
 
-function validateSupportingPaths({ contextPaths, changedPaths, deliveryPaths, renames, previousContext }) {
+function validateSupportingPaths({ contextPaths, changedPaths, deliveryPaths, delivery, previousContext }) {
+  const renames = delivery.renames ?? [];
   const rejections = new Map();
   for (const path of contextPaths) {
+    const exactPath = hasExactGitPathSegments(path);
+    const outsideDelivery = !deliveryPaths.has(path);
     let reason;
-    if (!hasExactGitPathSegments(path)) {
+    if (!exactPath) {
       reason = "supporting context must be an exact project-relative path";
-    } else if (!deliveryPaths.has(path)) {
+    } else if (outsideDelivery) {
       reason = "supporting context path is outside the current delivery";
     } else {
       const destinations = renames.filter(rename => rename.to === path);
@@ -331,6 +335,10 @@ function validateSupportingPaths({ contextPaths, changedPaths, deliveryPaths, re
     const retained = previousContext?.targetedContext?.some(record =>
       record.path === path && record.source === "supporting-hunk" && !record.selector);
     if (!retained) {
+      if (exactPath && outsideDelivery) {
+        throw new OutsideDeliveryContextPath(path, delivery);
+      }
+
       throw new Error(`${reason}: ${path}. Evidence outside the permitted changed hunks requires an explicit manual audit.`);
     }
     rejections.set(path, reason);

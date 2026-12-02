@@ -17,7 +17,7 @@ const BEFORE = { path: SOURCE, line: 2, state: "deleted", quote: "export const r
 const HEAD = { path: SOURCE, line: 3, state: "present", quote: "export const retryLimit = 3;" };
 const SENTINEL = "// unchanged implementation sentinel";
 const HEAD_COMMENT = "// Retry limit applies per request.";
-const UNRELATED = "src/format.js";
+const UNTRACKED = "src/format.js";
 
 async function createDocumentationDelivery(t, { policy, before, after, symlinks = {} }) {
   const root = await mkdtemp(join(tmpdir(), "omp-verifier-supporting-hunks-"));
@@ -235,7 +235,6 @@ test("when hunk review receives unsupported selectors, it rejects them without r
     before: {
       [DOC.path]: "Requests retry once.\n",
       [SOURCE]: `${SENTINEL}\nexport const retryLimit = 1;\n`,
-      [UNRELATED]: "export const format = 'plain';\n",
     },
     after: {
       [DOC.path]: "Requests retry up to three times.\n",
@@ -243,10 +242,11 @@ test("when hunk review receives unsupported selectors, it rejects them without r
     },
   });
   const prepared = await fixture.prepare("commit");
+  await fixture.write(UNTRACKED, "export const format = 'plain';\n");
 
   // Act and assert: each rejected selector leaves the original request current.
   for (const options of [
-    { contextPaths: [UNRELATED] },
+    { contextPaths: [UNTRACKED] },
     { contextPaths: [`${SOURCE}#L1-L3`] },
     { callerContextPaths: [SOURCE] },
     { externalContextPaths: [`https://raw.githubusercontent.com/example/project/${fixture.head}/${SOURCE}`] },
@@ -254,6 +254,7 @@ test("when hunk review receives unsupported selectors, it rejects them without r
     const result = await review(fixture, prepared, options);
     assert.equal(result.status, "BLOCKED", JSON.stringify(options));
     assert.match(result.evidence, /context|supporting hunk|manual audit/i);
+    assert.doesNotMatch(result.nextCheck, /--supporting-range/);
   }
   const retained = await review(fixture, prepared);
 
@@ -451,6 +452,59 @@ function runRangeReview(fixture, { reviewRequest }, selectors = []) {
     exitCode: run.status,
     reviewResult,
   };
+}
+
+for (const reviewScope of ["commit", "final"]) {
+  test(`when ordinary context rejects an unchanged file in a ${reviewScope} hunk review, the reviewer can recover exact pinned lines`, async t => {
+    // Arrange
+    const fixture = await createDocumentationDelivery(t, {
+      policy: RETRY_POLICY,
+      before: {
+        [DOC.path]: "Requests retry once.\n",
+        [PINNED_DEFAULTS]: `${PINNED_DEFAULT_LINES.join("\n")}\n`,
+      },
+      after: { [DOC.path]: `${DOC.quote}\n` },
+    });
+    const prepared = await fixture.prepare(reviewScope);
+    await fixture.write(PINNED_DEFAULTS, "export const retryLimit = 99;\n");
+
+    // Act: request ordinary context before locating the exact relevant lines.
+    const rejected = spawnSync(process.execPath, [
+      CLI, "review", prepared.reviewRequest.path, "--reporter", "text", "--context", PINNED_DEFAULTS,
+    ], { cwd: fixture.root, encoding: "utf8", env: { ...process.env, PI_CODING_AGENT_DIR: join(fixture.root, "agent") } });
+
+    // Assert: the operation failed without replacing the current request or returning source.
+    assert.equal(rejected.status, 1, rejected.stderr || rejected.stdout);
+    const rejectionText = rejected.stdout.replace(/\s+/g, " ");
+    assert.match(rejectionText, /^BLOCKED\b/);
+    assert.match(rejectionText, /same current request/);
+    assert.ok(rejectionText.includes(`review --supporting-range using the selector "${PINNED_DEFAULTS}#Lstart-Lend"`));
+    assert.doesNotMatch(rejectionText, /manual audit|prepare fresh verification|export const/);
+    const { reviewResult: retained } = runRangeReview(fixture, prepared);
+    assert.equal(retained.reviewRequest.requestId, prepared.reviewRequest.requestId);
+    assert.deepEqual(retained.reviewRequest.context.targetedContext, []);
+
+    // Act: retry from that same request with the known line coordinates.
+    const selector = `${PINNED_DEFAULTS}#L2-L2`;
+    const { exitCode, reviewResult: renewed } = runRangeReview(fixture, prepared, [selector]);
+
+    // Assert: only the selected committed line is admitted, without changing findings scope.
+    assert.equal(exitCode, 0, renewed.evidence);
+    assert.equal(renewed.status, "PENDING", renewed.evidence);
+    assert.deepEqual(renewed.reviewRequest.scope.changedPaths, [DOC.path]);
+    assert.deepEqual(renewed.reviewRequest.context.changedCode, retained.reviewRequest.context.changedCode);
+    assert.deepEqual(renewed.reviewRequest.context.targetedContext, [{
+      path: PINNED_DEFAULTS,
+      state: "present",
+      reference: `${fixture.head}:${PINNED_DEFAULTS}`,
+      source: "supporting-hunk",
+      selector,
+      partial: true,
+      startLine: 2,
+      endLine: 2,
+      content: { 2: PINNED_DEFAULT_LINES[1] },
+    }]);
+  });
 }
 
 test("new pinned ranges renew a completed BLOCKED review without widening finding scope", async t => {

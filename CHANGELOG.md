@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.47.1 - 2026-12-02
+
+- When commit or final hunk review rejects `--context` for an unchanged project file, it now points reviewers to `--supporting-range` on the same request. They can supply exact committed lines without restarting the review or widening where findings can be reported.
+
 ## 1.47.0 - 2026-12-02
 
 - `diagnostics` retains page deliveries, packet sizes, and measured timing across evidence renewals. Inspect either handle to see what the review had already delivered before the reset, without rereading source or treating an earlier review as approval.
