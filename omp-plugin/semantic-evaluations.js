@@ -436,7 +436,7 @@ async function reconcileAutomaticScope(target, current, { explicitSupport }) {
     changedPaths,
     contextPaths: retainedScope?.contextPaths ?? [],
     callerContextPaths: retainedScope?.callerContextPaths,
-    externalContextPaths: delivery.reviewScope === "final" && !retainPinnedSupport ? undefined : retainedScope?.externalContextPaths,
+    externalContextPaths: delivery.reviewScope !== undefined && !retainPinnedSupport ? undefined : retainedScope?.externalContextPaths,
     pinnedSupportSelectors: retainPinnedSupport ? retainedPinnedSupport(retainedScope) : undefined,
     previousContext: previousSourceContext(payload),
     maxSourceBytes: payload.scope.maxSourceBytes,
@@ -476,7 +476,7 @@ async function reconcileRequest(target, { explicitSupport, externalRequested, sh
   const current = await readStoredRequest(target.cacheDirectory, target.checkId, currentState.requestId, {
     requireCurrent: false,
   });
-  if (externalRequested && current.stored.payload.scope.automatic?.delivery?.reviewScope === "final") {
+  if (externalRequested && current.stored.payload.scope.automatic?.delivery?.reviewScope !== undefined) {
     explicitSupport = "--external-context";
   }
   if (!isCurrent && explicitSupport) {
@@ -692,7 +692,7 @@ export async function prepareSemanticEvaluation({
         changedPaths,
         contextPaths: [...new Set([...(retainedScope?.contextPaths ?? []), ...contextPaths])],
         callerContextPaths: retainedScope?.callerContextPaths,
-        externalContextPaths: delivery?.reviewScope === "final" && !retainPinnedSupport ? undefined : retainedScope?.externalContextPaths,
+        externalContextPaths: delivery?.reviewScope !== undefined && !retainPinnedSupport ? undefined : retainedScope?.externalContextPaths,
         pinnedSupportSelectors: retainPinnedSupport ? retainedPinnedSupport(retainedScope) : undefined,
         previousContext: previousSourceContext(previous?.payload),
         maxSourceBytes: sourceByteLimit,
@@ -799,7 +799,7 @@ export async function readSemanticEvaluation({
       if (!Array.isArray(externalContextPaths)) throw new Error("externalContextPaths must be an array of pinned external selectors");
       if (!Array.isArray(removeContextPaths)) throw new Error("removeContextPaths must be an array of retained selectors");
       if (finalResult && (contextPaths.length || callerContextPaths.length
-        || (externalContextPaths.length && stored.payload.scope.automatic?.delivery?.reviewScope !== "final")
+        || (externalContextPaths.length && stored.payload.scope.automatic?.delivery?.reviewScope === undefined)
         || removeContextPaths.length || maxContextPaths !== undefined || batchIndex !== undefined)) {
         throw new Error("renewing a completed BLOCKED request must preserve its context, budgets, and complete review scope");
       }
