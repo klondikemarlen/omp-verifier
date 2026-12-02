@@ -976,10 +976,12 @@ export async function readSemanticDiagnostics({ cwd, requestPath }) {
   const progress = reviewPageProgress(view, currentState);
   const superseded = target.requestId !== currentState.requestId;
   const diagnostics = currentState.diagnostics;
-  const wallAgeMs = diagnostics ? Math.max(0, (diagnostics.completedAt ?? Date.now()) - diagnostics.createdAt) : null;
-  const status = currentState.consumed ? currentState.finalResult.status : "PENDING";
+  const completedAt = diagnostics?.completedAt;
+  const wallAgeMs = diagnostics ? Math.max(0, (completedAt ?? Date.now()) - diagnostics.createdAt) : null;
+  const finalResult = currentState.consumed ? currentState.finalResult : null;
+  const reviewedScope = finalResult?.scope;
   let phase = "awaiting-assessment";
-  if (currentState.consumed) {
+  if (finalResult) {
     phase = "complete";
   } else if (result.reviewRequest.missingContext.length) {
     phase = "context-recovery";
@@ -987,13 +989,23 @@ export async function readSemanticDiagnostics({ cwd, requestPath }) {
     phase = "reading-pages";
   }
 
-  const nextAction = diagnosticNextAction(superseded, phase);
+  const nextAction = finalResult ? null : diagnosticNextAction(superseded, phase);
   return {
     checkId: target.checkId,
     requestedId: target.requestId,
     currentId: currentState.requestId,
     superseded,
-    status,
+    status: finalResult?.status ?? "PENDING",
+    settlement: finalResult ? {
+      completedAt: completedAt === undefined ? null : new Date(completedAt).toISOString(),
+      scope: reviewedScope ? {
+        mode: reviewedScope.mode,
+        reviewScope: reviewedScope.reviewScope ?? null,
+        headCommit: reviewedScope.headCommit ?? null,
+        baseCommit: reviewedScope.baseCommit ?? null,
+        comparisonCommit: reviewedScope.comparisonCommit ?? null,
+      } : null,
+    } : null,
     phase,
     nextAction,
     freshness: "not-checked",
