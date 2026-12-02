@@ -538,6 +538,9 @@ for (const change of ["source", "provider", "scope"]) {
     assert.equal(diagnostics.currentId, renewed.reviewRequest.requestId);
     assert.equal(diagnostics.progress.uniquePages, 0);
     assert.equal(diagnostics.renewal.reason, "evidence-scope-provider-or-policy-changed");
+    assert.equal(diagnostics.lineage.current.reason, "evidence-scope-provider-or-policy-changed");
+    assert.equal(diagnostics.lineage.predecessors[0].requestId, prepared.reviewRequest.requestId);
+    assert.equal(diagnostics.lineage.predecessors[0].packets[0].uniquePages, 1);
   });
 }
 
@@ -580,6 +583,68 @@ for (const readAllPages of [false, true]) {
     assert.deepEqual(enriched.reviewRequest.scope.changedPaths, prepared.reviewRequest.scope.changedPaths);
   });
 }
+
+test("when review history reaches its retention limit, only the latest eight predecessors remain", async t => {
+  // Arrange
+  const { options } = await fixture(t);
+  const initial = await prepareSemanticEvaluation(options);
+  const requests = [initial.reviewRequest];
+  for (let maxContextPaths = 31; maxContextPaths <= 40; maxContextPaths += 1) {
+    const renewed = await readSemanticEvaluation({
+      cwd: options.cwd,
+      requestPath: requests.at(-1).path,
+      maxContextPaths,
+    });
+    requests.push(renewed.reviewRequest);
+  }
+  const lastEvicted = requests[1];
+  await rm(lastEvicted.path);
+
+  // Act
+  const { lineage } = await readSemanticDiagnostics({ cwd: options.cwd, requestPath: lastEvicted.path });
+
+  // Assert
+  assert.equal(lineage.current.requestId, requests[10].requestId);
+  assert.deepEqual(lineage.predecessors.map(entry => entry.requestId), requests.slice(2, 10).reverse().map(entry => entry.requestId));
+  assert.equal(lineage.requestedRelation, "unavailable-predecessor");
+  assert.deepEqual(lineage.unavailablePredecessor, { requestId: lastEvicted.requestId, reason: "retention-limit" });
+  assert.ok(lineage.predecessors.every(entry => entry.packets[0].uniquePages === 0 && entry.packets[0].pages > 0));
+});
+
+test("when a prior capture disappears before renewal, diagnostics report missing cost and an independent review clears the chain", async t => {
+  // Arrange
+  const { options } = await fixture(t);
+  const first = await prepareSemanticEvaluation(options);
+  await recordSemanticReviewPage({ cwd: options.cwd, page: buildSemanticReviewPage(first) });
+  await rm(first.reviewRequest.path);
+  const replacement = await prepareSemanticEvaluation({ ...options, reuseExisting: true });
+
+  // Act
+  const missing = await readSemanticDiagnostics({ cwd: options.cwd, requestPath: first.reviewRequest.path });
+  const renewed = await readSemanticEvaluation({
+    cwd: options.cwd,
+    requestPath: replacement.reviewRequest.path,
+    contextPaths: ["src/caller.js#L1-L1"],
+  });
+  const afterRenewal = await readSemanticDiagnostics({ cwd: options.cwd, requestPath: first.reviewRequest.path });
+  const independent = await prepareSemanticEvaluation(options);
+  const afterReset = await readSemanticDiagnostics({ cwd: options.cwd, requestPath: renewed.reviewRequest.path });
+
+  // Assert
+  assert.equal(missing.currentId, replacement.reviewRequest.requestId);
+  assert.equal(missing.lineage.requestedRelation, "unavailable-predecessor");
+  assert.deepEqual(missing.lineage.predecessors, [{ requestId: first.reviewRequest.requestId, unavailable: "not-recorded" }]);
+  assert.equal(missing.lineage.unavailablePredecessor, null);
+  assert.deepEqual(afterRenewal.lineage.unavailablePredecessor, missing.lineage.unavailablePredecessor);
+  assert.equal(afterRenewal.lineage.predecessors[0].requestId, replacement.reviewRequest.requestId);
+  assert.deepEqual(afterRenewal.lineage.predecessors.slice(1), missing.lineage.predecessors);
+  assert.equal(afterReset.currentId, independent.reviewRequest.requestId);
+  assert.equal(afterReset.lineage.requestedRelation, "not-in-retained-lineage");
+  assert.equal(afterReset.lineage.current.reason, "fresh-preparation");
+  assert.equal(afterReset.lineage.current.previousRequestId, null);
+  assert.equal(afterReset.lineage.unavailablePredecessor, null);
+  assert.deepEqual(afterReset.lineage.predecessors, []);
+});
 
 for (const status of ["PASS", "BLOCKED"]) {
   test(`when diagnostics observe ${status}, they disclose no source and do not mutate or reapprove the request`, async t => {

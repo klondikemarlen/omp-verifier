@@ -423,6 +423,9 @@ test("when a review handle is shortened between pages, retrying the exact footer
   });
   const afterRetry = JSON.parse(await current.cli(["diagnostics", path]));
 
+  const [renewed] = JSON.parse(await current.cli(["review", path, "--max-context-paths", "31"]));
+  const renewedDiagnostics = JSON.parse(await current.cli(["diagnostics", renewed.reviewRequest.path]));
+
   // Assert
   assert.equal(before.status, "PENDING");
   assert.equal(before.currentId, requestId);
@@ -440,7 +443,11 @@ test("when a review handle is shortened between pages, retrying the exact footer
   assert.match(retried.stdout, /^Page index: 1 of /m);
   assert.ok(retried.stdout.includes(`Request ID: ${requestId}\n`));
   assert.equal(afterRetry.currentId, requestId);
+  assert.equal(afterRetry.lineage.current.runtimeGenerationId, current.initial.id);
   assert.equal(afterRetry.progress.uniquePages, 2);
+  assert.equal(renewedDiagnostics.lineage.current.runtimeGenerationId, current.initial.id);
+  assert.equal(renewedDiagnostics.lineage.predecessors[0].runtimeGenerationId, current.initial.id);
+  assert.equal(renewedDiagnostics.lineage.predecessors[0].packets[0].uniquePages, 2);
 });
 
 test("when a complete request belongs to another runtime, its own launcher can still read it", async context => {

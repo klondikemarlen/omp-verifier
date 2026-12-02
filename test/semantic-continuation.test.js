@@ -9,6 +9,7 @@ import { discoverVerificationChecks } from "#root/omp-plugin/verification-catalo
 import {
   completeSemanticEvaluation,
   prepareSemanticEvaluation,
+  readSemanticDiagnostics,
   readSemanticEvaluation,
   recordSemanticReviewPage,
 } from "#root/omp-plugin/semantic-evaluations.js";
@@ -151,6 +152,39 @@ test("when a continuation partitions source, it captures shared guidance once ac
   } finally {
     await rm(fixture.root, { recursive: true, force: true });
   }
+});
+
+test("when a checkpoint changes a batch packet, renewing retains the costs of both delivered views", async t => {
+  // Arrange
+  const fixture = await createFixture();
+  t.after(() => rm(fixture.root, { recursive: true, force: true }));
+  const request = { cwd: fixture.root, requestPath: fixture.continued.reviewRequest.path };
+  const firstPage = buildSemanticReviewPage(fixture.continued);
+  for (let index = 0; index < firstPage.count; index += 1) {
+    await recordSemanticReviewPage({ cwd: request.cwd, page: buildSemanticReviewPage(fixture.continued, index) });
+  }
+  const secondBatch = await completeSemanticEvaluation({ ...request, assessment: assessmentFor(fixture.continued) });
+  const secondBatchPage = buildSemanticReviewPage(secondBatch);
+  const revisited = await readSemanticEvaluation({ ...request, batchIndex: 0 });
+  const revisitedPage = buildSemanticReviewPage(revisited);
+  await recordSemanticReviewPage({ cwd: request.cwd, page: revisitedPage });
+
+  // Act
+  const renewed = await readSemanticEvaluation({ ...request, continuation: true });
+  const { lineage, progress } = await readSemanticDiagnostics(request);
+
+  // Assert
+  const [predecessor] = lineage.predecessors;
+  assert.equal(lineage.current.requestId, renewed.reviewRequest.requestId);
+  assert.equal(progress.uniquePages, 0);
+  assert.equal(predecessor.requestId, fixture.continued.reviewRequest.requestId);
+  assert.deepEqual(predecessor.earlierPackets, {
+    packets: 1, payloadBytes: firstPage.totalBytes, pages: firstPage.count, uniquePages: firstPage.count, repeatedPages: 0,
+  });
+  assert.deepEqual(predecessor.packets, [
+    { batchIndex: 0, payloadBytes: revisitedPage.totalBytes, pages: revisitedPage.count, uniquePages: 1, repeatedPages: 0 },
+    { batchIndex: 1, payloadBytes: secondBatchPage.totalBytes, pages: secondBatchPage.count, uniquePages: 0, repeatedPages: 0 },
+  ]);
 });
 
 test("when checkpoints remain unassessed, early final PASS leaves the continuation recoverable", async () => {
