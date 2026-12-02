@@ -107,7 +107,7 @@ Each requirement names its trigger, check id, quality standard, executable narro
 /verifier checks
 /verifier verify
 /verifier verify <check-id...>
-/verifier timings
+/verifier timings [<run-id|full-head-sha>]
 /verifier demo
 /verifier generation
 /verifier generation prepare
@@ -175,7 +175,7 @@ Use `review <request-file> --reporter text` to inspect a semantic request. Follo
 
 To see why a semantic review is still pending, use `diagnostics <request-file>`. It reports source-free progress and measured coordinator time without reading pages on the reviewer's behalf or approving the source. The [diagnostics contract](docs/references/verifier-concepts-reference.md#review-diagnostics) explains timing limits and cached terminal status.
 
-You can type and queue a follow-up while automatic verification runs. Use `automatic --progress` to see check transitions on the ordinary Bash card without a PTY. In the interactive TUI, the verifier advisor’s Bash card is private; an editor widget shows its current check and budget when known. A quiet interval does not establish a hang. Afterward, use `/verifier timings` in the same directory for the [run history](docs/references/verifier-concepts-reference.md#run-timings).
+You can type and queue a follow-up while automatic verification runs. Use `automatic --progress` to see check transitions on the ordinary Bash card without a PTY. In the interactive TUI, the verifier advisor’s Bash card is private; an editor widget shows the observed check and a timing command. A quiet interval does not establish a hang. From the same directory, use `/verifier timings` to list runs or `/verifier timings <run-id>` to [explain a review wait](docs/references/verifier-concepts-reference.md#run-timings).
 
 After a cancellation, rerun the same `automatic`, `verify`, `lint`, or `handoff check` command in the same checkout. Verifier restores completed work; the check or lint group that was still running starts again. Use `--fresh` if an external input changed. See [interrupted verification](docs/references/verifier-concepts-reference.md#interrupted-verification) for the reuse boundaries.
 

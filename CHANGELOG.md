@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.50.0 - 2026-12-02
+
+- Use `/verifier timings <run-id|head>` to distinguish repeated preparation of the same request, a review renewed for more evidence, and separate checks or generations. Recorded times do not establish who was reviewing or why they waited.
+
 ## 1.49.2 - 2026-12-02
 
 - If a commit or final reviewer passes a local line range to `--context`, the rejected request shows how to retry it with `--supporting-range`. The rejected batch adds no evidence or finding targets.
