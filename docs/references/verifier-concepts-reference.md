@@ -522,7 +522,7 @@ Automatic commit and final reviews supply changed source hunks, including remove
 
 When a selected change depends on another path changed in the same comparison, `review <request-file> --context <exact-changed-path>` admits just that path’s pinned before/after hunks. For example, a documentation check can cite a changed test that exercises the behavior it describes. The added evidence is not a finding target. Paths outside the comparison, manual line ranges, caller discovery, and external source are not available through this recovery.
 
-A separate final-review option, `--external-context`, accepts only explicitly selected, commit-pinned public raw GitHub line ranges. The manual audit's private checkout and whole-file selectors do not apply. The reviewer can use newly admitted lines to reassess a current BLOCKED result on the same delivery; the dependency remains outside the finding scope.
+For both commit and final review, the option, `--external-context`, accepts only explicitly selected, commit-pinned public raw GitHub line ranges. The manual audit's private checkout and whole-file selectors do not apply. The reviewer can use newly admitted lines to reassess a current BLOCKED result on the same delivery; the dependency remains outside the finding scope.
 
 The changed-source limit applies to both sides of each changed path together. Automatic commit and final reviews can collect up to 256,000 bytes per path in bounded excerpts. `--max-source-bytes` sets a different limit for the changed hunks, not for the binding instructions used to judge them. Over-budget changes remain unavailable; the verifier does not substitute an entire file for missing hunks.
 
