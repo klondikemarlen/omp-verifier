@@ -1,5 +1,22 @@
 const MAX_PREDECESSORS = 8;
 
+export function preparationReason(previousCapture, automaticScope, reuseExisting) {
+  if (!previousCapture) return "initial";
+  if (!reuseExisting) return "fresh-preparation";
+
+  const previousScope = previousCapture.stored?.payload.scope.automatic;
+  if (previousScope?.delivery?.reviewScope === "commit" && automaticScope?.delivery?.reviewScope === "commit") {
+    const before = previousScope.tipReviewTarget;
+    const after = automaticScope.tipReviewTarget;
+    if (!before && after) return "tip-target-confirmation-added";
+    if (before && !after) return "tip-target-confirmation-removed";
+    if (before?.url !== after?.url) return "tip-pull-request-changed";
+    if (before?.targetBranch !== after?.targetBranch) return "tip-target-branch-changed";
+  }
+
+  return "evidence-scope-provider-or-policy-changed";
+}
+
 export function reviewTiming(diagnostics, observedAt) {
   const wallAgeMs = diagnostics ? Math.max(0, (diagnostics.completedAt ?? observedAt) - diagnostics.createdAt) : null;
   const coordinatorMs = diagnostics?.coordinatorMs ?? null;

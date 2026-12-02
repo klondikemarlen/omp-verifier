@@ -234,23 +234,27 @@ test("when a ref and SHA identify the same confirmed GitHub tip, preserves the c
   assert.equal(JSON.parse(resumed.stdout)[0].reviewRequest.requestId, first.requestId);
 });
 
-for (const [description, change] of [
-  ["target branch", { targetBranch: "release" }],
-  ["pull request", { number: 43 }],
-  ["confirmation", { bindTarget: false }],
-  ["review scope", { finalReview: true }],
+for (const [description, change, reason, initialOptions] of [
+  ["target branch", { targetBranch: "release" }, "tip-target-branch-changed"],
+  ["pull request", { number: 43 }, "tip-pull-request-changed"],
+  ["confirmation is removed", { bindTarget: false }, "tip-target-confirmation-removed"],
+  ["confirmation is added", { bindTarget: true }, "tip-target-confirmation-added", { bindTarget: false }],
+  ["review scope", { finalReview: true }, "fresh-preparation"],
 ]) {
-  test(`when GitHub tip ${description} changes, does not reuse or resume the earlier request`, async t => {
+  test(`when GitHub tip identity differs (${description}), explains renewal without reusing the earlier request`, async t => {
     // Arrange
     const { automatic, run } = await githubTipFixture(t);
-    const first = preparedTip(automatic());
+    const first = preparedTip(automatic(initialOptions));
 
     // Act
     const different = preparedTip(automatic(change));
+    const diagnostics = JSON.parse(run(["diagnostics", first.path]).stdout);
     const [old] = JSON.parse(run(["review", first.path]).stdout);
 
     // Assert
     assert.notEqual(different.requestId, first.requestId);
+    assert.equal(diagnostics.currentId, different.requestId);
+    assert.deepEqual(diagnostics.renewal, { reason, previousRequestId: first.requestId });
     assert.equal(old.status, "SUPERSEDED");
     assert.equal(old.reviewRequest, undefined);
   });
