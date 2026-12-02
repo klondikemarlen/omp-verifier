@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.46.4 - 2026-12-02
+
+- `diagnostics` shows when the current review result was accepted and what it covered, even from a superseded handle. Compare that time with a launcher's deadline without rerunning the review or treating the saved result as fresh approval.
+
 ## 1.46.3 - 2026-12-01
 
 - A routine GitHub tip review preserves current semantic requests when a branch and its commit SHA name the same confirmed PR base. Pending requests still need a reviewer and a verdict.

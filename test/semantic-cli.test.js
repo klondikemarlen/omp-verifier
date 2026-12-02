@@ -224,12 +224,82 @@ test("when an assessment arrives on stdin, completion retains JSON and failure-o
   const replay = fixture.run([
     "evaluate", fixture.request.path, "--assessment", "-", "--reporter", "text", "--failures-only",
   ], assessmentInput);
+  const diagnostics = fixture.run(["diagnostics", fixture.request.path, "--reporter", "json"]);
 
   // Assert
   assert.equal(completed.status, 0, completed.stderr);
   assert.equal(JSON.parse(completed.stdout)[0].status, "PASS");
   assert.equal(replay.status, 0, replay.stderr);
   assert.equal(replay.stdout, "");
+  assert.equal(diagnostics.status, 0, diagnostics.stderr);
+  assert.deepEqual(JSON.parse(diagnostics.stdout).settlement.scope, {
+    mode: "changed-files",
+    reviewScope: null,
+    headCommit: null,
+    baseCommit: null,
+    comparisonCommit: null,
+  });
+});
+
+test("when review settles, diagnostics show the recorded successor scope and time even after HEAD changes", async t => {
+  // Arrange
+  const fixture = await semanticCliFixture(t);
+  const git = (...args) => execFileSync("git", ["-C", fixture.root, ...args], { encoding: "utf8" }).trim();
+  const commit = (...args) => git("-c", "user.name=Verifier Tests", "-c", "user.email=test@example.com", ...args);
+  const comparisonCommit = git("rev-parse", "HEAD");
+  const baseCommit = commit("commit-tree", "HEAD^{tree}", "-p", comparisonCommit, "-m", "target advanced");
+  const quote = policySource.trim().replaceAll("value", "input");
+  await writeFile(join(fixture.root, "src/policy.js"), `${quote}\n`);
+  git("add", "src/policy.js");
+  commit("commit", "--quiet", "-m", "reviewed change");
+  const headCommit = git("rev-parse", "HEAD");
+  const prepared = fixture.run(["automatic", "--base", baseCommit, "--final-review"]);
+  assert.equal(prepared.status, 0, prepared.stderr);
+  const renewedRequest = JSON.parse(prepared.stdout)[0].reviewRequest;
+  const pending = fixture.run(["diagnostics", fixture.request.path, "--reporter", "json"]);
+  assert.equal(pending.status, 0, pending.stderr);
+  const pendingDiagnostics = JSON.parse(pending.stdout);
+  assert.equal(pendingDiagnostics.status, "PENDING");
+  assert.equal(pendingDiagnostics.currentId, renewedRequest.requestId);
+  assert.equal(pendingDiagnostics.settlement, null);
+  const review = fixture.run(["review", renewedRequest.path, "--resume", "--reporter", "text"]);
+  assert.equal(review.status, 0, review.stderr);
+
+  const assessmentStartedAt = Date.now();
+  const completed = fixture.run(["evaluate", renewedRequest.path, "--assessment", "-"], JSON.stringify({
+    requestId: renewedRequest.requestId,
+    status: "PASS",
+    summary: "The positive function rejects non-positive inputs.",
+    rationale: "The input <= 0 guard throws before returning the input.",
+    citations: [{ path: "src/policy.js", line: 1, quote }],
+  }));
+  const assessmentReturnedAt = Date.now();
+  assert.equal(completed.status, 0, completed.stderr);
+  assert.equal(JSON.parse(completed.stdout)[0].status, "PASS");
+  commit("commit", "--quiet", "--allow-empty", "-m", "new head after review");
+  const before = await cacheSnapshot(fixture.cacheDirectory);
+
+  // Act / Assert
+  for (const reporter of ["text", "json"]) {
+    for (const request of [fixture.request, renewedRequest]) {
+      const observed = fixture.run(["diagnostics", request.path, "--reporter", reporter]);
+      assert.equal(observed.status, 0, observed.stderr);
+      const diagnostics = JSON.parse(observed.stdout);
+      assert.equal(diagnostics.requestedId, request.requestId);
+      assert.equal(diagnostics.currentId, renewedRequest.requestId);
+      assert.equal(diagnostics.superseded, request === fixture.request);
+      assert.equal(diagnostics.status, "PASS");
+      assert.equal(diagnostics.nextAction, null);
+      assert.equal(diagnostics.freshness, "not-checked");
+      const { completedAt, scope } = diagnostics.settlement;
+      assert.match(completedAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+      assert.ok(Date.parse(completedAt) >= assessmentStartedAt && Date.parse(completedAt) <= assessmentReturnedAt, completedAt);
+      assert.deepEqual(scope, { mode: "changed-lines", reviewScope: "final", headCommit, baseCommit, comparisonCommit });
+      assert.doesNotMatch(observed.stdout, /src\/policy|positive function/);
+    }
+  }
+
+  assert.deepEqual(await cacheSnapshot(fixture.cacheDirectory), before);
 });
 
 test("when diagnostics cannot read a request, private paths and source-bearing errors remain hidden", async t => {
