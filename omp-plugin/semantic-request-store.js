@@ -200,8 +200,8 @@ export async function readRequiredCurrentState(cacheDirectory, checkId) {
   return state;
 }
 
-export async function readStoredRequest(cacheDirectory, checkId, requestId, { requireCurrent = true } = {}) {
-  const currentState = await readRequiredCurrentState(cacheDirectory, checkId);
+export async function readStoredRequest(cacheDirectory, checkId, requestId, { requireCurrent = true, observedState } = {}) {
+  const currentState = observedState ?? await readRequiredCurrentState(cacheDirectory, checkId);
   if (requireCurrent && currentState.requestId !== requestId) {
     throw new Error("semantic request has been superseded");
   }
@@ -229,16 +229,23 @@ export async function readStoredRequest(cacheDirectory, checkId, requestId, { re
 }
 
 export async function previousRequest(cacheDirectory, checkId) {
-  try {
-    const currentState = await readCurrentState(cacheDirectory, checkId);
-    if (!currentState?.requestId) return undefined;
-    return await readStoredRequest(cacheDirectory, checkId, currentState.requestId, { requireCurrent: false });
-  } catch {
+  const currentState = await readCurrentState(cacheDirectory, checkId).catch(() => undefined);
+  if (!currentState?.requestId) {
     return undefined;
+  }
+
+  try {
+    return await readStoredRequest(cacheDirectory, checkId, currentState.requestId, {
+      requireCurrent: false,
+      observedState: currentState,
+    });
+  } catch {
+    // The capture cannot be reused, but the state may still contain lineage.
+    return { currentState };
   }
 }
 
-export async function persistRequest(cacheDirectory, checkId, stored, previousResult) {
+export async function persistRequest(cacheDirectory, checkId, stored, { previousResult, reviewHistory }) {
   const { requestId } = stored.payload;
   const requestPath = join(cacheDirectory, "requests", requestFileName(checkId, requestId));
   const requestContents = JSON.stringify(stored);
@@ -247,6 +254,7 @@ export async function persistRequest(cacheDirectory, checkId, stored, previousRe
     requestId,
     requestHash: hash(requestContents),
     consumed: false,
+    ...(reviewHistory ? { reviewHistory } : {}),
     diagnostics: {
       ...stored.diagnostics,
       coordinatorMs: 0,

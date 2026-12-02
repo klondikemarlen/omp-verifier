@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.47.0 - 2026-12-02
+
+- `diagnostics` retains page deliveries, packet sizes, and measured timing across evidence renewals. Inspect either handle to see what the review had already delivered before the reset, without rereading source or treating an earlier review as approval.
+
 ## 1.46.4 - 2026-12-02
 
 - `diagnostics` shows when the current review result was accepted and what it covered, even from a superseded handle. Compare that time with a launcher's deadline without rerunning the review or treating the saved result as fresh approval.

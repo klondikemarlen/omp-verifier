@@ -13,6 +13,7 @@ import { pinnedSupportScope, requestedPinnedSupport, retainedPinnedSupport } fro
 import { requireAdmittedPinnedSupport, requireNewExternalEvidence } from "#root/omp-plugin/semantic-support-admission.js";
 import { captureSemanticContinuation, requestRenewalReason, validateSemanticContinuation } from "#root/omp-plugin/semantic-continuation.js";
 import { continuationBatch, continuationReviewPayload } from "#root/omp-plugin/semantic-continuation-review.js";
+import { retainReviewPredecessor, retireReviewPacket, reviewLineage, reviewTiming } from "#root/omp-plugin/semantic-review-diagnostics.js";
 import { buildSemanticReviewPage, paginateSemanticReview } from "#root/omp-plugin/semantic-review-pages.js";
 import { matchPriorAssessment, priorAssessmentResultHash } from "#root/omp-plugin/semantic-prior-assessment.js";
 import { tryClaimRequestLease } from "#root/omp-plugin/file-lease.js";
@@ -228,6 +229,27 @@ function requestEnvelope(payload, requestPath, state = {}, batchIndex) {
   };
 }
 
+function persistCapturedReview({ cacheDirectory, checkId, stored, previous, previousResult }) {
+  const { createdAt, renewalReason } = stored.diagnostics;
+  let reviewHistory;
+  if (previous && renewalReason !== "fresh-preparation") {
+    const { stored: previousStored, currentState, requestPath } = previous;
+    const payload = previousStored?.payload;
+    let view;
+    if (payload) {
+      // A plain packet's delivery receipt already knows its size and page count.
+      if (!payload.continuation && currentState.pagePresentation) {
+        view = currentState.pagePresentation;
+      } else {
+        view = paginateSemanticReview(requestEnvelope(payload, requestPath, currentState));
+      }
+    }
+    reviewHistory = retainReviewPredecessor({ payload, state: currentState, activeView: view, renewedAt: createdAt });
+  }
+
+  return persistRequest(cacheDirectory, checkId, stored, { previousResult, reviewHistory });
+}
+
 function retainedFinalResult(result, checkId, requestId) {
   if (result?.id !== checkId || result.evaluation?.requestId !== requestId || !isSemanticVerdict(result.status)) {
     throw new Error("completed semantic request has no retained final result; prepare fresh verification");
@@ -432,7 +454,7 @@ async function reconcileAutomaticScope(target, current, { explicitSupport }) {
     renewalReason: sameScope ? "evidence-or-provider-changed" : "delivery-scope-changed",
     previousRequestId: payload.requestId,
   });
-  const requestPath = await persistRequest(target.cacheDirectory, target.checkId, captured.stored);
+  const requestPath = await persistCapturedReview({ ...target, stored: captured.stored, previous: current });
   return {
     ...requestEnvelope(captured.payload, requestPath),
     evaluation: { mode: "agentic", requestId: target.requestId, supersededBy: captured.requestId },
@@ -643,6 +665,7 @@ export async function prepareSemanticEvaluation({
       }
       const previousCapture = await previousRequest(cacheDirectory, check.id);
       const previous = previousCapture?.stored;
+      const previousState = previousCapture?.currentState;
       const previousDelivery = previous?.payload.scope.automatic?.delivery;
       const delivery = automaticScope?.delivery;
       const isSameReview = previous?.payload.scope.repositoryRoot === root
@@ -678,16 +701,16 @@ export async function prepareSemanticEvaluation({
         automaticScope,
         continuation: (isSameEvidenceScope || retainSelectors) && Boolean(previous?.payload.continuation),
         selectionReason,
-        renewalReason: previous ? (reuseExisting ? "evidence-scope-provider-or-policy-changed" : "fresh-preparation") : "initial",
-        previousRequestId: previous?.payload.requestId,
+        renewalReason: previousState ? (reuseExisting ? "evidence-scope-provider-or-policy-changed" : "fresh-preparation") : "initial",
+        previousRequestId: previousState?.requestId,
       });
-      if (automaticScope?.priorEvidenceTarget && previousCapture) {
+      if (automaticScope?.priorEvidenceTarget && previous) {
         const priorAssessment = await matchPriorAssessment(previousCapture, result.stored);
         if (priorAssessment) {
           result.payload.priorAssessment = priorAssessment;
         }
       }
-      const requestPath = await persistRequest(cacheDirectory, check.id, result.stored);
+      const requestPath = await persistCapturedReview({ cacheDirectory, checkId: check.id, stored: result.stored, previous: previousCapture });
       await restart?.save(key, result.requestId);
       return requestEnvelope(result.payload, requestPath);
     });
@@ -868,7 +891,12 @@ export async function readSemanticEvaluation({
       if (finalResult && newExternalSelectors.length) {
         requireNewExternalEvidence(stored.payload, result.payload, newExternalSelectors);
       }
-      const nextRequestPath = await persistRequest(target.cacheDirectory, target.checkId, result.stored, finalResult);
+      const nextRequestPath = await persistCapturedReview({
+        ...target,
+        stored: result.stored,
+        previous: { stored, currentState, requestPath: target.absoluteRequestPath },
+        previousResult: finalResult,
+      });
       const pending = requestEnvelope(result.payload, nextRequestPath);
       if (finalResult) {
         pending.evaluation = { mode: "agentic", requestId: target.requestId, supersededBy: result.requestId };
@@ -898,10 +926,8 @@ export async function recordSemanticReviewPage({ cwd, page }) {
     const isBatch = page.batchIndex !== undefined;
     if (isBatch) continuationBatch(stored.payload, page.batchIndex);
     const previous = isBatch ? currentState.batchPagePresentations?.[page.batchIndex] : currentState.pagePresentation;
-    let deliveredPages = [];
-    if (previous?.viewFingerprint === page.viewFingerprint && previous.count === page.count) {
-      deliveredPages = previous.deliveredPages;
-    }
+    const sameView = previous?.viewFingerprint === page.viewFingerprint && previous.count === page.count;
+    const deliveredPages = sameView ? previous.deliveredPages : [];
 
     const delivered = new Set(deliveredPages);
     delivered.add(page.index);
@@ -910,9 +936,12 @@ export async function recordSemanticReviewPage({ cwd, page }) {
       count: page.count,
       deliveredPages: [...delivered].sort((left, right) => left - right),
       totalBytes: page.totalBytes,
-      deliveries: (previous?.viewFingerprint === page.viewFingerprint ? previous.deliveries ?? deliveredPages.length : 0) + 1,
+      deliveries: (sameView ? previous.deliveries ?? deliveredPages.length : 0) + 1,
     };
     const nextState = { ...currentState };
+    if (!sameView) {
+      retireReviewPacket(nextState, previous);
+    }
     if (isBatch) {
       nextState.batchPagePresentations = { ...currentState.batchPagePresentations, [page.batchIndex]: presentation };
     } else {
@@ -969,6 +998,7 @@ export async function readSemanticDiagnostics({ cwd, requestPath }) {
     state.requestId,
     {
       requireCurrent: false,
+      observedState: state,
     },
   );
   const result = requestEnvelope(stored.payload, currentPath, currentState);
@@ -977,7 +1007,7 @@ export async function readSemanticDiagnostics({ cwd, requestPath }) {
   const superseded = target.requestId !== currentState.requestId;
   const diagnostics = currentState.diagnostics;
   const completedAt = diagnostics?.completedAt;
-  const wallAgeMs = diagnostics ? Math.max(0, (completedAt ?? Date.now()) - diagnostics.createdAt) : null;
+  const timing = reviewTiming(diagnostics, Date.now());
   const finalResult = currentState.consumed ? currentState.finalResult : null;
   const reviewedScope = finalResult?.scope;
   let phase = "awaiting-assessment";
@@ -1029,13 +1059,8 @@ export async function readSemanticDiagnostics({ cwd, requestPath }) {
       batches: stored.payload.continuation?.batches.length ?? 0,
       completedBatches: Object.keys(currentState.batchAssessments ?? {}).length,
     },
-    timing: {
-      wallAgeMs,
-      captureMs: diagnostics?.captureMs ?? null,
-      coordinatorMs: diagnostics?.coordinatorMs ?? null,
-      unclassifiedMs: diagnostics ? Math.max(0, wallAgeMs - diagnostics.coordinatorMs) : null,
-      operations: diagnostics?.operations ?? null,
-    },
+    timing,
+    lineage: reviewLineage(target.requestId, stored.payload, currentState, view, timing),
   };
 }
 
@@ -1147,6 +1172,7 @@ export async function completeSemanticEvaluation({ cwd, requestPath, assessment,
           batchAssessments: { ...currentState.batchAssessments, [batchIndex]: checkpoint },
         };
         // The aggregate ledger changed. Its old receipts cannot acknowledge the new one.
+        retireReviewPacket(nextState, currentState.pagePresentation);
         delete nextState.pagePresentation;
         const pending = requestEnvelope(stored.payload, target.absoluteRequestPath, nextState);
         await writeCurrentState(target.cacheDirectory, target.checkId, nextState);

@@ -12,7 +12,7 @@ import { createRequestIntent, openRequestWaiverAuthority } from "#root/omp-plugi
 const cliPath = fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
 const policySource = "export function positive(value) { if (value <= 0) throw new RangeError(); return value; }\n";
 
-async function semanticCliFixture(t) {
+async function semanticCliFixture(t, { source } = {}) {
   const root = await mkdtemp(join(tmpdir(), "omp-verifier-semantic-cli-"));
   t.after(() => rm(root, {
     recursive: true,
@@ -24,7 +24,7 @@ async function semanticCliFixture(t) {
     recursive: true,
   });
   await mkdir(join(root, "src"));
-  await writeFile(join(root, "src", "policy.js"), policySource);
+  await writeFile(join(root, "src", "policy.js"), source ?? policySource);
   await writeFile(join(root, "src", "first.js"), "export const first = true;\n");
   await writeFile(join(root, "src", "second.js"), "export const second = true;\n");
   await writeFile(join(provider, "standard.md"), "The positive function rejects non-positive inputs.\n");
@@ -79,7 +79,11 @@ async function semanticCliFixture(t) {
       input,
     });
   }
-  const prepared = run(["automatic", "src/policy.js"]);
+  const automatic = ["automatic", "src/policy.js"];
+  if (source !== undefined) {
+    automatic.push("--max-source-bytes", "64000");
+  }
+  const prepared = run(automatic);
   assert.equal(prepared.status, 0, prepared.stderr);
   const result = JSON.parse(prepared.stdout)[0];
   assert.equal(result.status, "PENDING");
@@ -296,9 +300,101 @@ test("when review settles, diagnostics show the recorded successor scope and tim
       assert.ok(Date.parse(completedAt) >= assessmentStartedAt && Date.parse(completedAt) <= assessmentReturnedAt, completedAt);
       assert.deepEqual(scope, { mode: "changed-lines", reviewScope: "final", headCommit, baseCommit, comparisonCommit });
       assert.doesNotMatch(observed.stdout, /src\/policy|positive function/);
+      assert.deepEqual(diagnostics.lineage.current.scope, scope);
+      assert.equal(diagnostics.lineage.current.reason, "fresh-preparation");
+      assert.equal(diagnostics.lineage.current.previousRequestId, null);
+      assert.deepEqual(diagnostics.lineage.predecessors, []);
     }
   }
 
+  assert.deepEqual(await cacheSnapshot(fixture.cacheDirectory), before);
+});
+
+test("when a paged review renews twice, either handle exposes separate source-free delivery costs", async t => {
+  // Arrange
+  const fixture = await semanticCliFixture(t, {
+    source: policySource + "// PRIVATE_SOURCE_MARKER\n".repeat(1_300),
+  });
+  const { path: firstPath, requestId: firstId } = fixture.request;
+  const firstPage = fixture.run(["review", firstPath, "--page", "0", "--reporter", "text"]);
+  const repeatedPage = fixture.run(["review", firstPath, "--page", "0", "--reporter", "text"]);
+  const firstTiming = JSON.parse(fixture.run(["diagnostics", firstPath]).stdout).timing;
+  const enriched = fixture.run(["review", firstPath, "--context", "src/first.js#L1-L1"]);
+  assert.equal(enriched.status, 0, enriched.stderr);
+  const { path: secondPath, requestId: secondId } = JSON.parse(enriched.stdout)[0].reviewRequest;
+  const secondPage = fixture.run(["review", secondPath, "--page", "1", "--reporter", "text"]);
+  const secondTiming = JSON.parse(fixture.run(["diagnostics", secondPath]).stdout).timing;
+  const renewed = fixture.run(["review", secondPath, "--context", "src/second.js#L1-L1"]);
+  assert.equal(renewed.status, 0, renewed.stderr);
+  const { path: thirdPath, requestId: thirdId } = JSON.parse(renewed.stdout)[0].reviewRequest;
+  const thirdPage = fixture.run(["review", thirdPath, "--page", "0", "--reporter", "text"]);
+  const thirdRepeated = fixture.run(["review", thirdPath, "--page", "0", "--reporter", "text"]);
+  const pageCount = ({ stdout }) => Number(stdout.match(/^Page index: \d+ of (\d+)/m)[1]);
+  const payloadBytes = ({ stdout }) => Number(stdout.match(/^Bytes: \d+-\d+ of (\d+)/m)[1]);
+  assert.equal(firstPage.status, 0, firstPage.stderr);
+  assert.equal(firstPage.stdout, repeatedPage.stdout);
+  assert.match(secondPage.stdout, /^Page index: 1 of /m);
+  assert.equal(thirdPage.status, 0, thirdPage.stderr);
+  assert.equal(thirdPage.stdout, thirdRepeated.stdout);
+  assert.ok(pageCount(firstPage) > 1);
+  await rm(firstPath);
+  await rm(secondPath);
+  await rm(join(fixture.root, "src"), { recursive: true });
+  await rm(join(fixture.root, "plugins"), { recursive: true });
+  const before = await cacheSnapshot(fixture.cacheDirectory);
+
+  // Act / Assert
+  let retainedPredecessors;
+  for (const [path, reporter, relation] of [
+    [firstPath, "json", "predecessor"],
+    [secondPath, "text", "predecessor"],
+    [thirdPath, "json", "current"],
+  ]) {
+    const observed = fixture.run(["diagnostics", path, "--reporter", reporter]);
+    assert.equal(observed.status, 0, observed.stderr);
+    assert.doesNotMatch(observed.stdout, /PRIVATE_SOURCE_MARKER|src\/|positive function|export function|plugins|private-cache/);
+    const diagnostics = JSON.parse(observed.stdout);
+    assert.equal(diagnostics.currentId, thirdId);
+    assert.equal(diagnostics.status, "PENDING");
+    assert.equal(diagnostics.settlement, null);
+    assert.equal(diagnostics.freshness, "not-checked");
+    assert.equal(diagnostics.progress.nextPage, 1);
+    const { current, predecessors, requestedRelation, unavailablePredecessor } = diagnostics.lineage;
+    assert.equal(requestedRelation, relation);
+    assert.equal(unavailablePredecessor, null);
+    assert.deepEqual([current, ...predecessors].map(entry => ({
+      requestId: entry.requestId,
+      previousRequestId: entry.previousRequestId,
+      reason: entry.reason,
+      packets: entry.packets,
+    })), [
+      {
+        requestId: thirdId, previousRequestId: secondId, reason: "context-enrichment",
+        packets: [{ batchIndex: null, pages: pageCount(thirdPage), payloadBytes: payloadBytes(thirdPage), uniquePages: 1, repeatedPages: 1 }],
+      },
+      {
+        requestId: secondId, previousRequestId: firstId, reason: "context-enrichment",
+        packets: [{ batchIndex: null, pages: pageCount(secondPage), payloadBytes: payloadBytes(secondPage), uniquePages: 1, repeatedPages: 0 }],
+      },
+      {
+        requestId: firstId, previousRequestId: null, reason: "initial",
+        packets: [{ batchIndex: null, pages: pageCount(firstPage), payloadBytes: payloadBytes(firstPage), uniquePages: 1, repeatedPages: 1 }],
+      },
+    ]);
+    const [second, first] = predecessors;
+    for (const [entry, atDelivery] of [[first, firstTiming], [second, secondTiming]]) {
+      assert.equal(entry.timing.coordinatorMs, atDelivery.coordinatorMs);
+      assert.equal(entry.timing.captureMs, atDelivery.captureMs);
+      assert.equal(entry.timing.operations, atDelivery.operations);
+      assert.ok(entry.timing.wallAgeMs >= atDelivery.wallAgeMs);
+      assert.equal(entry.timing.unclassifiedMs, entry.timing.wallAgeMs - entry.timing.coordinatorMs);
+    }
+    if (retainedPredecessors) {
+      assert.deepEqual(predecessors, retainedPredecessors);
+    } else {
+      retainedPredecessors = predecessors;
+    }
+  }
   assert.deepEqual(await cacheSnapshot(fixture.cacheDirectory), before);
 });
 

@@ -9,7 +9,7 @@ import test from "node:test";
 import { captureDeliveryScope } from "#root/omp-plugin/delivery-scope.js";
 import { formatVerificationResults } from "#root/omp-plugin/reporters.js";
 import { captureSemanticContext } from "#root/omp-plugin/semantic-context.js";
-import { completeSemanticEvaluation, readSemanticEvaluation } from "#root/omp-plugin/semantic-evaluations.js";
+import { completeSemanticEvaluation, readSemanticDiagnostics, readSemanticEvaluation } from "#root/omp-plugin/semantic-evaluations.js";
 import { runAutomaticVerification, runAutomaticVerificationForPaths } from "#root/omp-plugin/verifications.js";
 
 const CLI = fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
@@ -1002,6 +1002,7 @@ test("when HEAD advances before resume, commit review renews against the new par
     requestPath: current.reviewRequest.path,
     resume: true,
   });
+  const { lineage } = await readSemanticDiagnostics({ cwd: f.root, requestPath: current.reviewRequest.path });
 
   // Assert
   assert.equal(renewed.status, "PENDING", renewed.evidence);
@@ -1009,6 +1010,15 @@ test("when HEAD advances before resume, commit review renews against the new par
   assert.equal(renewed.reviewRequest.scope.automatic.delivery.reviewScope, "commit");
   assert.equal(renewed.reviewRequest.scope.automatic.delivery.comparisonCommit, f.headCommit);
   assert.deepEqual(renewed.reviewRequest.context.changedCode.map(record => record.startLine), [LATE_LINE, LATE_LINE]);
+  assert.equal(lineage.current.reason, "delivery-scope-changed");
+  assert.deepEqual(lineage.current.scope, {
+    mode: "changed-lines", reviewScope: "commit", headCommit: f.git("rev-parse", "HEAD"), baseCommit: f.baseRef, comparisonCommit: f.headCommit,
+  });
+  const [predecessor] = lineage.predecessors;
+  assert.equal(predecessor.requestId, current.reviewRequest.requestId);
+  assert.deepEqual(predecessor.scope, {
+    mode: "changed-lines", reviewScope: "commit", headCommit: f.headCommit, baseCommit: f.baseRef, comparisonCommit: f.baseRef,
+  });
 });
 
 test("when hunk coordinates exceed committed source bounds, the capture does not substitute available file content", async t => {
