@@ -1,4 +1,4 @@
-import { readFile, readdir, realpath } from "node:fs/promises";
+import { readFile, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -202,6 +202,68 @@ async function packageDirectories(packageDirectory) {
   return { directories, errors };
 }
 
+function packageModulePath(packagePath, value, name) {
+  const reference = validString(value, name);
+  if (
+    !reference.startsWith("./") ||
+    extname(reference) !== ".mjs" ||
+    isAbsolute(reference) ||
+    reference.split(/[\\/]/).includes("..")
+  ) {
+    throw new Error(`${name} must be a package-relative .mjs module without traversal`);
+  }
+
+  const entryPath = resolve(packagePath, reference);
+  if (relative(packagePath, entryPath).startsWith("..")) {
+    throw new Error(`${name} must stay inside its package`);
+  }
+  return entryPath;
+}
+
+async function containedModulePath(packagePath, entryPath, name) {
+  const [packageRealPath, entryRealPath] = await Promise.all([realpath(packagePath), realpath(entryPath)]);
+  const realEntryRelativePath = relative(packageRealPath, entryRealPath);
+  if (realEntryRelativePath.startsWith("..") || isAbsolute(realEntryRelativePath)) {
+    throw new Error(`${name} must stay inside its package`);
+  }
+  return entryRealPath;
+}
+
+function verificationTimeout(timeoutMs = DEFAULT_TIMEOUT_MS) {
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_TIMEOUT_MS) {
+    throw new Error(`timeoutMs must be an integer between 1 and ${MAX_TIMEOUT_MS}`);
+  }
+  return timeoutMs;
+}
+
+function tipApplicabilityOptions(packagePath, entry) {
+  if (entry.tipApplicability === undefined) {
+    return undefined;
+  }
+
+  try {
+    return {
+      tipApplicabilityPath: packageModulePath(packagePath, entry.tipApplicability, "tipApplicability"),
+      timeoutMs: verificationTimeout(entry.timeoutMs),
+    };
+  } catch {
+    // An invalid optional predicate must not invalidate the review it could have skipped.
+    return undefined;
+  }
+}
+
+export async function availableTipApplicabilityPath(check) {
+  try {
+    const entryPath = await containedModulePath(check.packagePath, check.tipApplicabilityPath, "tipApplicability");
+    if ((await stat(entryPath)).isFile()) {
+      return entryPath;
+    }
+  } catch {
+    // Missing or inaccessible predicate code leaves the review applicable.
+    return undefined;
+  }
+}
+
 async function manifestCheck(packageName, packagePath, manifestPath, packageVersion, entry) {
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new Error("verification entry must be an object");
 
@@ -224,7 +286,10 @@ async function manifestCheck(packageName, packagePath, manifestPath, packageVers
       packagePath,
       contractReference: validString(entry.contract, "contract"),
     });
-    return { id, label, description, mode: "agentic", contract, packageName, packagePath, manifestPath, pathTriggers };
+    return {
+      id, label, description, mode: "agentic", contract, packageName, packagePath, manifestPath, pathTriggers,
+      ...tipApplicabilityOptions(packagePath, entry),
+    };
   }
 
   if (entry.mode !== undefined) throw new Error(`unsupported verification mode: ${String(entry.mode)}`);
@@ -234,32 +299,14 @@ async function manifestCheck(packageName, packagePath, manifestPath, packageVers
     executionScope = validString(entry.executionScope, "executionScope");
   }
 
-  const moduleEntry = validString(entry.entry, "entry");
-  if (
-    !moduleEntry.startsWith("./") ||
-    extname(moduleEntry) !== ".mjs" ||
-    isAbsolute(moduleEntry) ||
-    moduleEntry.split(/[\\/]/).includes("..")
-  ) {
-    throw new Error("entry must be a package-relative .mjs module without traversal");
-  }
-
-  const entryPath = resolve(packagePath, moduleEntry);
-  if (relative(packagePath, entryPath).startsWith("..")) throw new Error("entry must stay inside its package");
+  const entryPath = packageModulePath(packagePath, entry.entry, "entry");
   try {
-    const [packageRealPath, entryRealPath] = await Promise.all([realpath(packagePath), realpath(entryPath)]);
-    const realEntryRelativePath = relative(packageRealPath, entryRealPath);
-    if (realEntryRelativePath.startsWith("..") || isAbsolute(realEntryRelativePath)) {
-      throw new Error("entry must stay inside its package");
-    }
+    await containedModulePath(packagePath, entryPath, "entry");
   } catch (error) {
     if (error?.code !== "ENOENT") throw error;
   }
 
-  const timeoutMs = entry.timeoutMs === undefined ? DEFAULT_TIMEOUT_MS : entry.timeoutMs;
-  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_TIMEOUT_MS) {
-    throw new Error(`timeoutMs must be an integer between 1 and ${MAX_TIMEOUT_MS}`);
-  }
+  const timeoutMs = verificationTimeout(entry.timeoutMs);
 
   return { id, label, description, entryPath, packageName, packagePath, manifestPath, pathTriggers, timeoutMs, executionScope };
 }

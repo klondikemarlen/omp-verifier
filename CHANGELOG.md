@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.49.0 - 2026-12-02
+
+- Optional standards can decline an ordinary tip review before its packet is prepared when the pinned changes do not concern that standard. Required checks and cumulative final reviews keep their coverage.
+
 ## 1.48.0 - 2026-12-02
 
 - Commit reviews can cite exact lines from a commit-pinned public dependency and use new evidence to reopen a blocked assessment. Findings remain limited to the original changed lines.

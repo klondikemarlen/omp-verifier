@@ -74,18 +74,21 @@ function selectCheckMatches({ check, matches }, { repositoryRoot, suppressions, 
   const optionalUnscopedMatches = [];
   const requiredUnscopedMatches = [];
   let viewedMatches;
+  let hasRequiredMatch = false;
 
   for (const match of matches) {
+    const isRequired = requiredPathKeys.has(`${check.id}\0${match.path}`);
+    hasRequiredMatch ||= isRequired;
     const suppression = suppressionFor(check.id, repositoryRoot, match.path, suppressions);
     if (suppression) {
       skippedResults.push(suppressedResult(check.id, match, suppression));
     } else if (!lacksDeliveryScope) {
-      if (viewedPaths?.has(match.path) && !requiredPathKeys.has(`${check.id}\\0${match.path}`)) {
+      if (viewedPaths?.has(match.path) && !isRequired) {
         (viewedMatches ??= []).push(match);
       } else {
         runnableMatches.push(match);
       }
-    } else if (requiredPathKeys.has(`${check.id}\\0${match.path}`)) {
+    } else if (isRequired) {
       requiredUnscopedMatches.push(match);
     } else {
       optionalUnscopedMatches.push(match);
@@ -106,6 +109,9 @@ function selectCheckMatches({ check, matches }, { repositoryRoot, suppressions, 
 
   // Keep these results beside their check so execution preserves reporting order and waivers.
   const selection = { check, matches: runnableMatches, skippedResults };
+  if (hasRequiredMatch) {
+    selection.hasRequiredMatch = true;
+  }
   if (viewedMatches && check.mode === "agentic" && runnableMatches.length) {
     selection.viewedPaths = viewedMatches.map(match => match.path);
   }
@@ -157,7 +163,7 @@ export function planAutomaticVerification({
   for (const requirement of requirements) {
     for (const path of changedPaths) {
       if (!matchesProjectRule(requirement, repositoryRoot, path)) continue;
-      const dedupeKey = `${requirement.id}\\0${path}`;
+      const dedupeKey = `${requirement.id}\0${path}`;
       if (requiredPathKeys.has(dedupeKey)) continue;
       requiredPathKeys.add(dedupeKey);
       const match = { path, trigger: requirement.path };
