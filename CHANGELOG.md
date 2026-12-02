@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.49.1 - 2026-12-02
+
+- Tip-review diagnostics now distinguish a changed pull request or target branch from gaining or losing PR confirmation. These reasons describe why a new request was needed, not whether a reviewer picked it up.
+
 ## 1.49.0 - 2026-12-02
 
 - Optional standards can decline an ordinary tip review before its packet is prepared when the pinned changes do not concern that standard. Required checks and cumulative final reviews keep their coverage.
