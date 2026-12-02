@@ -262,7 +262,7 @@ async function pruneRuns(directory) {
   }
 }
 
-async function readRecord(directory, name, project) {
+async function readRecord(directory, name, project, { maxBytes = Infinity } = {}) {
   let handle;
   try {
     handle = await open(join(directory, name), READ_FLAGS);
@@ -277,6 +277,9 @@ async function readRecord(directory, name, project) {
     const info = await handle.stat();
     if (!info.isFile() || !isOwned(info) || (info.mode & 0o077) !== 0) {
       throw new Error("Verifier timing record is not privately owned");
+    }
+    if (info.size > maxBytes) {
+      throw new Error("Verifier timing record exceeds its size limit");
     }
     const contents = await handle.readFile("utf8");
     let record;
@@ -307,32 +310,54 @@ async function existingHistory(section, pattern) {
   }
 }
 
-async function readAssessments(requestIds) {
+// A single explanation may follow several handles through the same marker history.
+export function createTimingAssessmentReader() {
+  let history;
+
+  return requestIds => readAssessments(requestIds, () => {
+    history ??= existingHistory("assessments", ASSESSMENT_NAME);
+    return history;
+  }, { ignoreUnavailable: true });
+}
+
+async function readAssessments(
+  requestIds,
+  loadHistory = () => existingHistory("assessments", ASSESSMENT_NAME),
+  { ignoreUnavailable = false } = {},
+) {
   const assessments = new Map();
   if (requestIds.size === 0) {
     return assessments;
   }
 
-  const history = await existingHistory("assessments", ASSESSMENT_NAME);
+  const history = await loadHistory();
   if (!history) {
     return assessments;
   }
 
   const { directory, names } = history;
-  for (const name of names) {
+  const retainedNames = ignoreUnavailable ? names.slice(0, MAX_ASSESSMENTS) : names;
+  for (const name of retainedNames) {
     const [, requestId] = ASSESSMENT_NAME.exec(name);
     if (!requestIds.has(requestId) || assessments.has(requestId)) {
       continue;
     }
 
-    const marker = await readRecord(directory, name, projectAssessment);
-    if (!marker) {
-      continue;
+    try {
+      const marker = await readRecord(directory, name, projectAssessment, { maxBytes: 4096 });
+      if (!marker) {
+        continue;
+      }
+      if (name !== recordName(marker.completedAt, marker.requestId)) {
+        throw new Error("Verifier timing assessment does not match its record name");
+      }
+      assessments.set(requestId, marker);
+    } catch (error) {
+      if (!ignoreUnavailable) throw error;
     }
-    if (name !== recordName(marker.completedAt, marker.requestId)) {
-      throw new Error("Verifier timing assessment does not match its record name");
+    if (assessments.size === requestIds.size) {
+      break;
     }
-    assessments.set(requestId, marker);
   }
   return assessments;
 }

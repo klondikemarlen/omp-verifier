@@ -265,6 +265,10 @@ Changed Git-visible source, delivery base, selected scope, runtime or options in
 
 `/verifier timings` and `omp-verifier timings [--reporter text|json]` show recent `verify`, `automatic`, `lint`, and `handoff check` runs, newest first, for the invocation's working directory. Read history from the same directory, even when a handoff selected a different checkout. Compare like runs and check IDs: different inputs, generations or outcomes can explain a timing change. A slow sample or a change from PASS to FAIL is not itself proof of flakiness.
 
+To answer “did these checks restart?”, use `/verifier timings <run-id|full-head-sha>` or `omp-verifier timings --explain <run-id|full-head-sha> --reporter text`. The explanation compares retained invocations in this directory, grouping requests by check. Repeated appearances of the same handle are not new reviews. A linked successor says why evidence changed; an initial request in another generation has no such link. A later head or different confirmed target is not evidence about the selected review's outcome.
+
+Capture time measures preparing evidence. The interval to a recorded assessment can include waits between operations; the last recorded operation is not a live progress signal. Missing records, queue time, reviewer ownership, and provider delay cannot be inferred from elapsed time. Reading the explanation neither resumes a reviewer nor approves a result.
+
 For a slow prompt or session start, inspect the affected OMP process's local debug log rather than adding up check durations:
 
 ```sh

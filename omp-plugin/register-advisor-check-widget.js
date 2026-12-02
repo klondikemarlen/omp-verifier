@@ -40,7 +40,7 @@ export function registerAdvisorCheckWidget(pi) {
         }
 
         const check = run.checks.findLast(candidate => candidate.status === "STARTED");
-        setCheckLine(observation, startedCheckLine(check));
+        setCheckLine(observation, startedCheckLine(check, run.id));
       });
       if (observations.get(toolCallId) === observation) {
         observation.dispose = dispose;
@@ -69,7 +69,7 @@ export function registerAdvisorCheckWidget(pi) {
   });
 }
 
-function startedCheckLine(check) {
+function startedCheckLine(check, runId) {
   if (!check) return;
 
   let line = `Check ${check.id} started`;
@@ -77,7 +77,7 @@ function startedCheckLine(check) {
     const budget = check.timeoutMs >= 1000 ? `${check.timeoutMs / 1000} s` : `${check.timeoutMs} ms`;
     line += ` (budget: ${budget})`;
   }
-  return line;
+  return `${line} · /verifier timings ${runId}`;
 }
 
 function setCheckLine(observation, line) {

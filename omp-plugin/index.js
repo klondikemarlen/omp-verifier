@@ -42,7 +42,7 @@ const SUBCOMMANDS = [
   { name: "verify", description: "Run installed verification checks" },
   {
     name: "timings",
-    description: "Show recent run and check durations",
+    description: "Show recent durations, or explain review waits for a run ID or full commit SHA",
   },
   { name: "demo", description: "Preview sample verifier findings without running checks" },
   { name: "uninstall", description: "Remove the verifier advisor" },
@@ -486,6 +486,11 @@ export default async function verifierPlugin(pi) {
 
         const result = await runtimeCommand(agentDir, cwd, ["checks", "--reporter", "json"]);
         return notifyRuntimeReport(ctx, result, formatSlashChecks);
+      }
+
+      if (action === "timings" && rest.length === 1) {
+        const result = await runtimeCommand(agentDir, cwd, ["timings", `--explain=${rest[0]}`, "--reporter", "text"]);
+        return notifyRuntimeReport(ctx, result);
       }
 
       if (action === "timings" && rest.length === 0) {

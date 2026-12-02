@@ -4,6 +4,7 @@ import { addReportingOptions, parseLintBudget, parseWholeNumber } from "#root/bi
 import { writeJson, writeResults } from "#root/bin/cli-output.js";
 import { addRequestOption, resolveVerificationInvocation } from "#root/bin/request-invocation.js";
 import { formatRunTimings, formatVerificationInventory } from "#root/omp-plugin/reporters.js";
+import { explainReviewWait, formatReviewWait } from "#root/omp-plugin/review-wait-report.js";
 import { verifyProjectLint } from "#root/omp-plugin/project-lint.js";
 import { verifyResourceCloseout } from "#root/omp-plugin/resource-closeout.js";
 import { timeVerificationCheck, timeVerificationRun, verificationCancellationSignal } from "#root/omp-plugin/run-timings.js";
@@ -29,6 +30,8 @@ export function registerVerificationCommands(program) {
   const timings = program.command("timings")
     .description("Show recent run and check durations for this working directory");
   timings.option("--limit <runs>", "number of recent runs to display (1–50)", parseWholeNumber, 10);
+  timings.addOption(new Option("--explain <run-id|head>", "explain retained review waits for an exact run ID or full commit SHA")
+    .conflicts("limit"));
   addReportingOptions(timings).action(showTimings);
 
   const verify = program.command("verify [check-id...]")
@@ -72,6 +75,16 @@ export function registerVerificationCommands(program) {
 }
 
 async function showTimings(options) {
+  if (options.explain !== undefined) {
+    const report = await explainReviewWait(process.cwd(), options.explain);
+    if (options.reporter === "text") {
+      process.stdout.write(`${formatReviewWait(report)}\n`);
+    } else {
+      writeJson(report);
+    }
+    return;
+  }
+
   if (options.limit < 1 || options.limit > 50) {
     throw new InvalidArgumentError("Timing history limit must be between 1 and 50 runs");
   }
@@ -290,8 +303,8 @@ const automaticProgress = {
   cancelled(signal, elapsedMs) {
     writeAutomaticProgress(`Automatic verification cancelled by ${signal} (${elapsedMs} ms elapsed).`);
   },
-  finished(elapsedMs) {
-    writeAutomaticProgress(`Automatic verification coordinator finished (${elapsedMs} ms elapsed).`);
+  finished(elapsedMs, runId) {
+    writeAutomaticProgress(`Automatic verification coordinator finished (${elapsedMs} ms elapsed). Inspect this run: /verifier timings ${runId}`);
   },
 };
 
