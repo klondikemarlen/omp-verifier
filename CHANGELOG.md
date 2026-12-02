@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.47.2 - 2026-12-02
+
+- When a hunk review asks for unchanged project files alongside unavailable dependencies, the rejection identifies which files can supply pinned lines. Retry those paths on the same request; the rejected batch adds no evidence or finding targets.
+
 ## 1.47.1 - 2026-12-02
 
 - When commit or final hunk review rejects `--context` for an unchanged project file, it now points reviewers to `--supporting-range` on the same request. They can supply exact committed lines without restarting the review or widening where findings can be reported.
