@@ -124,7 +124,7 @@ export async function timeVerificationRun(cwd, command, execute, progress) {
       return interruption;
     }
 
-    progress?.finished(run.coordinatorMs);
+    progress?.finished(run.coordinatorMs, run.id);
     return results;
   } catch (error) {
     if (interruption) {

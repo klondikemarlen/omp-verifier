@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { chmod, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { chmod, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -10,13 +11,16 @@ import { MissingSemanticRequestState } from "#root/omp-plugin/semantic-request-e
 import { saveTimingAssessment } from "#root/omp-plugin/timing-history.js";
 
 const execFileAsync = promisify(execFile);
-const CACHE_DIRECTORY = process.env.OMP_VERIFIER_SEMANTIC_CACHE
-  || resolve(tmpdir(), `omp-verifier-semantic-${process.getuid?.() ?? "user"}`);
+const LEGACY_CACHE_DIRECTORY = resolve(tmpdir(), `omp-verifier-semantic-${process.getuid?.() ?? "user"}`);
+const CACHE_DIRECTORY = process.env.OMP_VERIFIER_SEMANTIC_CACHE || LEGACY_CACHE_DIRECTORY;
 export const GENERATION = process.env.OMP_VERIFIER_GENERATION
   ? JSON.parse(process.env.OMP_VERIFIER_GENERATION) : undefined;
 const LOCK_WAIT_MS = 15_000;
 const MAX_CACHED_REQUESTS = 100;
 const MAX_CACHED_CHECKS = 200;
+const RETAINED_UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+const RETAINED_READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+const MAX_RETAINED_RECORD_BYTES = 64 * 1024 * 1024;
 
 function hash(value) {
   return createHash("sha256").update(value).digest("hex");
@@ -134,6 +138,95 @@ async function currentRepositoryRoot(cwd) {
     // Non-git projects use the supplied working directory as their root.
   }
   return resolvedCwd;
+}
+
+export async function createRetainedSemanticStore(cwd, runtimeRoot) {
+  const repositoryRoot = await currentRepositoryRoot(cwd);
+  const checkoutNamespace = hash(repositoryRoot);
+
+  return async generation => {
+    const directories = retainedCacheDirectories(generation, runtimeRoot);
+    if (!directories) return null;
+
+    directories.push(join(directories.at(-1), checkoutNamespace));
+    for (const directory of directories) {
+      if (!await isPrivateDirectory(directory)) return null;
+    }
+
+    const cacheDirectory = directories.at(-1);
+    const [requests, states, history] = await Promise.all(
+      ["requests", "states", "history"].map(async name => {
+        const directory = join(cacheDirectory, name);
+        return await isPrivateDirectory(directory) ? directory : null;
+      }),
+    );
+
+    return {
+      repositoryRoot,
+      readState(checkId) {
+        if (!states) return null;
+
+        return readRetainedRecord(statePath(cacheDirectory, checkId));
+      },
+      readRequest(checkId, requestId, requestHash) {
+        if (!requests || !RETAINED_UUID.test(requestId)) return null;
+
+        return readRetainedRecord(join(requests, requestFileName(checkId, requestId)), requestHash);
+      },
+      readArchive(checkId, requestId) {
+        if (!history || !RETAINED_UUID.test(requestId)) return null;
+
+        return readRetainedRecord(join(history, requestFileName(checkId, requestId)));
+      },
+    };
+  };
+}
+
+function retainedCacheDirectories(generation, runtimeRoot) {
+  if (generation === null) {
+    return [resolve(GENERATION ? LEGACY_CACHE_DIRECTORY : CACHE_DIRECTORY)];
+  }
+  if (!RETAINED_UUID.test(generation)) return null;
+
+  const root = resolve(runtimeRoot);
+  const reviews = join(root, "reviews");
+  const generationCache = join(reviews, generation);
+  if (generation === GENERATION?.id && resolve(CACHE_DIRECTORY) !== generationCache) {
+    return [resolve(CACHE_DIRECTORY)];
+  }
+  return [root, reviews, generationCache];
+}
+
+function isPrivate(info) {
+  return (!process.getuid || info.uid === process.getuid()) && (info.mode & 0o077) === 0;
+}
+
+async function isPrivateDirectory(path) {
+  const info = await lstat(path).catch(() => null);
+  return info?.isDirectory() && isPrivate(info);
+}
+
+async function readRetainedRecord(path, expectedHash) {
+  const handle = await open(path, RETAINED_READ_FLAGS).catch(() => null);
+  if (!handle) return null;
+
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || !isPrivate(info) || info.size > MAX_RETAINED_RECORD_BYTES) {
+      return null;
+    }
+
+    const contents = await handle.readFile();
+    if (expectedHash !== undefined && hash(contents) !== expectedHash) {
+      return null;
+    }
+    return JSON.parse(contents.toString("utf8"));
+  } catch {
+    // A missing, unreadable or malformed old record contributes no metadata.
+    return null;
+  } finally {
+    await handle.close();
+  }
 }
 
 export async function loadRequestForOperation({ cwd, requestPath }) {

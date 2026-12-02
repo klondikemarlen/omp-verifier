@@ -1,0 +1,329 @@
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import { explainReviewWait, formatReviewWait } from "#root/omp-plugin/review-wait-report.js";
+import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
+import { persistRequest, readCurrentState, writeCurrentState } from "#root/omp-plugin/semantic-request-store.js";
+import { retainReviewPredecessor } from "#root/omp-plugin/semantic-review-diagnostics.js";
+import { saveTimingRun } from "#root/omp-plugin/timing-history.js";
+
+const HEAD = "a".repeat(40);
+const LATER_HEAD = "b".repeat(40);
+const BASE = "c".repeat(40);
+const CHECK = "publisher:boundary";
+const TARGET = { url: "https://github.com/example/project/pull/3", targetBranch: "main" };
+
+async function waitFixture(t) {
+  const root = await mkdtemp(join(tmpdir(), "omp-verifier-wait-report-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const checkout = join(root, "checkout");
+  await mkdir(checkout);
+  const cwd = await realpath(checkout);
+  const agentDirectory = join(root, "agent");
+  const runtimeRoot = runtimePaths(agentDirectory).root;
+  for (const [name, value] of Object.entries({
+    PI_CODING_AGENT_DIR: agentDirectory,
+    OMP_VERIFIER_RUNTIME_ROOT: runtimeRoot,
+  })) {
+    const previous = process.env[name];
+    process.env[name] = value;
+    t.after(() => {
+      if (previous === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = previous;
+      }
+    });
+  }
+  const workspaceKey = createHash("sha256").update(cwd).digest("hex");
+
+  async function generation() {
+    const id = randomUUID();
+    const cacheDirectory = join(runtimeRoot, "reviews", id, workspaceKey);
+    await mkdir(join(cacheDirectory, "requests"), { recursive: true, mode: 0o700 });
+    await mkdir(join(cacheDirectory, "states"), { mode: 0o700 });
+
+    async function prepare({
+      checkId = CHECK, headCommit = HEAD, reviewScope = "commit", target = TARGET,
+      previous, reason = "initial", createdAt = 1100, captureMs = 42,
+      lastOperationAt, completedAt, status,
+    } = {}) {
+      const requestId = randomUUID();
+      const stored = {
+        payload: {
+          version: 1,
+          check: { id: checkId },
+          requestId,
+          generation: { id },
+          scope: {
+            repositoryRoot: cwd,
+            automatic: {
+              delivery: { headCommit, baseCommit: BASE, comparisonCommit: BASE, reviewScope },
+              ...(target && { tipReviewTarget: { ...target, headCommit, baseCommit: BASE } }),
+            },
+          },
+          context: { privateSource: "not report data" },
+        },
+        diagnostics: { createdAt, captureMs, renewalReason: reason, previousRequestId: previous?.requestId },
+      };
+      let reviewHistory;
+      if (previous) {
+        reviewHistory = retainReviewPredecessor({
+          payload: previous.stored.payload,
+          state: await readCurrentState(cacheDirectory, checkId),
+          activeView: { count: 1, totalBytes: 50 },
+          renewedAt: createdAt,
+        });
+      }
+      const requestPath = await persistRequest(cacheDirectory, checkId, stored, { reviewHistory });
+      if (lastOperationAt !== undefined || completedAt !== undefined) {
+        const state = await readCurrentState(cacheDirectory, checkId);
+        state.diagnostics.lastOperationAt = lastOperationAt;
+        state.diagnostics.completedAt = completedAt;
+        if (status) {
+          state.consumed = true;
+          state.finalResult = { id: checkId, status, evaluation: { requestId } };
+        }
+        await writeCurrentState(cacheDirectory, checkId, state);
+      }
+      return { requestId, requestPath, checkId, stored };
+    }
+
+    async function run(startedAt, coordinatorMs, ...requests) {
+      const runId = randomUUID();
+      await saveTimingRun(cwd, {
+        id: runId,
+        command: "automatic",
+        startedAt,
+        coordinatorMs,
+        generation: id,
+        checks: requests.map(({ checkId, requestId }) => ({ id: checkId, requestId, status: "PENDING", durationMs: null })),
+      });
+      return runId;
+    }
+
+    return { id, prepare, run };
+  }
+
+  return { cwd, generation };
+}
+
+test("a coordinator invocation with independent checks is shown once, without treating its handles as restarts", async t => {
+  // Arrange
+  const { cwd, generation } = await waitFixture(t);
+  const runtime = await generation();
+  const boundary = await runtime.prepare({ lastOperationAt: 5020 });
+  const readability = await runtime.prepare({ checkId: "publisher:readability", captureMs: 63, lastOperationAt: 5300 });
+  const runId = await runtime.run(1000, 2352, boundary, readability);
+
+  // Act
+  const report = await explainReviewWait(cwd, HEAD);
+  const text = formatReviewWait(report);
+
+  // Assert
+  assert.deepEqual(report.runs.map(run => [run.id, run.coordinatorMs]), [[runId, 2352]]);
+  assert.deepEqual(report.checks.map(({ checkId, requests }) => [
+    checkId,
+    ...requests.map(request => [request.requestId, request.relationship, request.captureMs, request.lastOperationAt, request.elapsedToAssessmentMs]),
+  ]), [
+    [CHECK, [boundary.requestId, "initial", 42, 5020, null]],
+    ["publisher:readability", [readability.requestId, "initial", 63, 5300, null]],
+  ]);
+  assert.match(text, /coordinator 2\.352 s/);
+  assert.match(text, /last recorded operation 1970-01-01T00:00:05\.300Z; recorded status PENDING/);
+  assert.match(text, /Live owner, dispatch, queue and provider waits: unknown/);
+  assert.doesNotMatch(text, /renewed from|same handle reused/);
+});
+
+test("run selection joins repeated handles, explicit evidence renewals, and separate initial preparations without combining their clocks", async t => {
+  // Arrange
+  const { cwd, generation } = await waitFixture(t);
+  const original = await generation();
+  const initial = await original.prepare();
+  const initialRun = await original.run(1000, 2606, initial);
+  const repeatedRun = await original.run(4000, 2164, initial);
+  const renewed = await original.prepare({
+    previous: initial, reason: "evidence-or-provider-changed", createdAt: 7000, captureMs: 53,
+    completedAt: 145100, lastOperationAt: 145100, status: "PASS",
+  });
+  const replacement = await generation();
+  const separate = await replacement.prepare({ target: null, createdAt: 160100, captureMs: 61 });
+  const separateRun = await replacement.run(160000, 2471, separate);
+
+  // Act
+  const report = await explainReviewWait(cwd, initialRun);
+  const [check] = report.checks;
+
+  // Assert
+  assert.deepEqual(report.runs.map(run => [run.id, run.coordinatorMs]), [
+    [separateRun, 2471], [repeatedRun, 2164], [initialRun, 2606],
+  ]);
+  assert.deepEqual(check.invocations.map(invocation => [invocation.runId, invocation.requestId, invocation.repeated]), [
+    [separateRun, separate.requestId, false], [repeatedRun, initial.requestId, true], [initialRun, initial.requestId, false],
+  ]);
+  assert.deepEqual(check.requests.map(request => [
+    request.requestId, request.previousRequestId, request.reason, request.generation, request.target,
+    request.status, request.captureMs, request.completedAt, request.elapsedToAssessmentMs,
+  ]), [
+    [separate.requestId, null, "initial", replacement.id, null, "PENDING", 61, null, null],
+    [initial.requestId, null, "initial", original.id, TARGET, null, 42, null, null],
+    [renewed.requestId, initial.requestId, "evidence-or-provider-changed", original.id, TARGET, "PASS", 53, 145100, 144000],
+  ]);
+  assert.deepEqual(check.boundaries, []);
+  assert.doesNotMatch(JSON.stringify(report), /privateSource|not report data/);
+});
+
+test("a later verdict on a different head is boundary evidence, not a match for the original coordinator invocation", async t => {
+  // Arrange
+  const { cwd, generation } = await waitFixture(t);
+  const runtime = await generation();
+  const initial = await runtime.prepare();
+  const initialRun = await runtime.run(1000, 2300, initial);
+  const later = await runtime.prepare({
+    previous: initial, reason: "delivery-scope-changed", headCommit: LATER_HEAD,
+    createdAt: 7000, captureMs: 99, completedAt: 7100, lastOperationAt: 7100, status: "FAIL",
+  });
+  const laterRun = await runtime.run(6900, 2130, later);
+
+  // Act
+  const historical = await explainReviewWait(cwd, HEAD);
+  const newer = await explainReviewWait(cwd, LATER_HEAD);
+
+  // Assert
+  assert.deepEqual(historical.runs.map(run => run.id), [initialRun]);
+  const [historicalCheck] = historical.checks;
+  assert.deepEqual(historicalCheck.requests.map(request => [request.requestId, request.status, request.elapsedToAssessmentMs]), [
+    [initial.requestId, null, null],
+  ]);
+  const [boundary] = historicalCheck.boundaries;
+  assert.deepEqual([boundary.from.requestId, boundary.to.requestId, boundary.to.headCommit, boundary.reason, boundary.changes], [
+    initial.requestId, later.requestId, LATER_HEAD, "delivery-scope-changed", ["headCommit"],
+  ]);
+  assert.deepEqual(Object.keys(boundary.to).sort(), ["baseCommit", "comparisonCommit", "generation", "headCommit", "requestId", "reviewScope", "target"]);
+  assert.doesNotMatch(formatReviewWait(historical), /FAIL|99 ms/);
+  assert.deepEqual(newer.runs.map(run => run.id), [laterRun]);
+  assert.deepEqual(newer.checks[0].requests.map(request => [request.requestId, request.status, request.elapsedToAssessmentMs]), [
+    [later.requestId, "FAIL", 100],
+  ]);
+});
+
+test("a changed target stops attribution even if the head and base did not move", async t => {
+  // Arrange
+  const { cwd, generation } = await waitFixture(t);
+  const runtime = await generation();
+  const initial = await runtime.prepare();
+  const runId = await runtime.run(1000, 2180, initial);
+  const renewed = await runtime.prepare({
+    previous: initial, reason: "evidence-scope-provider-or-policy-changed", target: null,
+    createdAt: 5000, captureMs: 77, completedAt: 5500, status: "BLOCKED",
+  });
+
+  // Act
+  const report = await explainReviewWait(cwd, runId);
+  const [check] = report.checks;
+
+  // Assert
+  assert.deepEqual(check.requests.map(request => [request.requestId, request.status, request.elapsedToAssessmentMs]), [
+    [initial.requestId, null, null],
+  ]);
+  const [boundary] = check.boundaries;
+  assert.deepEqual([boundary.from.target, boundary.to.target, boundary.to.requestId, boundary.changes], [
+    TARGET, null, renewed.requestId, ["target"],
+  ]);
+  const text = formatReviewWait(report);
+  assert.match(text, /target unconfirmed/);
+  assert.doesNotMatch(text, /BLOCKED|77 ms/);
+});
+
+test("a retained renewal with unavailable target identity exposes the edge without borrowing the successor's assessment", async t => {
+  // Arrange
+  const { cwd, generation } = await waitFixture(t);
+  const runtime = await generation();
+  const initial = await runtime.prepare();
+  await runtime.run(1000, 2000, initial);
+  const renewed = await runtime.prepare({
+    previous: initial, reason: "evidence-or-provider-changed",
+    createdAt: 5000, completedAt: 5500, status: "PASS",
+  });
+  await rm(initial.requestPath);
+
+  // Act
+  const report = await explainReviewWait(cwd, HEAD);
+  const [check] = report.checks;
+
+  // Assert
+  assert.deepEqual(check.requests.map(request => [request.requestId, request.elapsedToAssessmentMs]), [[initial.requestId, null]]);
+  const [boundary] = check.boundaries;
+  assert.equal(boundary.from.target, undefined);
+  assert.equal(boundary.to.requestId, renewed.requestId);
+  assert.equal(boundary.reason, "evidence-or-provider-changed");
+  assert.deepEqual(boundary.changes, ["identity-unknown"]);
+  assert.doesNotMatch(formatReviewWait(report), /recorded status PASS/);
+});
+
+test("a final-review invocation with the same revision has its own assessment clock, separate from the tip scope", async t => {
+  // Arrange
+  const { cwd, generation } = await waitFixture(t);
+  const runtime = await generation();
+  const tip = await runtime.prepare();
+  await runtime.run(1000, 2000, tip);
+  const final = await runtime.prepare({
+    previous: tip, reason: "delivery-scope-changed", reviewScope: "final",
+    createdAt: 5000, completedAt: 5520, status: "PASS",
+  });
+  await runtime.run(4900, 2100, final);
+
+  // Act
+  const report = await explainReviewWait(cwd, HEAD);
+  const [check] = report.checks;
+
+  // Assert
+  assert.deepEqual(check.requests.map(request => [request.requestId, request.reviewScope, request.status, request.elapsedToAssessmentMs]), [
+    [final.requestId, "final", "PASS", 520],
+    [tip.requestId, "commit", null, null],
+  ]);
+  const [boundary] = check.boundaries;
+  assert.deepEqual([boundary.from.requestId, boundary.to.requestId, boundary.changes], [
+    tip.requestId, final.requestId, ["reviewScope"],
+  ]);
+});
+
+test("a run without its original request does not adopt an unrelated current handle", async t => {
+  // Arrange
+  const { cwd, generation } = await waitFixture(t);
+  const runtime = await generation();
+  const missingRequestId = randomUUID();
+  const runId = await runtime.run(1000, 2000, { checkId: CHECK, requestId: missingRequestId });
+  const current = await runtime.prepare({ createdAt: 5000, lastOperationAt: 5500 });
+  await runtime.run(4900, 2200, current);
+
+  // Act
+  const report = await explainReviewWait(cwd, runId);
+  const text = formatReviewWait(report);
+
+  // Assert
+  assert.deepEqual(report.runs.map(run => run.id), [runId]);
+  assert.deepEqual(report.checks[0].requests.map(request => [
+    request.requestId, request.headCommit, request.status, request.lastOperationAt, request.elapsedToAssessmentMs,
+  ]), [[missingRequestId, null, null, null, null]]);
+  assert.match(text, /last recorded operation unknown; recorded status unknown/);
+  assert.ok(!text.includes(current.requestId));
+});
+
+test("a missing exact selector reports retention limits; abbreviated heads and refs are rejected", async t => {
+  // Arrange
+  const { cwd } = await waitFixture(t);
+
+  // Act
+  const report = await explainReviewWait(cwd, HEAD);
+
+  // Assert
+  assert.deepEqual(report, { selector: HEAD, matchedBy: "head", runs: [], checks: [] });
+  assert.match(formatReviewWait(report), /No matching run in retained timing history/);
+  await assert.rejects(explainReviewWait(cwd, HEAD.slice(0, 12)), /exact timing run ID or full commit SHA/);
+  await assert.rejects(explainReviewWait(cwd, "HEAD"), /exact timing run ID or full commit SHA/);
+});
