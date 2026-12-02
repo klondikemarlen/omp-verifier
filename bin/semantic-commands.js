@@ -24,7 +24,7 @@ export function registerSemanticCommands(program) {
     .option("--surrounding <side:path#Lline>", "Read up to three unchanged lines on either side of a selected present or deleted hunk line", appendContext, [])
     .option("--supporting-range <path#Lstart-Lend>", "Read an exact line range from a regular text file at the pinned delivery head (up to 8 ranges, 64 lines each)", appendContext, [])
     .option("--caller-context <path>", "Add caller source context (not for commit/final hunk reviews)", appendContext, [])
-    .option("--external-context <path>", "Add pinned external source; final reviews require public raw GitHub line ranges, commit reviews exclude it", appendContext, [])
+    .option("--external-context <path>", "Add pinned external source; commit and final reviews require public raw GitHub line ranges", appendContext, [])
     .option("--remove-context <path>", "Remove a retained context selector", appendContext, [])
     .option("--max-context-paths <count>", "Context path limit from 30 to 256", parseWholeNumber)
     .option("--page <index>", "Zero-based text review page", parseWholeNumber)

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.48.0 - 2026-12-02
+
+- Commit reviews can cite exact lines from a commit-pinned public dependency and use new evidence to reopen a blocked assessment. Findings remain limited to the original changed lines.
+
 ## 1.47.2 - 2026-12-02
 
 - When a hunk review asks for unchanged project files alongside unavailable dependencies, the rejection identifies which files can supply pinned lines. Retry those paths on the same request; the rejected batch adds no evidence or finding targets.
