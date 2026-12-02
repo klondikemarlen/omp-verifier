@@ -13,7 +13,7 @@ import { pinnedSupportScope, requestedPinnedSupport, retainedPinnedSupport } fro
 import { requireAdmittedPinnedSupport, requireNewExternalEvidence } from "#root/omp-plugin/semantic-support-admission.js";
 import { captureSemanticContinuation, requestRenewalReason, validateSemanticContinuation } from "#root/omp-plugin/semantic-continuation.js";
 import { continuationBatch, continuationReviewPayload } from "#root/omp-plugin/semantic-continuation-review.js";
-import { retainReviewPredecessor, retireReviewPacket, reviewLineage, reviewTiming } from "#root/omp-plugin/semantic-review-diagnostics.js";
+import { preparationReason, retainReviewPredecessor, retireReviewPacket, reviewLineage, reviewTiming } from "#root/omp-plugin/semantic-review-diagnostics.js";
 import { buildSemanticReviewPage, paginateSemanticReview } from "#root/omp-plugin/semantic-review-pages.js";
 import { matchPriorAssessment, priorAssessmentResultHash } from "#root/omp-plugin/semantic-prior-assessment.js";
 import { tryClaimRequestLease } from "#root/omp-plugin/file-lease.js";
@@ -701,7 +701,7 @@ export async function prepareSemanticEvaluation({
         automaticScope,
         continuation: (isSameEvidenceScope || retainSelectors) && Boolean(previous?.payload.continuation),
         selectionReason,
-        renewalReason: previousState ? (reuseExisting ? "evidence-scope-provider-or-policy-changed" : "fresh-preparation") : "initial",
+        renewalReason: preparationReason(previousCapture, automaticScope, reuseExisting),
         previousRequestId: previousState?.requestId,
       });
       if (automaticScope?.priorEvidenceTarget && previous) {
