@@ -127,6 +127,10 @@ function quoteShellArgument(value) {
   return `'${value.replaceAll("'", "'\"'\"'")}'`;
 }
 
+export function supportingRangeOptions(selectors) {
+  return selectors.map(selector => `--supporting-range ${quoteShellArgument(selector)}`).join(" ");
+}
+
 export function shortReviewRequestId({ requestId }) {
   if (process.env.OMP_VERIFIER_REQUEST_ID_ARGUMENT === "1"
     && typeof requestId === "string" && requestId.length === 36

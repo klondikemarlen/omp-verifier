@@ -14,7 +14,7 @@ import {
   readDeliveryProjectText,
   readProjectText,
 } from "#root/omp-plugin/semantic-project-source.js";
-import { OutsideDeliveryContextPaths } from "#root/omp-plugin/semantic-request-errors.js";
+import { MisplacedContextRanges, OutsideDeliveryContextPaths } from "#root/omp-plugin/semantic-request-errors.js";
 import { captureChangedSource, MAX_TARGETED_RANGE_BYTES, validateSourceRecovery } from "#root/omp-plugin/semantic-required-source.js";
 import { discoverSourceCandidates } from "#root/omp-plugin/semantic-source-candidates.js";
 import { deliveryGuidance, inventoryProjectSource, readUnavailableSourceStates } from "#root/omp-plugin/semantic-source-inventory.js";
@@ -70,6 +70,15 @@ export async function captureSemanticContext({
     contextPathLimit,
     hunkScoped,
   });
+  if (hunkScoped) {
+    const rangedContext = requestedContext.filter(context => context.startLine);
+    if (rangedContext.length) {
+      const ranges = rangedContext.map(({ path, startLine, endLine }) => `${path}#L${startLine}-L${endLine}`);
+      // Only suggest a retry that fits the same selector syntax and limits as ordinary pinned support.
+      selectPinnedSupport([...pinnedSupportSelectors, ...requestedPinnedSupport([], ranges)], normalizedChangedPaths, true);
+      throw new MisplacedContextRanges(ranges);
+    }
+  }
   if (hunkScoped && externalSelectors.some(source => source.repositoryRoot || !source.startLine)) {
     throw new Error("commit and final --external-context requires a commit-pinned raw GitHub URL with an explicit line range");
   }
@@ -284,8 +293,8 @@ function selectContextPaths({ changedPaths, contextPaths, callerContextPaths, ex
     throw new Error("caller context must identify separate caller or runtime discovery source, not the changed file itself");
   }
   const selectors = [...new Set([...contextPaths, ...callerContextPaths])].map(contextRange).map(context => {
-    if (hunkScoped && (context.startLine || /^[a-z][a-z0-9+.-]*:\/\//i.test(context.path))) {
-      throw new Error("commit and final --context requires an exact changed delivery path without a range or URL; other source requires an explicit manual audit");
+    if (hunkScoped && /^[a-z][a-z0-9+.-]*:\/\//i.test(context.path)) {
+      throw new Error("commit and final --context requires an exact changed delivery path without a URL");
     }
     return { ...context, path: normalizedProjectPath(context.path, "context path") };
   });

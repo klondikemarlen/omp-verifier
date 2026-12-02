@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.49.2 - 2026-12-02
+
+- If a commit or final reviewer passes a local line range to `--context`, the rejected request shows how to retry it with `--supporting-range`. The rejected batch adds no evidence or finding targets.
+
 ## 1.49.1 - 2026-12-02
 
 - Tip-review diagnostics now distinguish a changed pull request or target branch from gaining or losing PR confirmation. These reasons describe why a new request was needed, not whether a reviewer picked it up.

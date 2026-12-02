@@ -1,8 +1,16 @@
 import { classifyPinnedContextPaths } from "#root/omp-plugin/semantic-delivery-hunks.js";
+import { supportingRangeOptions } from "#root/omp-plugin/semantic-review-pages.js";
 
 export class MissingSemanticRequestState extends Error {
   constructor() {
     super("No semantic request state was found for the supplied check.");
+  }
+}
+
+export class MisplacedContextRanges extends Error {
+  constructor(ranges) {
+    super("--context selects changed hunks by path, not by line range. No part of this batch was admitted.");
+    this.ranges = ranges;
   }
 }
 
@@ -28,7 +36,14 @@ export function requestBlock(id, error) {
   return result;
 }
 
-export async function reviewRequestBlock({ checkId, repositoryRoot }, error) {
+export async function reviewRequestBlock({ checkId, repositoryRoot, requestId }, error) {
+  if (error instanceof MisplacedContextRanges) {
+    return {
+      ...blocked(checkId, "Ordinary context rejected", error.message),
+      nextCheck: `Retry the same current request (${requestId}) in the owning checkout. Keep the other arguments and replace the ranged --context options with:\n${supportingRangeOptions(error.ranges)}\nRead the renewed review before assessing.`,
+    };
+  }
+
   if (!(error instanceof OutsideDeliveryContextPaths)) {
     return requestBlock(checkId, error);
   }
