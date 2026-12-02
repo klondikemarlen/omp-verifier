@@ -367,8 +367,7 @@ async function capturePaths({ repositoryRoot, mergeBaseCommit, headCommit, candi
   };
 }
 
-async function committedReviewEntries(repositoryRoot, comparisonCommit, mergeBaseCommit, headCommit) {
-  const entries = await changedEntries(repositoryRoot, [comparisonCommit, headCommit]);
+async function committedReviewEntries(entries, repositoryRoot, comparisonCommit, mergeBaseCommit, headCommit) {
   if (!entries.length || comparisonCommit === mergeBaseCommit) {
     return entries;
   }
@@ -412,8 +411,9 @@ async function requireCommittedWorkspace(repositoryRoot, path, expected, { algor
   return workspace;
 }
 
-async function captureCommittedPaths({ repositoryRoot, comparisonCommit, mergeBaseCommit, headCommit }) {
-  const entries = await committedReviewEntries(repositoryRoot, comparisonCommit, mergeBaseCommit, headCommit);
+async function captureCommittedPaths({ repositoryRoot, comparisonCommit, mergeBaseCommit, headCommit, completeTip }) {
+  const comparisonEntries = await changedEntries(repositoryRoot, [comparisonCommit, headCommit]);
+  const entries = await committedReviewEntries(comparisonEntries, repositoryRoot, comparisonCommit, mergeBaseCommit, headCommit);
   const { head, renames: renameSources } = committedScope(entries);
   const changedPaths = [...head.keys()].sort();
   checkScopeSize(changedPaths);
@@ -457,10 +457,22 @@ async function captureCommittedPaths({ repositoryRoot, comparisonCommit, mergeBa
     return entry?.status === "D" && isRegular({ mode: entry.oldMode });
   });
   const renames = changedPaths.filter(path => renameSources.has(path)).map(to => ({ from: renameSources.get(to), to }));
+
+  // A tip path filtered out of the cumulative PR can still be the other side of a move.
+  let singleModifiedTipPath;
+  if (completeTip && comparisonEntries.length === 1 && changedPaths.length === 1) {
+    const [entry] = comparisonEntries;
+    const pathRanges = ranges.get(entry.path);
+    if (entry.status === "M" && entry.oldMode === entry.newMode && isRegular({ mode: entry.oldMode })
+      && (pathRanges.lineRanges.length || pathRanges.removedLineRanges.length)) {
+      singleModifiedTipPath = entry.path;
+    }
+  }
   return {
     changedPaths,
     deletedPaths,
     ...(renames.length ? { renames } : {}),
+    ...(singleModifiedTipPath === undefined ? {} : { singleModifiedTipPath }),
     lineRanges: Object.fromEntries(changedPaths.filter(path => head.get(path)).map(path => [path, ranges.get(path).lineRanges])),
     removedLineRanges: Object.fromEntries(changedPaths.filter(path => ranges.get(path)?.removedLineRanges.length)
       .map(path => [path, ranges.get(path).removedLineRanges])),
@@ -493,6 +505,7 @@ export async function captureDeliveryScope({ repositoryRoot, baseRef, candidateP
       comparisonCommit,
       mergeBaseCommit,
       headCommit,
+      completeTip: reviewScope === "commit" && normalizedCandidates.length === 0,
     });
     const currentHead = (await deliveryGit(root, ["rev-parse", "--verify", "HEAD^{commit}"])).trim();
     if (currentHead !== headCommit) {

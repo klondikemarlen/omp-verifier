@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { prepareSemanticEvaluation } from "#root/omp-plugin/semantic-evaluations.js";
-import { defaultPackageDirectory, discoverAutomaticVerification, discoverVerificationChecks, projectPath } from "#root/omp-plugin/verification-catalog.js";
+import { availableTipApplicabilityPath, defaultPackageDirectory, discoverAutomaticVerification, discoverVerificationChecks, projectPath } from "#root/omp-plugin/verification-catalog.js";
 import { captureDeliveryScope } from "#root/omp-plugin/delivery-scope.js";
 import { readViewedPaths } from "#root/omp-plugin/github-viewed-paths.js";
 import { confirmFreshReviewerTarget } from "#root/omp-plugin/fresh-reviewer-target.js";
@@ -39,7 +39,7 @@ function validString(value, name, required = true) {
   return value;
 }
 
-function resultFromOutput(check, output) {
+function resultFromOutput(check, output, { reportNotApplicable = false } = {}) {
   if (output.length > MAX_OUTPUT_BYTES) return blocked(check.id, "Verification output exceeded the limit");
 
   let result;
@@ -55,10 +55,15 @@ function resultFromOutput(check, output) {
   try {
     if (!result || typeof result !== "object" || Array.isArray(result)) throw new Error("result must be an object");
     const summary = validString(result.summary, "summary");
-    if (result.status === "N/A") return null;
-    if (!STATUSES.has(result.status)) throw new Error("status must be PASS, FAIL, BLOCKED, or N/A");
+    const notApplicable = result.status === "N/A";
+    if (notApplicable && !reportNotApplicable) return null;
+    if (!notApplicable && !STATUSES.has(result.status)) throw new Error("status must be PASS, FAIL, BLOCKED, or N/A");
     const evidence = result.evidence === undefined ? undefined : validString(result.evidence, "evidence", false);
     const nextCheck = result.nextCheck === undefined ? undefined : validString(result.nextCheck, "nextCheck", false);
+    if (notApplicable) {
+      return { id: check.id, status: "N/A", summary };
+    }
+
     const installedProjectLint = (result.lintBudgetExhaustedMs !== undefined || result.lintVerdicts !== undefined) &&
       isInstalledProjectLint(check, resolve(defaultPackageDirectory()));
     let lintVerdicts;
@@ -188,8 +193,12 @@ async function prepareSemanticCheck(check, cwd, changedPaths, repositoryRoot, ma
   });
 }
 
-async function executeVerificationCheck(check, cwd, environment, timeoutMs, lintBudgetMs) {
-  const args = [check.entryPath];
+async function executeVerificationCheck(check, cwd, environment, timeoutMs, {
+  entryPath = check.entryPath,
+  lintBudgetMs,
+  reportNotApplicable,
+} = {}) {
+  const args = [entryPath];
   if (lintBudgetMs !== undefined) {
     args.push(String(lintBudgetMs));
   }
@@ -205,7 +214,7 @@ async function executeVerificationCheck(check, cwd, environment, timeoutMs, lint
       signal,
     });
     if (stderr) return blocked(check.id, "Verification wrote to stderr", stderr.slice(0, MAX_FIELD_LENGTH));
-    return resultFromOutput(check, stdout.trim());
+    return resultFromOutput(check, stdout.trim(), { reportNotApplicable });
   } catch (error) {
     signal?.throwIfAborted();
 
@@ -275,7 +284,7 @@ async function runVerificationCheckWithRoot(check, cwd, changedPaths, repository
   }
 
   return timeVerificationCheck(check.id, async () => {
-    const result = await executeVerificationCheck(check, cwd, environment, timeoutMs, lintBudgetMs);
+    const result = await executeVerificationCheck(check, cwd, environment, timeoutMs, { lintBudgetMs });
     if (restart && !isProjectLint && result?.status === "PASS") {
       await restart.save(key, result);
     }
@@ -335,6 +344,31 @@ function reportWaivedGate(results, waiver) {
   return reported;
 }
 
+async function suppressInapplicableTipCheck(check, repositoryRoot, selectedPaths, delivery) {
+  const signal = verificationCancellationSignal();
+  signal?.throwIfAborted();
+
+  const entryPath = await availableTipApplicabilityPath(check);
+  signal?.throwIfAborted();
+  if (!entryPath) return undefined;
+
+  let environment;
+  try {
+    environment = verificationEnvironment(selectedPaths, delivery);
+  } catch {
+    return undefined;
+  }
+
+  const result = await executeVerificationCheck(check, repositoryRoot, environment, check.timeoutMs, {
+    entryPath,
+    reportNotApplicable: true,
+  });
+  signal?.throwIfAborted();
+  if (result?.status !== "N/A") return undefined;
+
+  return { id: check.id, status: "SUPPRESSED", summary: result.summary };
+}
+
 export async function runAutomaticVerification({
   cwd,
   changedPaths,
@@ -347,6 +381,7 @@ export async function runAutomaticVerification({
   tipReviewTarget,
   priorEvidenceTarget,
   workLevel = "normal",
+  full = false,
   reuseExisting = false,
   selectionReason = "automatic-normal",
   waiver,
@@ -377,8 +412,10 @@ export async function runAutomaticVerification({
     sourceByteLimit = AUTOMATIC_SOURCE_RECOVERY.maxSourceBytes;
   }
   const sourceRecovery = hunkScoped || maxSourceBytes === undefined ? AUTOMATIC_SOURCE_RECOVERY : undefined;
+  const tipApplicabilityPath = !full && workLevel === "normal" && delivery?.reviewScope === "commit"
+    && !results.some(result => result.status === "BLOCKED") ? delivery.singleModifiedTipPath : undefined;
 
-  for (const { check, matches, skippedResults, viewedPaths: skippedViewedPaths } of selections) {
+  for (const { check, matches, skippedResults, viewedPaths: skippedViewedPaths, hasRequiredMatch } of selections) {
     if (check.id === waiver?.id) {
       results.push(waivedVerificationResult(waiver));
       continue;
@@ -387,6 +424,18 @@ export async function runAutomaticVerification({
     results.push(...skippedResults);
     if (matches.length === 0) continue;
     const selectedPaths = matches.map(match => match.path);
+    if (check.tipApplicabilityPath && !hasRequiredMatch && selectedPaths.length === 1 && selectedPaths[0] === tipApplicabilityPath) {
+      const suppression = await suppressInapplicableTipCheck(check, repositoryRoot, selectedPaths, delivery);
+      if (suppression) {
+        results.push({
+          ...suppression,
+          matches,
+          scope: verificationScope(repositoryRoot, selectedPaths, delivery, "provider-owned"),
+        });
+        continue;
+      }
+    }
+
     const projectLint = isInstalledProjectLint(check, selectedDirectory);
     let selectedAutomaticScope = automaticScope;
     if (skippedViewedPaths) {
@@ -434,6 +483,7 @@ export async function runAutomaticVerificationForPaths({
   maxSourceBytes,
   lintBudgetMs,
   workLevel,
+  full,
   reuseExisting,
   selectionReason,
   waiver,
@@ -510,6 +560,7 @@ export async function runAutomaticVerificationForPaths({
     tipReviewTarget,
     priorEvidenceTarget,
     workLevel,
+    full,
     reuseExisting,
     selectionReason,
     waiver,
