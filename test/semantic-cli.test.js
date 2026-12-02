@@ -279,7 +279,7 @@ test("when review settles, diagnostics show the recorded successor scope and tim
   commit("commit", "--quiet", "--allow-empty", "-m", "new head after review");
   const before = await cacheSnapshot(fixture.cacheDirectory);
 
-  // Act and assert: both reporters agree, from either handle.
+  // Act / Assert
   for (const reporter of ["text", "json"]) {
     for (const request of [fixture.request, renewedRequest]) {
       const observed = fixture.run(["diagnostics", request.path, "--reporter", reporter]);
