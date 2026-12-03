@@ -14,6 +14,13 @@ const MAX_TREE_PATH_ARGUMENT_BYTES = 96_000;
 const MAX_TREE_BATCH_PATHS = 2_000;
 const SURROUNDING_RADIUS = 3;
 
+export class InvalidSupportingRange extends Error {
+  constructor(selector, reason) {
+    super(`--supporting-range ${JSON.stringify(selector)} ${reason}.`);
+    this.selector = selector;
+  }
+}
+
 export async function prepareDeliveryHunks(root, { changedPaths, supportingPaths, pinnedSupport, delivery }) {
   const { comparisonCommit, headCommit, deletedPaths, lineRanges, removedLineRanges } = delivery;
   const changed = new Set(changedPaths);
@@ -136,7 +143,9 @@ export async function prepareDeliveryHunks(root, { changedPaths, supportingPaths
     }, {
       remainingBytes: maxBytes,
       exceeded: `supporting range exceeds the remaining ${maxBytes}-byte pinned evidence allowance`,
-      outOfBounds: "line range is outside the committed source",
+      outOfBounds: lastLine => new InvalidSupportingRange(
+        selector, `is outside the committed source (line count at the pinned head: ${lastLine})`,
+      ),
     });
     return records;
   }
@@ -456,14 +465,17 @@ function appendExcerptRecords(records, blob, ranges, identity, budget) {
     });
   }
 
-  const outOfBounds = budget.outOfBounds ?? "changed hunk coordinates are outside the committed source";
+  function outsideSource(lastLine) {
+    return budget.outOfBounds?.(lastLine) ?? new Error("changed hunk coordinates are outside the committed source");
+  }
+
   let line = 1;
   let offset = 0;
   for (const [startLine, endLine] of ranges) {
     while (line < startLine) {
       const newline = blob.indexOf(10, offset);
       if (newline === -1) {
-        throw new Error(outOfBounds);
+        throw outsideSource(offset < blob.length ? line : line - 1);
       }
       offset = newline + 1;
       line += 1;
@@ -475,7 +487,7 @@ function appendExcerptRecords(records, blob, ranges, identity, budget) {
     let contentEnd = offset;
     while (line <= endLine) {
       if (offset >= blob.length) {
-        throw new Error(outOfBounds);
+        throw outsideSource(line - 1);
       }
 
       const newline = blob.indexOf(10, offset);
