@@ -712,6 +712,61 @@ test("new pinned ranges renew a completed BLOCKED review without widening findin
   })));
 });
 
+for (const { reviewScope, invalidLines, limit } of [
+  { reviewScope: "commit", invalidLines: "L71-L135", limit: /64-line limit/ },
+  { reviewScope: "final", invalidLines: "L71-L74", limit: /line count at the pinned head: 73/ },
+]) {
+  test(`a ${reviewScope} review can retry an invalid supporting range (${invalidLines}) without losing the batch`, async t => {
+    const fixture = await createDocumentationDelivery(t, {
+      policy: RETRY_POLICY,
+      before: {
+        [DOC.path]: `Requests retry once.\n${RETRY_NOTES}`,
+        [PINNED_DEFAULTS]: `${PINNED_DEFAULT_LINES.join("\n")}\n`,
+      },
+      after: { [DOC.path]: `${DOC.quote}\n${RETRY_NOTES}` },
+    });
+    const prepared = await fixture.prepare(reviewScope);
+    const existingRange = `${PINNED_DEFAULTS}#L1-L1`;
+    const { reviewResult: current } = runRangeReview(fixture, prepared, [existingRange]);
+    assert.equal(current.status, "PENDING", current.evidence);
+
+    const limitRange = `${PINNED_DEFAULTS}#L2-L2`;
+    const delayRange = `${PINNED_DEFAULTS}#L3-L3`;
+    const invalidRange = `${DOC.path}#${invalidLines}`;
+    const correctedRange = `${DOC.path}#L71-L72`;
+    const { exitCode, reviewResult: rejected } = runRangeReview(fixture, current, [limitRange, invalidRange, delayRange]);
+
+    assert.equal(exitCode, 1, rejected.evidence);
+    assert.equal(rejected.status, "BLOCKED");
+    assert.ok(rejected.evidence.includes(`--supporting-range "${invalidRange}"`));
+    assert.match(rejected.evidence, limit);
+    assert.match(rejected.evidence, /No part of this batch was admitted/);
+    assert.ok(rejected.nextCheck.includes(`same current request (${current.reviewRequest.requestId})`));
+    assert.match(rejected.nextCheck, /Correct only the identified --supporting-range option and keep the other arguments unchanged/);
+    assert.match(rejected.nextCheck, /Do not use --remove-context for unadmitted selectors/);
+
+    const { reviewResult: retained } = runRangeReview(fixture, current);
+    assert.equal(retained.status, "PENDING", retained.evidence);
+    assert.equal(retained.reviewRequest.requestId, current.reviewRequest.requestId);
+    assert.equal(retained.reviewRequest.path, current.reviewRequest.path);
+    assert.deepEqual(retained.reviewRequest.scope, current.reviewRequest.scope);
+    assert.deepEqual(retained.reviewRequest.context.targetedContext, current.reviewRequest.context.targetedContext);
+
+    const { reviewResult: renewed } = runRangeReview(fixture, current, [limitRange, correctedRange, delayRange]);
+    assert.equal(renewed.status, "PENDING", renewed.evidence);
+    assert.deepEqual(renewed.reviewRequest.scope.changedPaths, retained.reviewRequest.scope.changedPaths);
+    assert.equal(renewed.reviewRequest.scope.findingMode, retained.reviewRequest.scope.findingMode);
+    assert.deepEqual(renewed.reviewRequest.scope.automatic, retained.reviewRequest.scope.automatic);
+    assert.deepEqual(renewed.reviewRequest.context.changedCode, retained.reviewRequest.context.changedCode);
+    assert.deepEqual(Object.fromEntries(renewed.reviewRequest.context.targetedContext.map(record => [record.selector, record.content])), {
+      [existingRange]: { 1: PINNED_DEFAULT_LINES[0] },
+      [limitRange]: { 2: PINNED_DEFAULT_LINES[1] },
+      [correctedRange]: { 71: DISTANT_NOTES[0], 72: DISTANT_NOTES[1] },
+      [delayRange]: { 3: PINNED_DEFAULT_LINES[2] },
+    });
+  });
+}
+
 test("invalid pinned range selections are rejected without replacing the request", async t => {
   const symlinkPath = "src/defaults-link.js";
   const binaryPath = "src/defaults.bin";
@@ -740,13 +795,13 @@ test("invalid pinned range selections are rejected without replacing the request
     `${symlinkPath}#L1-L1`,
     `${binaryPath}#L1-L1`,
     `${untrackedPath}#L1-L1`,
-    `${PINNED_DEFAULTS}#L4-L5`,
   ];
 
   for (const selector of invalidSelectors) {
     const { exitCode, reviewResult: rejected } = runRangeReview(fixture, prepared, [validSelector, selector]);
     assert.equal(exitCode, 1, selector);
     assert.match(rejected.evidence, /--supporting-range/, selector);
+    assert.equal(rejected.summary, "Semantic request is unavailable", selector);
   }
 
   const { reviewResult: retained } = runRangeReview(fixture, prepared);
@@ -775,9 +830,6 @@ test("pinned range review accepts eight selectors and 64 lines but rejects more"
   const { reviewResult: tooMany } = runRangeReview(fixture, prepared, [...selectors, `${DOC.path}#L73-L73`]);
   assert.equal(tooMany.status, "BLOCKED", tooMany.evidence);
   assert.match(tooMany.evidence, /\b8\b/);
-  const { reviewResult: tooLong } = runRangeReview(fixture, prepared, [`${DOC.path}#L2-L66`]);
-  assert.equal(tooLong.status, "BLOCKED", tooLong.evidence);
-  assert.match(tooLong.evidence, /\b64\b/);
 
   const { reviewResult: accepted } = runRangeReview(fixture, prepared, selectors);
   assert.equal(accepted.status, "PENDING", accepted.evidence);

@@ -1,4 +1,4 @@
-import { hasExactGitPathSegments } from "#root/omp-plugin/semantic-delivery-hunks.js";
+import { hasExactGitPathSegments, InvalidSupportingRange } from "#root/omp-plugin/semantic-delivery-hunks.js";
 import { normalizedProjectPath } from "#root/omp-plugin/semantic-project-source.js";
 
 const MAX_SURROUNDING_SELECTORS = 8;
@@ -113,9 +113,11 @@ function exactSupportingRange(selector) {
   const [, path, start, end] = match;
   const startLine = Number(start);
   const endLine = Number(end);
-  if (!Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine) || endLine < startLine
-    || endLine - startLine >= MAX_SUPPORTING_RANGE_LINES) {
-    throw new Error(`--supporting-range requires ascending positive line coordinates covering at most ${MAX_SUPPORTING_RANGE_LINES} lines: ${selector}`);
+  if (!Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine) || endLine < startLine) {
+    throw new Error(`--supporting-range requires ascending positive line coordinates: ${selector}`);
+  }
+  if (endLine - startLine >= MAX_SUPPORTING_RANGE_LINES) {
+    throw new InvalidSupportingRange(selector, `exceeds the ${MAX_SUPPORTING_RANGE_LINES}-line limit`);
   }
   if (normalizedProjectPath(path, "--supporting-range path") !== path || !hasExactGitPathSegments(path)) {
     throw new Error(`--supporting-range requires an exact repository-relative path: ${selector}`);
@@ -141,6 +143,8 @@ export async function capturePinnedSupport({ selectors, readPinnedSupport, sourc
     try {
       records = await readPinnedSupport(selection, maxBytes, targetedContext);
     } catch (error) {
+      if (error instanceof InvalidSupportingRange) throw error;
+
       if (selection.kind === "range") {
         throw new Error(`cannot select --supporting-range ${selector}: ${error.message}`, {
           cause: error,

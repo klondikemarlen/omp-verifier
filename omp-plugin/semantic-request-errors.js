@@ -1,4 +1,4 @@
-import { classifyPinnedContextPaths } from "#root/omp-plugin/semantic-delivery-hunks.js";
+import { classifyPinnedContextPaths, InvalidSupportingRange } from "#root/omp-plugin/semantic-delivery-hunks.js";
 import { supportingRangeOptions } from "#root/omp-plugin/semantic-review-pages.js";
 
 export class MissingSemanticRequestState extends Error {
@@ -43,7 +43,7 @@ export function requestBlock(id, error) {
   return result;
 }
 
-export async function reviewRequestBlock({ checkId, repositoryRoot, requestId }, error) {
+export async function reviewRequestBlock({ checkId, repositoryRoot, requestId }, error, submittedSupportingRanges) {
   if (error instanceof MisplacedContextRanges) {
     return {
       ...blocked(checkId, "Ordinary context rejected", error.message),
@@ -55,6 +55,13 @@ export async function reviewRequestBlock({ checkId, repositoryRoot, requestId },
     return {
       ...blocked(checkId, "Ordinary context rejected", error.message),
       nextCheck: `Retry the same current request (${requestId}) in the owning checkout. Omit the identified --context options and keep all other arguments, including any --supporting-range options. Read the renewed review before assessing.`,
+    };
+  }
+
+  if (error instanceof InvalidSupportingRange && submittedSupportingRanges.includes(error.selector)) {
+    return {
+      ...blocked(checkId, "Supporting range rejected", `${error.message} No part of this batch was admitted.`),
+      nextCheck: `Retry the same current request (${requestId}) in the owning checkout. Correct only the identified --supporting-range option and keep the other arguments unchanged. Do not use --remove-context for unadmitted selectors. Read the renewed review before assessing.`,
     };
   }
 

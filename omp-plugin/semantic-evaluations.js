@@ -888,7 +888,7 @@ export async function readSemanticEvaluation({
           previousRequestId: stored.payload.requestId,
         });
       } catch (error) {
-        return reviewRequestBlock(target, error);
+        return reviewRequestBlock(target, error, supportingRanges);
       }
 
       if (newPinnedSelectors.length) {
