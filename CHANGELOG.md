@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.50.2 - 2026-12-03
+
+- When `--context` names a file already selected for review, the rejection identifies the redundant option. Retry the same request without that option and keep the other evidence selectors.
+
 ## 1.50.1 - 2026-12-02
 
 - Wait explanations no longer depend on completion markers for unrelated runs. Ordinary timing reports still include their completion details.

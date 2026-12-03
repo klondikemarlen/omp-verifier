@@ -456,6 +456,63 @@ function runRangeReview(fixture, { reviewRequest }, selectors = []) {
 }
 
 for (const reviewScope of ["commit", "final"]) {
+  test(`when a ${reviewScope} review includes selected changed source under --context, it can retry with the same supporting ranges`, async t => {
+    // Arrange
+    const fixture = await createDocumentationDelivery(t, {
+      policy: RETRY_POLICY,
+      before: {
+        [DOC.path]: `Requests retry once.\n${RETRY_NOTES}`,
+        [PINNED_DEFAULTS]: `${PINNED_DEFAULT_LINES.join("\n")}\n`,
+      },
+      after: { [DOC.path]: `${DOC.quote}\n${RETRY_NOTES}` },
+    });
+    const prepared = await fixture.prepare(reviewScope);
+    const redundantContext = `./${DOC.path}`;
+    const noteRange = `${DOC.path}#L71-L72`;
+    const limitRange = `${PINNED_DEFAULTS}#L2-L2`;
+    const delayRange = `${PINNED_DEFAULTS}#L3-L3`;
+    const supportingRanges = [noteRange, limitRange, delayRange];
+
+    // Act: submit a batch with valid ranges and a redundant whole-path option.
+    const rejected = spawnSync(process.execPath, [
+      CLI, "review", prepared.reviewRequest.path, "--reporter", "text",
+      "--supporting-range", noteRange, "--context", redundantContext,
+      "--supporting-range", limitRange, "--supporting-range", delayRange,
+    ], { cwd: fixture.root, encoding: "utf8", env: { ...process.env, PI_CODING_AGENT_DIR: join(fixture.root, "agent") } });
+
+    // Assert: the recovery identifies the original option and leaves the request untouched.
+    assert.equal(rejected.status, 1, rejected.stderr || rejected.stdout);
+    const rejectionText = rejected.stdout.replace(/\s+/g, " ");
+    assert.match(rejectionText, /^BLOCKED\b/);
+    assert.ok(rejectionText.includes(`--context "${redundantContext}"`));
+    assert.match(rejectionText, /No part of this batch was admitted/);
+    assert.ok(rejectionText.includes(`same current request (${prepared.reviewRequest.requestId})`));
+    assert.match(rejectionText, /keep all other arguments, including any --supporting-range options/);
+    assert.doesNotMatch(rejectionText, /request is unavailable|manual audit|prepare fresh verification/i);
+    const { reviewResult: retained } = runRangeReview(fixture, prepared);
+    assert.equal(retained.status, "PENDING", retained.evidence);
+    assert.equal(retained.reviewRequest.path, prepared.reviewRequest.path);
+    assert.equal(retained.reviewRequest.requestId, prepared.reviewRequest.requestId);
+    assert.deepEqual(retained.reviewRequest.scope, prepared.reviewRequest.scope);
+    assert.deepEqual(retained.reviewRequest.context.targetedContext, []);
+
+    // Act: keep all three ranges and omit only the redundant context option.
+    const { exitCode, reviewResult: renewed } = runRangeReview(fixture, retained, supportingRanges);
+
+    // Assert: the retry admits the requested excerpts without altering finding scope.
+    assert.equal(exitCode, 0, renewed.evidence);
+    assert.equal(renewed.status, "PENDING", renewed.evidence);
+    assert.deepEqual(renewed.reviewRequest.scope.changedPaths, [DOC.path]);
+    assert.equal(renewed.reviewRequest.scope.findingMode, retained.reviewRequest.scope.findingMode);
+    assert.deepEqual(renewed.reviewRequest.scope.automatic, retained.reviewRequest.scope.automatic);
+    assert.deepEqual(renewed.reviewRequest.context.changedCode, retained.reviewRequest.context.changedCode);
+    assert.deepEqual(Object.fromEntries(renewed.reviewRequest.context.targetedContext.map(record => [record.selector, record.content])), {
+      [noteRange]: { 71: DISTANT_NOTES[0], 72: DISTANT_NOTES[1] },
+      [limitRange]: { 2: PINNED_DEFAULT_LINES[1] },
+      [delayRange]: { 3: PINNED_DEFAULT_LINES[2] },
+    });
+  });
+
   test(`when a ${reviewScope} review receives a range under --context, the same request can recover the rejected batch`, async t => {
     // Arrange
     const fixture = await createDocumentationDelivery(t, {

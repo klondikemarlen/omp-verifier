@@ -14,7 +14,11 @@ import {
   readDeliveryProjectText,
   readProjectText,
 } from "#root/omp-plugin/semantic-project-source.js";
-import { MisplacedContextRanges, OutsideDeliveryContextPaths } from "#root/omp-plugin/semantic-request-errors.js";
+import {
+  MisplacedContextRanges,
+  OutsideDeliveryContextPaths,
+  SelectedChangedSourceContext,
+} from "#root/omp-plugin/semantic-request-errors.js";
 import { captureChangedSource, MAX_TARGETED_RANGE_BYTES, validateSourceRecovery } from "#root/omp-plugin/semantic-required-source.js";
 import { discoverSourceCandidates } from "#root/omp-plugin/semantic-source-candidates.js";
 import { deliveryGuidance, inventoryProjectSource, readUnavailableSourceStates } from "#root/omp-plugin/semantic-source-inventory.js";
@@ -95,6 +99,7 @@ export async function captureSemanticContext({
     if (hunkScoped) {
       supportingPathRejections = validateSupportingPaths({
         contextPaths: normalizedContextPaths,
+        contextSelectors: contextPaths,
         changedPaths: normalizedChangedPaths,
         deliveryPaths,
         delivery,
@@ -314,13 +319,14 @@ function selectContextPaths({ changedPaths, contextPaths, callerContextPaths, ex
   return { normalizedChangedPaths, normalizedContextPaths, callerSourcePaths, requestedContext, externalSelectors };
 }
 
-function validateSupportingPaths({ contextPaths, changedPaths, deliveryPaths, delivery, previousContext }) {
+function validateSupportingPaths({ contextPaths, contextSelectors, changedPaths, deliveryPaths, delivery, previousContext }) {
   const renames = delivery.renames ?? [];
   const rejections = new Map();
   const outsidePaths = new Set();
   for (const path of contextPaths) {
     const exactPath = hasExactGitPathSegments(path);
     const outsideDelivery = !deliveryPaths.has(path);
+    let isSelectedChangedSource = false;
     let reason;
     if (!exactPath) {
       reason = "supporting context must be an exact project-relative path";
@@ -333,6 +339,7 @@ function validateSupportingPaths({ contextPaths, changedPaths, deliveryPaths, de
         || (rename && renames.some(entry => entry !== rename && entry.from === rename.from))) {
         reason = "supporting context cannot use an ambiguous rename or an old rename path; select the exact destination path";
       } else if (changedPaths.includes(path) || (rename && changedPaths.includes(rename.from))) {
+        isSelectedChangedSource = true;
         reason = "supporting context must identify a separate delivery path, not this check's selected changed source";
       }
     }
@@ -348,6 +355,11 @@ function validateSupportingPaths({ contextPaths, changedPaths, deliveryPaths, de
       if (exactPath && outsideDelivery) {
         outsidePaths.add(path);
         continue;
+      }
+
+      if (isSelectedChangedSource) {
+        const selectors = contextSelectors.filter(selector => normalizedProjectPath(selector, "context path") === path);
+        throw new SelectedChangedSourceContext(selectors);
       }
 
       throw new Error(`${reason}: ${path}. Evidence outside the permitted changed hunks requires an explicit manual audit.`);
