@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.50.4 - 2026-12-03
+
+- When a supporting range is too long or extends past the pinned file, the reviewer can correct it on the same request without removing rejected selectors or resubmitting the review from scratch.
+
 ## 1.50.3 - 2026-12-03
 
 - The ordinary final review page asks reviewers to obtain missing pinned source before assessing a claim, or name the prerequisite if it cannot be obtained.
