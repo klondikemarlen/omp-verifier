@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.50.1 - 2026-12-02
+
+- Wait explanations no longer depend on completion markers for unrelated runs. Ordinary timing reports still include their completion details.
+- The final review page distinguishes assessment rationale from source citations and explains when to omit `nextCheck`.
+
 ## 1.50.0 - 2026-12-02
 
 - Use `/verifier timings <run-id|head>` to distinguish repeated preparation of the same request, a review renewed for more evidence, and separate checks or generations. Recorded times do not establish who was reviewing or why they waited.

@@ -170,7 +170,7 @@ function reviewContinuation(requestArgument, nextPageIndex, phase, batchIndex) {
       ].join("\n");
     }
     return [
-      "Next action: Assess the complete scope using this request ID, then submit literal assessment JSON on stdin. Do not finish before observing the accepted final result.",
+      "Next action: Submit assessment JSON via stdin. Explain the standard in rationale; cite exact captured source lines only. On PASS with no next action, omit nextCheck.",
       `Next command: ${nextReviewCommand(requestArgument, null)}`,
     ].join("\n");
   }
