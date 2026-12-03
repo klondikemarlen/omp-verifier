@@ -239,6 +239,8 @@ For automatic review on a published PR, the default comparison is the tip’s fi
 
 On a routine GitHub tip review, pass `--github-pr <url>` and `--target-branch <name>` together. Verifier confirms the open PR and exact target, base, and head before preparing checks. With that identity bound, a base ref and its resolved SHA can reuse the same current semantic request. A different PR or target cannot reuse it, even when both point to the same commits. A reused PENDING request is not proof of reviewer pickup or a verdict.
 
+If the task handoff was corrected and the maintainer requests another assessment of the same tip, repeat `automatic` with `--fresh`, the current request intent, and the same base and target options. Pass the correction to the named reviewer. A new intent alone can return a retained verdict; `--fresh` prepares a new request, not an approval. The earlier assessment remains historical. Neither a manual file assessment nor a tip assessment supplies cumulative PR approval.
+
 Optional matches marked viewed by the authenticated GitHub account are skipped, not passed. Without a complete matching viewed-file list, the usual tip scope applies. Required matches, explicit file reviews, `--full` and `--final-review` retain their scope.
 
 For a GitHub final review, pass both `--github-pr <url>` and `--target-branch <name>` to identify the PR. After a changelog-only fixup, assertion-focus and fixture/API checks can present the previous accepted assessment as supporting evidence when the material inputs still match. The new request needs its own assessment. Use `review <request> --reporter json` for the full packet, or `automatic --fresh` with the same final scope to start without prior evidence.
