@@ -128,6 +128,27 @@ test("when review evidence spans pages, the projected request is reconstructed w
   assert.ok(formatted.every(page => Buffer.byteLength(page, "utf8") <= 24_000));
 });
 
+test("the ordinary final page distinguishes rationale and citations from an optional PASS next action", () => {
+  // Arrange
+  const sourceContent = "export const policy = true;\n".repeat(1_000);
+  const result = reviewResult({ sourceContent });
+  const pages = collectPages(result);
+
+  // Act
+  const first = formatSemanticReviewPage(pages[0]);
+  const final = formatSemanticReviewPage(pages.at(-1), { resumed: true });
+
+  // Assert
+  assert.match(first, /Next command: .* review .* --page 1/);
+  assert.doesNotMatch(first, /omit nextCheck/);
+  assert.match(final, /Next command: .* evaluate .* --assessment -/);
+  assert.match(final, /Explain the standard in rationale/);
+  assert.match(final, /cite exact captured source lines only/);
+  assert.match(final, /On PASS with no next action, omit nextCheck/);
+  assert.match(final, /observe the accepted result/);
+  assert.ok(Buffer.byteLength(final, "utf8") <= 24_000);
+});
+
 test("when a prior assessment is attached, compact pages preserve current review authority and omit only the matched changed source", () => {
   // Arrange
   const sourceContent = Array.from({ length: 1_000 }, (_, index) =>
@@ -346,5 +367,7 @@ test("when exact request IDs are enabled, batch page and checkpoint commands use
   assert.ok(first.includes(` review '${requestId}' --reporter text --batch 2 --page 1`));
   assert.ok(last.includes(` evaluate '${requestId}' --assessment - --reporter text --failures-only`));
   assert.ok(last.includes("batchIndex: 2"));
+  assert.match(last, /crossBatchNotes \(at most 4000 characters\)/);
+  assert.doesNotMatch(last, /omit nextCheck/);
   assert.ok([first, last].every(page => Buffer.byteLength(page) <= 24_000));
 });
