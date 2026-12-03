@@ -250,8 +250,13 @@ function persistCapturedReview({ cacheDirectory, checkId, stored, previous, prev
   return persistRequest(cacheDirectory, checkId, stored, { previousResult, reviewHistory });
 }
 
+function matchesRetainedVerdict(result, checkId, requestId) {
+  return result?.id === checkId && result.evaluation?.mode === "agentic"
+    && result.evaluation.requestId === requestId && isSemanticVerdict(result.status);
+}
+
 function retainedFinalResult(result, checkId, requestId) {
-  if (result?.id !== checkId || result.evaluation?.requestId !== requestId || !isSemanticVerdict(result.status)) {
+  if (!matchesRetainedVerdict(result, checkId, requestId)) {
     throw new Error("completed semantic request has no retained final result; prepare fresh verification");
   }
 
@@ -264,11 +269,16 @@ async function historicalReview(target) {
     return undefined;
   }
 
-  const { result, supersededBy } = history;
+  const { result, supersededBy, reason } = history;
+  let summary = "Historical assessment only; this BLOCKED review was superseded by new pinned evidence";
+  if (reason === "fresh-preparation") {
+    summary = "Historical assessment only; an explicit fresh reassessment replaced this request";
+  }
+
   return {
     id: target.checkId,
     status: "SUPERSEDED",
-    summary: "Historical assessment only; this BLOCKED review was superseded by new pinned evidence",
+    summary,
     historicalResult: retainedFinalResult(result, target.checkId, target.requestId),
     evaluation: { mode: "agentic", requestId: target.requestId, supersededBy },
   };
@@ -584,8 +594,7 @@ async function reusableResult({ cacheDirectory, check, repositoryRoot, changedPa
     });
     const { payload, runtime } = stored;
     const result = state.finalResult;
-    if (state.consumed && (result?.id !== check.id || result.evaluation?.mode !== "agentic"
-      || result.evaluation.requestId !== state.requestId || !isSemanticVerdict(result.status))) return undefined;
+    if (state.consumed && !matchesRetainedVerdict(result, check.id, state.requestId)) return undefined;
 
     const selectedPaths = [...new Set(changedPaths)].sort();
     if (payload.scope.repositoryRoot !== repositoryRoot
@@ -606,7 +615,7 @@ async function reusableResult({ cacheDirectory, check, repositoryRoot, changedPa
     // A narrower automatic invocation must not silently discard material evidence.
     await validateFreshness({ checkId: check.id, repositoryRoot, stored });
     if (state.consumed) {
-      return result;
+      return { ...result, evaluation: { ...result.evaluation, reused: true } };
     }
 
     const pending = requestEnvelope(payload, requestPath, state);
@@ -634,7 +643,8 @@ export async function prepareSemanticEvaluation({
   maxSourceBytes,
   sourceRecovery,
   automaticScope,
-  reuseExisting = false,
+  fresh = false,
+  reuseExisting: allowReuse = false,
   selectionReason,
 }) {
   if (!check || check.mode !== "agentic" || !check.manifestPath || !check.packagePath) {
@@ -646,6 +656,7 @@ export async function prepareSemanticEvaluation({
     const root = await realpath(repositoryRoot);
     const cacheDirectory = await requestCacheRoot(root);
     return await withCheckLock(cacheDirectory, check.id, async () => {
+      const reuseExisting = allowReuse && !fresh;
       const restart = currentVerificationRestart();
       const key = `semantic:${check.id}`;
       const restartId = await restart?.read(key);
@@ -710,7 +721,16 @@ export async function prepareSemanticEvaluation({
           result.payload.priorAssessment = priorAssessment;
         }
       }
-      const requestPath = await persistCapturedReview({ cacheDirectory, checkId: check.id, stored: result.stored, previous: previousCapture });
+      let previousResult;
+      if (fresh && delivery?.reviewScope === "commit" && isSameEvidenceScope && previousState.consumed
+        && isDeepStrictEqual(previous.payload.scope.automatic, result.payload.scope.automatic)
+        && matchesRetainedVerdict(previousState.finalResult, check.id, previousState.requestId)) {
+        previousResult = previousState.finalResult;
+      }
+
+      const requestPath = await persistCapturedReview({
+        cacheDirectory, checkId: check.id, stored: result.stored, previous: previousCapture, previousResult,
+      });
       await restart?.save(key, result.requestId);
       return requestEnvelope(result.payload, requestPath);
     });

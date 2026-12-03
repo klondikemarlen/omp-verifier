@@ -165,7 +165,9 @@ function isInstalledProjectLint(check, packageDirectory) {
     check.entryPath === join(check.packagePath, PROJECT_LINT_ENTRY);
 }
 
-async function prepareSemanticCheck(check, cwd, changedPaths, repositoryRoot, maxSourceBytes, automaticScope, sourceRecovery, reuseExisting, selectionReason) {
+async function prepareSemanticCheck(check, cwd, changedPaths, repositoryRoot, maxSourceBytes, {
+  automaticScope, sourceRecovery, reuseExisting, fresh, selectionReason,
+}) {
   let scopePaths = changedPaths;
   let scopeRoot = repositoryRoot;
   if (!scopePaths) {
@@ -189,6 +191,7 @@ async function prepareSemanticCheck(check, cwd, changedPaths, repositoryRoot, ma
     sourceRecovery,
     automaticScope,
     reuseExisting,
+    fresh,
     selectionReason,
   });
 }
@@ -241,10 +244,10 @@ async function executeVerificationCheck(check, cwd, environment, timeoutMs, {
 }
 
 async function runVerificationCheckWithRoot(check, cwd, changedPaths, repositoryRoot, maxSourceBytes, options = {}) {
-  const { automaticScope, sourceRecovery, reuseExisting, selectionReason, lintBudgetMs } = options;
+  const { automaticScope, lintBudgetMs } = options;
   if (check.mode === "agentic") {
     return timeVerificationCheck(check.id, () =>
-      prepareSemanticCheck(check, cwd, changedPaths, repositoryRoot, maxSourceBytes, automaticScope, sourceRecovery, reuseExisting, selectionReason),
+      prepareSemanticCheck(check, cwd, changedPaths, repositoryRoot, maxSourceBytes, options),
     );
   }
 
@@ -383,6 +386,7 @@ export async function runAutomaticVerification({
   workLevel = "normal",
   full = false,
   reuseExisting = false,
+  fresh = false,
   selectionReason = "automatic-normal",
   waiver,
 }) {
@@ -452,6 +456,7 @@ export async function runAutomaticVerification({
         automaticScope: selectedAutomaticScope,
         sourceRecovery,
         reuseExisting,
+        fresh,
         selectionReason,
         lintBudgetMs: projectLint ? lintBudgetMs : undefined,
       },
@@ -485,6 +490,7 @@ export async function runAutomaticVerificationForPaths({
   workLevel,
   full,
   reuseExisting,
+  fresh,
   selectionReason,
   waiver,
 }) {
@@ -562,6 +568,7 @@ export async function runAutomaticVerificationForPaths({
     workLevel,
     full,
     reuseExisting,
+    fresh,
     selectionReason,
     waiver,
   });

@@ -56,7 +56,7 @@ export function registerVerificationCommands(program) {
     .conflicts("worktree");
   const automatic = program.command("automatic [changed-path...]")
     .description("Select checks for changed paths, the current worktree, or declared closeout")
-    .option("--fresh", freshDescription)
+    .option("--fresh", "discard interrupted work and request a new assessment without reusing a completed verdict; keep the selected delivery scope")
     .option("--progress", "report coordinator and check progress to stderr even when piped")
     .option("--worktree", "inspect current worktree changes instead of supplied paths")
     .addOption(base)
@@ -325,6 +325,7 @@ async function automaticResults(cwd, paths, options, intent, waiver, { githubPr,
     maxSourceBytes: options.maxSourceBytes,
     lintBudgetMs: options.lintBudgetMs,
     full: options.full,
+    fresh: options.fresh,
     workLevel: options.full || options.finalReview ? "normal" : intent?.level,
     reuseExisting: !options.fresh && !options.full && !options.finalReview && intent?.level === "normal",
     selectionReason,

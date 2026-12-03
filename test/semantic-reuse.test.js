@@ -69,7 +69,7 @@ function stateFile(requestPath) {
 }
 
 for (const status of ["PASS", "FAIL", "BLOCKED"]) {
-  test(`when unchanged ${status} proof is explicitly reusable, preparation retains the exact accepted result`, async t => {
+  test(`when unchanged ${status} proof is explicitly reusable, only the returned verdict is marked reused`, async t => {
     // Arrange
     const { options } = await fixture(t);
     const prepared = await prepareSemanticEvaluation(options);
@@ -82,8 +82,7 @@ for (const status of ["PASS", "FAIL", "BLOCKED"]) {
 
     // Assert
     assert.equal(accepted.status, status);
-    assert.deepEqual(reused, accepted);
-    assert.equal(reused.evaluation.requestId, prepared.reviewRequest.requestId);
+    assert.deepEqual(reused, { ...accepted, evaluation: { ...accepted.evaluation, reused: true } });
     assert.equal(await readFile(prepared.reviewRequest.path, "utf8"), requestBefore);
     assert.equal(await readFile(stateFile(prepared.reviewRequest.path), "utf8"), stateBefore);
     assert.equal((await readdir(dirname(prepared.reviewRequest.path))).length, 1);
@@ -298,8 +297,7 @@ for (const changedMaterial of [false, true]) {
       assert.equal(result.reviewRequest.context.targetedContext.find(record => record.path === "AGENTS.md").content, "Updated ownership guidance.");
       assert.equal(result.reviewRequest.context.externalContext[0].content, "Authoritative runtime contract.\n");
     } else {
-      assert.deepEqual(result, accepted);
-      assert.equal(result.evaluation.requestId, recovered.reviewRequest.requestId);
+      assert.deepEqual(result, { ...accepted, evaluation: { ...accepted.evaluation, reused: true } });
     }
   });
 }
@@ -319,7 +317,7 @@ test("when whole-source recovery is unchanged, its accepted result is reusable o
   // Assert
   assert.equal(accepted.status, "PASS");
   assert.equal(prepared.reviewRequest.context.changedCodeCoverage[0].complete, true);
-  assert.deepEqual(reused, accepted);
+  assert.deepEqual(reused, { ...accepted, evaluation: { ...accepted.evaluation, reused: true } });
   assert.equal(refreshed.status, "PENDING");
   assert.notEqual(refreshed.reviewRequest.requestId, prepared.reviewRequest.requestId);
 });
@@ -424,12 +422,99 @@ for (const difference of [
     assert.notDeepEqual(nextDelivery.candidatePaths, delivery.candidatePaths);
     assert.notDeepEqual(nextDelivery.changedPaths, delivery.changedPaths);
     if (difference === "incidental metadata") {
-      assert.deepEqual(result, accepted);
-      assert.equal(result.evaluation.requestId, prepared.reviewRequest.requestId);
+      assert.deepEqual(result, { ...accepted, evaluation: { ...accepted.evaluation, reused: true } });
     } else {
       assert.equal(result.status, "PENDING");
       assert.notEqual(result.reviewRequest.requestId, prepared.reviewRequest.requestId);
     }
+  });
+}
+
+async function tipFixture(t) {
+  const { root, options, packagePath } = await fixture(t, { source: "export const helper = 0;\n" });
+  const git = (...args) => execFileSync("git", ["-C", root, "-c", "core.hooksPath=/dev/null", ...args], { encoding: "utf8" }).trim();
+  git("init", "--quiet", "--initial-branch=main");
+  git("config", "user.name", "Semantic reuse tests");
+  git("config", "user.email", "semantic-reuse@example.invalid");
+  git("add", ".");
+  git("commit", "--quiet", "-m", "baseline");
+  await writeFile(join(root, "src/helper.js"), SOURCE);
+  git("commit", "--quiet", "-am", "change helper");
+
+  const delivery = await captureDeliveryScope({
+    repositoryRoot: root, baseRef: "HEAD^", candidatePaths: options.changedPaths, reviewScope: "commit",
+  });
+  const tipReviewTarget = {
+    url: "https://github.com/example/repo/pull/1", targetBranch: "main", headCommit: delivery.headCommit,
+  };
+  return {
+    ...options,
+    automaticScope: { packageDirectory: dirname(packagePath), delivery, tipReviewTarget },
+  };
+}
+
+test("an explicit fresh tip assessment keeps the previous verdict read-only while the new request is pending", async t => {
+  // Arrange
+  const options = await tipFixture(t);
+  const original = await prepareSemanticEvaluation(options);
+  const oldRequest = { cwd: options.cwd, requestPath: original.reviewRequest.path };
+  const rejectedHandoff = assessment(original, "FAIL");
+  rejectedHandoff.findings[0].line = 1;
+  const accepted = await completeSemanticEvaluation({ ...oldRequest, assessment: rejectedHandoff });
+
+  // Act
+  const fresh = await prepareSemanticEvaluation({ ...options, fresh: true });
+  const history = await readSemanticEvaluation(oldRequest);
+  const current = await prepareSemanticEvaluation({ ...options, reuseExisting: true });
+  const diagnostics = await readSemanticDiagnostics({ cwd: options.cwd, requestPath: fresh.reviewRequest.path });
+  const reevaluated = await complete(options, fresh);
+  const settled = await prepareSemanticEvaluation({ ...options, reuseExisting: true });
+
+  // Assert
+  assert.equal(accepted.status, "FAIL", accepted.evidence);
+  assert.equal(fresh.status, "PENDING", fresh.evidence);
+  assert.notEqual(fresh.reviewRequest.requestId, accepted.evaluation.requestId);
+  assert.deepEqual(fresh.reviewRequest.scope.automatic, original.reviewRequest.scope.automatic);
+  assert.equal(current.status, "PENDING");
+  assert.equal(current.reviewRequest.requestId, fresh.reviewRequest.requestId);
+  assert.equal(diagnostics.settlement, null);
+  assert.equal(history.status, "SUPERSEDED");
+  assert.match(history.summary, /Historical assessment only; an explicit fresh reassessment/);
+  assert.equal(history.evaluation.supersededBy, fresh.reviewRequest.requestId);
+  assert.deepEqual(history.historicalResult, accepted);
+  assert.equal(reevaluated.status, "PASS", reevaluated.evidence);
+  assert.equal(settled.evaluation.requestId, fresh.reviewRequest.requestId);
+  assert.equal(settled.evaluation.reused, true);
+  assert.deepEqual(await readSemanticEvaluation(oldRequest), history);
+});
+
+for (const [differentIdentity, targetChanges] of [
+  ["manual changed-files review", null],
+  ["different pull request", { url: "https://github.com/example/repo/pull/2" }],
+  ["different target branch", { targetBranch: "release" }],
+]) {
+  test(`a fresh tip assessment neither adopts nor archives a prior ${differentIdentity} as same-tip evidence`, async t => {
+    // Arrange
+    const options = await tipFixture(t);
+    const prior = await prepareSemanticEvaluation({
+      ...options,
+      automaticScope: targetChanges ? {
+        ...options.automaticScope,
+        tipReviewTarget: { ...options.automaticScope.tipReviewTarget, ...targetChanges },
+      } : undefined,
+    });
+    const accepted = await complete(options, prior);
+
+    // Act
+    const fresh = await prepareSemanticEvaluation({ ...options, fresh: true });
+    const obsolete = await readSemanticEvaluation({ cwd: options.cwd, requestPath: prior.reviewRequest.path });
+
+    // Assert
+    assert.equal(accepted.status, "PASS", accepted.evidence);
+    assert.equal(fresh.status, "PENDING", fresh.evidence);
+    assert.equal(obsolete.status, "SUPERSEDED");
+    assert.equal(obsolete.historicalResult, undefined);
+    assert.equal(obsolete.reviewRequest, undefined);
   });
 }
 
