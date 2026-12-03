@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.50.7 - 2026-12-03
+
+- For review status, the primary now checks retained results for the requested revisions instead of inferring a blocker from a launcher error. A tip result is not approval of the full PR.
+
 ## 1.50.6 - 2026-12-03
 
 - Runtime-proof handoffs now include known timings from comparable primary runs so reviewers can flag an insufficient deadline before running a probe. Mixed shell timings are not independent proof.
