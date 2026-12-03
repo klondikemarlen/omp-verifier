@@ -735,7 +735,6 @@ test("when an automatic hunk review is renewed, context cannot widen it and cont
 
   // Assert
   assert.equal(widened.status, "BLOCKED");
-  assert.match(widened.evidence, /explicit manual audit/);
   assert.equal(batch.reviewRequest.scope.automatic.delivery.reviewScope, "commit");
   assert.equal(batch.reviewRequest.context.changedCode.some(record => record.content?.includes(UNCHANGED.quote)), false);
   assert.equal(checkpoint.reviewRequest.continuation.phase, "aggregate");

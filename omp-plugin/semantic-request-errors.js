@@ -14,6 +14,13 @@ export class MisplacedContextRanges extends Error {
   }
 }
 
+export class SelectedChangedSourceContext extends Error {
+  constructor(selectors) {
+    const options = selectors.map(selector => `--context ${JSON.stringify(selector)}`).join(", ");
+    super(`${options} selects this check's changed source, which is already included in the review. No part of this batch was admitted.`);
+  }
+}
+
 export class OutsideDeliveryContextPaths extends Error {
   constructor(paths, delivery) {
     super(`Supporting context outside the current delivery: ${[...paths].join(", ")}.`);
@@ -41,6 +48,13 @@ export async function reviewRequestBlock({ checkId, repositoryRoot, requestId },
     return {
       ...blocked(checkId, "Ordinary context rejected", error.message),
       nextCheck: `Retry the same current request (${requestId}) in the owning checkout. Keep the other arguments and replace the ranged --context options with:\n${supportingRangeOptions(error.ranges)}\nRead the renewed review before assessing.`,
+    };
+  }
+
+  if (error instanceof SelectedChangedSourceContext) {
+    return {
+      ...blocked(checkId, "Ordinary context rejected", error.message),
+      nextCheck: `Retry the same current request (${requestId}) in the owning checkout. Omit the identified --context options and keep all other arguments, including any --supporting-range options. Read the renewed review before assessing.`,
     };
   }
 
