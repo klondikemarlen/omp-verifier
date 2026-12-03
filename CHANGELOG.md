@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.50.5 - 2026-12-03
+
+- Automatic review identifies retained assessments. After correcting a task handoff, use `--fresh` on the same tip to request a new verdict without losing the earlier assessment.
+
 ## 1.50.4 - 2026-12-03
 
 - When a supporting range is too long or extends past the pinned file, the reviewer can correct it on the same request without removing rejected selectors or resubmitting the review from scratch.

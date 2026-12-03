@@ -132,7 +132,7 @@ test("new surrounding source reopens a completed BLOCKED request without replaci
   assert.equal(accepted.citations[1].source, "supporting-hunk");
   const repeated = await fixture.prepare();
   assert.equal(repeated.status, "PASS");
-  assert.deepEqual(repeated.evaluation, accepted.evaluation);
+  assert.deepEqual(repeated.evaluation, { ...accepted.evaluation, reused: true });
 
   const history = await review(fixture, original);
   assert.equal(history.status, "SUPERSEDED");
@@ -173,7 +173,7 @@ for (const status of ["PASS", "FAIL"]) {
     assert.deepEqual(await review(fixture, original, { surroundingPaths: [SELECTOR] }), completed);
     const repeated = await fixture.prepare();
     assert.equal(repeated.status, status);
-    assert.deepEqual(repeated.evaluation, completed.evaluation);
+    assert.deepEqual(repeated.evaluation, { ...completed.evaluation, reused: true });
   });
 }
 

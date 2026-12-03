@@ -30,6 +30,9 @@ function findingLocation(path, line, state) {
 
 function formatVerificationResult(result) {
   const lines = [`${result.status} ${result.id}`, `  ${indented(result.summary)}`];
+  if (result.evaluation?.reused) {
+    lines.push(`  Retained assessment: ${result.evaluation.requestId} (not evaluated again)`);
+  }
   if (result.generation) {
     lines.push(`  Generation: ${result.generation.id} (${result.generation.digest})`);
   }

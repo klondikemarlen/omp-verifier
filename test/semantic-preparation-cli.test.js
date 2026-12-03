@@ -166,8 +166,8 @@ process.exitCode = 1;
   };
 }
 
-async function githubTipFixture(t) {
-  const { root, provider, run } = await preparationFixture(t, {
+async function githubTipFixture(t, initialPrompt = "Review the published tip.") {
+  const { root, provider, run, runInput } = await preparationFixture(t, {
     changedPolicySource: POLICY_SOURCE.replace("value <= 0", "value < 1"),
   });
   const git = (...args) => execFileSync("git", [
@@ -185,17 +185,23 @@ async function githubTipFixture(t) {
 if [ "$*" != "api --hostname github.com $VERIFIER_FIXTURE_PR_PATH" ]; then exit 1; fi
 printf '%s\\n' "$VERIFIER_FIXTURE_PR_RESPONSE"
 `, { mode: 0o700 });
-  const intent = await createRequestIntent({ sessionId: randomUUID(), prompt: "Review the published tip." });
+  const sessionId = randomUUID();
+  function requestIntent(prompt) {
+    return createRequestIntent({ sessionId, prompt });
+  }
+  const intent = await requestIntent(initialPrompt);
   t.after(() => rm(dirname(intent.path), { recursive: true, force: true }));
 
   function automatic({
     ref = base, targetBranch = "main", number = 42, observedTarget = targetBranch,
-    bindTarget = true, finalReview = false, generation,
+    bindTarget = true, finalReview = false, generation, fresh = false,
+    request = intent.handle, reporter = "json",
   } = {}) {
     const url = `https://github.com/example/project/pull/${number}`;
-    const args = ["automatic", "--base", ref, "--request", intent.handle, "--github-pr", url];
+    const args = ["automatic", "--base", ref, "--request", request, "--github-pr", url, "--reporter", reporter];
     if (bindTarget) args.push("--target-branch", targetBranch);
     if (finalReview) args.push("--final-review");
+    if (fresh) args.push("--fresh");
     return run(args, {
       PATH: [tools, process.env.PATH].join(delimiter),
       OMP_VERIFIER_GENERATION: generation && JSON.stringify(generation),
@@ -208,7 +214,7 @@ printf '%s\\n' "$VERIFIER_FIXTURE_PR_RESPONSE"
     });
   }
 
-  return { automatic, git, provider, run };
+  return { automatic, git, provider, requestIntent, run, runInput };
 }
 
 function preparedTip(result) {
@@ -232,6 +238,92 @@ test("when a ref and SHA identify the same confirmed GitHub tip, preserves the c
   assert.equal(repeated.requestId, first.requestId);
   assert.equal(resumed.status, 0, resumed.stderr);
   assert.equal(JSON.parse(resumed.stdout)[0].reviewRequest.requestId, first.requestId);
+});
+
+test("when a confirmed GitHub tip is explicitly reassessed, only a new accepted verdict replaces the retained failure", async t => {
+  // Arrange: accept a failure under the original interpretation of the handoff.
+  const fixture = await githubTipFixture(t, "Review whether the guard accepts all positive numbers.");
+  const initial = preparedTip(fixture.automatic());
+  const initialPage = resumeReview(fixture, initial.path);
+  assert.equal(initialPage.status, 0, initialPage.stderr);
+  assert.equal(reviewPageDetails(initialPage.stdout).requestId, initial.requestId);
+
+  const citation = { path: "src/policy.js", line: 1, quote: POLICY_SOURCE.trim().replace("value <= 0", "value < 1") };
+  const failure = evaluateAssessment(fixture, initial.path, {
+    requestId: initial.requestId,
+    status: "FAIL",
+    summary: "The guard rejects positive fractions.",
+    rationale: "Values between zero and one are positive but the changed guard rejects them.",
+    citations: [citation],
+    findings: [{ path: citation.path, line: citation.line, summary: "Accept positive fractions." }],
+  }, "json");
+  assert.equal(failure.status, 1, failure.stderr);
+  const [acceptedFailure] = JSON.parse(failure.stdout);
+  assert.equal(acceptedFailure.status, "FAIL", acceptedFailure.evidence);
+  assert.equal(acceptedFailure.evaluation.requestId, initial.requestId);
+
+  // An unchanged normal run returns the accepted verdict and identifies it as retained.
+  const repeated = fixture.automatic();
+  assert.equal(repeated.status, 1, repeated.stderr);
+  const [retained] = JSON.parse(repeated.stdout);
+  assert.equal(retained.status, "FAIL");
+  assert.equal(retained.evaluation.requestId, initial.requestId);
+  assert.equal(retained.evaluation.reused, true);
+  const retainedText = fixture.automatic({ reporter: "text" });
+  assert.equal(retainedText.status, 1, retainedText.stderr);
+  assert.match(retainedText.stdout, /^.*retained assessment.*$/im);
+
+  // Explicitly prepare a new assessment for the corrected handoff, without changing the tip.
+  const correctedIntent = await fixture.requestIntent("Correction: inputs are integers. Review whether the guard rejects non-positive integers.");
+  const corrected = preparedTip(fixture.automatic({ request: correctedIntent.handle, fresh: true }));
+  assert.notEqual(corrected.requestId, initial.requestId);
+  assert.deepEqual(corrected.scope.automatic.tipReviewTarget, initial.scope.automatic.tipReviewTarget);
+  assert.deepEqual(corrected.scope.automatic.tipReviewTarget, {
+    url: "https://github.com/example/project/pull/42",
+    targetBranch: "main",
+    baseCommit: fixture.git("rev-parse", "main"),
+    headCommit: fixture.git("rev-parse", "HEAD"),
+  });
+  assert.equal(corrected.scope.automatic.delivery.reviewScope, "commit");
+  assert.equal(preparedTip(fixture.automatic({ request: correctedIntent.handle })).requestId, corrected.requestId);
+
+  const historicalReview = fixture.run(["review", initial.path]);
+  assert.equal(historicalReview.status, 0, historicalReview.stderr);
+  const [history] = JSON.parse(historicalReview.stdout);
+  assert.equal(history.status, "SUPERSEDED");
+  assert.deepEqual(history.historicalResult, acceptedFailure);
+  assert.equal(history.evaluation.supersededBy, corrected.requestId);
+
+  const correctedPage = resumeReview(fixture, corrected.path);
+  assert.equal(correctedPage.status, 0, correctedPage.stderr);
+  assert.equal(reviewPageDetails(correctedPage.stdout).requestId, corrected.requestId);
+  const evaluation = evaluateAssessment(fixture, corrected.path, {
+    requestId: corrected.requestId,
+    status: "PASS",
+    summary: "The guard rejects non-positive integers.",
+    rationale: "For integer values, value < 1 rejects exactly zero and negative inputs.",
+    citations: [citation],
+  }, "json");
+  assert.equal(evaluation.status, 0, evaluation.stderr);
+  const [acceptedPass] = JSON.parse(evaluation.stdout);
+  assert.equal(acceptedPass.status, "PASS", acceptedPass.evidence);
+  assert.equal(acceptedPass.evaluation.requestId, corrected.requestId);
+  assert.deepEqual(acceptedPass.scope, acceptedFailure.scope);
+  assert.equal(acceptedPass.scope.mode, "changed-lines");
+  assert.equal(acceptedPass.scope.reviewScope, "commit");
+  assert.equal(acceptedPass.scope.baseCommit, fixture.git("rev-parse", "main"));
+  assert.equal(acceptedPass.scope.headCommit, fixture.git("rev-parse", "HEAD"));
+
+  const current = fixture.automatic({ request: correctedIntent.handle });
+  assert.equal(current.status, 0, current.stderr);
+  const [currentResult] = JSON.parse(current.stdout);
+  assert.equal(currentResult.status, "PASS");
+  assert.equal(currentResult.evaluation.requestId, corrected.requestId);
+  assert.equal(currentResult.evaluation.reused, true);
+
+  const retainedHistory = fixture.run(["review", initial.path]);
+  assert.equal(retainedHistory.status, 0, retainedHistory.stderr);
+  assert.deepEqual(JSON.parse(retainedHistory.stdout)[0], history);
 });
 
 for (const [description, change, reason, initialOptions] of [

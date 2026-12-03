@@ -365,6 +365,7 @@ export async function persistRequest(cacheDirectory, checkId, stored, { previous
     await atomicWrite(historyPath, JSON.stringify({
       result: previousResult,
       supersededBy: requestId,
+      reason: stored.diagnostics.renewalReason,
     }));
   }
   await writeCurrentState(cacheDirectory, checkId, state);
