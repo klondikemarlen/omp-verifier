@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.50.3 - 2026-12-03
+
+- The ordinary final review page asks reviewers to obtain missing pinned source before assessing a claim, or name the prerequisite if it cannot be obtained.
+
 ## 1.50.2 - 2026-12-03
 
 - When `--context` names a file already selected for review, the rejection identifies the redundant option. Retry the same request without that option and keep the other evidence selectors.
