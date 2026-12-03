@@ -1,5 +1,5 @@
 import { createWaitObservationReader } from "#root/omp-plugin/review-wait-observations.js";
-import { readTimingHistory } from "#root/omp-plugin/timing-history.js";
+import { readTimingRuns } from "#root/omp-plugin/timing-history.js";
 
 const RUN_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
@@ -13,7 +13,7 @@ export async function explainReviewWait(cwd, selector) {
   }
 
   const report = { selector, matchedBy: isRunId ? "run" : "head", runs: [], checks: [] };
-  const history = await readTimingHistory(cwd, 50);
+  const history = await readTimingRuns(cwd, 50);
   const selectedRun = isRunId ? history.find(run => run.id === selector) : undefined;
   if (history.length === 0 || (isRunId && !selectedRun)) {
     return report;

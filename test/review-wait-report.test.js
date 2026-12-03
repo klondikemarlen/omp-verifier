@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { explainReviewWait, formatReviewWait } from "#root/omp-plugin/review-wait-report.js";
 import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
 import { persistRequest, readCurrentState, writeCurrentState } from "#root/omp-plugin/semantic-request-store.js";
 import { retainReviewPredecessor } from "#root/omp-plugin/semantic-review-diagnostics.js";
-import { saveTimingRun } from "#root/omp-plugin/timing-history.js";
+import { saveTimingAssessment, saveTimingRun } from "#root/omp-plugin/timing-history.js";
+
+import { explainReviewWait, formatReviewWait } from "#root/omp-plugin/review-wait-report.js";
 
 const HEAD = "a".repeat(40);
 const LATER_HEAD = "b".repeat(40);
@@ -109,7 +110,7 @@ async function waitFixture(t) {
     return { id, prepare, run };
   }
 
-  return { cwd, generation };
+  return { cwd, agentDirectory, generation };
 }
 
 test("a coordinator invocation with independent checks is shown once, without treating its handles as restarts", async t => {
@@ -312,6 +313,41 @@ test("a run without its original request does not adopt an unrelated current han
   ]), [[missingRequestId, null, null, null, null]]);
   assert.match(text, /last recorded operation unknown; recorded status unknown/);
   assert.ok(!text.includes(current.requestId));
+});
+
+test("when another head has a malformed assessment, the requested wait still reports its recorded completion", async t => {
+  // Arrange
+  const { cwd, agentDirectory, generation } = await waitFixture(t);
+  const selectedRuntime = await generation();
+  const selected = await selectedRuntime.prepare({
+    createdAt: 1200,
+  });
+  const selectedRunId = await selectedRuntime.run(1000, 2000, selected);
+  await saveTimingAssessment({
+    requestId: selected.requestId,
+    status: "PASS",
+    completedAt: 4000,
+  });
+
+  const unrelatedRuntime = await generation();
+  const unrelated = await unrelatedRuntime.prepare({
+    headCommit: LATER_HEAD,
+    createdAt: 5200,
+  });
+  await unrelatedRuntime.run(5000, 1500, unrelated);
+  const markerPath = join(agentDirectory, "verifier", "timings", "assessments", `0000000000007000-${unrelated.requestId}.json`);
+  await writeFile(markerPath, "{", {
+    mode: 0o600,
+  });
+
+  // Act
+  const report = await explainReviewWait(cwd, HEAD);
+
+  // Assert
+  assert.deepEqual(report.runs.map(run => run.id), [selectedRunId]);
+  assert.deepEqual(report.checks[0].requests.map(request => [
+    request.requestId, request.status, request.completedAt, request.elapsedToAssessmentMs,
+  ]), [[selected.requestId, "PASS", 4000, 2800]]);
 });
 
 test("a missing exact selector reports retention limits; abbreviated heads and refs are rejected", async t => {

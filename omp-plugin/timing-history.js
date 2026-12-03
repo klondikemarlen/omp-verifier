@@ -380,7 +380,6 @@ function addCompletion(run, assessments) {
     elapsedMs = Math.max(elapsedMs, check.elapsedMs);
   }
   run.fullRunMs = isComplete ? elapsedMs : null;
-  return run;
 }
 
 export function hashTimingToolCallId(toolCallId) {
@@ -494,6 +493,26 @@ export async function watchAutomaticTiming(agentDir, toolCallId, onRun) {
 }
 
 export async function readTimingHistory(cwd, limit = 10) {
+  const runs = await readTimingRuns(cwd, limit);
+  const requestIds = new Set();
+
+  for (const run of runs) {
+    for (const check of run.checks) {
+      if (check.requestId) {
+        requestIds.add(check.requestId);
+      }
+    }
+  }
+
+  const assessments = await readAssessments(requestIds);
+  for (const run of runs) {
+    addCompletion(run, assessments);
+  }
+
+  return runs;
+}
+
+export async function readTimingRuns(cwd, limit) {
   if (!Number.isSafeInteger(limit) || limit < 0) {
     throw new RangeError("Verifier timing history limit must be a nonnegative integer");
   }
@@ -519,7 +538,6 @@ export async function readTimingHistory(cwd, limit = 10) {
   const workspaceSuffix = `-${key}.json`;
   const maxResults = Math.min(limit, MAX_WORKSPACE_RUNS);
   const runs = [];
-  const requestIds = new Set();
   for (const name of names) {
     if (runs.length >= maxResults) {
       break;
@@ -536,13 +554,7 @@ export async function readTimingHistory(cwd, limit = 10) {
       throw new Error("Verifier timing run does not match its record name");
     }
     runs.push(run);
-    for (const check of run.checks) {
-      if (check.requestId) {
-        requestIds.add(check.requestId);
-      }
-    }
   }
 
-  const assessments = await readAssessments(requestIds);
-  return runs.map(run => addCompletion(run, assessments));
+  return runs;
 }
