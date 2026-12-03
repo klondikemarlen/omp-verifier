@@ -141,6 +141,9 @@ test("the ordinary final page distinguishes rationale and citations from an opti
   // Assert
   assert.match(first, /Next command: .* review .* --page 1/);
   assert.doesNotMatch(first, /omit nextCheck/);
+  assert.match(final, /Request its missing lines on this review first/);
+  assert.match(final, /If unobtainable, name the prerequisite in BLOCKED/);
+  assert.doesNotMatch(final, /execute the next command/);
   assert.match(final, /Next command: .* evaluate .* --assessment -/);
   assert.match(final, /Explain the standard in rationale/);
   assert.match(final, /cite exact captured source lines only/);

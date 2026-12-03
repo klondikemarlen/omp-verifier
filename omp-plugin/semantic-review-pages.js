@@ -170,7 +170,7 @@ function reviewContinuation(requestArgument, nextPageIndex, phase, batchIndex) {
       ].join("\n");
     }
     return [
-      "Next action: Submit assessment JSON via stdin. Explain the standard in rationale; cite exact captured source lines only. On PASS with no next action, omit nextCheck.",
+      "Next action: Need pinned source for a claim? Request its missing lines on this review first. If unobtainable, name the prerequisite in BLOCKED. Otherwise assess.",
       `Next command: ${nextReviewCommand(requestArgument, null)}`,
     ].join("\n");
   }
@@ -181,7 +181,11 @@ function reviewContinuation(requestArgument, nextPageIndex, phase, batchIndex) {
   ].join("\n");
 }
 
-function reviewPageInstruction(phase, resumed = false) {
+function reviewPageInstruction(phase, resumed = false, finalPage = false) {
+  if (finalPage && !phase) {
+    return "Inspect every page yourself. When ready, submit JSON via stdin and observe the accepted result. Explain the standard in rationale; cite exact captured source lines only. On PASS with no next action, omit nextCheck.";
+  }
+
   // Resumed instructions must fit the existing page budget so old receipts still match.
   if (resumed && phase === "batch") {
     return "Delivery is not inspection. Reopen earlier pages with review --batch N --page I as needed. Inspect every page before each checkpoint and the final assessment. Never use standalone advise for PENDING progress.";
@@ -380,7 +384,7 @@ export function formatSemanticReviewPage(page, { resumed = false } = {}) {
     page.content,
     `Next page index: ${nextPage}`,
     reviewContinuation(requestArgument, nextPageIndex, page.continuationPhase, page.batchIndex),
-    reviewPageInstruction(page.continuationPhase, resumed),
+    reviewPageInstruction(page.continuationPhase, resumed, nextPageIndex === null),
   ].join("\n"));
 
   if (Buffer.byteLength(output, "utf8") > MAX_FORMATTED_PAGE_BYTES) {
