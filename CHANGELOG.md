@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.50.6 - 2026-12-03
+
+- Runtime-proof handoffs now include known timings from comparable primary runs so reviewers can flag an insufficient deadline before running a probe. Mixed shell timings are not independent proof.
+
 ## 1.50.5 - 2026-12-03
 
 - Automatic review identifies retained assessments. After correcting a task handoff, use `--fresh` on the same tip to request a new verdict without losing the earlier assessment.
