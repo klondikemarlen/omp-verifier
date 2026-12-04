@@ -1,0 +1,168 @@
+{
+  "history": {
+    "subject": "historyPage",
+    "comparison": "sequence",
+    "cases": [
+      {
+        "name": "first page through ties",
+        "args": [
+          [
+            {
+              "id": 31,
+              "time": 4
+            },
+            {
+              "id": 12,
+              "time": 4
+            },
+            {
+              "id": 9,
+              "time": 1
+            },
+            {
+              "id": 22,
+              "time": 4
+            }
+          ],
+          0,
+          2
+        ],
+        "expected": [
+          12,
+          22
+        ]
+      },
+      {
+        "name": "next page after storage reordering",
+        "args": [
+          [
+            {
+              "id": 9,
+              "time": 1
+            },
+            {
+              "id": 22,
+              "time": 4
+            },
+            {
+              "id": 31,
+              "time": 4
+            },
+            {
+              "id": 12,
+              "time": 4
+            }
+          ],
+          2,
+          2
+        ],
+        "expected": [
+          31,
+          9
+        ]
+      },
+      {
+        "name": "past final page",
+        "args": [
+          [
+            {
+              "id": 31,
+              "time": 4
+            },
+            {
+              "id": 12,
+              "time": 4
+            },
+            {
+              "id": 9,
+              "time": 1
+            },
+            {
+              "id": 22,
+              "time": 4
+            }
+          ],
+          4,
+          2
+        ],
+        "expected": []
+      }
+    ],
+    "implementations": {
+      "reference": "export function historyPage(rows, offset, limit) {\n  return rows.toSorted((a, b) => b.time - a.time || a.id - b.id)\n    .slice(offset, offset + limit)\n    .map(row => row.id);\n}\n",
+      "equivalent": "export function historyPage(rows, offset, limit) {\n  return rows.toSorted((a, b) => a.id - b.id).toSorted((a, b) => b.time - a.time)\n    .slice(offset, offset + limit)\n    .map(row => row.id);\n}\n",
+      "faults": {
+        "storage tie order": "export function historyPage(rows, offset, limit) {\n  return rows.toSorted((a, b) => b.time - a.time)\n    .slice(offset, offset + limit)\n    .map(row => row.id);\n}\n",
+        "repeats first page": "export function historyPage(rows, offset, limit) {\n  return rows.toSorted((a, b) => b.time - a.time || a.id - b.id)\n    .slice(0, limit)\n    .map(row => row.id);\n}\n"
+      }
+    }
+  },
+  "membership": {
+    "subject": "memberIds",
+    "comparison": "numeric multiset",
+    "cases": [
+      {
+        "name": "team filter with repeated assignments",
+        "args": [
+          [
+            {
+              "id": 8,
+              "team": "red"
+            },
+            {
+              "id": 3,
+              "team": "blue"
+            },
+            {
+              "id": 2,
+              "team": "red"
+            },
+            {
+              "id": 8,
+              "team": "red"
+            }
+          ],
+          "red"
+        ],
+        "expected": [
+          2,
+          8,
+          8
+        ]
+      },
+      {
+        "name": "no assignments",
+        "args": [
+          [
+            {
+              "id": 8,
+              "team": "red"
+            },
+            {
+              "id": 3,
+              "team": "blue"
+            },
+            {
+              "id": 2,
+              "team": "red"
+            },
+            {
+              "id": 8,
+              "team": "red"
+            }
+          ],
+          "green"
+        ],
+        "expected": []
+      }
+    ],
+    "implementations": {
+      "reference": "export function memberIds(rows, team) {\n  const matches = rows.filter(row => row.team === team).map(row => row.id);\n  return matches;\n}\n",
+      "equivalent": "export function memberIds(rows, team) {\n  const matches = rows.filter(row => row.team === team).map(row => row.id);\n  return matches.reverse();\n}\n",
+      "faults": {
+        "deduplicates assignments": "export function memberIds(rows, team) {\n  const matches = rows.filter(row => row.team === team).map(row => row.id);\n  return [...new Set(matches)];\n}\n",
+        "includes other teams": "export function memberIds(rows, team) {\n  const matches = rows.map(row => row.id);\n  return matches;\n}\n"
+      }
+    }
+  }
+}
