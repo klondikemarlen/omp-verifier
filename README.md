@@ -303,6 +303,7 @@ Every release uses the same workflow:
 2. Work on an issue-named branch and open a linked draft pull request.
 3. Self-review the complete PR diff.
 4. Run focused QA plus `npm run release:check`.
+   If you need lint evidence during an in-progress final review, run `omp-verifier lint --budget-ms <milliseconds> <changed-path>...` in the owning checkout. Use the existing lint budget and the PR's actual changed paths. Those paths select the applicable project lint command; the linter keeps its configured scope (here, `eslint .`). Do not run `automatic <changed-path>...` just for lint: it can replace pending semantic requests. Keep the existing cumulative review and its results separate from lint.
 5. Record QA and self-review status in the PR; resolve actionable feedback.
 6. Mark the PR ready only after required checks pass, then merge with a merge commit.
 7. Fetch and prune, return to synchronized `main`, and delete only the merged agent-owned branch.
