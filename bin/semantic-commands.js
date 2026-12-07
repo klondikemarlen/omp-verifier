@@ -178,8 +178,9 @@ async function showDiagnostics(requestPath, options) {
   const useTextReporter = options.reporter === "text";
   let diagnostics;
   try {
+    const cwd = process.cwd();
     diagnostics = await readSemanticDiagnostics({
-      cwd: process.cwd(),
+      cwd,
       requestPath,
       includeCheckLabel: useTextReporter,
     });
