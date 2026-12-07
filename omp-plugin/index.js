@@ -471,8 +471,8 @@ export default async function verifierPlugin(pi) {
 
       if (action === "status") {
         const details = rest.length === 1 && rest[0] === "--details";
-        const [request] = rest;
-        if (!details && rest.length === 1 && !request.startsWith("-")) {
+        if (rest.length && !rest[0].startsWith("-")) {
+          const request = args.trim().slice(action.length).trimStart();
           const result = await runtimeCommand(agentDir, cwd, ["diagnostics", request, "--reporter", "text"]);
           return ctx.ui.notify(formatRetainedDiagnosticsOutput(result.output), result.level);
         }
