@@ -102,7 +102,6 @@ Each requirement names its trigger, check id, quality standard, executable narro
 ```text
 /verifier
 /verifier status
-/verifier status <request>
 /verifier status --details
 /verifier status --usage
 /verifier checks
@@ -125,10 +124,6 @@ Each requirement names its trigger, check id, quality standard, executable narro
 `/verifier` and `/verifier status` show a setup snapshot: the version loaded by this OMP process, whether the verifier is configured globally, whether advisor guidance is installed, and whether the project has its own roster. No project roster is required. If global setup is missing, start a fresh OMP session to restore managed files. Use `/advisor status` to check live activity; a setup snapshot does not say whether the verifier is running.
 
 Use `/verifier status --details` for advisor names, full generation identifiers, and configuration paths. The setup report stays in the conversation on supported OMP hosts without starting a model turn. Its text carries the same facts if the custom frame is unavailable. The loaded plugin and selected coordinator generation can have different versions; use the details view to compare them.
-
-To inspect a particular review instead of setup, use `/verifier status <request>` in its checkout, or `omp-verifier diagnostics <request> --reporter text` in the terminal. Both show the named requirement and its recorded status without running it again. A retained final-review result describes the recorded revisions, not the current state of the PR. Use `--reporter json` on the CLI for full revisions and request lineage.
-
-The persistent launcher runs the coordinator that captured the request. For a request captured before 1.52.0, that coordinator's CLI text format remains unchanged; use the current OMP status view for the compact summary.
 
 Use `/verifier status --usage` to see how often each menu option was invoked across projects in your current OMP profile. The report separates bare `/verifier` from explicit `status` and shows when observation began. See [command usage](docs/references/verifier-concepts-reference.md#command-usage) for what counts and what stays private.
 
