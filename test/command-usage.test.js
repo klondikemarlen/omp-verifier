@@ -229,6 +229,7 @@ test("when a recognized invocation carries raw arguments, persists only the fixe
 
   // Act
   await command.invoke("checks private-argument");
+  await command.invoke("status 3b3b0d97-28f5-4f53-9ff4-01a9558f2ea4");
 
   // Assert
   const snapshot = JSON.parse(await readFile(join(usageDir, "counts.json"), "utf8"));
@@ -237,7 +238,7 @@ test("when a recognized invocation carries raw arguments, persists only the fixe
     startedAt: 1_700_000_000_000,
     counts: {
       "implicit-status": 0,
-      status: 0,
+      status: 1,
       checks: 1,
       verify: 0,
       timings: 0,

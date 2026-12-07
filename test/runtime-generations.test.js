@@ -413,10 +413,6 @@ test("when inspecting one retained request, status shows readable diagnostics fr
   assert.match(legacyStatus, /^Semantic — PENDING \(probe:semantic\)/);
   assert.match(legacyStatus, /No retained verdict; freshness not checked/);
   assert.ok(legacyStatus.includes(`Current request: ${requestId}`));
-
-  const usage = await readFile(join(current.agentDir, "verifier", "command-usage", "counts.json"), "utf8");
-  assert.equal(JSON.parse(usage).counts.status, 2);
-  assert.doesNotMatch(usage, new RegExp(requestId));
 });
 
 test("when installation refreshes an obsolete launcher, command help works without replacing its active generation", async context => {

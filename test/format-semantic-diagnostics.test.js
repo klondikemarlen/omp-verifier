@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { formatSemanticDiagnostics } from "#root/omp-plugin/format-semantic-diagnostics.js";
+import formatSemanticDiagnostics from "#root/omp-plugin/format-semantic-diagnostics.js";
 
 test("when two historical checks pass the same revision, each identifies its requirement and final-review revisions", () => {
   // Arrange
