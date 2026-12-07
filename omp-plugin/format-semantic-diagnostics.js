@@ -7,7 +7,7 @@ export function formatSemanticDiagnostics(diagnostics) {
 
   const { checkId, checkLabel, status, requestedId, currentId, superseded, settlement } = diagnostics;
   const label = requirementLabel(checkId, checkLabel);
-  const scope = settlement?.scope;
+  const scope = settlement ? settlement.scope : diagnostics.lineage?.current?.scope;
   const lines = [`${label} — ${status} (${checkId})`];
   if (settlement) {
     lines.push("  Retained verdict; freshness not checked");
@@ -16,7 +16,7 @@ export function formatSemanticDiagnostics(diagnostics) {
   }
 
   lines.push(
-    `  Scope: ${reviewScopeLabel(scope?.reviewScope)}`,
+    `  ${settlement ? "Scope" : "Prepared scope"}: ${reviewScopeLabel(scope?.reviewScope)}`,
     `  Head: ${scope?.headCommit ?? "unknown"}`,
     `  Base: ${scope?.baseCommit ?? "unknown"}`,
     `  Comparison: ${scope?.comparisonCommit ?? "unknown"}`,
