@@ -329,7 +329,7 @@ test("when review settles, diagnostics show the recorded successor scope and tim
   assert.deepEqual(await cacheSnapshot(fixture.cacheDirectory), before);
 });
 
-test("diagnostics on a blocked tip reports the retained verdict without failing the read", async t => {
+test("when a tip review is blocked, diagnostics report its retained verdict without failing the read", async t => {
   // Arrange
   const fixture = await semanticCliFixture(t);
   const git = (...args) => execFileSync("git", ["-C", fixture.root, ...args], { encoding: "utf8" }).trim();
