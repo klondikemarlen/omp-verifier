@@ -126,10 +126,10 @@ process.stdout.write(JSON.stringify({
   return directory;
 }
 
-async function fixture(context, { verificationDependencies } = {}) {
+async function fixture(context, { verificationDependencies, agentDirectoryName = "agent" } = {}) {
   const root = await mkdtemp(join(tmpdir(), "omp-generations-"));
   context.after(() => rm(root, { recursive: true, force: true }));
-  const agentDir = join(root, "agent");
+  const agentDir = join(root, agentDirectoryName);
   const project = join(root, "project");
   await mkdir(join(project, "src"), { recursive: true });
   execFileSync("git", ["init", "-q", project]);
@@ -370,9 +370,9 @@ test("when semantic command help is requested, the launcher does not require a r
 
 test("when inspecting one retained request, status shows readable diagnostics from current and older coordinators", async t => {
   // Arrange
-  const current = await fixture(t);
+  const current = await fixture(t, { agentDirectoryName: "agent  profile" });
   const [prepared] = JSON.parse(await current.cli(["verify", "probe:semantic"]));
-  const { requestId } = prepared.reviewRequest;
+  const { requestId, path: requestPath } = prepared.reviewRequest;
   let verifierCommand;
   await verifierPlugin({
     pi: { getAgentDir: () => current.agentDir },
@@ -383,9 +383,9 @@ test("when inspecting one retained request, status shows readable diagnostics fr
     },
     registerMessageRenderer() {},
   });
-  async function showRequestStatus() {
+  async function showRequestStatus(request) {
     let output;
-    await verifierCommand.handler(`status ${requestId}`, {
+    await verifierCommand.handler(`status ${request}`, {
       cwd: current.project,
       hasUI: true,
       ui: { notify(message) { output = message; } },
@@ -394,9 +394,10 @@ test("when inspecting one retained request, status shows readable diagnostics fr
   }
 
   // Act / Assert
-  const modernStatus = await showRequestStatus();
+  const modernStatus = await showRequestStatus(requestId);
   assert.match(modernStatus, /^Positive value — PENDING \(probe:semantic\)/);
   assert.match(modernStatus, /No retained verdict; freshness not checked/);
+  assert.equal(await showRequestStatus(requestPath), modernStatus);
 
   // Reproduce the old generation's JSON response while retaining the real request lookup.
   const coordinatorDirectory = join(
@@ -409,7 +410,7 @@ test("when inspecting one retained request, status shows readable diagnostics fr
     await import("./retained-cli.js");
   `);
 
-  const legacyStatus = await showRequestStatus();
+  const legacyStatus = await showRequestStatus(requestPath);
   assert.match(legacyStatus, /^Semantic — PENDING \(probe:semantic\)/);
   assert.match(legacyStatus, /No retained verdict; freshness not checked/);
   assert.ok(legacyStatus.includes(`Current request: ${requestId}`));
