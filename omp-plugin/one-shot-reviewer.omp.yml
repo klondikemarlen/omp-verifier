@@ -1,0 +1,38 @@
+# Loaded last for this process only. Keep discovery and tool policies intact.
+advisor:
+  enabled: false
+retry:
+  enabled: false
+  modelFallback: false
+  usageAwareFallback: false
+contextPromotion:
+  enabled: false
+compaction:
+  enabled: false
+  idleEnabled: false
+  midTurnEnabled: false
+providers:
+  anthropic:
+    serverSideFallback: false
+  cacheWarming: off
+spotlight:
+  experiment:
+    enabled: false
+features:
+  unexpectedStopDetection: none
+ttsr:
+  judge: off
+title:
+  refreshOnReplan: false
+  refreshAfterPrompts: 0
+autolearn:
+  enabled: false
+memory:
+  backend: off
+collab:
+  autoStart: false
+bash:
+  autoBackground:
+    enabled: false
+telemetry:
+  otlpExportEnabled: false
