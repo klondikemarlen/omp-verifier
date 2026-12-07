@@ -23,6 +23,7 @@ function verifierAdvisor(guidancePath) {
     "    tools: [bash]",
     "    instructions: |",
     `      @${guidancePath}`,
+    "      This managed verifier entry inherits OMP's advisor role. For semantic work, read its exact selector (including a pinned effort) from `omp config get modelRoles --json` at .value.advisor in this checkout. Do not choose another model if it is unavailable.",
     VERIFIER_ADVISOR_END,
   ];
 }

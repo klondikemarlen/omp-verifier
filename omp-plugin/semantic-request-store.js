@@ -46,6 +46,10 @@ function requestFileName(checkId, requestId) {
   return `${Buffer.from(checkId).toString("base64url")}.${requestId}.json`;
 }
 
+export function storedRequestPath(cacheDirectory, checkId, requestId) {
+  return join(cacheDirectory, "requests", requestFileName(checkId, requestId));
+}
+
 export class InvalidSemanticRequestFilename extends Error {
   constructor() {
     super("Invalid review request filename.");
@@ -229,6 +233,11 @@ async function readRetainedRecord(path, expectedHash) {
   }
 }
 
+export async function selectedRequestPath(cwd, checkId, requestId) {
+  const root = await currentRepositoryRoot(cwd);
+  return storedRequestPath(projectCacheDirectory(root), checkId, requestId);
+}
+
 export async function loadRequestForOperation({ cwd, requestPath }) {
   const repositoryRoot = await currentRepositoryRoot(cwd);
   const cacheDirectory = projectCacheDirectory(repositoryRoot);
@@ -300,7 +309,7 @@ export async function readStoredRequest(cacheDirectory, checkId, requestId, { re
   }
   if (requireCurrent && currentState.consumed) throw new Error("semantic request has already been consumed");
 
-  const requestPath = join(cacheDirectory, "requests", requestFileName(checkId, requestId));
+  const requestPath = storedRequestPath(cacheDirectory, checkId, requestId);
   let contents;
   try {
     contents = await readFile(requestPath);
@@ -340,7 +349,7 @@ export async function previousRequest(cacheDirectory, checkId) {
 
 export async function persistRequest(cacheDirectory, checkId, stored, { previousResult, reviewHistory }) {
   const { requestId } = stored.payload;
-  const requestPath = join(cacheDirectory, "requests", requestFileName(checkId, requestId));
+  const requestPath = storedRequestPath(cacheDirectory, checkId, requestId);
   const requestContents = JSON.stringify(stored);
   await atomicWrite(requestPath, requestContents);
   const state = {

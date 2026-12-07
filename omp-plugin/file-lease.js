@@ -25,7 +25,13 @@ export async function acquireFileLease(handle, waitMs = 0) {
 
 // The saved request is immutable. Lock its inode without leaving another marker to clean up.
 export async function tryClaimRequestLease(requestPath) {
-  const handle = await open(requestPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+  let handle;
+  try {
+    handle = await open(requestPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch (error) {
+    throw new Error(`semantic request file is unavailable: ${error.message}`, { cause: error });
+  }
+
   try {
     if (await acquireFileLease(handle)) {
       return handle;
