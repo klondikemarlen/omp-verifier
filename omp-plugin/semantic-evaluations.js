@@ -937,7 +937,7 @@ function reviewPageProgress(view, state) {
 }
 
 // Observation only: never reconciles scope, records page delivery, or approves freshness.
-export async function readSemanticDiagnostics({ cwd, requestPath }) {
+export async function readSemanticDiagnostics({ cwd, requestPath, includeCheckLabel = false }) {
   const target = await loadRequestForOperation({
     cwd,
     requestPath,
@@ -982,6 +982,7 @@ export async function readSemanticDiagnostics({ cwd, requestPath }) {
 
   return {
     checkId: target.checkId,
+    ...(includeCheckLabel && { checkLabel: stored.payload.check.label }),
     requestedId: target.requestId,
     currentId: currentState.requestId,
     superseded,

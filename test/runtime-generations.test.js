@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 
 import { activeGeneration, generationDirectory, withRuntimeLock } from "#root/bin/omp-verifier-runtime.mjs";
 
+import verifierPlugin from "#root/omp-plugin/index.js";
 import { activateGeneration, installRuntime, prepareGeneration, runtimePaths } from "#root/omp-plugin/runtime-generations.js";
 
 const execute = promisify(execFile);
@@ -365,6 +366,55 @@ test("when semantic command help is requested, the launcher does not require a r
       assert.match(output, new RegExp(`Usage: omp-verifier ${command}`));
     }
   }
+});
+
+test("when inspecting one retained request, status shows readable diagnostics from current and older coordinators", async t => {
+  // Arrange
+  const current = await fixture(t);
+  const [prepared] = JSON.parse(await current.cli(["verify", "probe:semantic"]));
+  const { requestId } = prepared.reviewRequest;
+  let verifierCommand;
+  await verifierPlugin({
+    pi: { getAgentDir: () => current.agentDir },
+    setLabel() {},
+    on() {},
+    registerCommand(name, command) {
+      if (name === "verifier") verifierCommand = command;
+    },
+    registerMessageRenderer() {},
+  });
+  async function showRequestStatus() {
+    let output;
+    await verifierCommand.handler(`status ${requestId}`, {
+      cwd: current.project,
+      hasUI: true,
+      ui: { notify(message) { output = message; } },
+    });
+    return output;
+  }
+
+  // Act / Assert
+  const modernStatus = await showRequestStatus();
+  assert.match(modernStatus, /^Positive value — PENDING \(probe:semantic\)/);
+  assert.match(modernStatus, /No retained verdict; freshness not checked/);
+
+  // Reproduce the old generation's JSON response while retaining the real request lookup.
+  const coordinatorDirectory = join(
+    generationDirectory(current.paths.root, current.initial.id), "node_modules", "omp-verifier", "bin",
+  );
+  const coordinator = join(coordinatorDirectory, "omp-verifier.js");
+  await copyFile(coordinator, join(coordinatorDirectory, "retained-cli.js"));
+  await writeFile(coordinator, `
+    if (process.argv[2] === "diagnostics") process.argv[5] = "json";
+    await import("./retained-cli.js");
+  `);
+
+  const legacyStatus = await showRequestStatus();
+  assert.match(legacyStatus, /^Semantic — PENDING \(probe:semantic\)/);
+
+  const usage = await readFile(join(current.agentDir, "verifier", "command-usage", "counts.json"), "utf8");
+  assert.equal(JSON.parse(usage).counts.status, 2);
+  assert.doesNotMatch(usage, new RegExp(requestId));
 });
 
 test("when installation refreshes an obsolete launcher, command help works without replacing its active generation", async context => {

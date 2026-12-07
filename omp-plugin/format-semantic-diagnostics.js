@@ -1,0 +1,49 @@
+import { stripVTControlCharacters } from "node:util";
+
+export function formatSemanticDiagnostics(diagnostics) {
+  if (diagnostics.reason === "diagnostics-unavailable") {
+    return "Diagnostics unavailable — check and verdict unknown";
+  }
+
+  const { checkId, checkLabel, status, requestedId, currentId, superseded, settlement } = diagnostics;
+  const label = requirementLabel(checkId, checkLabel);
+  const scope = settlement?.scope;
+  const lines = [`${label} — ${status} (${checkId})`];
+  if (settlement) {
+    lines.push("  Retained verdict; freshness not checked");
+  } else {
+    lines.push("  No retained verdict; freshness not checked");
+  }
+
+  lines.push(
+    `  Scope: ${reviewScopeLabel(scope?.reviewScope)}`,
+    `  Head: ${scope?.headCommit ?? "unknown"}`,
+    `  Base: ${scope?.baseCommit ?? "unknown"}`,
+    `  Comparison: ${scope?.comparisonCommit ?? "unknown"}`,
+  );
+  if (superseded) {
+    lines.push(`  Requested: ${requestedId} (superseded)`, `  Current successor: ${currentId}`);
+  } else {
+    lines.push(`  Current request: ${currentId}`);
+  }
+  return lines.join("\n");
+}
+
+function requirementLabel(checkId, checkLabel) {
+  if (checkLabel) {
+    const label = stripVTControlCharacters(checkLabel).replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").trim();
+    if (label) return label;
+  }
+
+  const slug = checkId.slice(checkId.indexOf(":") + 1);
+  return slug.replace(/[-_.]+/g, " ").replace(/\b[a-z]/g, firstLetter => firstLetter.toUpperCase());
+}
+
+function reviewScopeLabel(reviewScope) {
+  if (reviewScope === "commit") return "tip review";
+  if (reviewScope === "final") return "cumulative final review";
+
+  return "unknown";
+}
+
+export default formatSemanticDiagnostics;
