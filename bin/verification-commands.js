@@ -2,6 +2,7 @@ import { InvalidArgumentError, Option } from "commander";
 
 import { addReportingOptions, parseLintBudget, parseWholeNumber } from "#root/bin/cli-options.js";
 import { writeJson, writeResults } from "#root/bin/cli-output.js";
+import { addAssessmentOptions, reportSelectedChecks } from "#root/bin/one-shot-assessment.js";
 import { addRequestOption, resolveVerificationInvocation } from "#root/bin/request-invocation.js";
 import { formatRunTimings, formatVerificationInventory } from "#root/omp-plugin/reporters.js";
 import { explainReviewWait, formatReviewWait } from "#root/omp-plugin/review-wait-report.js";
@@ -38,6 +39,7 @@ export function registerVerificationCommands(program) {
     .description("Run selected installed checks, or all checks when no IDs are supplied")
     .option("--fresh", freshDescription)
     .option("--max-source-bytes <bytes>", "source capture budget (16000–256000)", parseSourceByteLimit);
+  addAssessmentOptions(verify);
   addRequestOption(verify);
   addReportingOptions(verify, {
     failuresOnly: true,
@@ -61,6 +63,7 @@ export function registerVerificationCommands(program) {
     .option("--worktree", "inspect current worktree changes instead of supplied paths")
     .addOption(base)
     .option("--github-pr <url>", "identify the GitHub PR for routine tip scope or prior test evidence")
+    .addOption(new Option("--pull-request <url>", "confirm the PR or MR for one-shot assessment").conflicts("githubPr"))
     .option("--target-branch <name>", "identify the exact GitHub PR target for tip scope or prior test evidence")
     .option("--final-review", "review cumulative PR hunks instead of just the tip commit; requires --base")
     .option("--whole-file <path...>", "include unchanged lines in these selected PR files for cleanup; requires --base")
@@ -68,6 +71,7 @@ export function registerVerificationCommands(program) {
     .option("--lint-budget-ms <milliseconds>", "shared project lint budget (1–600000); requires --full", parseLintBudget)
     .option("--closeout <receipt.json>", "also verify declared final resource dispositions")
     .option("--max-source-bytes <bytes>", "source capture budget (16000–256000)", parseSourceByteLimit);
+  addAssessmentOptions(automatic);
   addRequestOption(automatic);
   addReportingOptions(automatic, {
     failuresOnly: true,
@@ -138,6 +142,7 @@ function runRestartableCommand(command, scope, options, execute, progress) {
 }
 
 async function verifyChecks(ids, options) {
+  if (options.handoff && !options.model) throw new Error("--handoff requires --model");
   let gateId;
   if (ids.length === 1) gateId = ids[0];
   const { result, waiver } = await resolveVerificationInvocation(options.request, gateId);
@@ -159,7 +164,7 @@ async function verifyChecks(ids, options) {
     maxSourceBytes: options.maxSourceBytes,
     waiver,
   }));
-  await writeResults(results, options);
+  await reportSelectedChecks(results, options, waiver);
 }
 
 async function lintPaths(paths, options) {
@@ -199,6 +204,8 @@ async function lintResults(cwd, paths, budgetMs) {
 }
 
 async function verifyAutomatic(paths, options) {
+  if (options.handoff && !options.model) throw new Error("--handoff requires --model");
+  if (options.pullRequest && !options.model) throw new Error("--pull-request requires --model");
   if (options.full && options.request === undefined) throw new Error("--full requires --request");
   if (options.lintBudgetMs !== undefined && !options.full) {
     throw new Error("--lint-budget-ms requires --full");
@@ -275,7 +282,7 @@ async function verifyAutomatic(paths, options) {
     () => automaticResults(cwd, selectedPaths, options, intent, waiver, { githubPr, tipTargetBranch, priorReview }),
     progress,
   );
-  await writeResults(results, options);
+  await reportSelectedChecks(results, options, waiver);
 }
 
 function writeAutomaticProgress(message) {

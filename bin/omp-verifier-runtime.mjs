@@ -135,7 +135,7 @@ class InvalidReviewRequestPath extends Error {
 }
 
 function reviewRequestArgument(args) {
-  if (!["review", "evaluate", "diagnostics", "resume-checkpoint"].includes(args[0])) {
+  if (!["review", "evaluate", "diagnostics", "resume-checkpoint", "assess"].includes(args[0])) {
     return undefined;
   }
   for (const argument of args) {
@@ -233,7 +233,7 @@ async function findReviewRequest(root, namespace, requestId) {
 }
 
 export async function dispatchGeneration(root, args) {
-  const boundReviewer = Boolean(process.env.OMP_VERIFIER_FRESH_REVIEWER);
+  const boundReviewer = Boolean(process.env.OMP_VERIFIER_FRESH_REVIEWER || process.env.OMP_VERIFIER_ONE_SHOT_REQUEST);
   const request = reviewRequestArgument(args);
   let namespace;
   let requestPathGeneration;
