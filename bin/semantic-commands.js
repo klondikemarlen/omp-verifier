@@ -3,6 +3,7 @@ import { Option } from "commander";
 
 import { addReportingOptions, parseWholeNumber } from "#root/bin/cli-options.js";
 import { writeJson, writeResults } from "#root/bin/cli-output.js";
+import { addAssessmentOptions, assessRequest, reportOneShotResults } from "#root/bin/one-shot-assessment.js";
 import { addRequestOption, resolveVerificationInvocation } from "#root/bin/request-invocation.js";
 import { resumeCheckpoint } from "#root/omp-plugin/checkpoint-handoff.js";
 import { validateContextPathLimit } from "#root/omp-plugin/semantic-context.js";
@@ -42,6 +43,19 @@ export function registerSemanticCommands(program) {
     failuresOnly: true,
   }));
   evaluate.action(evaluateRequest);
+
+  const assess = program.command("assess")
+    .description("Finish an exact semantic request in its owning checkout")
+    .argument("<request>", requestArgument)
+    .option("--pull-request <url>", "Intended GitHub PR or GitLab MR for a delivery review")
+    .option("--target-branch <name>", "Expected target branch of that PR or MR");
+  addAssessmentOptions(assess, { required: true });
+  addRequestOption(addReportingOptions(assess, { failuresOnly: true }));
+  assess.action(async (requestPath, options) => {
+    const invocation = await resolveVerificationInvocation(options.request);
+    const result = invocation.result ?? await assessRequest(requestPath, options, invocation.waiver);
+    await reportOneShotResults([result], options);
+  });
 
   const handoff = program.command("resume-checkpoint")
     .description("Hand a checkpointed request to a fresh native verifier in its owning checkout")

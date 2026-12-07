@@ -21,7 +21,7 @@ registerFindingsReportCommands(program);
 
 // The fresh session owns an existing review, not another coordinator run.
 program.hook("preAction", (_program, command) => {
-  const boundRequest = process.env.OMP_VERIFIER_FRESH_REVIEWER;
+  const boundRequest = process.env.OMP_VERIFIER_ONE_SHOT_REQUEST || process.env.OMP_VERIFIER_FRESH_REVIEWER;
   if (!boundRequest) return;
 
   const options = command.opts();

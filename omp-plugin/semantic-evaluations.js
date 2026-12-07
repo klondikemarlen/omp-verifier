@@ -2,16 +2,16 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile, realpath } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 
-import { loadSemanticContract } from "#root/omp-plugin/semantic-contracts.js";
+import { currentDefinition, previousSourceContext, validateFreshness } from "#root/omp-plugin/semantic-request-freshness.js";
 import { discoverAutomaticVerification } from "#root/omp-plugin/verification-catalog.js";
 import { captureDeliveryScope } from "#root/omp-plugin/delivery-scope.js";
 import { automaticEvidenceScope, deliveryFindingMode } from "#root/omp-plugin/finding-scope.js";
-import { finalAssessmentResult, isSemanticVerdict, normalizeSemanticAssessment, validSemanticText } from "#root/omp-plugin/semantic-assessment.js";
+import { finalAssessmentResult, isSemanticVerdict, normalizeSemanticAssessment } from "#root/omp-plugin/semantic-assessment.js";
 import { captureSemanticContext, validateContextPathLimit, validateSourceByteLimit } from "#root/omp-plugin/semantic-context.js";
 import { semanticContextMissing } from "#root/omp-plugin/semantic-context-missing.js";
 import { pinnedSupportScope, requestedPinnedSupport, retainedPinnedSupport } from "#root/omp-plugin/semantic-pinned-support.js";
 import { requireAdmittedPinnedSupport, requireNewExternalEvidence } from "#root/omp-plugin/semantic-support-admission.js";
-import { captureSemanticContinuation, requestRenewalReason, validateSemanticContinuation } from "#root/omp-plugin/semantic-continuation.js";
+import { captureSemanticContinuation, requestRenewalReason } from "#root/omp-plugin/semantic-continuation.js";
 import { continuationBatch, continuationReviewPayload } from "#root/omp-plugin/semantic-continuation-review.js";
 import { preparationReason, retainReviewPredecessor, retireReviewPacket, reviewLineage, reviewTiming } from "#root/omp-plugin/semantic-review-diagnostics.js";
 import { buildSemanticReviewPage, paginateSemanticReview } from "#root/omp-plugin/semantic-review-pages.js";
@@ -31,6 +31,7 @@ import {
   readRequiredCurrentState,
   readStoredRequest,
   requestCacheRoot,
+  storedRequestPath,
   withCheckLock,
   writeCurrentState,
 } from "#root/omp-plugin/semantic-request-store.js";
@@ -50,52 +51,6 @@ const SELECTION_REASONS = new Set([
   "unknown-declaration",
   "unrecorded",
 ]);
-
-async function currentDefinition(check) {
-  let manifestContents;
-  try {
-    manifestContents = await readFile(check.manifestPath, "utf8");
-  } catch (error) {
-    throw new Error(`plugin manifest is unavailable: ${error.message}`, { cause: error });
-  }
-
-  let manifest;
-  try {
-    manifest = JSON.parse(manifestContents);
-  } catch (error) {
-    throw new Error(`plugin manifest is not valid JSON: ${error.message}`, { cause: error });
-  }
-  const entries = manifest?.omp?.verifications;
-  const entry = Array.isArray(entries) ? entries.find(candidate => candidate?.id === check.id) : undefined;
-  if (!entry || entry.mode !== "agentic") throw new Error("plugin manifest no longer declares this agentic check");
-
-  const packageName = typeof manifest.name === "string" && manifest.name ? manifest.name : check.packageName;
-  const contract = await loadSemanticContract({
-    checkId: check.id,
-    packageName,
-    packageVersion: typeof manifest.version === "string" ? manifest.version : undefined,
-    packagePath: check.packagePath,
-    contractReference: entry.contract,
-  });
-  const label = validSemanticText(entry.label, "label");
-  const description = validSemanticText(entry.description, "description");
-  const manifestHash = createHash("sha256").update(manifestContents).digest("hex");
-  return {
-    label,
-    description,
-    manifestHash,
-    contract,
-  };
-}
-
-function previousSourceContext(payload) {
-  if (!payload?.continuation) return payload?.context;
-  return {
-    ...payload.context,
-    changedCode: payload.continuation.batches.flatMap(batch => batch.context.changedCode),
-    changedCodeCoverage: payload.continuation.batches.flatMap(batch => batch.context.changedCodeCoverage ?? []),
-  };
-}
 
 async function captureRequest({
   check,
@@ -302,56 +257,6 @@ export async function readCheckpointHandoffTarget({ cwd, requestPath }) {
   };
 }
 
-async function validateFreshness({ checkId, repositoryRoot, stored }) {
-  const { payload, runtime } = stored;
-  const delivery = payload.scope.automatic?.delivery;
-  if (payload.scope.findingMode !== deliveryFindingMode(delivery, payload.scope.changedPaths)) {
-    throw new Error("request predates current finding attribution; prepare fresh verification with the complete current scope");
-  }
-  // Older stored requests have no source cap and retain their original fingerprint shape.
-  const usesLegacySourceLimit = payload.scope.maxSourceBytes === undefined;
-  const sourceByteLimit = validateSourceByteLimit(payload.scope.maxSourceBytes);
-  if (payload.scope.repositoryRoot !== repositoryRoot) throw new Error("request project root no longer matches the active project");
-  const check = {
-    id: checkId,
-    packageName: payload.standard.sourceDetails.package,
-    packagePath: runtime.packagePath,
-    manifestPath: runtime.manifestPath,
-  };
-  const definition = await currentDefinition(check);
-  if (definition.manifestHash !== runtime.manifestHash
-    || definition.contract.contractHash !== runtime.contractHash
-    || definition.contract.sourceHash !== runtime.sourceHash) {
-    throw new Error("supplied standard or provider manifest changed after the request was prepared");
-  }
-
-  const captured = await captureSemanticContext({
-    repositoryRoot,
-    changedPaths: payload.scope.changedPaths,
-    contextPaths: payload.scope.contextPaths,
-    callerContextPaths: payload.scope.callerContextPaths,
-    externalContextPaths: payload.scope.externalContextPaths,
-    pinnedSupportSelectors: retainedPinnedSupport(payload.scope),
-    externalSnapshot: payload.context.externalContext,
-    previousContext: previousSourceContext(payload),
-    maxSourceBytes: sourceByteLimit,
-    maxContextPaths: payload.scope.maxContextPaths,
-    sourceRecovery: payload.scope.sourceRecovery,
-    legacyRequest: usesLegacySourceLimit,
-    delivery,
-  });
-  if (captured.fingerprint !== runtime.contextFingerprint || captured.fingerprint !== payload.context.fingerprint) {
-    throw new Error("captured source or project context changed after the request was prepared");
-  }
-  if (payload.priorAssessment && JSON.stringify(captured.context) !== JSON.stringify(payload.context)) {
-    throw new Error("captured inputs for the prior assessment changed; prepare fresh verification");
-  }
-  if (usesLegacySourceLimit) {
-    payload.scope.maxSourceBytes = sourceByteLimit;
-    payload.context.evidenceBudget.maxSourceBytes = sourceByteLimit;
-  }
-  if (payload.continuation) await validateSemanticContinuation(payload);
-}
 
 function samePinnedDelivery(previous, next) {
   return previous?.reviewScope !== undefined && previous.reviewScope === next?.reviewScope
@@ -360,7 +265,7 @@ function samePinnedDelivery(previous, next) {
     && previous.headCommit === next.headCommit;
 }
 
-async function reconcileAutomaticScope(target, current, { explicitSupport }) {
+async function reconcileAutomaticScope(target, current, { explicitSupport, exact }) {
   const { payload, runtime } = current.stored;
   const automatic = payload.scope.automatic;
   if (!automatic) return undefined;
@@ -425,12 +330,15 @@ async function reconcileAutomaticScope(target, current, { explicitSupport }) {
       await validateFreshness({ checkId: target.checkId, repositoryRoot: target.repositoryRoot, stored: current.stored });
       return undefined;
     } catch (error) {
-      if (explicitSupport) {
+      if (explicitSupport || exact) {
         throw error;
       }
       // Integrity was checked before this call. Changed evidence needs a new
       // request, never the old assessment or its page-completion receipts.
     }
+  }
+  if (exact) {
+    throw new Error("captured automatic delivery scope changed; prepare a fresh request");
   }
   if (explicitSupport) {
     throw new Error(`${explicitSupport} must use the current request's original delivery scope and pinned revisions`);
@@ -471,7 +379,7 @@ async function reconcileAutomaticScope(target, current, { explicitSupport }) {
   };
 }
 
-async function reconcileRequest(target, { explicitSupport, externalRequested, showHistorical = false } = {}) {
+async function reconcileRequest(target, { explicitSupport, externalRequested, showHistorical = false, exact = false } = {}) {
   const currentState = await readCurrentState(target.cacheDirectory, target.checkId);
   const isCurrent = currentState?.requestId === target.requestId;
   if (!isCurrent && showHistorical) {
@@ -483,9 +391,20 @@ async function reconcileRequest(target, { explicitSupport, externalRequested, sh
   if (!currentState) {
     throw new MissingSemanticRequestState();
   }
+  if (!isCurrent && exact) {
+    return { result: {
+      id: target.checkId,
+      status: "SUPERSEDED",
+      summary: "The exact semantic request was replaced; no assessment was accepted for it",
+      evaluation: { mode: "agentic", requestId: target.requestId, supersededBy: currentState.requestId },
+    } };
+  }
   const current = await readStoredRequest(target.cacheDirectory, target.checkId, currentState.requestId, {
     requireCurrent: false,
   });
+  if (exact && !isDeepStrictEqual(current.stored.payload.generation, GENERATION)) {
+    throw new Error("semantic request belongs to another verifier generation");
+  }
   if (externalRequested && current.stored.payload.scope.automatic?.delivery?.reviewScope !== undefined) {
     explicitSupport = "--external-context";
   }
@@ -509,7 +428,7 @@ async function reconcileRequest(target, { explicitSupport, externalRequested, sh
       evaluation: { mode: "agentic", requestId: target.requestId },
     } };
   }
-  const automaticResult = await reconcileAutomaticScope(target, current, { explicitSupport });
+  const automaticResult = await reconcileAutomaticScope(target, current, { explicitSupport, exact });
   if (automaticResult) return { result: automaticResult };
   if (!current.stored.payload.scope.automatic) {
     await validateFreshness({
@@ -526,7 +445,7 @@ async function reconcileRequest(target, { explicitSupport, externalRequested, sh
       return { ...current, finalResult };
     }
 
-    return { result: finalResult };
+    return { ...current, result: finalResult };
   }
 
   const evaluation = {
@@ -547,6 +466,11 @@ async function reconcileRequest(target, { explicitSupport, externalRequested, sh
     ...requestEnvelope(current.stored.payload, current.requestPath, currentState),
     evaluation,
   } };
+}
+
+// Called under the check lock. Exact assessments observe replacements but never follow them.
+export function readExactSemanticAssessment(target) {
+  return reconcileRequest(target, { exact: true, showHistorical: true });
 }
 
 async function replacementCoversReviewScope(target, currentAutomatic) {
@@ -792,6 +716,7 @@ export async function readSemanticEvaluation({
         explicitSupport,
         externalRequested: externalContextPaths.length > 0,
         showHistorical: !resume && !hasReviewOptions,
+        exact: Boolean(process.env.OMP_VERIFIER_ASSESSMENT_OWNER),
       });
       if (reconciled) {
         if (resume && reconciled.reviewRequest) {
@@ -1107,6 +1032,34 @@ function missingReviewPages(presentation) {
   return missing;
 }
 
+function oneShotOwnerHash(owner) {
+  return createHash("sha256").update(owner).digest("hex");
+}
+
+function isLiveAssessmentOwner(assessment) {
+  if (!assessment) return false;
+
+  try {
+    return process.kill(assessment.ownerPid, 0);
+  } catch (error) {
+    if (error.code === "ESRCH") return false;
+    throw error;
+  }
+}
+
+export function oneShotAssessmentOwner(owner) {
+  return { ownerHash: oneShotOwnerHash(owner), ownerPid: process.pid };
+}
+
+function assessmentBusy(checkId) {
+  return {
+    id: checkId,
+    status: "PENDING",
+    summary: "Another reviewer owns this request; this assessment was not applied",
+    nextCheck: "Wait for the existing reviewer to finish before resuming this review.",
+  };
+}
+
 export async function completeSemanticEvaluation({ cwd, requestPath, assessment, waiver }) {
   let target;
   try {
@@ -1126,19 +1079,31 @@ export async function completeSemanticEvaluation({ cwd, requestPath, assessment,
   let assessmentLease;
   try {
     return await withCheckLock(target.cacheDirectory, target.checkId, async () => {
-      const { result: reconciled, stored, currentState } = await reconcileRequest(target);
-      if (reconciled) return reconciled;
-      if (stored.payload.continuation && process.env.OMP_VERIFIER_FRESH_REVIEWER !== target.absoluteRequestPath) {
-        assessmentLease = await tryClaimRequestLease(target.absoluteRequestPath);
-        if (!assessmentLease) {
-          return {
-            id: target.checkId,
-            status: "PENDING",
-            summary: "A fresh reviewer owns this checkpoint; this assessment was not applied",
-            nextCheck: "Wait for the existing handoff command to return before resuming this review.",
-          };
+      const state = await readRequiredCurrentState(target.cacheDirectory, target.checkId);
+      const owner = process.env.OMP_VERIFIER_ASSESSMENT_OWNER;
+      if (owner) {
+        if (state.requestId !== target.requestId || !isLiveAssessmentOwner(state.oneShotAssessment)
+          || state.oneShotAssessment.ownerHash !== oneShotOwnerHash(owner)) {
+          throw new Error("the one-shot assessment owner does not hold this exact request");
+        }
+      } else if (!state.consumed) {
+        const currentPath = storedRequestPath(target.cacheDirectory, target.checkId, state.requestId);
+        let checkpointReviewer = false;
+        if (process.env.OMP_VERIFIER_FRESH_REVIEWER === target.absoluteRequestPath
+          && currentPath === target.absoluteRequestPath && !isLiveAssessmentOwner(state.oneShotAssessment)) {
+          const { stored } = await readStoredRequest(target.cacheDirectory, target.checkId, target.requestId, { observedState: state });
+          checkpointReviewer = Boolean(stored.payload.continuation);
+        }
+        if (!checkpointReviewer) {
+          assessmentLease = await tryClaimRequestLease(currentPath);
+          if (!assessmentLease) return assessmentBusy(target.checkId);
         }
       }
+      const { result: reconciled, stored, currentState } = await reconcileRequest(target, { exact: Boolean(owner) });
+      if (reconciled) return reconciled;
+
+      const staged = owner && currentState.oneShotAssessment.settlement;
+      if (staged) return staged.finalResult;
 
       const batchIndex = assessment?.batchIndex;
       const presentation = batchIndex === undefined
@@ -1206,12 +1171,12 @@ export async function completeSemanticEvaluation({ cwd, requestPath, assessment,
       }
       const finalResult = finalAssessmentResult(stored.payload, result, currentState);
       const finalResultHash = priorAssessmentResultHash(stored, currentState.requestHash, finalResult);
-      await writeCurrentState(target.cacheDirectory, target.checkId, {
-        ...currentState,
-        consumed: true,
-        finalResult,
-        ...(finalResultHash ? { finalResultHash } : {}),
-      });
+      const settlement = { consumed: true, finalResult, ...(finalResultHash ? { finalResultHash } : {}) };
+      // Only the coordinator accepts a one-shot result after rechecking the live target.
+      const nextState = owner
+        ? { ...currentState, oneShotAssessment: { ...currentState.oneShotAssessment, settlement } }
+        : { ...currentState, ...settlement };
+      await writeCurrentState(target.cacheDirectory, target.checkId, nextState);
       return finalResult;
     });
   } catch (error) {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.51.0 - 2026-12-07
+
+- Run a semantic check from the CLI with `--model provider/model`, or finish its existing request with `assess`. The OMP verifier advisor uses the same assessor and reports the retained finding.
+
 ## 1.50.7 - 2026-12-03
 
 - For review status, the primary now checks retained results for the requested revisions instead of inferring a blocker from a launcher error. A tip result is not approval of the full PR.
