@@ -125,8 +125,8 @@ test("when a successor is pending, its preparation details are not presented as 
   assert.equal(report, [
     "Scoped Readability — PENDING (marlens-rules:scoped-readability)",
     "  No retained verdict; freshness not checked",
-    "  Scope: unknown",
-    "  Head: unknown",
+    "  Prepared scope: cumulative final review",
+    "  Head: 2ddf7363aa0b6fa3fb79a70eed88d8640454cda7",
     "  Base: unknown",
     "  Comparison: unknown",
     "  Requested: 49175f3b-ebf1-41e6-a292-c2e283a7d6a5 (superseded)",

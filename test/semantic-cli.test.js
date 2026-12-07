@@ -266,6 +266,12 @@ test("when review settles, diagnostics show the recorded successor scope and tim
   assert.equal(pendingDiagnostics.status, "UNKNOWN");
   assert.equal(pendingDiagnostics.currentId, null);
   assert.equal(pendingDiagnostics.settlement, null);
+  const pendingText = fixture.run(["diagnostics", fixture.request.path, "--reporter", "text"]);
+  assert.equal(pendingText.status, 0, pendingText.stderr);
+  assert.match(pendingText.stdout, /No retained verdict; freshness not checked/);
+  assert.match(pendingText.stdout, /Prepared scope: cumulative final review/);
+  assert.ok(pendingText.stdout.includes(`Head: ${headCommit}`));
+  assert.ok(pendingText.stdout.includes(`Current successor: ${renewedRequest.requestId}`));
   const review = fixture.run(["review", renewedRequest.path, "--resume", "--reporter", "text"]);
   assert.equal(review.status, 0, review.stderr);
 
