@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.51.1 - 2026-12-08
+
+- Review diagnostics report an unknown outcome rather than borrowing a verdict from a different PR, revision or independent preparation.
+
 ## 1.51.0 - 2026-12-07
 
 - Run a semantic check from the CLI with `--model provider/model`, or finish its existing request with `assess`. The OMP verifier advisor uses the same assessor and reports the retained finding.
