@@ -707,14 +707,17 @@ test("when a prior capture disappears before renewal, diagnostics report missing
 
   // Act
   const missing = await readSemanticDiagnostics({ cwd: options.cwd, requestPath: first.reviewRequest.path });
+  const replacementDiagnostics = await readSemanticDiagnostics({ cwd: options.cwd, requestPath: replacement.reviewRequest.path });
   const renewed = await readSemanticEvaluation({
     cwd: options.cwd,
     requestPath: replacement.reviewRequest.path,
     contextPaths: ["src/caller.js#L1-L1"],
   });
   const afterRenewal = await readSemanticDiagnostics({ cwd: options.cwd, requestPath: first.reviewRequest.path });
-  await prepareSemanticEvaluation(options);
+  const renewedDiagnostics = await readSemanticDiagnostics({ cwd: options.cwd, requestPath: renewed.reviewRequest.path });
+  const independent = await prepareSemanticEvaluation(options);
   const afterReset = await readSemanticDiagnostics({ cwd: options.cwd, requestPath: renewed.reviewRequest.path });
+  const independentDiagnostics = await readSemanticDiagnostics({ cwd: options.cwd, requestPath: independent.reviewRequest.path });
 
   // Assert
   assert.equal(missing.status, "UNKNOWN");
@@ -722,6 +725,12 @@ test("when a prior capture disappears before renewal, diagnostics report missing
   assert.equal(afterRenewal.status, "UNKNOWN");
   assert.equal(afterReset.status, "UNKNOWN");
   assert.equal(afterReset.currentId, null);
+  const missingCost = { requestId: first.reviewRequest.requestId, unavailable: "not-recorded" };
+  assert.deepEqual(replacementDiagnostics.lineage.predecessors, [missingCost]);
+  assert.equal(renewedDiagnostics.lineage.predecessors[0].requestId, replacement.reviewRequest.requestId);
+  assert.deepEqual(renewedDiagnostics.lineage.predecessors.slice(1), [missingCost]);
+  assert.deepEqual(independentDiagnostics.lineage.predecessors, []);
+  assert.equal(independentDiagnostics.lineage.unavailablePredecessor, null);
 });
 
 for (const status of ["PASS", "BLOCKED"]) {
