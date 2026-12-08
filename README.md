@@ -127,7 +127,7 @@ Use `/verifier status --details` for advisor names, full generation identifiers,
 
 Use `/verifier status --usage` to see how often each menu option was invoked across projects in your current OMP profile. The report separates bare `/verifier` from explicit `status` and shows when observation began. See [command usage](docs/references/verifier-concepts-reference.md#command-usage) for what counts and what stays private.
 
-`/verifier checks` lists checks declared by installed plugins. `/verifier verify` runs all discovered checks; named IDs select just those checks. Deterministic checks need no model. To finish a semantic check in the owning checkout, pass `--model provider/model`. Without it, preparation returns a `PENDING` request, not a verdict.
+`/verifier checks` lists checks declared by installed plugins. `/verifier verify` runs all discovered checks; named IDs select just those checks. Deterministic checks need no model. To finish a semantic check, pass `--model advisor` for OMP's configured advisor role or `--model provider/model` for an explicit worker. Without `--model`, preparation returns a `PENDING` request, not a verdict.
 
 Verifier includes `verifier:project-lint`, a bounded catalog for JavaScript/TypeScript (ESLint or Oxlint), Ruby (RuboCop), Go (golangci-lint), Python (Ruff or explicitly selected Pyflakes), and Shell (ShellCheck). It discovers existing project tooling before running it; missing or unsupported tooling is `BLOCKED`, actual lint violations are `FAIL`, and successful applicable commands are `PASS`. It never installs tools or creates lint configuration. See [project lint discovery and wrappers](docs/references/verifier-concepts-reference.md#project-lint-catalog) for supported signals, scope, and wrapper declarations.
 
@@ -149,12 +149,12 @@ Routine cleanup does not require a Verifier receipt. Use the project's normal sa
 
 The installed Verifier package supplies its own lint manifest; additional plugins may supply other checks. In an isolated package directory with no compatible manifests, `/verifier checks` reports that no usable checks were found and `/verifier verify` reports `BLOCKED`. Installed but inapplicable checks return no selected results; that is not a verdict. An applicable requirement whose provider is absent returns `BLOCKED` instead. Advisor setup and cleanup remain independent of the check surface.
 
-A person, agent, or the automatic advisor can run the same checks. The caller supplies the exact model for a one-shot semantic assessment. Verifier has no default model. Run `verify` to select checks explicitly, `automatic` to select by change scope, or `assess` to finish an existing request without preparing another one. Use `--handoff '…'` to include the accepted task or authorized runtime proof when the standard needs it. The CLI returns the coordinator result, not the worker's final message. Use the default JSON for automation, `--reporter text` for the terminal, or `/verifier verify … --model provider/model` for an OMP notification.
+A person, agent, or the automatic advisor can run the same checks. Run `verify` to select checks explicitly, `automatic` to select by change scope, or `assess` to finish an existing request without preparing another one. The managed advisor passes `--model advisor`; the CLI resolves `modelRoles.advisor` including its effort in the owning checkout. If configuration is missing, the request remains available. An explicit worker does not consult the role. Diagnostics on a newly settled one-shot review identify which source selected the worker; older results do not infer one. Use `--handoff '…'` to include the accepted task or authorized runtime proof. The CLI returns the coordinator result, not the worker's final message. Use JSON for automation, `--reporter text` for the terminal, or `/verifier verify` for an OMP notification.
 
 ```text
 omp-verifier checks
-omp-verifier verify <check-id...> [--model <provider/model>] [--max-source-bytes <bytes>]
-omp-verifier assess <request-file> --model <provider/model> [--pull-request <url> --target-branch <branch>]
+omp-verifier verify <check-id...> [--model <advisor|provider/model>] [--max-source-bytes <bytes>]
+omp-verifier assess <request-file> --model <advisor|provider/model> [--pull-request <url> --target-branch <branch>]
 omp-verifier automatic [--progress] [--base <actual-PR-base>] [--github-pr <url>] [<changed-path>...] [--whole-file <cleanup-path>...] [--max-source-bytes <bytes>]
 omp-verifier automatic --base <actual-PR-base> --final-review --github-pr <url> --target-branch <name> --model <provider/model>
 omp-verifier lint --budget-ms <milliseconds> <changed-path>... [--reporter json|text] [--failures-only]

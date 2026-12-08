@@ -121,7 +121,39 @@ test("only the exact lease owner can submit a verdict and it is retained once th
   assert.equal(result.summary, "The exported value satisfies the standard.");
   assert.deepEqual(retained, result);
   assert.equal((await readSemanticDiagnostics(options)).pickup, null);
+  assert.equal((await readSemanticDiagnostics(options)).modelSource, "explicit");
   assert.equal(duplicateDispatch.mock.callCount(), 0);
+});
+
+test("a missing advisor binding leaves the same request available for the configured model and effort", async t => {
+  const fixture = await makeFixture(t);
+  const { cwd } = fixture;
+  const request = await prepareRequest(fixture);
+  const options = { cwd, requestPath: request.path, model: "advisor" };
+  const tools = join(cwd, "tools");
+  await mkdir(tools);
+  await writeFile(join(tools, "omp"), '#!/bin/sh\n[ "$*" = "config get modelRoles --json" ] || exit 1\ncat roles.json\n', { mode: 0o700 });
+  const previousPath = process.env.PATH;
+  process.env.PATH = [tools, previousPath].join(delimiter);
+  t.after(() => { process.env.PATH = previousPath; });
+  const roleSettings = join(cwd, "roles.json");
+  await writeFile(roleSettings, JSON.stringify({ value: { default: "provider/primary" } }));
+  const dispatch = t.mock.fn();
+
+  const unavailable = await assessSemanticRequest(options, dispatch);
+  assert.equal(unavailable.status, "BLOCKED");
+  assert.match(unavailable.evidence, /modelRoles\.advisor/);
+  assert.equal(dispatch.mock.callCount(), 0);
+
+  await writeFile(roleSettings, JSON.stringify({ value: { advisor: "provider/reviewer:high" } }));
+  const result = await assessSemanticRequest(options, worker => {
+    assert.equal(worker.model, "provider/reviewer:high");
+    submitVerdict(worker, request.requestId);
+  });
+
+  assert.equal(result.status, "PASS");
+  assert.equal(result.evaluation.requestId, request.requestId);
+  assert.equal((await readSemanticDiagnostics(options)).modelSource, "modelRoles.advisor");
 });
 
 test("a missing verdict and a dispatch failure leave the exact request unassessed", async t => {

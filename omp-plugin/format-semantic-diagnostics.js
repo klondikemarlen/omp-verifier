@@ -15,6 +15,7 @@ export function formatSemanticDiagnostics(diagnostics) {
   const lines = [`${label} — ${status} (${checkId})`];
   if (settlement) {
     lines.push("  Retained verdict; freshness not checked");
+    if (diagnostics.modelSource) lines.push(`  Model selection: ${diagnostics.modelSource}`);
   } else {
     lines.push("  No retained verdict; freshness not checked");
     if (diagnostics.pickup === "running") {

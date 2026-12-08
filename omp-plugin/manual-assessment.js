@@ -1,9 +1,11 @@
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import { tryClaimRequestLease } from "#root/omp-plugin/file-lease.js";
 import { confirmFreshReviewerTarget } from "#root/omp-plugin/fresh-reviewer-target.js";
-import { runOneShotReviewer } from "#root/omp-plugin/one-shot-reviewer-process.js";
+import { isOneShotModelSelector, runOneShotReviewer } from "#root/omp-plugin/one-shot-reviewer-process.js";
 import { oneShotAssessmentOwner, readExactSemanticAssessment } from "#root/omp-plugin/semantic-evaluations.js";
 import { blocked, requestBlock } from "#root/omp-plugin/semantic-request-errors.js";
 import {
@@ -14,6 +16,8 @@ import {
   writeCurrentState,
 } from "#root/omp-plugin/semantic-request-store.js";
 import { waivedVerificationResult } from "#root/omp-plugin/waived-verification-result.js";
+
+const execFileAsync = promisify(execFile);
 
 export async function assessSemanticRequest({ cwd, requestPath, model, pullRequest, targetBranch, waiver, handoff }, dispatch = runOneShotReviewer) {
   let target;
@@ -59,11 +63,20 @@ export async function assessSemanticRequest({ cwd, requestPath, model, pullReque
     });
     if (claimed.result) return claimed.result;
 
+    let reviewerModel = model;
+    if (model === "advisor") {
+      try {
+        reviewerModel = await configuredAdvisorModel(repositoryRoot);
+      } catch (error) {
+        return blocked(checkId, "Advisor model could not be selected", error.message);
+      }
+    }
+
     const coordinator = process.env.OMP_VERIFIER_COORDINATOR ?? fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
     const reviewTarget = await claimed.confirmTarget();
     let dispatchError;
     try {
-      await dispatch({ cwd: repositoryRoot, requestPath: absoluteRequestPath, coordinator, reviewTarget, model, leaseOwner, handoff });
+      await dispatch({ cwd: repositoryRoot, requestPath: absoluteRequestPath, coordinator, reviewTarget, model: reviewerModel, leaseOwner, handoff });
     } catch (error) {
       dispatchError = error;
     }
@@ -87,6 +100,7 @@ export async function assessSemanticRequest({ cwd, requestPath, model, pullReque
       await writeCurrentState(cacheDirectory, checkId, {
         ...currentState,
         ...staged.settlement,
+        assessmentModelSource: model === "advisor" ? "modelRoles.advisor" : "explicit",
         ...(acceptedTarget ? { oneShotReviewTarget: acceptedTarget } : {}),
       });
       leaseRecorded = false;
@@ -109,6 +123,25 @@ export async function assessSemanticRequest({ cwd, requestPath, model, pullReque
       await lease?.close();
     }
   }
+}
+
+async function configuredAdvisorModel(cwd) {
+  let settings;
+  try {
+    const { stdout } = await execFileAsync("omp", ["config", "get", "modelRoles", "--json"], {
+      cwd,
+      timeout: 10_000,
+    });
+    settings = JSON.parse(stdout);
+  } catch {
+    throw new Error("Could not read `omp config get modelRoles --json` in the owning checkout; retry the same request after restoring configuration access.");
+  }
+
+  const selector = settings?.value?.advisor;
+  if (!isOneShotModelSelector(selector)) {
+    throw new Error("Set modelRoles.advisor to an exact provider/model with optional effort, or pass an explicit --model for this request.");
+  }
+  return selector;
 }
 
 function deliveryConfirmation({ repositoryRoot, stored, currentState, pullRequest, targetBranch }) {
