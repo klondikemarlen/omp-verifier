@@ -23,7 +23,7 @@ function verifierAdvisor(guidancePath) {
     "    tools: [bash]",
     "    instructions: |",
     `      @${guidancePath}`,
-    "      This managed verifier entry inherits OMP's advisor role. For semantic work, read its exact selector (including a pinned effort) from `omp config get modelRoles --json` at .value.advisor in this checkout. Do not choose another model if it is unavailable.",
+    "      This managed verifier inherits OMP's advisor role. For semantic assessment use --model advisor; the CLI resolves the checkout's modelRoles.advisor including its effort. Do not ask the operator to restate it.",
     VERIFIER_ADVISOR_END,
   ];
 }

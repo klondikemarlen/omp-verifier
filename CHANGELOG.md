@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.54.0 - 2026-12-08
+
+- Use `--model advisor` to assess with OMP's configured advisor model and effort. The managed verifier uses this binding without asking you for a model. Diagnostics identify the model source for a completed one-shot assessment.
+
 ## 1.53.1 - 2026-12-08
 
 - Asking why a finding was reported does not request a review. The advisor uses retained evidence and leaves pending reviews alone.

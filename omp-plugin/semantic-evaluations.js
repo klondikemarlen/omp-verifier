@@ -988,6 +988,7 @@ export async function readSemanticDiagnostics({ cwd, requestPath, includeCheckLa
     superseded,
     status: finalResult?.status ?? "PENDING",
     pickup,
+    ...(finalResult && currentState.assessmentModelSource && { modelSource: currentState.assessmentModelSource }),
     settlement: finalResult ? {
       completedAt: completedAt === undefined ? null : new Date(completedAt).toISOString(),
       scope: reviewedScope ? {

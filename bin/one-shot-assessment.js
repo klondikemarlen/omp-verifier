@@ -6,10 +6,10 @@ import { isOneShotModelSelector } from "#root/omp-plugin/one-shot-reviewer-proce
 import { selectedRequestPath } from "#root/omp-plugin/semantic-request-store.js";
 
 export function addAssessmentOptions(command, { required = false } = {}) {
-  const model = new Option("--model <provider/model>", "run semantic checks to completion with this exact reviewer model")
+  const model = new Option("--model <selector>", "use an exact provider/model or 'advisor' for OMP's configured advisor role")
     .argParser(value => {
-      if (!isOneShotModelSelector(value)) {
-        throw new InvalidArgumentError("Use an exact provider/model, not a role alias, pattern or fallback list");
+      if (value !== "advisor" && !isOneShotModelSelector(value)) {
+        throw new InvalidArgumentError("Use an exact provider/model or 'advisor', not a pattern or fallback list");
       }
       return value;
     });

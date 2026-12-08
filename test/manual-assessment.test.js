@@ -124,6 +124,49 @@ test("only the exact lease owner can submit a verdict and it is retained once th
   assert.equal(duplicateDispatch.mock.callCount(), 0);
 });
 
+test("a missing advisor binding leaves the same request available for the configured model and effort", async t => {
+  const fixture = await makeFixture(t);
+  const { cwd } = fixture;
+  const request = await prepareRequest(fixture);
+  const options = { cwd, requestPath: request.path, model: "advisor" };
+  const tools = join(cwd, "tools");
+  await mkdir(tools);
+  await writeFile(join(tools, "omp"), '#!/bin/sh\n[ "$*" = "config get modelRoles --json" ] || exit 1\ncat roles.json\n', { mode: 0o700 });
+  const previousPath = process.env.PATH;
+  process.env.PATH = [tools, previousPath].join(delimiter);
+  t.after(() => { process.env.PATH = previousPath; });
+  const roleSettings = join(cwd, "roles.json");
+  await writeFile(roleSettings, JSON.stringify({ value: { default: "provider/primary" } }));
+  const mockReviewerDispatch = t.mock.fn(worker => submitVerdict(worker, request.requestId));
+
+  const unavailable = await assessSemanticRequest(options, mockReviewerDispatch);
+  assert.equal(unavailable.status, "BLOCKED");
+  assert.match(unavailable.evidence, /modelRoles\.advisor/);
+  assert.equal(mockReviewerDispatch.mock.callCount(), 0);
+
+  await writeFile(roleSettings, JSON.stringify({ value: { advisor: "provider/reviewer:high" } }));
+  const result = await assessSemanticRequest(options, mockReviewerDispatch);
+
+  assert.equal(result.status, "PASS");
+  assert.equal(mockReviewerDispatch.mock.calls[0].arguments[0].model, "provider/reviewer:high");
+  assert.equal(result.evaluation.requestId, request.requestId);
+  assert.equal((await readSemanticDiagnostics(options)).modelSource, "modelRoles.advisor");
+});
+
+test("an explicitly selected worker is reported as explicit in the settled request", async t => {
+  const fixture = await makeFixture(t);
+  const request = await prepareRequest(fixture);
+  const options = { cwd: fixture.cwd, requestPath: request.path, model: "provider/selected:low" };
+  const mockReviewerDispatch = t.mock.fn(worker => submitVerdict(worker, request.requestId));
+
+  const result = await assessSemanticRequest(options, mockReviewerDispatch);
+  const diagnostics = await readSemanticDiagnostics(options);
+
+  assert.equal(result.status, "PASS", result.evidence);
+  assert.equal(mockReviewerDispatch.mock.calls[0].arguments[0].model, "provider/selected:low");
+  assert.equal(diagnostics.modelSource, "explicit");
+});
+
 test("a missing verdict and a dispatch failure leave the exact request unassessed", async t => {
   const fixture = await makeFixture(t);
   const request = await prepareRequest(fixture);
