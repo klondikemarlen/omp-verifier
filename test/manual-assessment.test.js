@@ -116,12 +116,11 @@ test("only the exact lease owner can submit a verdict and it is retained once th
   });
   const retained = await assessSemanticRequest(options, duplicateDispatch);
 
-  assert.equal(result.status, "PASS", result.evidence);
+  assert.equal(result.status, "PASS");
   assert.equal(result.evaluation.requestId, request.requestId);
   assert.equal(result.summary, "The exported value satisfies the standard.");
   assert.deepEqual(retained, result);
   assert.equal((await readSemanticDiagnostics(options)).pickup, null);
-  assert.equal((await readSemanticDiagnostics(options)).modelSource, "explicit");
   assert.equal(duplicateDispatch.mock.callCount(), 0);
 });
 
@@ -152,6 +151,20 @@ test("a missing advisor binding leaves the same request available for the config
   assert.equal(mockReviewerDispatch.mock.calls[0].arguments[0].model, "provider/reviewer:high");
   assert.equal(result.evaluation.requestId, request.requestId);
   assert.equal((await readSemanticDiagnostics(options)).modelSource, "modelRoles.advisor");
+});
+
+test("an explicitly selected worker is reported as explicit in the settled request", async t => {
+  const fixture = await makeFixture(t);
+  const request = await prepareRequest(fixture);
+  const options = { cwd: fixture.cwd, requestPath: request.path, model: "provider/selected:low" };
+  const mockReviewerDispatch = t.mock.fn(worker => submitVerdict(worker, request.requestId));
+
+  const result = await assessSemanticRequest(options, mockReviewerDispatch);
+  const diagnostics = await readSemanticDiagnostics(options);
+
+  assert.equal(result.status, "PASS", result.evidence);
+  assert.equal(mockReviewerDispatch.mock.calls[0].arguments[0].model, "provider/selected:low");
+  assert.equal(diagnostics.modelSource, "explicit");
 });
 
 test("a missing verdict and a dispatch failure leave the exact request unassessed", async t => {
