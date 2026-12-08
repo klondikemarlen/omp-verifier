@@ -7,12 +7,21 @@ export function formatSemanticDiagnostics(diagnostics) {
 
   const { checkId, checkLabel, status, requestedId, currentId, superseded, settlement } = diagnostics;
   const label = requirementLabel(checkId, checkLabel);
+  if (diagnostics.reason === "no-matching-review") {
+    return `${label} — UNKNOWN (${checkId})\n  No matching review for requested ID: ${requestedId}`;
+  }
+
   const scope = settlement ? settlement.scope : diagnostics.lineage?.current?.scope;
   const lines = [`${label} — ${status} (${checkId})`];
   if (settlement) {
     lines.push("  Retained verdict; freshness not checked");
   } else {
     lines.push("  No retained verdict; freshness not checked");
+    if (diagnostics.pickup === "running") {
+      lines.push("  Pickup: assessor holds this request");
+    } else if (diagnostics.pickup === "unconfirmed") {
+      lines.push("  Pickup: unconfirmed");
+    }
   }
 
   lines.push(
