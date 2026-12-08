@@ -241,6 +241,16 @@ test("when the prompt hook supplies request intent, the chat stays quiet without
   assert.equal(result.systemPrompt[0], "Existing policy.");
 });
 
+test("a final-yield handoff tells the primary to leave the prepared request for the scheduled verifier", async t => {
+  const { hook } = await pluginFixture(t);
+
+  const result = await hook({ reason: "revive", systemPrompt: [] }, {});
+  const guidance = result.systemPrompt.join("\n");
+
+  assert.match(guidance, /leave the exact request handle, owning checkout and review scope in the run context, then yield/i);
+  assert.match(guidance, /OMP schedules the named verifier; do not send to a guessed agent:\/\/ peer/);
+});
+
 test("when a delivered PR is merged, the prompt does not make wrap-up and exit a verifier gate", async t => {
   // Arrange
   const { hook } = await pluginFixture(t);
