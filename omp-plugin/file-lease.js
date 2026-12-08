@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { constants } from "node:fs";
-import { link, lstat, open, unlink } from "node:fs/promises";
+import { link, lstat, open, readFile, stat, unlink } from "node:fs/promises";
 
 // flock inherits the same open file description as the coordinator. The kernel
 // releases its lock when the owner exits, including an uncatchable SIGKILL.
@@ -43,6 +43,28 @@ export async function tryClaimRequestLease(requestPath) {
 
   await handle.close();
   return null;
+}
+
+// Observe without taking even a shared lock: a concurrent assessor must remain free to claim it.
+export async function hasActiveRequestLease(requestPath, owner) {
+  if (process.platform !== "linux" || !Number.isSafeInteger(owner?.ownerPid) || owner.ownerPid < 1
+    || !Number.isSafeInteger(owner.leaseFd) || owner.leaseFd < 0) return false;
+
+  const proc = `/proc/${owner.ownerPid}`;
+  try {
+    const [request, held, info] = await Promise.all([
+      lstat(requestPath, { bigint: true }),
+      stat(`${proc}/fd/${owner.leaseFd}`, { bigint: true }),
+      readFile(`${proc}/fdinfo/${owner.leaseFd}`, "utf8"),
+    ]);
+    if (!request.isFile() || request.dev !== held.dev || request.ino !== held.ino) return false;
+
+    const lock = /^lock:\s+\d+: FLOCK\s+ADVISORY\s+WRITE\s+-?\d+\s+[\da-f]+:[\da-f]+:(\d+) 0 EOF$/m.exec(info);
+    return lock?.[1] === request.ino.toString();
+  } catch {
+    // An exited owner, restricted procfs, or closed descriptor leaves pickup unconfirmed.
+    return false;
+  }
 }
 
 // Older coordinators use an exclusive-create marker at path. Claim that same

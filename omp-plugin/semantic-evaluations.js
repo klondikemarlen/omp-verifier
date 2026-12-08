@@ -16,7 +16,7 @@ import { continuationBatch, continuationReviewPayload } from "#root/omp-plugin/s
 import { diagnosticNextAction, preparationReason, retainReviewPredecessor, retireReviewPacket, reviewLineage, reviewTiming, unmatchedReviewDiagnostics } from "#root/omp-plugin/semantic-review-diagnostics.js";
 import { buildSemanticReviewPage, paginateSemanticReview } from "#root/omp-plugin/semantic-review-pages.js";
 import { matchPriorAssessment, priorAssessmentResultHash } from "#root/omp-plugin/semantic-prior-assessment.js";
-import { tryClaimRequestLease } from "#root/omp-plugin/file-lease.js";
+import { hasActiveRequestLease, tryClaimRequestLease } from "#root/omp-plugin/file-lease.js";
 import { currentVerificationRestart } from "#root/omp-plugin/verification-restart.js";
 import { waivedVerificationResult } from "#root/omp-plugin/waived-verification-result.js";
 import { blocked, MissingSemanticRequestState, requestBlock, reviewRequestBlock } from "#root/omp-plugin/semantic-request-errors.js";
@@ -980,6 +980,8 @@ export async function readSemanticDiagnostics({ cwd, requestPath }) {
     currentId: currentState.requestId,
     superseded,
     status: finalResult?.status ?? "PENDING",
+    pickup: finalResult ? null : await hasActiveRequestLease(currentPath, currentState.oneShotAssessment)
+      ? "running" : "unconfirmed",
     settlement: finalResult ? {
       completedAt: completedAt === undefined ? null : new Date(completedAt).toISOString(),
       scope: reviewedScope ? {

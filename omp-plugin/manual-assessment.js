@@ -53,7 +53,7 @@ export async function assessSemanticRequest({ cwd, requestPath, model, pullReque
         } };
       }
 
-      await writeCurrentState(cacheDirectory, checkId, { ...currentState, oneShotAssessment: owner });
+      await writeCurrentState(cacheDirectory, checkId, { ...currentState, oneShotAssessment: { ...owner, leaseFd: lease.fd } });
       leaseRecorded = true;
       return { confirmTarget };
     });
