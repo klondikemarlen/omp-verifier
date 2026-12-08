@@ -116,7 +116,7 @@ test("only the exact lease owner can submit a verdict and it is retained once th
   });
   const retained = await assessSemanticRequest(options, duplicateDispatch);
 
-  assert.equal(result.status, "PASS");
+  assert.equal(result.status, "PASS", result.evidence);
   assert.equal(result.evaluation.requestId, request.requestId);
   assert.equal(result.summary, "The exported value satisfies the standard.");
   assert.deepEqual(retained, result);

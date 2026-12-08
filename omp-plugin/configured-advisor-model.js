@@ -3,8 +3,6 @@ import { promisify } from "node:util";
 
 import { isOneShotModelSelector } from "#root/omp-plugin/one-shot-reviewer-process.js";
 
-const execFileAsync = promisify(execFile);
-
 export async function configuredAdvisorModel(cwd) {
   let settings;
   try {
@@ -23,5 +21,7 @@ export async function configuredAdvisorModel(cwd) {
   }
   return selector;
 }
+
+const execFileAsync = promisify(execFile);
 
 export default configuredAdvisorModel;
