@@ -245,7 +245,7 @@ test("when an assessment arrives on stdin, completion retains JSON and failure-o
   });
 });
 
-test("when review settles, diagnostics show the recorded successor scope and time even after HEAD changes", async t => {
+test("after a fresh preparation, only its own request reports the final verdict and reviewed scope", async t => {
   // Arrange
   const fixture = await semanticCliFixture(t);
   const git = (...args) => execFileSync("git", ["-C", fixture.root, ...args], { encoding: "utf8" }).trim();
@@ -266,12 +266,13 @@ test("when review settles, diagnostics show the recorded successor scope and tim
   assert.equal(pendingDiagnostics.status, "UNKNOWN");
   assert.equal(pendingDiagnostics.currentId, null);
   assert.equal(pendingDiagnostics.settlement, null);
-  const pendingText = fixture.run(["diagnostics", fixture.request.path, "--reporter", "text"]);
+  const pendingText = fixture.run(["diagnostics", renewedRequest.path, "--reporter", "text"]);
   assert.equal(pendingText.status, 0, pendingText.stderr);
   assert.match(pendingText.stdout, /No retained verdict; freshness not checked/);
   assert.match(pendingText.stdout, /Prepared scope: cumulative final review/);
   assert.ok(pendingText.stdout.includes(`Head: ${headCommit}`));
-  assert.ok(pendingText.stdout.includes(`Current successor: ${renewedRequest.requestId}`));
+  assert.ok(pendingText.stdout.includes(`Current request: ${renewedRequest.requestId}`));
+  assert.match(pendingText.stdout, /Pickup: unconfirmed/);
   const review = fixture.run(["review", renewedRequest.path, "--resume", "--reporter", "text"]);
   assert.equal(review.status, 0, review.stderr);
 
@@ -302,7 +303,7 @@ test("when review settles, diagnostics show the recorded successor scope and tim
       continue;
     }
     assert.equal(diagnostics.currentId, renewedRequest.requestId);
-    assert.equal(diagnostics.superseded, request === fixture.request);
+    assert.equal(diagnostics.superseded, false);
     assert.equal(diagnostics.status, "PASS");
     assert.equal(diagnostics.nextAction, null);
     assert.equal(diagnostics.freshness, "not-checked");
@@ -318,17 +319,22 @@ test("when review settles, diagnostics show the recorded successor scope and tim
     assert.deepEqual(diagnostics.lineage.predecessors, []);
   }
 
-  const successor = fixture.run(["diagnostics", fixture.request.path, "--reporter", "text"]);
-  assert.equal(successor.status, 0, successor.stderr);
-  assert.equal(successor.stdout, [
+  const unmatched = fixture.run(["diagnostics", fixture.request.path, "--reporter", "text"]);
+  assert.equal(unmatched.status, 0, unmatched.stderr);
+  assert.match(unmatched.stdout, /UNKNOWN/);
+  assert.ok(unmatched.stdout.includes(`No matching review for requested ID: ${fixture.request.requestId}`));
+  assert.ok(!unmatched.stdout.includes(renewedRequest.requestId));
+
+  const settled = fixture.run(["diagnostics", renewedRequest.path, "--reporter", "text"]);
+  assert.equal(settled.status, 0, settled.stderr);
+  assert.equal(settled.stdout, [
     "Positive Validation — PASS (publisher:alignment)",
     "  Retained verdict; freshness not checked",
     "  Scope: cumulative final review",
     `  Head: ${headCommit}`,
     `  Base: ${baseCommit}`,
     `  Comparison: ${comparisonCommit}`,
-    `  Requested: ${fixture.request.requestId} (superseded)`,
-    `  Current successor: ${renewedRequest.requestId}`,
+    `  Current request: ${renewedRequest.requestId}`,
     "",
   ].join("\n"));
 

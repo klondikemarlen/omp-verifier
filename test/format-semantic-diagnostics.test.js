@@ -107,6 +107,7 @@ test("when a successor is pending, its preparation details are not presented as 
     currentId: "db44ea8a-e47a-4476-b4df-0f2a87eeef4a",
     superseded: true,
     status: "PENDING",
+    pickup: "running",
     settlement: null,
     lineage: {
       current: {
@@ -125,6 +126,7 @@ test("when a successor is pending, its preparation details are not presented as 
   assert.equal(report, [
     "Scoped Readability — PENDING (marlens-rules:scoped-readability)",
     "  No retained verdict; freshness not checked",
+    "  Pickup: assessor holds this request",
     "  Prepared scope: cumulative final review",
     "  Head: 2ddf7363aa0b6fa3fb79a70eed88d8640454cda7",
     "  Base: unknown",
