@@ -686,12 +686,13 @@ test("when review history reaches its retention limit, only the latest eight pre
   await rm(lastEvicted.path);
 
   // Act
-  const { lineage } = await readSemanticDiagnostics({ cwd: options.cwd, requestPath: lastEvicted.path });
+  const evicted = await readSemanticDiagnostics({ cwd: options.cwd, requestPath: lastEvicted.path });
+  const { lineage } = await readSemanticDiagnostics({ cwd: options.cwd, requestPath: requests[10].path });
 
   // Assert
   assert.equal(lineage.current.requestId, requests[10].requestId);
   assert.deepEqual(lineage.predecessors.map(entry => entry.requestId), requests.slice(2, 10).reverse().map(entry => entry.requestId));
-  assert.equal(lineage.requestedRelation, "unavailable-predecessor");
+  assert.equal(evicted.status, "UNKNOWN");
   assert.deepEqual(lineage.unavailablePredecessor, { requestId: lastEvicted.requestId, reason: "retention-limit" });
   assert.ok(lineage.predecessors.every(entry => entry.packets[0].uniquePages === 0 && entry.packets[0].pages > 0));
 });
@@ -706,29 +707,30 @@ test("when a prior capture disappears before renewal, diagnostics report missing
 
   // Act
   const missing = await readSemanticDiagnostics({ cwd: options.cwd, requestPath: first.reviewRequest.path });
+  const replacementDiagnostics = await readSemanticDiagnostics({ cwd: options.cwd, requestPath: replacement.reviewRequest.path });
   const renewed = await readSemanticEvaluation({
     cwd: options.cwd,
     requestPath: replacement.reviewRequest.path,
     contextPaths: ["src/caller.js#L1-L1"],
   });
   const afterRenewal = await readSemanticDiagnostics({ cwd: options.cwd, requestPath: first.reviewRequest.path });
+  const renewedDiagnostics = await readSemanticDiagnostics({ cwd: options.cwd, requestPath: renewed.reviewRequest.path });
   const independent = await prepareSemanticEvaluation(options);
   const afterReset = await readSemanticDiagnostics({ cwd: options.cwd, requestPath: renewed.reviewRequest.path });
+  const independentDiagnostics = await readSemanticDiagnostics({ cwd: options.cwd, requestPath: independent.reviewRequest.path });
 
   // Assert
-  assert.equal(missing.currentId, replacement.reviewRequest.requestId);
-  assert.equal(missing.lineage.requestedRelation, "unavailable-predecessor");
-  assert.deepEqual(missing.lineage.predecessors, [{ requestId: first.reviewRequest.requestId, unavailable: "not-recorded" }]);
-  assert.equal(missing.lineage.unavailablePredecessor, null);
-  assert.deepEqual(afterRenewal.lineage.unavailablePredecessor, missing.lineage.unavailablePredecessor);
-  assert.equal(afterRenewal.lineage.predecessors[0].requestId, replacement.reviewRequest.requestId);
-  assert.deepEqual(afterRenewal.lineage.predecessors.slice(1), missing.lineage.predecessors);
-  assert.equal(afterReset.currentId, independent.reviewRequest.requestId);
-  assert.equal(afterReset.lineage.requestedRelation, "not-in-retained-lineage");
-  assert.equal(afterReset.lineage.current.reason, "fresh-preparation");
-  assert.equal(afterReset.lineage.current.previousRequestId, null);
-  assert.equal(afterReset.lineage.unavailablePredecessor, null);
-  assert.deepEqual(afterReset.lineage.predecessors, []);
+  assert.equal(missing.status, "UNKNOWN");
+  assert.equal(missing.currentId, null);
+  assert.equal(afterRenewal.status, "UNKNOWN");
+  assert.equal(afterReset.status, "UNKNOWN");
+  assert.equal(afterReset.currentId, null);
+  const missingCost = { requestId: first.reviewRequest.requestId, unavailable: "not-recorded" };
+  assert.deepEqual(replacementDiagnostics.lineage.predecessors, [missingCost]);
+  assert.equal(renewedDiagnostics.lineage.predecessors[0].requestId, replacement.reviewRequest.requestId);
+  assert.deepEqual(renewedDiagnostics.lineage.predecessors.slice(1), [missingCost]);
+  assert.deepEqual(independentDiagnostics.lineage.predecessors, []);
+  assert.equal(independentDiagnostics.lineage.unavailablePredecessor, null);
 });
 
 for (const status of ["PASS", "BLOCKED"]) {

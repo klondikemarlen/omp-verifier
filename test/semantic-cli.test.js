@@ -263,8 +263,8 @@ test("when review settles, diagnostics show the recorded successor scope and tim
   const pending = fixture.run(["diagnostics", fixture.request.path, "--reporter", "json"]);
   assert.equal(pending.status, 0, pending.stderr);
   const pendingDiagnostics = JSON.parse(pending.stdout);
-  assert.equal(pendingDiagnostics.status, "PENDING");
-  assert.equal(pendingDiagnostics.currentId, renewedRequest.requestId);
+  assert.equal(pendingDiagnostics.status, "UNKNOWN");
+  assert.equal(pendingDiagnostics.currentId, null);
   assert.equal(pendingDiagnostics.settlement, null);
   const review = fixture.run(["review", renewedRequest.path, "--resume", "--reporter", "text"]);
   assert.equal(review.status, 0, review.stderr);
@@ -290,6 +290,12 @@ test("when review settles, diagnostics show the recorded successor scope and tim
       assert.equal(observed.status, 0, observed.stderr);
       const diagnostics = JSON.parse(observed.stdout);
       assert.equal(diagnostics.requestedId, request.requestId);
+      if (request === fixture.request) {
+        assert.equal(diagnostics.status, "UNKNOWN");
+        assert.equal(diagnostics.currentId, null);
+        assert.equal(diagnostics.settlement, null);
+        continue;
+      }
       assert.equal(diagnostics.currentId, renewedRequest.requestId);
       assert.equal(diagnostics.superseded, request === fixture.request);
       assert.equal(diagnostics.status, "PASS");

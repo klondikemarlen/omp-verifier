@@ -13,7 +13,7 @@ import { pinnedSupportScope, requestedPinnedSupport, retainedPinnedSupport } fro
 import { requireAdmittedPinnedSupport, requireNewExternalEvidence } from "#root/omp-plugin/semantic-support-admission.js";
 import { captureSemanticContinuation, requestRenewalReason } from "#root/omp-plugin/semantic-continuation.js";
 import { continuationBatch, continuationReviewPayload } from "#root/omp-plugin/semantic-continuation-review.js";
-import { preparationReason, retainReviewPredecessor, retireReviewPacket, reviewLineage, reviewTiming } from "#root/omp-plugin/semantic-review-diagnostics.js";
+import { diagnosticNextAction, preparationReason, retainReviewPredecessor, retireReviewPacket, reviewLineage, reviewTiming, unmatchedReviewDiagnostics } from "#root/omp-plugin/semantic-review-diagnostics.js";
 import { buildSemanticReviewPage, paginateSemanticReview } from "#root/omp-plugin/semantic-review-pages.js";
 import { matchPriorAssessment, priorAssessmentResultHash } from "#root/omp-plugin/semantic-prior-assessment.js";
 import { tryClaimRequestLease } from "#root/omp-plugin/file-lease.js";
@@ -200,6 +200,12 @@ function persistCapturedReview({ cacheDirectory, checkId, stored, previous, prev
       }
     }
     reviewHistory = retainReviewPredecessor({ payload, state: currentState, activeView: view, renewedAt: createdAt });
+    if (payload && sameDiagnosticDelivery(payload.scope.automatic, stored.payload.scope.automatic)) {
+      reviewHistory.matchingPredecessors = Math.min(
+        reviewHistory.predecessors.length,
+        1 + (currentState.reviewHistory?.matchingPredecessors ?? 0),
+      );
+    }
   }
 
   return persistRequest(cacheDirectory, checkId, stored, { previousResult, reviewHistory });
@@ -263,6 +269,14 @@ function samePinnedDelivery(previous, next) {
     && previous.baseRef === next.baseRef && previous.baseCommit === next.baseCommit
     && previous.mergeBaseCommit === next.mergeBaseCommit && previous.comparisonCommit === next.comparisonCommit
     && previous.headCommit === next.headCommit;
+}
+
+function sameDiagnosticDelivery(before, after) {
+  if (!before?.delivery && !after?.delivery) return true;
+
+  return samePinnedDelivery(before?.delivery, after?.delivery)
+    && isDeepStrictEqual(before?.tipReviewTarget, after?.tipReviewTarget)
+    && isDeepStrictEqual(before?.priorEvidenceTarget, after?.priorEvidenceTarget);
 }
 
 async function reconcileAutomaticScope(target, current, { explicitSupport, exact }) {
@@ -922,20 +936,6 @@ function reviewPageProgress(view, state) {
   };
 }
 
-function diagnosticNextAction(superseded, phase) {
-  if (superseded || phase === "reading-pages") {
-    return "resume-review";
-  }
-  if (phase === "context-recovery") {
-    return "recover-context";
-  }
-  if (phase === "awaiting-assessment") {
-    return "evaluate";
-  }
-
-  return null;
-}
-
 // Observation only: never reconciles scope, records page delivery, or approves freshness.
 export async function readSemanticDiagnostics({ cwd, requestPath }) {
   const target = await loadRequestForOperation({
@@ -943,6 +943,9 @@ export async function readSemanticDiagnostics({ cwd, requestPath }) {
     requestPath,
   });
   const state = await readRequiredCurrentState(target.cacheDirectory, target.checkId);
+  const unmatched = unmatchedReviewDiagnostics(target, state);
+  if (unmatched) return unmatched;
+
   const { stored, currentState, requestPath: currentPath } = await readStoredRequest(
     target.cacheDirectory,
     target.checkId,

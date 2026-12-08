@@ -1,5 +1,30 @@
 const MAX_PREDECESSORS = 8;
 
+export function unmatchedReviewDiagnostics({ requestId, checkId }, state) {
+  if (requestId === state.requestId) return null;
+
+  const history = state.reviewHistory;
+  const index = history?.predecessors.findIndex(entry => entry.requestId === requestId) ?? -1;
+  if (index >= 0 && index < (history?.matchingPredecessors ?? 0)) return null;
+
+  return {
+    checkId,
+    requestedId: requestId,
+    currentId: null,
+    status: "UNKNOWN",
+    reason: "no-matching-review",
+    settlement: null,
+  };
+}
+
+export function diagnosticNextAction(superseded, phase) {
+  if (superseded || phase === "reading-pages") return "resume-review";
+  if (phase === "context-recovery") return "recover-context";
+  if (phase === "awaiting-assessment") return "evaluate";
+
+  return null;
+}
+
 export function preparationReason(previousCapture, automaticScope, reuseExisting) {
   if (!previousCapture) return "initial";
   if (!reuseExisting) return "fresh-preparation";
