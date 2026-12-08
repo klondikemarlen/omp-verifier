@@ -195,13 +195,14 @@ printf '%s\\n' "$VERIFIER_FIXTURE_PR_RESPONSE"
   function automatic({
     ref = base, targetBranch = "main", number = 42, observedTarget = targetBranch,
     bindTarget = true, finalReview = false, generation, fresh = false,
-    request = intent.handle, reporter = "json",
+    request = intent.handle, reporter = "json", paths = [],
   } = {}) {
     const url = `https://github.com/example/project/pull/${number}`;
     const args = ["automatic", "--base", ref, "--request", request, "--github-pr", url, "--reporter", reporter];
     if (bindTarget) args.push("--target-branch", targetBranch);
     if (finalReview) args.push("--final-review");
     if (fresh) args.push("--fresh");
+    args.push(...paths);
     return run(args, {
       PATH: [tools, process.env.PATH].join(delimiter),
       OMP_VERIFIER_GENERATION: generation && JSON.stringify(generation),
@@ -238,6 +239,18 @@ test("when a ref and SHA identify the same confirmed GitHub tip, preserves the c
   assert.equal(repeated.requestId, first.requestId);
   assert.equal(resumed.status, 0, resumed.stderr);
   assert.equal(JSON.parse(resumed.stdout)[0].reviewRequest.requestId, first.requestId);
+});
+
+test("transcript paths do not displace a pending review of the same confirmed tip", async t => {
+  const { automatic, run } = await githubTipFixture(t);
+  const first = preparedTip(automatic());
+
+  const repeated = preparedTip(automatic({ paths: ["src/policy.js", "uncommitted.js"] }));
+  const diagnostics = run(["diagnostics", first.path]);
+
+  assert.equal(repeated.requestId, first.requestId);
+  assert.equal(diagnostics.status, 0, diagnostics.stderr);
+  assert.equal(JSON.parse(diagnostics.stdout).currentId, first.requestId);
 });
 
 test("when a confirmed GitHub tip is explicitly reassessed, only a new accepted verdict replaces the retained failure", async t => {
