@@ -138,18 +138,18 @@ test("a missing advisor binding leaves the same request available for the config
   t.after(() => { process.env.PATH = previousPath; });
   const roleSettings = join(cwd, "roles.json");
   await writeFile(roleSettings, JSON.stringify({ value: { default: "provider/primary" } }));
-  const dispatch = t.mock.fn(worker => submitVerdict(worker, request.requestId));
+  const mockReviewerDispatch = t.mock.fn(worker => submitVerdict(worker, request.requestId));
 
-  const unavailable = await assessSemanticRequest(options, dispatch);
+  const unavailable = await assessSemanticRequest(options, mockReviewerDispatch);
   assert.equal(unavailable.status, "BLOCKED");
   assert.match(unavailable.evidence, /modelRoles\.advisor/);
-  assert.equal(dispatch.mock.callCount(), 0);
+  assert.equal(mockReviewerDispatch.mock.callCount(), 0);
 
   await writeFile(roleSettings, JSON.stringify({ value: { advisor: "provider/reviewer:high" } }));
-  const result = await assessSemanticRequest(options, dispatch);
+  const result = await assessSemanticRequest(options, mockReviewerDispatch);
 
   assert.equal(result.status, "PASS");
-  assert.equal(dispatch.mock.calls[0].arguments[0].model, "provider/reviewer:high");
+  assert.equal(mockReviewerDispatch.mock.calls[0].arguments[0].model, "provider/reviewer:high");
   assert.equal(result.evaluation.requestId, request.requestId);
   assert.equal((await readSemanticDiagnostics(options)).modelSource, "modelRoles.advisor");
 });
