@@ -138,7 +138,7 @@ test("a missing advisor binding leaves the same request available for the config
   t.after(() => { process.env.PATH = previousPath; });
   const roleSettings = join(cwd, "roles.json");
   await writeFile(roleSettings, JSON.stringify({ value: { default: "provider/primary" } }));
-  const dispatch = t.mock.fn();
+  const dispatch = t.mock.fn(worker => submitVerdict(worker, request.requestId));
 
   const unavailable = await assessSemanticRequest(options, dispatch);
   assert.equal(unavailable.status, "BLOCKED");
@@ -146,12 +146,10 @@ test("a missing advisor binding leaves the same request available for the config
   assert.equal(dispatch.mock.callCount(), 0);
 
   await writeFile(roleSettings, JSON.stringify({ value: { advisor: "provider/reviewer:high" } }));
-  const result = await assessSemanticRequest(options, worker => {
-    assert.equal(worker.model, "provider/reviewer:high");
-    submitVerdict(worker, request.requestId);
-  });
+  const result = await assessSemanticRequest(options, dispatch);
 
   assert.equal(result.status, "PASS");
+  assert.equal(dispatch.mock.calls[0].arguments[0].model, "provider/reviewer:high");
   assert.equal(result.evaluation.requestId, request.requestId);
   assert.equal((await readSemanticDiagnostics(options)).modelSource, "modelRoles.advisor");
 });
