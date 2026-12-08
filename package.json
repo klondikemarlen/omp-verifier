@@ -1,6 +1,6 @@
 {
   "name": "omp-verifier",
-  "version": "1.51.2",
+  "version": "1.52.0",
   "description": "Run evidence-first verification from the command line or an OMP advisor.",
   "type": "module",
   "license": "MIT",

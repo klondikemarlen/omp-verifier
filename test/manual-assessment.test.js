@@ -95,6 +95,7 @@ test("only the exact lease owner can submit a verdict and it is retained once th
   const options = assessOptions(cwd, request);
   const duplicateDispatch = t.mock.fn();
   const wrongAssessment = { requestId: request.requestId, status: "BLOCKED", summary: "Not the lease owner's assessment" };
+  assert.equal((await readSemanticDiagnostics(options)).pickup, "unconfirmed");
 
   const result = await assessSemanticRequest(options, async dispatch => {
     const duplicate = await assessSemanticRequest(options, duplicateDispatch);
@@ -110,6 +111,7 @@ test("only the exact lease owner can submit a verdict and it is retained once th
     assert.match(wrongOwner.evidence, /does not hold this exact request/);
     assert.equal(candidate.status, "PASS");
     assert.equal(afterCandidate.status, "PENDING");
+    if (process.platform === "linux") assert.equal(afterCandidate.pickup, "running");
     assert.equal(repeatedCandidate.summary, candidate.summary);
   });
   const retained = await assessSemanticRequest(options, duplicateDispatch);
@@ -118,6 +120,7 @@ test("only the exact lease owner can submit a verdict and it is retained once th
   assert.equal(result.evaluation.requestId, request.requestId);
   assert.equal(result.summary, "The exported value satisfies the standard.");
   assert.deepEqual(retained, result);
+  assert.equal((await readSemanticDiagnostics(options)).pickup, null);
   assert.equal(duplicateDispatch.mock.callCount(), 0);
 });
 
@@ -142,6 +145,7 @@ test("a missing verdict and a dispatch failure leave the exact request unassesse
   assert.equal(interrupted.status, "BLOCKED");
   assert.match(interrupted.evidence, /reviewer cancelled mid-run/);
   assert.equal(current.status, "PENDING");
+  assert.equal(current.pickup, "unconfirmed");
   assert.equal(retry.status, "PASS");
   assert.equal(retry.summary, "The retry observed the value is two.");
 });
