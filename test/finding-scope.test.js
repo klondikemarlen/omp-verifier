@@ -1001,9 +1001,12 @@ test("when HEAD advances before resume, commit review renews against the new par
     requestPath: current.reviewRequest.path,
     resume: true,
   });
-  const { lineage } = await readSemanticDiagnostics({ cwd: f.root, requestPath: current.reviewRequest.path });
+  const older = await readSemanticDiagnostics({ cwd: f.root, requestPath: current.reviewRequest.path });
+  const { lineage } = await readSemanticDiagnostics({ cwd: f.root, requestPath: renewed.reviewRequest.path });
 
   // Assert
+  assert.equal(older.status, "UNKNOWN");
+  assert.equal(older.currentId, null);
   assert.equal(renewed.status, "PENDING", renewed.evidence);
   assert.notEqual(renewed.reviewRequest.requestId, current.reviewRequest.requestId);
   assert.equal(renewed.reviewRequest.scope.automatic.delivery.reviewScope, "commit");

@@ -345,12 +345,31 @@ for (const [description, change, reason, initialOptions] of [
 
     // Assert
     assert.notEqual(different.requestId, first.requestId);
-    assert.equal(diagnostics.currentId, different.requestId);
-    assert.deepEqual(diagnostics.renewal, { reason, previousRequestId: first.requestId });
+    assert.equal(diagnostics.currentId, null);
+    assert.equal(diagnostics.status, "UNKNOWN");
+    assert.equal(diagnostics.settlement, null);
+    const replacement = JSON.parse(run(["diagnostics", different.path]).stdout);
+    assert.deepEqual(replacement.renewal, { reason, previousRequestId: first.requestId });
     assert.equal(old.status, "SUPERSEDED");
     assert.equal(old.reviewRequest, undefined);
   });
 }
+
+test("final diagnostics follow a pinned renewal but not a separate preparation at identical revisions", async t => {
+  const { automatic, run } = await githubTipFixture(t);
+  const first = preparedTip(automatic({ finalReview: true }));
+  const renewed = preparedTip(run(["review", first.path, "--max-context-paths", "31"]));
+  const matched = JSON.parse(run(["diagnostics", first.path]).stdout);
+  assert.equal(matched.currentId, renewed.requestId);
+  assert.equal(matched.status, "PENDING");
+
+  const separate = preparedTip(run(["automatic", "--base", "main", "--final-review"]));
+  assert.notEqual(separate.requestId, renewed.requestId);
+  const unmatched = JSON.parse(run(["diagnostics", first.path]).stdout);
+  assert.equal(unmatched.status, "UNKNOWN");
+  assert.equal(unmatched.currentId, null);
+  assert.equal(unmatched.settlement, null);
+});
 
 test("when provider guidance changes, a GitHub tip needs a fresh request even on unchanged revisions", async t => {
   // Arrange
