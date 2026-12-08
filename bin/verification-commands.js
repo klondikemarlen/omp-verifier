@@ -240,11 +240,6 @@ async function verifyAutomatic(paths, options) {
   if (options.finalReview && !options.fresh && options.githubPr && options.targetBranch) {
     priorReview = { pullRequest: options.githubPr, targetBranch: options.targetBranch };
   }
-  let githubPr;
-  if (options.base && !paths.length && !options.wholeFile && !options.full && !options.finalReview) {
-    githubPr = options.githubPr;
-  }
-  const tipTargetBranch = githubPr ? options.targetBranch : undefined;
   let selectedPaths = paths;
   if (options.base !== undefined && intent) {
     // Host-supplied paths describe the transcript; they do not authorize a draft audit.
@@ -252,6 +247,12 @@ async function verifyAutomatic(paths, options) {
   } else if (options.wholeFile) {
     selectedPaths = [...paths, ...options.wholeFile];
   }
+
+  let githubPr;
+  if (options.base && !selectedPaths.length && !options.wholeFile && !options.full && !options.finalReview) {
+    githubPr = options.githubPr;
+  }
+  const tipTargetBranch = githubPr ? options.targetBranch : undefined;
 
   const cwd = process.cwd();
   let progress;

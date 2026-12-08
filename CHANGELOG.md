@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.51.2 - 2026-12-08
+
+- Repeating a confirmed PR tip review with transcript paths keeps the original request available for assessment.
+
 ## 1.51.1 - 2026-12-08
 
 - Review diagnostics report an unknown outcome rather than borrowing a verdict from a different PR, revision or independent preparation.
