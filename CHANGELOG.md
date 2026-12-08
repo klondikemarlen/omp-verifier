@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.53.1 - 2026-12-08
+
+- Asking why a finding was reported does not request a review. The advisor uses retained evidence and leaves pending reviews alone.
+
 ## 1.53.0 - 2026-12-08
 
 - Read a named review result with `/verifier status <request>` or `diagnostics <request> --reporter text`. Both distinguish retained results from pending work without starting a review.
