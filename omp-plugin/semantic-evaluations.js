@@ -974,14 +974,19 @@ export async function readSemanticDiagnostics({ cwd, requestPath }) {
   }
 
   const nextAction = finalResult ? null : diagnosticNextAction(superseded, phase);
+  let pickup = null;
+  if (!finalResult) {
+    const running = await hasActiveRequestLease(currentPath, currentState.oneShotAssessment);
+    pickup = running ? "running" : "unconfirmed";
+  }
+
   return {
     checkId: target.checkId,
     requestedId: target.requestId,
     currentId: currentState.requestId,
     superseded,
     status: finalResult?.status ?? "PENDING",
-    pickup: finalResult ? null : await hasActiveRequestLease(currentPath, currentState.oneShotAssessment)
-      ? "running" : "unconfirmed",
+    pickup,
     settlement: finalResult ? {
       completedAt: completedAt === undefined ? null : new Date(completedAt).toISOString(),
       scope: reviewedScope ? {
