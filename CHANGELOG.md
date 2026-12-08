@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.52.0 - 2026-12-08
+
+- Pending request diagnostics distinguish a confirmed running assessor from unconfirmed pickup. A prepared request is not proof it was queued.
+
 ## 1.51.2 - 2026-12-08
 
 - Repeating a confirmed PR tip review with transcript paths keeps the original request available for assessment.
