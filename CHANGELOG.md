@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.54.1 - 2026-12-08
+
+- A final-yield handoff leaves the request for OMP's named verifier. It does not need a peer message or another prompt.
+
 ## 1.54.0 - 2026-12-08
 
 - Use `--model advisor` to assess with OMP's configured advisor model and effort. The managed verifier uses this binding without asking you for a model. Diagnostics identify the model source for a completed one-shot assessment.
