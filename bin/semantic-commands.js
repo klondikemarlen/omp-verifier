@@ -5,6 +5,7 @@ import { addReportingOptions, parseWholeNumber } from "#root/bin/cli-options.js"
 import { writeJson, writeResults } from "#root/bin/cli-output.js";
 import { addAssessmentOptions, assessRequest, reportOneShotResults } from "#root/bin/one-shot-assessment.js";
 import { addRequestOption, resolveVerificationInvocation } from "#root/bin/request-invocation.js";
+import { formatSemanticDiagnostics } from "#root/omp-plugin/format-semantic-diagnostics.js";
 import { resumeCheckpoint } from "#root/omp-plugin/checkpoint-handoff.js";
 import { validateContextPathLimit } from "#root/omp-plugin/semantic-context.js";
 import {
@@ -174,15 +175,14 @@ async function resumeCheckpointRequest(requestPath, options) {
 }
 
 async function showDiagnostics(requestPath, options) {
+  const useTextReporter = options.reporter === "text";
+  let diagnostics;
   try {
     const cwd = process.cwd();
-    const diagnostics = await readSemanticDiagnostics({
+    diagnostics = await readSemanticDiagnostics({
       cwd,
       requestPath,
-    });
-    const pretty = options.reporter === "text";
-    writeJson(diagnostics, {
-      pretty,
+      includeCheckLabel: useTextReporter,
     });
   } catch (error) {
     if (error instanceof InvalidSemanticRequestFilename) {
@@ -190,10 +190,16 @@ async function showDiagnostics(requestPath, options) {
     }
 
     // Routine telemetry must not echo private paths or source-bearing errors.
-    writeJson({
+    diagnostics = {
       status: "BLOCKED",
       reason: "diagnostics-unavailable",
-    });
+    };
     process.exitCode = 1;
+  }
+
+  if (useTextReporter) {
+    process.stdout.write(`${formatSemanticDiagnostics(diagnostics)}\n`);
+  } else {
+    writeJson(diagnostics);
   }
 }

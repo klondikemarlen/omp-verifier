@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.53.0 - 2026-12-08
+
+- Read a named review result with `/verifier status <request>` or `diagnostics <request> --reporter text`. Both distinguish retained results from pending work without starting a review.
+
 ## 1.52.0 - 2026-12-08
 
 - Pending request diagnostics distinguish a confirmed running assessor from unconfirmed pickup. A prepared request is not proof it was queued.

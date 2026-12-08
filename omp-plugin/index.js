@@ -3,6 +3,7 @@ import { promisify } from "node:util";
 
 import { registerCloseoutTool } from "#root/omp-plugin/closeout-tool.js";
 import createVerifierCommandUsage from "#root/omp-plugin/create-verifier-command-usage.js";
+import { formatSemanticDiagnostics } from "#root/omp-plugin/format-semantic-diagnostics.js";
 import {
   collectGlobalVerifierStatus,
   installGlobalVerifier,
@@ -35,9 +36,9 @@ import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
 
 const WAIVER_USAGE = "/verifier waive <verification|namespace:name> [--session]";
 const COMMAND_USAGE = "/verifier [status|checks|verify|timings|demo|uninstall|generation|closeout|waive]";
-const STATUS_USAGE = "/verifier status [--details|--usage]";
+const STATUS_USAGE = "/verifier status [<request>|--details|--usage]";
 const SUBCOMMANDS = [
-  { name: "status", description: "Show verifier setup; use --details for paths or --usage for command counts" },
+  { name: "status", description: "Show verifier setup or retained diagnostics for a request UUID or path" },
   { name: "checks", description: "List installed verification checks" },
   { name: "verify", description: "Run installed verification checks" },
   {
@@ -109,6 +110,19 @@ function notifyRuntimeReport(ctx, result, format) {
     return ctx.ui.notify("Verifier returned an unreadable report. Retry in a fresh OMP session.", "error");
   }
   return ctx.ui.notify(report, result.level);
+}
+
+function formatRetainedDiagnosticsOutput(output) {
+  // Older generations returned JSON even when asked for text.
+  if (!output.startsWith("{")) return output;
+
+  let diagnostics;
+  try {
+    diagnostics = JSON.parse(output);
+  } catch {
+    return output;
+  }
+  return formatSemanticDiagnostics(diagnostics);
 }
 
 function verificationReport(output, args) {
@@ -438,7 +452,7 @@ export default async function verifierPlugin(pi) {
   });
 
   pi.registerCommand("verifier", {
-    description: "Show verifier setup, preview results, or run installed checks",
+    description: "Show verifier setup or retained diagnostics, preview results, or run installed checks",
     getArgumentCompletions: completeSubcommands,
     handler: async (args, ctx) => {
       const [submittedAction, ...rest] = args.trim().split(/\s+/).filter(Boolean);
@@ -457,6 +471,12 @@ export default async function verifierPlugin(pi) {
 
       if (action === "status") {
         const details = rest.length === 1 && rest[0] === "--details";
+        if (rest.length && !rest[0].startsWith("-")) {
+          const request = args.trim().slice(action.length).trimStart();
+          const result = await runtimeCommand(agentDir, cwd, ["diagnostics", request, "--reporter", "text"]);
+          return ctx.ui.notify(formatRetainedDiagnosticsOutput(result.output), result.level);
+        }
+
         if (rest.length && !details) {
           return ctx.ui.notify(`Usage: ${STATUS_USAGE}`, "error");
         }

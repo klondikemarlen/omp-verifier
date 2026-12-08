@@ -245,7 +245,7 @@ test("when an assessment arrives on stdin, completion retains JSON and failure-o
   });
 });
 
-test("when review settles, diagnostics show the recorded successor scope and time even after HEAD changes", async t => {
+test("after a fresh preparation, only its own request reports the final verdict and reviewed scope", async t => {
   // Arrange
   const fixture = await semanticCliFixture(t);
   const git = (...args) => execFileSync("git", ["-C", fixture.root, ...args], { encoding: "utf8" }).trim();
@@ -266,6 +266,13 @@ test("when review settles, diagnostics show the recorded successor scope and tim
   assert.equal(pendingDiagnostics.status, "UNKNOWN");
   assert.equal(pendingDiagnostics.currentId, null);
   assert.equal(pendingDiagnostics.settlement, null);
+  const pendingText = fixture.run(["diagnostics", renewedRequest.path, "--reporter", "text"]);
+  assert.equal(pendingText.status, 0, pendingText.stderr);
+  assert.match(pendingText.stdout, /No retained verdict; freshness not checked/);
+  assert.match(pendingText.stdout, /Prepared scope: cumulative final review/);
+  assert.ok(pendingText.stdout.includes(`Head: ${headCommit}`));
+  assert.ok(pendingText.stdout.includes(`Current request: ${renewedRequest.requestId}`));
+  assert.match(pendingText.stdout, /Pickup: unconfirmed/);
   const review = fixture.run(["review", renewedRequest.path, "--resume", "--reporter", "text"]);
   assert.equal(review.status, 0, review.stderr);
 
@@ -284,36 +291,94 @@ test("when review settles, diagnostics show the recorded successor scope and tim
   const before = await cacheSnapshot(fixture.cacheDirectory);
 
   // Act / Assert
-  for (const reporter of ["text", "json"]) {
-    for (const request of [fixture.request, renewedRequest]) {
-      const observed = fixture.run(["diagnostics", request.path, "--reporter", reporter]);
-      assert.equal(observed.status, 0, observed.stderr);
-      const diagnostics = JSON.parse(observed.stdout);
-      assert.equal(diagnostics.requestedId, request.requestId);
-      if (request === fixture.request) {
-        assert.equal(diagnostics.status, "UNKNOWN");
-        assert.equal(diagnostics.currentId, null);
-        assert.equal(diagnostics.settlement, null);
-        continue;
-      }
-      assert.equal(diagnostics.currentId, renewedRequest.requestId);
-      assert.equal(diagnostics.superseded, request === fixture.request);
-      assert.equal(diagnostics.status, "PASS");
-      assert.equal(diagnostics.nextAction, null);
-      assert.equal(diagnostics.freshness, "not-checked");
-      const { completedAt, scope } = diagnostics.settlement;
-      assert.match(completedAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
-      assert.ok(Date.parse(completedAt) >= assessmentStartedAt && Date.parse(completedAt) <= assessmentReturnedAt, completedAt);
-      assert.deepEqual(scope, { mode: "changed-lines", reviewScope: "final", headCommit, baseCommit, comparisonCommit });
-      assert.doesNotMatch(observed.stdout, /src\/policy|positive function/);
-      assert.deepEqual(diagnostics.lineage.current.scope, scope);
-      assert.equal(diagnostics.lineage.current.reason, "fresh-preparation");
-      assert.equal(diagnostics.lineage.current.previousRequestId, null);
-      assert.deepEqual(diagnostics.lineage.predecessors, []);
+  for (const request of [fixture.request, renewedRequest]) {
+    const observed = fixture.run(["diagnostics", request.path, "--reporter", "json"]);
+    assert.equal(observed.status, 0, observed.stderr);
+    const diagnostics = JSON.parse(observed.stdout);
+    assert.equal(diagnostics.requestedId, request.requestId);
+    if (request === fixture.request) {
+      assert.equal(diagnostics.status, "UNKNOWN");
+      assert.equal(diagnostics.currentId, null);
+      assert.equal(diagnostics.settlement, null);
+      continue;
     }
+    assert.equal(diagnostics.currentId, renewedRequest.requestId);
+    assert.equal(diagnostics.superseded, false);
+    assert.equal(diagnostics.status, "PASS");
+    assert.equal(diagnostics.nextAction, null);
+    assert.equal(diagnostics.freshness, "not-checked");
+    assert.equal(Object.hasOwn(diagnostics, "checkLabel"), false);
+    const { completedAt, scope } = diagnostics.settlement;
+    assert.match(completedAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+    assert.ok(Date.parse(completedAt) >= assessmentStartedAt && Date.parse(completedAt) <= assessmentReturnedAt, completedAt);
+    assert.deepEqual(scope, { mode: "changed-lines", reviewScope: "final", headCommit, baseCommit, comparisonCommit });
+    assert.doesNotMatch(observed.stdout, /src\/policy|positive function/);
+    assert.deepEqual(diagnostics.lineage.current.scope, scope);
+    assert.equal(diagnostics.lineage.current.reason, "fresh-preparation");
+    assert.equal(diagnostics.lineage.current.previousRequestId, null);
+    assert.deepEqual(diagnostics.lineage.predecessors, []);
   }
 
+  const unmatched = fixture.run(["diagnostics", fixture.request.path, "--reporter", "text"]);
+  assert.equal(unmatched.status, 0, unmatched.stderr);
+  assert.match(unmatched.stdout, /UNKNOWN/);
+  assert.ok(unmatched.stdout.includes(`No matching review for requested ID: ${fixture.request.requestId}`));
+  assert.ok(!unmatched.stdout.includes(renewedRequest.requestId));
+
+  const settled = fixture.run(["diagnostics", renewedRequest.path, "--reporter", "text"]);
+  assert.equal(settled.status, 0, settled.stderr);
+  assert.equal(settled.stdout, [
+    "Positive Validation — PASS (publisher:alignment)",
+    "  Retained verdict; freshness not checked",
+    "  Scope: cumulative final review",
+    `  Head: ${headCommit}`,
+    `  Base: ${baseCommit}`,
+    `  Comparison: ${comparisonCommit}`,
+    `  Current request: ${renewedRequest.requestId}`,
+    "",
+  ].join("\n"));
+
   assert.deepEqual(await cacheSnapshot(fixture.cacheDirectory), before);
+});
+
+test("when a tip review is blocked, diagnostics report its retained verdict without failing the read", async t => {
+  // Arrange
+  const fixture = await semanticCliFixture(t);
+  const git = (...args) => execFileSync("git", ["-C", fixture.root, ...args], { encoding: "utf8" }).trim();
+  const baseCommit = git("rev-parse", "HEAD");
+  await writeFile(join(fixture.root, "src/policy.js"), policySource.replaceAll("value", "input"));
+  git("add", "src/policy.js");
+  git("-c", "user.name=Verifier Tests", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", "reviewed tip");
+  const headCommit = git("rev-parse", "HEAD");
+  const prepared = fixture.run(["automatic", "--base", baseCommit]);
+  assert.equal(prepared.status, 0, prepared.stderr);
+  const request = JSON.parse(prepared.stdout)[0].reviewRequest;
+  const review = fixture.run(["review", request.path, "--resume", "--reporter", "text"]);
+  assert.equal(review.status, 0, review.stderr);
+  const completed = fixture.run(["evaluate", request.path, "--assessment", "-"], JSON.stringify({
+    requestId: request.requestId,
+    status: "BLOCKED",
+    summary: "Runtime evidence is unavailable.",
+    rationale: "The required service did not respond.",
+  }));
+  assert.equal(completed.status, 1, completed.stderr);
+  assert.equal(JSON.parse(completed.stdout)[0].status, "BLOCKED");
+
+  // Act
+  const observed = fixture.run(["diagnostics", request.path, "--reporter", "text"]);
+
+  // Assert
+  assert.equal(observed.status, 0, observed.stderr);
+  assert.equal(observed.stdout, [
+    "Positive Validation — BLOCKED (publisher:alignment)",
+    "  Retained verdict; freshness not checked",
+    "  Scope: tip review",
+    `  Head: ${headCommit}`,
+    `  Base: ${baseCommit}`,
+    `  Comparison: ${baseCommit}`,
+    `  Current request: ${request.requestId}`,
+    "",
+  ].join("\n"));
 });
 
 test("when a paged review renews twice, either handle exposes separate source-free delivery costs", async t => {
@@ -351,12 +416,12 @@ test("when a paged review renews twice, either handle exposes separate source-fr
 
   // Act / Assert
   let retainedPredecessors;
-  for (const [path, reporter, relation] of [
-    [firstPath, "json", "predecessor"],
-    [secondPath, "text", "predecessor"],
-    [thirdPath, "json", "current"],
+  for (const [path, relation] of [
+    [firstPath, "predecessor"],
+    [secondPath, "predecessor"],
+    [thirdPath, "current"],
   ]) {
-    const observed = fixture.run(["diagnostics", path, "--reporter", reporter]);
+    const observed = fixture.run(["diagnostics", path]);
     assert.equal(observed.status, 0, observed.stderr);
     assert.doesNotMatch(observed.stdout, /PRIVATE_SOURCE_MARKER|src\/|positive function|export function|plugins|private-cache/);
     const diagnostics = JSON.parse(observed.stdout);
@@ -401,6 +466,13 @@ test("when a paged review renews twice, either handle exposes separate source-fr
       retainedPredecessors = predecessors;
     }
   }
+
+  const pending = fixture.run(["diagnostics", thirdPath, "--reporter", "text"]);
+  assert.equal(pending.status, 0, pending.stderr);
+  assert.match(pending.stdout, /^Positive Validation — PENDING \(publisher:alignment\)$/m);
+  assert.match(pending.stdout, /No retained verdict; freshness not checked/);
+  assert.match(pending.stdout, new RegExp(`^  Current request: ${thirdId}$`, "m"));
+  assert.doesNotMatch(pending.stdout, /PRIVATE_SOURCE_MARKER|src\/|positive function|export function|plugins|private-cache/);
   assert.deepEqual(await cacheSnapshot(fixture.cacheDirectory), before);
 });
 
@@ -410,18 +482,20 @@ test("when diagnostics cannot read a request, private paths and source-bearing e
   const privatePath = join(fixture.root, "private-customer-source-secret.json");
   await writeFile(privatePath, "PRIVATE_SOURCE_CONTENT not JSON");
 
-  // Act / Assert
-  for (const reporter of ["json", "text"]) {
-    const diagnostics = fixture.run(["diagnostics", privatePath, "--reporter", reporter]);
-    assert.equal(diagnostics.status, 1);
-    assert.equal(diagnostics.stderr, "");
-    assert.deepEqual(JSON.parse(diagnostics.stdout), {
-      status: "BLOCKED",
-      reason: "diagnostics-unavailable",
-    });
-    assert.ok(!diagnostics.stdout.includes(fixture.root));
-    assert.ok(!diagnostics.stdout.includes("PRIVATE_SOURCE_CONTENT"));
-  }
+  // Act
+  const json = fixture.run(["diagnostics", privatePath, "--reporter", "json"]);
+  const text = fixture.run(["diagnostics", privatePath, "--reporter", "text"]);
+
+  // Assert
+  assert.equal(json.status, 1);
+  assert.equal(json.stderr, "");
+  assert.deepEqual(JSON.parse(json.stdout), {
+    status: "BLOCKED",
+    reason: "diagnostics-unavailable",
+  });
+  assert.equal(text.status, 1);
+  assert.equal(text.stderr, "");
+  assert.equal(text.stdout, "Diagnostics unavailable — check and verdict unknown\n");
 });
 
 test("when the user waives a pending semantic assessment, review leaves the saved evidence intact", async t => {
