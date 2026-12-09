@@ -2,8 +2,11 @@
 advisor:
   enabled: false
 retry:
-  enabled: false
-  modelFallback: false
+  # Retry stays enabled so the host can walk the operator's configured
+  # retry.fallbackChains; the reviewer guard admits only host-announced
+  # fallback models and still vetoes every other provider/model change.
+  enabled: true
+  modelFallback: true
   usageAwareFallback: false
 contextPromotion:
   enabled: false

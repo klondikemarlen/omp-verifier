@@ -5,6 +5,11 @@ export default function registerOneShotReviewerGuard(pi) {
     type: "string",
   });
 
+  // Selectors the host's own retry fallback chain announced for this session.
+  // The host awaits extension handlers before retrying, so an announced
+  // fallback always precedes the retried request's provider hook.
+  const fallbackSelectors = new Set();
+
   pi.on("session_start", async () => {
     // --tools=bash alone does not exclude registered extension and MCP tools.
     await pi.setActiveTools(["bash"]);
@@ -21,10 +26,25 @@ export default function registerOneShotReviewerGuard(pi) {
     reason: "The one-shot verifier may not launch subagents.",
   }));
 
+  pi.on("retry_fallback_applied", event => {
+    if (typeof event?.to === "string") fallbackSelectors.add(event.to);
+  });
+
   pi.on("before_provider_request", (_event, { model }) => {
-    if (!model || `${model.provider}/${model.id}` !== pi.getFlag(exactModelFlag)) {
+    const exact = pi.getFlag(exactModelFlag);
+    if (!model || !reviewerModelAllowed(`${model.provider}/${model.id}`, exact, fallbackSelectors)) {
       // Extension handler exceptions are not a guaranteed veto on provider requests.
       process.exit(78);
     }
   });
+}
+
+function reviewerModelAllowed(selector, exact, fallbackSelectors) {
+  if (selector === exact) return true;
+  for (const fallback of fallbackSelectors) {
+    if (fallback === selector || fallback.startsWith(`${selector}:`) || fallback.startsWith(`${selector}@`)) {
+      return true;
+    }
+  }
+  return false;
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.54.1 - 2026-12-08
+
+- The one-shot reviewer honors the operator's configured `retry.fallbackChains` on provider failure, including cross-provider and local chains, while still vetoing any model the host did not announce. Judge and spotlight auxiliary calls stay restricted to the active provider.
+
 ## 1.54.0 - 2026-12-08
 
 - Use `--model advisor` to assess with OMP's configured advisor model and effort. The managed verifier uses this binding without asking you for a model. Diagnostics identify the model source for a completed one-shot assessment.
