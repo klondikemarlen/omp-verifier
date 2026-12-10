@@ -151,6 +151,14 @@ The installed Verifier package supplies its own lint manifest; additional plugin
 
 A person, agent, or the automatic advisor can run the same checks. Run `verify` to select checks explicitly, `automatic` to select by change scope, or `assess` to finish an existing request without preparing another one. To name the worker explicitly, pass `--model provider/model`. Use `--handoff '…'` to include the accepted task or authorized runtime proof when the standard needs it. The CLI returns the coordinator result, not the worker's final message. Use the default JSON for automation, `--reporter text` for the terminal, or `/verifier verify … --model provider/model` for an OMP notification.
 
+Manual CLI presets (`verify --tier`):
+
+- `budget`: run only provider-labeled `low` executable checks. No semantic preparation or `--model`.
+- `balanced <check-id>`: run one named low- or medium-cost check with the usual evidence allowance.
+- `quality`: permit every cost class and allow 64,000 source bytes unless `--max-source-bytes` is supplied.
+
+Providers may declare `"cost": "low"`, `"medium"` or `"high"` on each verification manifest entry. Other values are treated as unlabeled, not as invalid checks. Unlabeled executable checks qualify for balanced; unlabeled semantic checks require quality. `checks --reporter json` exposes recognized labels. A skipped check reports `SUPPRESSED`, not `PASS`. These are selection and evidence presets, not token or time guarantees. Semantic checks prepare requests without inference unless you explicitly pass `--model`. No preset starts an advisor or changes automatic release checks. Omit `--tier` for existing behavior.
+
 ```text
 omp-verifier checks
 omp-verifier verify <check-id...> [--model <provider/model>] [--max-source-bytes <bytes>]

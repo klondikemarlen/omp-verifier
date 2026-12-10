@@ -12,7 +12,7 @@ import { createRequestIntent, openRequestWaiverAuthority } from "#root/omp-plugi
 const cliPath = fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
 const policySource = "export function positive(value) { if (value <= 0) throw new RangeError(); return value; }\n";
 
-async function semanticCliFixture(t, { source } = {}) {
+async function createSemanticCliProject(t, { source, cost } = {}) {
   const root = await mkdtemp(join(tmpdir(), "omp-verifier-semantic-cli-"));
   t.after(() => rm(root, {
     recursive: true,
@@ -53,6 +53,7 @@ async function semanticCliFixture(t, { source } = {}) {
           label: "Positive Validation",
           description: "Assesses the validation invariant.",
           mode: "agentic",
+          cost,
           contract: "./alignment.json",
           pathTriggers: ["src/*.js"],
         },
@@ -79,19 +80,22 @@ async function semanticCliFixture(t, { source } = {}) {
       input,
     });
   }
+  return { root, cacheDirectory, run };
+}
+
+async function semanticCliFixture(t, { source } = {}) {
+  const project = await createSemanticCliProject(t, { source });
   const automatic = ["automatic", "src/policy.js"];
   if (source !== undefined) {
     automatic.push("--max-source-bytes", "64000");
   }
-  const prepared = run(automatic);
+  const prepared = project.run(automatic);
   assert.equal(prepared.status, 0, prepared.stderr);
   const result = JSON.parse(prepared.stdout)[0];
   assert.equal(result.status, "PENDING");
   return {
-    root,
-    cacheDirectory,
+    ...project,
     request: result.reviewRequest,
-    run,
   };
 }
 
@@ -108,6 +112,52 @@ async function cacheSnapshot(directory) {
   }
   return snapshot;
 }
+
+test("manual cost tiers skip unknown semantic costs until quality is explicitly requested", async t => {
+  const { run, cacheDirectory } = await createSemanticCliProject(t, { cost: undefined });
+  await mkdir(cacheDirectory, { mode: 0o700 });
+  const id = "publisher:alignment";
+  for (const tier of ["budget", "balanced"]) {
+    const result = run(["verify", id, "--tier", tier]);
+    assert.equal(JSON.parse(result.stdout)[0].status, "SUPPRESSED");
+    assert.deepEqual(await readdir(cacheDirectory), []);
+  }
+  const quality = run(["verify", id, "--tier", "quality"]);
+  const [result] = JSON.parse(quality.stdout);
+  assert.equal(result.status, "PENDING");
+  const request = JSON.parse(await readFile(result.reviewRequest.path, "utf8"));
+  assert.equal(request.payload.check.id, id);
+});
+
+for (const [selection, args] of [
+  ["untiered", ["verify", "publisher:alignment"]],
+  ["automatic", ["automatic", "src/policy.js"]],
+]) {
+  test(`${selection} selection still prepares a provider check with a legacy numeric cost`, async t => {
+    const { run } = await createSemanticCliProject(t, { cost: 1 });
+    const [result] = JSON.parse(run(args).stdout);
+    assert.equal(result.id, "publisher:alignment");
+    assert.equal(result.status, "PENDING");
+  });
+}
+
+test("balanced selection does not promote a legacy numeric cost to a recognized semantic tier", async t => {
+  const { run } = await createSemanticCliProject(t, { cost: 1 });
+  const result = run(["verify", "publisher:alignment", "--tier", "balanced"]);
+  assert.equal(JSON.parse(result.stdout)[0].status, "SUPPRESSED");
+});
+
+test("balanced verification requires a named check", () => {
+  const result = spawnSync(process.execPath, [cliPath, "verify", "--tier", "balanced"], { encoding: "utf8" });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /Balanced verification requires one named check/);
+});
+
+test("budget verification rejects explicit model dispatch", () => {
+  const result = spawnSync(process.execPath, [cliPath, "verify", "--tier", "budget", "--model", "advisor"], { encoding: "utf8" });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /Budget verification cannot use --model/);
+});
 
 test("when review inputs conflict or flags are irrelevant, request state does not advance", async t => {
   // Arrange

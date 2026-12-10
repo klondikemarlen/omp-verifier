@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.55.0 - 2026-12-10
+
+- Choose `budget`, `balanced` or `quality` on manual CLI verification. Provider cost labels guide selection without enabling automatic review.
+
 ## 1.54.0 - 2026-12-08
 
 - Use `--model advisor` to assess with OMP's configured advisor model and effort. The managed verifier uses this binding without asking you for a model. Diagnostics identify the model source for a completed one-shot assessment.

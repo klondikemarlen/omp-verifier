@@ -37,6 +37,7 @@ export function registerVerificationCommands(program) {
 
   const verify = program.command("verify [check-id...]")
     .description("Run selected installed checks, or all checks when no IDs are supplied")
+    .addOption(new Option("--tier <tier>", "limit manual check selection by cost").choices(["budget", "balanced", "quality"]))
     .option("--fresh", freshDescription)
     .option("--max-source-bytes <bytes>", "source capture budget (16000–256000)", parseSourceByteLimit);
   addAssessmentOptions(verify);
@@ -108,10 +109,11 @@ function parseSourceByteLimit(value) {
 async function listChecks(options) {
   const { checks, blockedResults } = await discoverVerificationChecks();
   const inventory = {
-    checks: checks.map(({ id, label, description, pathTriggers, mode }) => ({
+    checks: checks.map(({ id, label, description, cost, pathTriggers, mode }) => ({
       id,
       label,
       description,
+      ...(cost && { cost }),
       ...(pathTriggers ? { pathTriggers } : {}),
       ...(mode === "agentic" ? { mode } : {}),
     })),
@@ -143,6 +145,12 @@ function runRestartableCommand(command, scope, options, execute, progress) {
 
 async function verifyChecks(ids, options) {
   if (options.handoff && !options.model) throw new Error("--handoff requires --model");
+  if (options.tier === "budget" && options.model) throw new Error("Budget verification cannot use --model");
+  if (options.tier === "balanced" && ids.length !== 1) throw new Error("Balanced verification requires one named check");
+
+  let maxSourceBytes = options.maxSourceBytes ?? undefined;
+  if (maxSourceBytes === undefined && options.tier === "quality") maxSourceBytes = 64000;
+
   let gateId;
   if (ids.length === 1) gateId = ids[0];
   const { result, waiver } = await resolveVerificationInvocation(options.request, gateId);
@@ -154,14 +162,16 @@ async function verifyChecks(ids, options) {
   const cwd = process.cwd();
   const scope = {
     ids,
-    maxSourceBytes: options.maxSourceBytes,
+    tier: options.tier,
+    maxSourceBytes,
     request: options.request,
     waiver,
   };
   const results = await runRestartableCommand("verify", scope, options, () => runInstalledVerificationChecks({
     cwd,
     ids,
-    maxSourceBytes: options.maxSourceBytes,
+    tier: options.tier,
+    maxSourceBytes,
     waiver,
   }));
   await reportSelectedChecks(results, options, waiver);
