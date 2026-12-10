@@ -592,7 +592,7 @@ When the verifier's history is too large to finish safely, `resume-checkpoint <c
 
 While that command owns the request, an assessment from the originating session returns `PENDING` without consuming the checkpoint. The fresh reviewer can assess the request; ordinary assessment becomes available again when the command releases it.
 
-This is an explicit handoff, not automatic detection of provider overflow. Starting a fresh session incurs model usage. There is no background job, automatic retry or model fallback in the coordinator. A reviewer can also resume manually with `review <current-request-file> --resume --reporter text`. In either path do not repeat `--continue`: it discards the accepted checkpoints. A fresh reviewer can reopen original source pages; completed delivery receipts alone are not evidence that it has inspected them.
+This is an explicit handoff, not automatic detection of provider overflow. Starting a fresh session incurs model usage. The coordinator itself has no background job, automatic retry or model fallback; the one-shot reviewer process does honor the operator's configured `retry.fallbackChains` on provider failure, admitting only fallback models the host announces for that session. A reviewer can also resume manually with `review <current-request-file> --resume --reporter text`. In either path do not repeat `--continue`: it discards the accepted checkpoints. A fresh reviewer can reopen original source pages; completed delivery receipts alone are not evidence that it has inspected them.
 
 
 ### Transient Source Handoff

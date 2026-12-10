@@ -114,6 +114,9 @@ test("one-shot review checks the route before giving one protected OMP process i
   assert.ok(launch.args.includes("--no-session"));
   assert.ok(launch.args.includes("--tools=bash"));
   assert.ok(launch.args.includes("--no-prewalk"));
+  assert.ok(launch.args.includes("--no-judge"));
+  assert.ok(launch.args.includes("--no-spotlight"));
+  assert.ok(!launch.args.includes("--offline"));
   assert.ok(!launch.args.some(arg => /^--(?:advisor|no-tools|no-extensions|auto-approve|approval-mode)(?:=|$)/.test(arg)));
   assert.ok(!launch.args.some(arg => arg.includes(review.requestPath) || arg.includes(review.coordinator) || arg.includes(review.leaseOwner)));
   const instructions = launch.args.find(arg => arg.startsWith("--append-system-prompt="));
