@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { captureDeliveryScope } from "#root/omp-plugin/delivery-scope.js";
@@ -11,6 +12,7 @@ import { discoverVerificationChecks } from "#root/omp-plugin/verification-catalo
 
 import { assessSemanticRequest } from "#root/omp-plugin/manual-assessment.js";
 
+const CLI = fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
 const CHECK_ID = "publisher:nonnegative";
 const MODEL = "provider/reviewer";
 const FILE = "value.js";
@@ -165,6 +167,41 @@ test("an explicitly selected worker is reported as explicit in the settled reque
   assert.equal(result.status, "PASS", result.evidence);
   assert.equal(mockReviewerDispatch.mock.calls[0].arguments[0].model, "provider/selected:low");
   assert.equal(diagnostics.modelSource, "explicit");
+});
+
+test("rule history counts a failed dispatch and its successful retry but not verdict reuse", async t => {
+  const fixture = await makeFixture(t);
+  const previousDirectory = process.env.PI_CODING_AGENT_DIR;
+  const agentDirectory = await mkdtemp(join(tmpdir(), "omp-attempt-profile-"));
+  process.env.PI_CODING_AGENT_DIR = agentDirectory;
+  t.after(async () => {
+    if (previousDirectory === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousDirectory;
+    await rm(agentDirectory, { recursive: true, force: true });
+  });
+  const request = await prepareRequest(fixture);
+  const options = assessOptions(fixture.cwd, request);
+  const usage = { input: 37, output: 13, cacheRead: 7, cacheWrite: 3 };
+
+  await assessSemanticRequest(options, () => { throw new Error("reviewer disconnected"); });
+  const retry = await assessSemanticRequest(options, dispatch => {
+    dispatch.onUsage(usage);
+    submitVerdict(dispatch, request.requestId);
+  });
+  assert.equal(retry.status, "PASS");
+  const retained = await assessSemanticRequest(options, () => assert.fail("retained verdict was dispatched"));
+  assert.deepEqual(retained, retry);
+
+  const output = execFileSync(process.execPath, [CLI, "timings", "--rules"], { cwd: fixture.cwd, encoding: "utf8" });
+  const report = JSON.parse(output);
+  assert.equal(report.observedAttempts, 2);
+  const [rule] = report.rules;
+  assert.equal(rule.checkId, CHECK_ID);
+  assert.equal(rule.outcomes.ERROR, 1);
+  assert.equal(rule.outcomes.PASS, 1);
+  assert.equal(rule.usage.measuredAttempts, 1);
+  assert.equal(rule.usage.unknownAttempts, 1);
+  assert.deepEqual(rule.usage.totals, usage);
 });
 
 test("a missing verdict and a dispatch failure leave the exact request unassessed", async t => {

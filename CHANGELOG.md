@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.56.0 - 2026-12-10
+
+- Use `timings --rules` to compare retained one-shot reviewer durations, outcomes, and observed token usage without running a check.
+
 ## 1.55.0 - 2026-12-10
 
 - Choose `budget`, `balanced` or `quality` on manual CLI verification. Provider cost labels guide selection without enabling automatic review.

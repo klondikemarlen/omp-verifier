@@ -4,13 +4,15 @@ import { lstat, mkdir, open, readdir, realpath, rename, unlink } from "node:fs/p
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-const MAX_WORKSPACE_RUNS = 50;
-const MAX_RUNS = 500;
+// Run snapshots and rule attempts each have their own workspace and global caps.
+const MAX_WORKSPACE_RECORDS = 50;
+const MAX_SECTION_RECORDS = 500;
 const MAX_ASSESSMENTS = 500;
+const MAX_RULE_ATTEMPT_BYTES = 1024;
 const TIMESTAMP_WIDTH = 16;
 const UUID = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const UUID_PATTERN = new RegExp(`^${UUID}$`);
-const RUN_NAME = new RegExp(`^\\d{${TIMESTAMP_WIDTH}}-${UUID}-([0-9a-f]{64})\\.json$`);
+const WORKSPACE_RECORD_NAME = new RegExp(`^\\d{${TIMESTAMP_WIDTH}}-${UUID}-([0-9a-f]{64})\\.json$`);
 const ASSESSMENT_NAME = new RegExp(`^\\d{${TIMESTAMP_WIDTH}}-(${UUID})\\.json$`);
 const COMMANDS = new Set(["verify", "automatic", "handoff check", "lint"]);
 const TERMINAL_STATUSES = new Set(["PASS", "FAIL", "BLOCKED"]);
@@ -18,6 +20,8 @@ const CHECK_STATUSES = new Set([...TERMINAL_STATUSES, "STARTED", "PENDING", "SUP
 const CHECK_ID = /^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+
+export const RULE_ATTEMPT_STATUSES = Object.freeze([...TERMINAL_STATUSES, "SUPERSEDED", "ERROR"]);
 
 function isUuid(value) {
   return typeof value === "string" && UUID_PATTERN.test(value);
@@ -125,6 +129,36 @@ function projectAssessment({ requestId, status, completedAt }) {
     status,
     completedAt,
   };
+}
+
+function projectRuleAttempt({ attemptId, requestId, checkId, startedAt, durationMs, status, usage }) {
+  if (!isUuid(attemptId) || !isUuid(requestId) ||
+    typeof checkId !== "string" || checkId.length > 200 || !CHECK_ID.test(checkId) ||
+    !isTimestamp(startedAt) || durationMs === null || !isDuration(durationMs) ||
+    !RULE_ATTEMPT_STATUSES.includes(status)) {
+    throw new Error("Invalid verifier rule attempt");
+  }
+
+  return {
+    attemptId,
+    requestId,
+    checkId,
+    startedAt,
+    durationMs,
+    status,
+    usage: projectRuleAttemptUsage(usage),
+  };
+}
+
+function projectRuleAttemptUsage(usage) {
+  if (usage === null) return null;
+  if (!usage || typeof usage !== "object") throw new Error("Invalid verifier rule attempt token usage");
+
+  const { input, output, cacheRead, cacheWrite } = usage;
+  if (![input, output, cacheRead, cacheWrite].every(count => Number.isSafeInteger(count) && count >= 0)) {
+    throw new Error("Invalid verifier rule attempt token usage");
+  }
+  return { input, output, cacheRead, cacheWrite };
 }
 
 async function workspaceKey(cwd) {
@@ -242,8 +276,8 @@ async function writeRecord(directory, name, record) {
   }
 }
 
-async function pruneRuns(directory) {
-  const names = await recordNames(directory, RUN_NAME, {
+async function pruneWorkspaceRecords(directory) {
+  const names = await recordNames(directory, WORKSPACE_RECORD_NAME, {
     filesOnly: true,
   });
   const retainedByWorkspace = new Map();
@@ -251,9 +285,9 @@ async function pruneRuns(directory) {
   // Apply each workspace cap before counting toward the global cap. The sort
   // key is immutable, so a finish cannot promote an old snapshot during pruning.
   for (const name of names) {
-    const [, key] = RUN_NAME.exec(name);
+    const [, key] = WORKSPACE_RECORD_NAME.exec(name);
     const workspaceCount = retainedByWorkspace.get(key) ?? 0;
-    if (workspaceCount < MAX_WORKSPACE_RUNS && retained < MAX_RUNS) {
+    if (workspaceCount < MAX_WORKSPACE_RECORDS && retained < MAX_SECTION_RECORDS) {
       retainedByWorkspace.set(key, workspaceCount + 1);
       retained += 1;
       continue;
@@ -403,7 +437,7 @@ export async function saveTimingRun(cwd, record) {
   });
   const name = recordName(run.startedAt, run.id, key);
   await writeRecord(directory, name, run);
-  await pruneRuns(directory);
+  await pruneWorkspaceRecords(directory);
 }
 
 export async function saveTimingAssessment(assessment) {
@@ -419,6 +453,16 @@ export async function saveTimingAssessment(assessment) {
   for (const obsolete of names.slice(MAX_ASSESSMENTS)) {
     await unlinkIfPresent(join(directory, obsolete));
   }
+}
+
+export async function saveRuleAttempt(cwd, record) {
+  const attempt = projectRuleAttempt(record);
+  const key = await workspaceKey(cwd);
+  const directory = await historyDirectory("rule-attempts", {
+    create: true,
+  });
+  await writeRecord(directory, recordName(attempt.startedAt, attempt.attemptId, key), attempt);
+  await pruneWorkspaceRecords(directory);
 }
 
 export async function watchAutomaticTiming(agentDir, toolCallId, onRun) {
@@ -473,7 +517,7 @@ export async function watchAutomaticTiming(agentDir, toolCallId, onRun) {
       return;
     }
 
-    const match = RUN_NAME.exec(name);
+    const match = WORKSPACE_RECORD_NAME.exec(name);
     if (!match || Number(name.slice(0, TIMESTAMP_WIDTH)) < watchingSince) return;
 
     const [, key] = match;
@@ -529,14 +573,14 @@ export async function readTimingRuns(cwd, limit) {
     }
     throw error;
   }
-  const history = await existingHistory("runs", RUN_NAME);
+  const history = await existingHistory("runs", WORKSPACE_RECORD_NAME);
   if (!history) {
     return [];
   }
 
   const { directory, names } = history;
   const workspaceSuffix = `-${key}.json`;
-  const maxResults = Math.min(limit, MAX_WORKSPACE_RUNS);
+  const maxResults = Math.min(limit, MAX_WORKSPACE_RECORDS);
   const runs = [];
   for (const name of names) {
     if (runs.length >= maxResults) {
@@ -557,4 +601,34 @@ export async function readTimingRuns(cwd, limit) {
   }
 
   return runs;
+}
+
+export async function readRuleAttempts(cwd) {
+  let key;
+  try {
+    key = await workspaceKey(cwd);
+  } catch (error) {
+    if (error?.code === "ENOENT") return [];
+    throw error;
+  }
+
+  const history = await existingHistory("rule-attempts", WORKSPACE_RECORD_NAME);
+  if (!history) return [];
+
+  const { directory, names } = history;
+  const workspaceSuffix = `-${key}.json`;
+  const attempts = [];
+  for (const name of names) {
+    if (attempts.length >= MAX_WORKSPACE_RECORDS) break;
+    if (!name.endsWith(workspaceSuffix)) continue;
+
+    const attempt = await readRecord(directory, name, projectRuleAttempt, { maxBytes: MAX_RULE_ATTEMPT_BYTES });
+    if (!attempt) continue;
+    if (name !== recordName(attempt.startedAt, attempt.attemptId, key)) {
+      throw new Error("Verifier rule attempt does not match its record name");
+    }
+    attempts.push(attempt);
+  }
+
+  return attempts;
 }
