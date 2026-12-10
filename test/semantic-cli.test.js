@@ -117,9 +117,12 @@ test("manual cost tiers skip unknown semantic costs until quality is explicitly 
     const result = run(["verify", id, "--tier", tier]);
     assert.equal(JSON.parse(result.stdout)[0].status, "SUPPRESSED");
   }
-  for (const args of [["--tier", "balanced"], ["--tier", "budget", "--model", "advisor"]]) {
-    assert.notEqual(run(["verify", ...args]).status, 0);
-  }
+  const unnamed = run(["verify", "--tier", "balanced"]);
+  assert.equal(unnamed.status, 2);
+  assert.match(unnamed.stderr, /Balanced verification requires one named check/);
+  const model = run(["verify", "--tier", "budget", "--model", "advisor"]);
+  assert.equal(model.status, 2);
+  assert.match(model.stderr, /Budget verification cannot use --model/);
   assert.deepEqual(await cacheSnapshot(cacheDirectory), before);
   const quality = run(["verify", id, "--tier", "quality"]);
   assert.equal(JSON.parse(quality.stdout)[0].status, "PENDING");
