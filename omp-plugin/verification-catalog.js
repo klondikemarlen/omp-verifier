@@ -272,10 +272,7 @@ async function manifestCheck(packageName, packagePath, manifestPath, packageVers
   const label = validString(entry.label, "label");
   const description = validString(entry.description, "description");
   const pathTriggers = verificationPathTriggers(entry);
-  const cost = entry.cost;
-  if (cost !== undefined && !["low", "medium", "high"].includes(cost)) {
-    throw new Error("cost must be low, medium or high");
-  }
+  const cost = ["low", "medium", "high"].includes(entry.cost) ? entry.cost : undefined;
 
   if (entry.mode === "agentic") {
     if (entry.entry !== undefined) throw new Error("agentic checks must not declare a deterministic entry");

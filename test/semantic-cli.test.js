@@ -129,6 +129,24 @@ test("manual cost tiers skip unknown semantic costs until quality is explicitly 
   assert.equal(request.payload.check.id, id);
 });
 
+for (const [selection, args] of [
+  ["untiered", ["verify", "publisher:alignment"]],
+  ["automatic", ["automatic", "src/policy.js"]],
+]) {
+  test(`${selection} selection still prepares a provider check with a legacy numeric cost`, async t => {
+    const { run } = await createSemanticCliProject(t, { cost: 1 });
+    const [result] = JSON.parse(run(args).stdout);
+    assert.equal(result.id, "publisher:alignment");
+    assert.equal(result.status, "PENDING");
+  });
+}
+
+test("balanced selection does not promote a legacy numeric cost to a recognized semantic tier", async t => {
+  const { run } = await createSemanticCliProject(t, { cost: 1 });
+  const result = run(["verify", "publisher:alignment", "--tier", "balanced"]);
+  assert.equal(JSON.parse(result.stdout)[0].status, "SUPPRESSED");
+});
+
 test("balanced verification requires a named check", () => {
   const result = spawnSync(process.execPath, [cliPath, "verify", "--tier", "balanced"], { encoding: "utf8" });
   assert.equal(result.status, 2);

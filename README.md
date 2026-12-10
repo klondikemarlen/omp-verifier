@@ -157,7 +157,7 @@ Manual CLI presets (`verify --tier`):
 - `balanced <check-id>`: run one named low- or medium-cost check with the usual evidence allowance.
 - `quality`: permit every cost class and allow 64,000 source bytes unless `--max-source-bytes` is supplied.
 
-Providers may declare `"cost": "low"`, `"medium"` or `"high"` on each verification manifest entry. Unlabeled executable checks qualify for balanced; unlabeled semantic checks require quality. `checks --reporter json` exposes declared labels. A skipped check reports `SUPPRESSED`, not `PASS`. These are selection and evidence presets, not token or time guarantees. Semantic checks prepare requests without inference unless you explicitly pass `--model`. No preset starts an advisor or changes automatic release checks. Omit `--tier` for existing behavior.
+Providers may declare `"cost": "low"`, `"medium"` or `"high"` on each verification manifest entry. Other values are treated as unlabeled, not as invalid checks. Unlabeled executable checks qualify for balanced; unlabeled semantic checks require quality. `checks --reporter json` exposes recognized labels. A skipped check reports `SUPPRESSED`, not `PASS`. These are selection and evidence presets, not token or time guarantees. Semantic checks prepare requests without inference unless you explicitly pass `--model`. No preset starts an advisor or changes automatic release checks. Omit `--tier` for existing behavior.
 
 ```text
 omp-verifier checks
