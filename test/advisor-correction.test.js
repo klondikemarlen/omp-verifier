@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -22,11 +22,7 @@ test("when startup finds stale guidance in a shell-sensitive install, first-sess
     for (const entry of ["package.json", ...manifest.files]) {
       await cp(new URL(`../${entry}`, import.meta.url), join(installedPackage, entry), { recursive: true });
     }
-    const installedDependency = join(installedPackage, "node_modules", "commander");
-    await cp(new URL("../node_modules/commander/", import.meta.url), installedDependency, {
-      recursive: true,
-      dereference: true,
-    });
+    await symlink(new URL("../node_modules/", import.meta.url), join(installedPackage, "node_modules"), "dir");
 
     const { default: verifierPlugin } = await import(pathToFileURL(join(installedPackage, "omp-plugin", "index.js")));
     const pi = {

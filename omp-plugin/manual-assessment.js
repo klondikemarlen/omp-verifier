@@ -14,6 +14,7 @@ import {
   withCheckLock,
   writeCurrentState,
 } from "#root/omp-plugin/semantic-request-store.js";
+import { saveRuleAttempt } from "#root/omp-plugin/timing-history.js";
 import { waivedVerificationResult } from "#root/omp-plugin/waived-verification-result.js";
 
 export async function assessSemanticRequest({ cwd, requestPath, model, pullRequest, targetBranch, waiver, handoff }, dispatch = runOneShotReviewer) {
@@ -33,6 +34,7 @@ export async function assessSemanticRequest({ cwd, requestPath, model, pullReque
   const owner = oneShotAssessmentOwner(leaseOwner);
   let lease;
   let leaseRecorded = false;
+  let attempt;
   try {
     const claimed = await withCheckLock(cacheDirectory, checkId, async () => {
       const { stored, currentState, result } = await readExactSemanticAssessment(target);
@@ -72,16 +74,26 @@ export async function assessSemanticRequest({ cwd, requestPath, model, pullReque
     const coordinator = process.env.OMP_VERIFIER_COORDINATOR ?? fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
     const reviewTarget = await claimed.confirmTarget();
     let dispatchError;
+    attempt = { attemptId: randomUUID(), requestId, checkId, startedAt: Date.now(), status: "ERROR", usage: null };
+    const dispatchStart = performance.now();
     try {
-      await dispatch({ cwd: repositoryRoot, requestPath: absoluteRequestPath, coordinator, reviewTarget, model: reviewerModel, leaseOwner, handoff });
+      await dispatch({
+        cwd: repositoryRoot, requestPath: absoluteRequestPath, coordinator, reviewTarget, model: reviewerModel, leaseOwner, handoff,
+        onUsage: usage => { attempt.usage = usage; },
+      });
     } catch (error) {
       dispatchError = error;
+    } finally {
+      attempt.durationMs = Math.round(performance.now() - dispatchStart);
     }
 
     return await withCheckLock(cacheDirectory, checkId, async () => {
       const { result, currentState } = await readExactSemanticAssessment(target);
       if (dispatchError) return blocked(checkId, "One-shot reviewer did not complete", dispatchError.message);
-      if (result?.status === "SUPERSEDED") return result;
+      if (result?.status === "SUPERSEDED") {
+        attempt.status = result.status;
+        return result;
+      }
       const staged = currentState?.oneShotAssessment;
       if (staged?.ownerHash !== owner.ownerHash) throw new Error("one-shot assessment lost ownership of its request");
       if (!staged.settlement) {
@@ -101,6 +113,7 @@ export async function assessSemanticRequest({ cwd, requestPath, model, pullReque
         ...(acceptedTarget ? { oneShotReviewTarget: acceptedTarget } : {}),
       });
       leaseRecorded = false;
+      attempt.status = staged.settlement.finalResult.status;
       return staged.settlement.finalResult;
     });
   } catch (error) {
@@ -118,6 +131,10 @@ export async function assessSemanticRequest({ cwd, requestPath, model, pullReque
       }
     } finally {
       await lease?.close();
+      if (attempt) {
+        // Observability is best-effort and never owns the lease or verdict.
+        await saveRuleAttempt(repositoryRoot, attempt).catch(() => {});
+      }
     }
   }
 }

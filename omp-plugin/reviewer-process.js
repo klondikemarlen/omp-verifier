@@ -19,6 +19,7 @@ export async function runReviewerProcess({ cwd, env, args, name, stdout = "ignor
     let terminationError;
     let exited = false;
     let stdinError;
+    let optionalDrainDeadline;
 
     function terminate(signal) {
       if (!child.pid) return;
@@ -46,6 +47,15 @@ export async function runReviewerProcess({ cwd, env, args, name, stdout = "ignor
       stop(signal, new Error(`${name} was cancelled (${signal})`));
     }
 
+    function finishOptionalExchange({ input, response, timeoutMs }) {
+      // OMP drains accepted RPC commands after EOF. Bound that drain without waiving a clean exit.
+      optionalDrainDeadline = setTimeout(() => {
+        stop("SIGTERM", new Error(`${name} did not exit after requesting optional session stats`));
+      }, timeoutMs);
+      child.stdin.end(input);
+      return response.catch(() => undefined);
+    }
+
     const deadline = setTimeout(() => {
       stop("SIGTERM", new Error(`${name} timed out after 10 minutes`));
     }, REVIEW_TIMEOUT_MS);
@@ -53,6 +63,8 @@ export async function runReviewerProcess({ cwd, env, args, name, stdout = "ignor
     process.on("SIGTERM", cancel);
     child.once("error", error => { launchError = error; });
     child.stdin.on("error", error => {
+      if (optionalDrainDeadline) return;
+
       stdinError = new Error(`Could not deliver the ${name.toLowerCase()} handoff (${error.code})`);
       if (error.code !== "EPIPE") stop("SIGTERM", stdinError);
     });
@@ -62,7 +74,7 @@ export async function runReviewerProcess({ cwd, env, args, name, stdout = "ignor
       terminate("SIGKILL");
     });
 
-    const protocol = Promise.resolve().then(() => exchange(child)).catch(error => {
+    const protocol = Promise.resolve().then(() => exchange(child, finishOptionalExchange)).catch(error => {
       stop("SIGTERM", error);
       return error;
     });
@@ -72,6 +84,7 @@ export async function runReviewerProcess({ cwd, env, args, name, stdout = "ignor
       process.off("SIGTERM", cancel);
       clearTimeout(deadline);
       clearTimeout(forceTermination);
+      clearTimeout(optionalDrainDeadline);
       const protocolError = await protocol;
 
       if (launchError) {

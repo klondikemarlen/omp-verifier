@@ -10,6 +10,7 @@ import { verifyProjectLint } from "#root/omp-plugin/project-lint.js";
 import { verifyResourceCloseout } from "#root/omp-plugin/resource-closeout.js";
 import { timeVerificationCheck, timeVerificationRun, verificationCancellationSignal } from "#root/omp-plugin/run-timings.js";
 import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
+import { formatRuleAttemptReport, readRuleAttemptReport } from "#root/omp-plugin/rule-attempt-report.js";
 import { validateSourceByteLimit } from "#root/omp-plugin/semantic-context.js";
 import { readTimingHistory } from "#root/omp-plugin/timing-history.js";
 import { defaultPackageDirectory, discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";
@@ -33,6 +34,8 @@ export function registerVerificationCommands(program) {
   timings.option("--limit <runs>", "number of recent runs to display (1–50)", parseWholeNumber, 10);
   timings.addOption(new Option("--explain <run-id|head>", "explain retained review waits for an exact run ID or full commit SHA")
     .conflicts("limit"));
+  timings.addOption(new Option("--rules", "summarize retained one-shot attempts and observed token usage by rule")
+    .conflicts(["limit", "explain"]));
   addReportingOptions(timings).action(showTimings);
 
   const verify = program.command("verify [check-id...]")
@@ -80,6 +83,13 @@ export function registerVerificationCommands(program) {
 }
 
 async function showTimings(options) {
+  if (options.rules) {
+    const report = await readRuleAttemptReport(process.cwd());
+    if (options.reporter === "text") process.stdout.write(`${formatRuleAttemptReport(report)}\n`);
+    else writeJson(report);
+    return;
+  }
+
   if (options.explain !== undefined) {
     const report = await explainReviewWait(process.cwd(), options.explain);
     if (options.reporter === "text") {
