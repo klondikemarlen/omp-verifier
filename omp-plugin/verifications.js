@@ -298,7 +298,14 @@ async function runVerificationCheckWithRoot(check, cwd, changedPaths, repository
 export async function runVerificationCheck(check, cwd, changedPaths, maxSourceBytes) {
   return runVerificationCheckWithRoot(check, cwd, changedPaths, cwd, maxSourceBytes);
 }
-export async function runVerificationChecks(checks, cwd, ids = [], maxSourceBytes, waiver) {
+
+function withinManualTier(check, tier) {
+  if (tier === "budget") return check.mode !== "agentic" && check.cost === "low";
+  if (tier === "balanced") return check.cost !== "high" && (check.cost !== undefined || check.mode !== "agentic");
+  return true;
+}
+
+export async function runVerificationChecks(checks, cwd, ids = [], maxSourceBytes, waiver, tier) {
   const byId = new Map(checks.map(check => [check.id, check]));
   const requestedIds = [...new Set(ids)];
   const selected = requestedIds.length === 0 ? checks : requestedIds.map(id => byId.get(id)).filter(Boolean);
@@ -309,6 +316,9 @@ export async function runVerificationChecks(checks, cwd, ids = [], maxSourceByte
   });
   const results = await Promise.all(selected.map(check => {
     if (check.id === waiver?.id) return waivedVerificationResult(waiver);
+    if (!withinManualTier(check, tier)) {
+      return { id: check.id, status: "SUPPRESSED", summary: `Not run at the ${tier} manual tier` };
+    }
 
     return runVerificationCheck(check, cwd, undefined, maxSourceBytes);
   }));
@@ -318,10 +328,10 @@ export async function runVerificationChecks(checks, cwd, ids = [], maxSourceByte
   ];
 }
 
-export async function runInstalledVerificationChecks({ cwd, ids = [], packageDirectory, maxSourceBytes, waiver }) {
+export async function runInstalledVerificationChecks({ cwd, ids = [], packageDirectory, maxSourceBytes, waiver, tier }) {
   const { checks, blockedResults } = await discoverVerificationChecks({ packageDirectory });
   const selectedBlocked = ids.length === 0 ? blockedResults : blockedResults.filter(result => ids.includes(result.id));
-  const results = [...selectedBlocked, ...(await runVerificationChecks(checks, cwd, ids, maxSourceBytes, waiver))];
+  const results = [...selectedBlocked, ...(await runVerificationChecks(checks, cwd, ids, maxSourceBytes, waiver, tier))];
   if (results.length === 0 && checks.length === 0) {
     results.push(blocked("verifier", "No verification checks are installed"));
   }

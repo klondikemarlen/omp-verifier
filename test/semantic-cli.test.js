@@ -109,6 +109,22 @@ async function cacheSnapshot(directory) {
   return snapshot;
 }
 
+test("manual cost tiers skip unknown semantic costs until quality is explicitly requested", async t => {
+  const { run, cacheDirectory } = await semanticCliFixture(t);
+  const before = await cacheSnapshot(cacheDirectory);
+  const id = "publisher:alignment";
+  for (const tier of ["budget", "balanced"]) {
+    const result = run(["verify", id, "--tier", tier]);
+    assert.equal(JSON.parse(result.stdout)[0].status, "SUPPRESSED");
+  }
+  for (const args of [["--tier", "balanced"], ["--tier", "budget", "--model", "advisor"]]) {
+    assert.notEqual(run(["verify", ...args]).status, 0);
+  }
+  assert.deepEqual(await cacheSnapshot(cacheDirectory), before);
+  const quality = run(["verify", id, "--tier", "quality"]);
+  assert.equal(JSON.parse(quality.stdout)[0].status, "PENDING");
+});
+
 test("when review inputs conflict or flags are irrelevant, request state does not advance", async t => {
   // Arrange
   const fixture = await semanticCliFixture(t);

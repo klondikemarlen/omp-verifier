@@ -272,6 +272,10 @@ async function manifestCheck(packageName, packagePath, manifestPath, packageVers
   const label = validString(entry.label, "label");
   const description = validString(entry.description, "description");
   const pathTriggers = verificationPathTriggers(entry);
+  const cost = entry.cost;
+  if (cost !== undefined && !["low", "medium", "high"].includes(cost)) {
+    throw new Error("cost must be low, medium or high");
+  }
 
   if (entry.mode === "agentic") {
     if (entry.entry !== undefined) throw new Error("agentic checks must not declare a deterministic entry");
@@ -287,7 +291,7 @@ async function manifestCheck(packageName, packagePath, manifestPath, packageVers
       contractReference: validString(entry.contract, "contract"),
     });
     return {
-      id, label, description, mode: "agentic", contract, packageName, packagePath, manifestPath, pathTriggers,
+      id, label, description, cost, mode: "agentic", contract, packageName, packagePath, manifestPath, pathTriggers,
       ...tipApplicabilityOptions(packagePath, entry),
     };
   }
@@ -308,7 +312,7 @@ async function manifestCheck(packageName, packagePath, manifestPath, packageVers
 
   const timeoutMs = verificationTimeout(entry.timeoutMs);
 
-  return { id, label, description, entryPath, packageName, packagePath, manifestPath, pathTriggers, timeoutMs, executionScope };
+  return { id, label, description, cost, entryPath, packageName, packagePath, manifestPath, pathTriggers, timeoutMs, executionScope };
 }
 
 export async function discoverVerificationChecks({ packageDirectory = defaultPackageDirectory() } = {}) {
