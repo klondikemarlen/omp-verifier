@@ -12,7 +12,7 @@ import { createRequestIntent, openRequestWaiverAuthority } from "#root/omp-plugi
 const cliPath = fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
 const policySource = "export function positive(value) { if (value <= 0) throw new RangeError(); return value; }\n";
 
-async function semanticCliFixture(t, { source } = {}) {
+async function semanticCliFixture(t, { source, cost } = {}) {
   const root = await mkdtemp(join(tmpdir(), "omp-verifier-semantic-cli-"));
   t.after(() => rm(root, {
     recursive: true,
@@ -53,6 +53,7 @@ async function semanticCliFixture(t, { source } = {}) {
           label: "Positive Validation",
           description: "Assesses the validation invariant.",
           mode: "agentic",
+          cost,
           contract: "./alignment.json",
           pathTriggers: ["src/*.js"],
         },
@@ -110,22 +111,28 @@ async function cacheSnapshot(directory) {
 }
 
 test("manual cost tiers skip unknown semantic costs until quality is explicitly requested", async t => {
-  const { run, cacheDirectory } = await semanticCliFixture(t);
+  const { run, cacheDirectory } = await semanticCliFixture(t, { cost: undefined });
   const before = await cacheSnapshot(cacheDirectory);
   const id = "publisher:alignment";
   for (const tier of ["budget", "balanced"]) {
     const result = run(["verify", id, "--tier", tier]);
     assert.equal(JSON.parse(result.stdout)[0].status, "SUPPRESSED");
   }
-  const unnamed = run(["verify", "--tier", "balanced"]);
-  assert.equal(unnamed.status, 2);
-  assert.match(unnamed.stderr, /Balanced verification requires one named check/);
-  const model = run(["verify", "--tier", "budget", "--model", "advisor"]);
-  assert.equal(model.status, 2);
-  assert.match(model.stderr, /Budget verification cannot use --model/);
   assert.deepEqual(await cacheSnapshot(cacheDirectory), before);
   const quality = run(["verify", id, "--tier", "quality"]);
   assert.equal(JSON.parse(quality.stdout)[0].status, "PENDING");
+});
+
+test("balanced verification requires a named check", () => {
+  const result = spawnSync(process.execPath, [cliPath, "verify", "--tier", "balanced"], { encoding: "utf8" });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /Balanced verification requires one named check/);
+});
+
+test("budget verification rejects explicit model dispatch", () => {
+  const result = spawnSync(process.execPath, [cliPath, "verify", "--tier", "budget", "--model", "advisor"], { encoding: "utf8" });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /Budget verification cannot use --model/);
 });
 
 test("when review inputs conflict or flags are irrelevant, request state does not advance", async t => {
