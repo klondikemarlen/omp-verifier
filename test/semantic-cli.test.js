@@ -12,7 +12,7 @@ import { createRequestIntent, openRequestWaiverAuthority } from "#root/omp-plugi
 const cliPath = fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
 const policySource = "export function positive(value) { if (value <= 0) throw new RangeError(); return value; }\n";
 
-async function semanticCliFixture(t, { source, cost } = {}) {
+async function createSemanticCliProject(t, { source, cost } = {}) {
   const root = await mkdtemp(join(tmpdir(), "omp-verifier-semantic-cli-"));
   t.after(() => rm(root, {
     recursive: true,
@@ -80,19 +80,22 @@ async function semanticCliFixture(t, { source, cost } = {}) {
       input,
     });
   }
+  return { root, cacheDirectory, run };
+}
+
+async function semanticCliFixture(t, { source } = {}) {
+  const project = await createSemanticCliProject(t, { source });
   const automatic = ["automatic", "src/policy.js"];
   if (source !== undefined) {
     automatic.push("--max-source-bytes", "64000");
   }
-  const prepared = run(automatic);
+  const prepared = project.run(automatic);
   assert.equal(prepared.status, 0, prepared.stderr);
   const result = JSON.parse(prepared.stdout)[0];
   assert.equal(result.status, "PENDING");
   return {
-    root,
-    cacheDirectory,
+    ...project,
     request: result.reviewRequest,
-    run,
   };
 }
 
@@ -111,16 +114,19 @@ async function cacheSnapshot(directory) {
 }
 
 test("manual cost tiers skip unknown semantic costs until quality is explicitly requested", async t => {
-  const { run, cacheDirectory } = await semanticCliFixture(t, { cost: undefined });
-  const before = await cacheSnapshot(cacheDirectory);
+  const { run, cacheDirectory } = await createSemanticCliProject(t, { cost: undefined });
+  await mkdir(cacheDirectory, { mode: 0o700 });
   const id = "publisher:alignment";
   for (const tier of ["budget", "balanced"]) {
     const result = run(["verify", id, "--tier", tier]);
     assert.equal(JSON.parse(result.stdout)[0].status, "SUPPRESSED");
+    assert.deepEqual(await readdir(cacheDirectory), []);
   }
-  assert.deepEqual(await cacheSnapshot(cacheDirectory), before);
   const quality = run(["verify", id, "--tier", "quality"]);
-  assert.equal(JSON.parse(quality.stdout)[0].status, "PENDING");
+  const [result] = JSON.parse(quality.stdout);
+  assert.equal(result.status, "PENDING");
+  const request = JSON.parse(await readFile(result.reviewRequest.path, "utf8"));
+  assert.equal(request.payload.check.id, id);
 });
 
 test("balanced verification requires a named check", () => {

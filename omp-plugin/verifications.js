@@ -331,7 +331,8 @@ export async function runVerificationChecks(checks, cwd, ids = [], maxSourceByte
 export async function runInstalledVerificationChecks({ cwd, ids = [], packageDirectory, maxSourceBytes, waiver, tier }) {
   const { checks, blockedResults } = await discoverVerificationChecks({ packageDirectory });
   const selectedBlocked = ids.length === 0 ? blockedResults : blockedResults.filter(result => ids.includes(result.id));
-  const results = [...selectedBlocked, ...(await runVerificationChecks(checks, cwd, ids, maxSourceBytes, waiver, tier))];
+  const checkResults = await runVerificationChecks(checks, cwd, ids, maxSourceBytes, waiver, tier);
+  const results = [...selectedBlocked, ...checkResults];
   if (results.length === 0 && checks.length === 0) {
     results.push(blocked("verifier", "No verification checks are installed"));
   }

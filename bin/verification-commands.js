@@ -147,7 +147,10 @@ async function verifyChecks(ids, options) {
   if (options.handoff && !options.model) throw new Error("--handoff requires --model");
   if (options.tier === "budget" && options.model) throw new Error("Budget verification cannot use --model");
   if (options.tier === "balanced" && ids.length !== 1) throw new Error("Balanced verification requires one named check");
-  const maxSourceBytes = options.maxSourceBytes ?? (options.tier === "quality" ? 64000 : undefined);
+
+  let maxSourceBytes = options.maxSourceBytes ?? undefined;
+  if (maxSourceBytes === undefined && options.tier === "quality") maxSourceBytes = 64000;
+
   let gateId;
   if (ids.length === 1) gateId = ids[0];
   const { result, waiver } = await resolveVerificationInvocation(options.request, gateId);
