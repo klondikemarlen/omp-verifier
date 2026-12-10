@@ -1,14 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
-import { constants, watch } from "node:fs";
+import { closeSync, constants, openSync, watch } from "node:fs";
 import { lstat, mkdir, open, readdir, realpath, rename, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
-// Run snapshots and rule attempts each have their own workspace and global caps.
+// Legacy run snapshots retain their workspace and global caps.
 const MAX_WORKSPACE_RECORDS = 50;
 const MAX_SECTION_RECORDS = 500;
 const MAX_ASSESSMENTS = 500;
-const MAX_RULE_ATTEMPT_BYTES = 1024;
 const TIMESTAMP_WIDTH = 16;
 const UUID = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const UUID_PATTERN = new RegExp(`^${UUID}$`);
@@ -20,6 +20,36 @@ const CHECK_STATUSES = new Set([...TERMINAL_STATUSES, "STARTED", "PENDING", "SUP
 const CHECK_ID = /^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+const RULE_ATTEMPT_SECTION = "rule-attempts";
+const RULE_ATTEMPT_DATABASE = "rule-attempts.sqlite";
+const SQLITE_SIDECAR_SUFFIXES = ["-journal", "-wal", "-shm"];
+const DAY_MS = 24 * 60 * 60 * 1000;
+const RULE_ATTEMPT_RETENTION_MS = 90 * DAY_MS;
+const RULE_ATTEMPT_BUSY_TIMEOUT_MS = 50;
+
+const RULE_ATTEMPT_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS rule_attempts (
+    workspace_key TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    attempt_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    check_id TEXT NOT NULL,
+    duration_ms REAL NOT NULL,
+    status TEXT NOT NULL,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    cache_read_tokens INTEGER,
+    cache_write_tokens INTEGER,
+    PRIMARY KEY (workspace_key, started_at, attempt_id)
+  ) STRICT, WITHOUT ROWID;
+
+  CREATE INDEX IF NOT EXISTS rule_attempts_by_start ON rule_attempts (started_at);
+
+  CREATE TABLE IF NOT EXISTS rule_attempt_maintenance (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    last_pruned_day INTEGER NOT NULL
+  ) STRICT;
+`;
 
 export const RULE_ATTEMPT_STATUSES = Object.freeze([...TERMINAL_STATUSES, "SUPERSEDED", "ERROR"]);
 
@@ -131,7 +161,7 @@ function projectAssessment({ requestId, status, completedAt }) {
   };
 }
 
-function projectRuleAttempt({ attemptId, requestId, checkId, startedAt, durationMs, status, usage }) {
+function projectRuleAttempt({ attemptId, requestId, checkId, startedAt, durationMs, status }, tokenUsage) {
   if (!isUuid(attemptId) || !isUuid(requestId) ||
     typeof checkId !== "string" || checkId.length > 200 || !CHECK_ID.test(checkId) ||
     !isTimestamp(startedAt) || durationMs === null || !isDuration(durationMs) ||
@@ -146,7 +176,7 @@ function projectRuleAttempt({ attemptId, requestId, checkId, startedAt, duration
     startedAt,
     durationMs,
     status,
-    usage: projectRuleAttemptUsage(usage),
+    usage: projectRuleAttemptUsage(tokenUsage),
   };
 }
 
@@ -455,16 +485,6 @@ export async function saveTimingAssessment(assessment) {
   }
 }
 
-export async function saveRuleAttempt(cwd, record) {
-  const attempt = projectRuleAttempt(record);
-  const key = await workspaceKey(cwd);
-  const directory = await historyDirectory("rule-attempts", {
-    create: true,
-  });
-  await writeRecord(directory, recordName(attempt.startedAt, attempt.attemptId, key), attempt);
-  await pruneWorkspaceRecords(directory);
-}
-
 export async function watchAutomaticTiming(agentDir, toolCallId, onRun) {
   const toolCallIdHash = hashTimingToolCallId(toolCallId);
   if (!agentDir || !toolCallIdHash) {
@@ -603,32 +623,125 @@ export async function readTimingRuns(cwd, limit) {
   return runs;
 }
 
+async function privateRuleAttemptFile(path) {
+  let info;
+  try {
+    info = await lstat(path);
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+
+  if (!info.isFile() || !isOwned(info) || info.nlink !== 1 || (info.mode & 0o077) !== 0) {
+    throw new Error("Verifier rule attempt database or sidecar is not privately owned");
+  }
+  return info;
+}
+
+async function withRuleAttemptDatabase(operation, { create = false } = {}) {
+  let directory;
+  try {
+    directory = await historyDirectory(RULE_ATTEMPT_SECTION, { create });
+  } catch (error) {
+    if (!create && error.code === "ENOENT") return null;
+    throw error;
+  }
+
+  const databasePath = join(directory, RULE_ATTEMPT_DATABASE);
+  const databaseFile = await privateRuleAttemptFile(databasePath);
+  if (!create && !databaseFile?.size) return null;
+
+  // SQLite opens these by name; the private directory prevents other users
+  // from replacing them after validation, and SQLite inherits the DB mode.
+  for (const suffix of SQLITE_SIDECAR_SUFFIXES) {
+    await privateRuleAttemptFile(databasePath + suffix);
+  }
+
+  if (!databaseFile) {
+    try {
+      // Finish precreation before another local analytics call can open SQLite.
+      const fd = openSync(databasePath, "wx", 0o600);
+      closeSync(fd);
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      await privateRuleAttemptFile(databasePath);
+    }
+  }
+
+  const { default: Database } = await import("libsql");
+  const fileUrl = pathToFileURL(databasePath);
+  // An explicit local URI prevents SQLite from creating a replacement file.
+  fileUrl.searchParams.set("mode", create ? "rw" : "ro");
+  const database = new Database(fileUrl.href, { timeout: RULE_ATTEMPT_BUSY_TIMEOUT_MS });
+  try {
+    return operation(database, !databaseFile?.size);
+  } finally {
+    database.close();
+  }
+}
+
+export async function saveRuleAttempt(cwd, record) {
+  const { attemptId, requestId, checkId, startedAt, durationMs, status, usage } = projectRuleAttempt(record, record.usage);
+  const key = await workspaceKey(cwd);
+  const now = Date.now();
+  const cutoff = now - RULE_ATTEMPT_RETENTION_MS;
+  const utcDay = Math.floor(now / DAY_MS);
+
+  await withRuleAttemptDatabase((database, needsSchema) => {
+    const writeAttempt = database.transaction(() => {
+      if (needsSchema) database.exec(RULE_ATTEMPT_SCHEMA);
+
+      const { changes } = database.prepare(`
+        INSERT INTO rule_attempt_maintenance (id, last_pruned_day) VALUES (1, ?)
+        ON CONFLICT (id) DO UPDATE SET last_pruned_day = excluded.last_pruned_day
+        WHERE last_pruned_day < excluded.last_pruned_day
+      `).run(utcDay);
+      if (changes > 0) {
+        database.prepare("DELETE FROM rule_attempts WHERE started_at < ?").run(cutoff);
+      }
+
+      if (startedAt >= cutoff) {
+        database.prepare(`
+          INSERT OR REPLACE INTO rule_attempts (
+            workspace_key, started_at, attempt_id, request_id, check_id, duration_ms, status,
+            input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          key, startedAt, attemptId, requestId, checkId, durationMs, status,
+          usage?.input ?? null, usage?.output ?? null, usage?.cacheRead ?? null, usage?.cacheWrite ?? null,
+        );
+      }
+    });
+    writeAttempt.immediate();
+  }, { create: true });
+}
+
 export async function readRuleAttempts(cwd) {
   let key;
   try {
     key = await workspaceKey(cwd);
   } catch (error) {
-    if (error?.code === "ENOENT") return [];
+    if (error.code === "ENOENT") return [];
     throw error;
   }
 
-  const history = await existingHistory("rule-attempts", WORKSPACE_RECORD_NAME);
-  if (!history) return [];
+  const cutoff = Date.now() - RULE_ATTEMPT_RETENTION_MS;
+  const attempts = await withRuleAttemptDatabase(database => {
+    const rows = database.prepare(`
+      SELECT
+        attempt_id AS attemptId, request_id AS requestId, check_id AS checkId,
+        started_at AS startedAt, duration_ms AS durationMs, status,
+        input_tokens AS input, output_tokens AS output,
+        cache_read_tokens AS cacheRead, cache_write_tokens AS cacheWrite
+      FROM rule_attempts
+      WHERE workspace_key = ? AND started_at >= ?
+      ORDER BY started_at DESC, attempt_id DESC
+    `).iterate(key, cutoff);
 
-  const { directory, names } = history;
-  const workspaceSuffix = `-${key}.json`;
-  const attempts = [];
-  for (const name of names) {
-    if (attempts.length >= MAX_WORKSPACE_RECORDS) break;
-    if (!name.endsWith(workspaceSuffix)) continue;
-
-    const attempt = await readRecord(directory, name, projectRuleAttempt, { maxBytes: MAX_RULE_ATTEMPT_BYTES });
-    if (!attempt) continue;
-    if (name !== recordName(attempt.startedAt, attempt.attemptId, key)) {
-      throw new Error("Verifier rule attempt does not match its record name");
-    }
-    attempts.push(attempt);
-  }
-
-  return attempts;
+    return Array.from(rows, row => {
+      const hasUsage = row.input !== null || row.output !== null || row.cacheRead !== null || row.cacheWrite !== null;
+      return projectRuleAttempt(row, hasUsage ? row : null);
+    });
+  });
+  return attempts ?? [];
 }

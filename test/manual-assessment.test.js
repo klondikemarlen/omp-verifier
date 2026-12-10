@@ -204,6 +204,26 @@ test("rule history counts a failed dispatch and its successful retry but not ver
   assert.deepEqual(rule.usage.totals, usage);
 });
 
+test("an unavailable analytics database does not invalidate a settled verdict", async t => {
+  const fixture = await makeFixture(t);
+  const previousDirectory = process.env.PI_CODING_AGENT_DIR;
+  const profile = await mkdtemp(join(tmpdir(), "omp-unavailable-analytics-"));
+  process.env.PI_CODING_AGENT_DIR = profile;
+  t.after(async () => {
+    if (previousDirectory === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousDirectory;
+    await rm(profile, { recursive: true, force: true });
+  });
+  const directory = join(profile, "verifier", "timings", "rule-attempts");
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await mkdir(join(directory, "rule-attempts.sqlite"));
+  const request = await prepareRequest(fixture);
+  const options = assessOptions(fixture.cwd, request);
+  const result = await assessSemanticRequest(options, dispatch => submitVerdict(dispatch, request.requestId));
+  assert.equal(result.status, "PASS");
+  assert.deepEqual(await assessSemanticRequest(options, () => assert.fail("verdict was redispatched")), result);
+});
+
 test("a missing verdict and a dispatch failure leave the exact request unassessed", async t => {
   const fixture = await makeFixture(t);
   const request = await prepareRequest(fixture);

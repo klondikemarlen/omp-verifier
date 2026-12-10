@@ -16,7 +16,7 @@ function attempt(sequence, overrides = {}) {
     attemptId: uuid(sequence),
     requestId: uuid(1000 + Math.floor(sequence / 2)),
     checkId: "verifier:source-review",
-    startedAt: sequence,
+    startedAt: Date.now() - sequence,
     durationMs: 10,
     status: "PASS",
     usage: null,
@@ -142,12 +142,13 @@ test("history persists only approved fields in private records scoped to the can
     model: "private model",
     usage: { ...usage, providerData: "private token metadata" },
   });
-  const [filename] = await readdir(historyDirectory);
-  const recordPath = join(historyDirectory, filename);
-  assert.doesNotMatch(filename, /private-checkout/);
-  assert.equal((await stat(historyDirectory)).mode & 0o077, 0);
+  const recordPath = join(historyDirectory, "rule-attempts.sqlite");
+  assert.deepEqual(await readdir(historyDirectory), ["rule-attempts.sqlite"]);
   assert.equal((await stat(recordPath)).mode & 0o077, 0);
-  assert.deepEqual(JSON.parse(await readFile(recordPath, "utf8")), observation);
+  assert.equal((await stat(historyDirectory)).mode & 0o077, 0);
+  const storedBytes = await readFile(recordPath);
+  assert.equal(storedBytes.subarray(0, 16).toString(), "SQLite format 3\0");
+  assert.doesNotMatch(storedBytes.toString(), /private-checkout|private prompt|private evidence|private model|private token metadata/);
 
   const otherObservation = attempt(1, { checkId: "verifier:other-workspace" });
   await saveRuleAttempt(otherCwd, otherObservation);
@@ -183,51 +184,46 @@ test("storage rejects unsafe identifiers and invalid numeric measurements instea
   assert.deepEqual(await readRuleAttempts(cwd), []);
 });
 
-test("reading history rejects non-private records, indirect paths, and invalid record identity", async t => {
+test("reading history rejects an exposed, linked or damaged database", async t => {
   const { root, cwd, historyDirectory } = await historyFixture(t);
   await saveRuleAttempt(cwd, attempt(1));
   const [filename] = await readdir(historyDirectory);
   const recordPath = join(historyDirectory, filename);
 
   await chmod(recordPath, 0o644);
-  await assert.rejects(readRuleAttemptReport(cwd), /not privately owned/);
+  await assert.rejects(readRuleAttemptReport(cwd));
   await chmod(recordPath, 0o600);
 
   const targetPath = join(root, "elsewhere.json");
   await rename(recordPath, targetPath);
   await symlink(targetPath, recordPath);
-  await assert.rejects(readRuleAttemptReport(cwd), { code: "ELOOP" });
+  await assert.rejects(readRuleAttemptReport(cwd));
   await rm(recordPath);
   await rename(targetPath, recordPath);
 
-  await writeFile(recordPath, " ".repeat(1025));
-  await assert.rejects(readRuleAttemptReport(cwd), /exceeds its size limit/);
-  await writeFile(recordPath, JSON.stringify(attempt(2)));
-  await assert.rejects(readRuleAttemptReport(cwd), /does not match its record name/);
+  await writeFile(recordPath, "not a database");
+  await assert.rejects(readRuleAttemptReport(cwd));
 });
 
-test("retention prunes the oldest attempts at workspace and global limits", async t => {
-  const { root, cwd, historyDirectory } = await historyFixture(t);
-  for (let sequence = 1; sequence <= 52; sequence++) {
-    await saveRuleAttempt(cwd, attempt(sequence));
+test("reports retain more than 50 observations and exclude attempts older than 90 days without modifying storage", async t => {
+  const { cwd, historyDirectory } = await historyFixture(t);
+  const day = 86_400_000;
+  const now = Date.now();
+  const clock = t.mock.method(Date, "now", () => now);
+  for (let sequence = 1; sequence <= 55; sequence++) {
+    await saveRuleAttempt(cwd, attempt(sequence, { startedAt: now }));
   }
-  assert.equal((await readdir(historyDirectory)).length, 50);
-  const workspaceAttempts = await readRuleAttempts(cwd);
-  assert.equal(workspaceAttempts[0].startedAt, 52);
-  assert.equal(workspaceAttempts.at(-1).startedAt, 3);
+  assert.equal((await readRuleAttempts(cwd)).length, 55);
+  const database = join(historyDirectory, "rule-attempts.sqlite");
+  const before = await readFile(database);
+  clock.mock.mockImplementation(() => now + 90 * day);
+  assert.equal((await readRuleAttempts(cwd)).length, 55);
+  clock.mock.mockImplementation(() => now + 90 * day + 1);
+  assert.deepEqual(await readRuleAttempts(cwd), []);
+  assert.deepEqual(await readFile(database), before);
 
-  let sequence = 53;
-  for (let workspace = 1; workspace <= 10; workspace++) {
-    const otherCwd = join(root, `checkout-${workspace}`);
-    await mkdir(otherCwd);
-    for (let count = 0; count < 46; count++) {
-      await saveRuleAttempt(otherCwd, attempt(sequence++));
-    }
-  }
-
-  assert.equal((await readdir(historyDirectory)).length, 500);
-  const globallyRetained = await readRuleAttempts(cwd);
-  assert.equal(globallyRetained.length, 40);
-  assert.equal(globallyRetained[0].startedAt, 52);
-  assert.equal(globallyRetained.at(-1).startedAt, 13);
+  await saveRuleAttempt(cwd, attempt(56, { startedAt: Date.now() }));
+  clock.mock.mockImplementation(() => now);
+  const remaining = await readRuleAttempts(cwd);
+  assert.deepEqual(remaining.map(record => record.attemptId), [uuid(56)]);
 });
