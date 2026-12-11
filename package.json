@@ -1,6 +1,6 @@
 {
   "name": "omp-verifier",
-  "version": "1.59.0",
+  "version": "1.60.0",
   "description": "Run evidence-first verification from the command line or an OMP advisor.",
   "type": "module",
   "license": "MIT",
@@ -36,7 +36,8 @@
     "omp-plugin/"
   ],
   "bin": {
-    "omp-verifier": "./bin/omp-verifier.js"
+    "omp-verifier": "./bin/omp-verifier.js",
+    "verifier": "./bin/omp-verifier.js"
   },
   "omp": {
     "extensions": [

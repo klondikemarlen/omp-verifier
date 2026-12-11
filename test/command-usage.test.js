@@ -70,7 +70,7 @@ function runCli(root, agentDir, ...args) {
   });
 }
 
-test("when completing a verifier subcommand, offers the existing nine options", async t => {
+test("the verifier menu includes local tier selection", async t => {
   // Arrange
   const { root, agentDir } = await usageFixture(t);
   const command = await loadVerifierCommand(agentDir, root);
@@ -80,8 +80,22 @@ test("when completing a verifier subcommand, offers the existing nine options", 
 
   // Assert
   assert.deepEqual(menu.map(item => item.label), [
-    "status", "checks", "verify", "timings", "demo", "uninstall", "generation", "closeout", "waive",
+    "status", "checks", "verify", "tier", "timings", "demo", "uninstall", "generation", "closeout", "waive",
   ]);
+});
+
+test("the slash command and CLI share a tier only within the same profile", async t => {
+  const { root, agentDir } = await usageFixture(t);
+  const command = await loadVerifierCommand(agentDir, root);
+  assert.deepEqual(command.complete("tier ba").map(item => item.value), ["tier balanced"]);
+  assert.match(await command.invoke("tier budget"), /tier: budget/);
+  assert.match((await runCli(root, agentDir, "tier")).stdout, /tier: budget/);
+  assert.match((await runCli(root, join(root, "other-agent"), "tier")).stdout, /not set/);
+  assert.match(await command.invoke("tier invalid"), /Usage:/);
+  assert.match(await command.invoke("tier balanced quality"), /Usage:/);
+  assert.match(await command.invoke("tier"), /tier: budget/);
+  await runCli(root, agentDir, "tier", "reset");
+  assert.match(await command.invoke("tier"), /not set/);
 });
 
 test("when status is submitted across projects, reports explicit and implicit invocations separately", async t => {
@@ -111,6 +125,7 @@ test("when status is submitted across projects, reports explicit and implicit in
     "status: 3",
     "checks: 0",
     "verify: 0",
+    "tier: 0",
     "timings: 0",
     "demo: 0",
     "uninstall: 0",
@@ -241,6 +256,7 @@ test("when a recognized invocation carries raw arguments, persists only the fixe
       status: 1,
       checks: 1,
       verify: 0,
+      tier: 0,
       timings: 0,
       demo: 0,
       uninstall: 0,

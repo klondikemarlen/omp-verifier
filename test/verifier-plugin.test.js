@@ -27,6 +27,7 @@ assert.deepEqual(verifier.getArgumentCompletions("").map(item => item.label), [
   "status",
   "checks",
   "verify",
+  "tier",
   "timings",
   "demo",
   "uninstall",

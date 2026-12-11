@@ -151,6 +151,8 @@ The installed Verifier package supplies its own lint manifest; additional plugin
 
 A person, agent, or the automatic advisor can run the same checks. Run `verify` to select checks explicitly, `automatic` to select by change scope, or `assess` to finish an existing request without preparing another one. To name the worker explicitly, pass `--model provider/model`. Use `--handoff '…'` to include the accepted task or authorized runtime proof when the standard needs it. The CLI returns the coordinator result, not the worker's final message. Use the default JSON for automation, `--reporter text` for the terminal, or `/verifier verify … --model provider/model` for an OMP notification.
 
+Use `verifier tier budget`, `verifier tier balanced`, or `verifier tier quality` to save a default for manual `verify` commands in the current OMP profile, across projects. `verifier tier` shows the preference; `verifier tier reset` restores the built-in behavior. The same commands are available as `omp-verifier tier` and `/verifier tier`. Changing the preference runs no checks, uses no model tokens, and does not enable Verifier. An explicit `verify --tier` overrides it for one run. Automatic selection and final review do not read it.
+
 Manual CLI presets (`verify --tier`):
 
 - `budget`: run only provider-labeled `low` executable checks. No semantic preparation or `--model`.

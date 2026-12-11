@@ -10,6 +10,7 @@ import {
   uninstallGlobalVerifier,
 } from "#root/omp-plugin/global-verifier.js";
 import { presentLintAdvisor } from "#root/omp-plugin/lint-presentation.js";
+import { manualTierCommand, manualTiers } from "#root/omp-plugin/manual-tier.js";
 import { registerAdvisorCheckWidget } from "#root/omp-plugin/register-advisor-check-widget.js";
 import { formatVerificationResults } from "#root/omp-plugin/reporters.js";
 import {
@@ -35,12 +36,13 @@ import { runInstalledVerificationChecks } from "#root/omp-plugin/verifications.j
 import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
 
 const WAIVER_USAGE = "/verifier waive <verification|namespace:name> [--session]";
-const COMMAND_USAGE = "/verifier [status|checks|verify|timings|demo|uninstall|generation|closeout|waive]";
+const COMMAND_USAGE = "/verifier [status|checks|verify|tier|timings|demo|uninstall|generation|closeout|waive]";
 const STATUS_USAGE = "/verifier status [<request>|--details|--usage]";
 const SUBCOMMANDS = [
   { name: "status", description: "Show verifier setup or retained diagnostics for a request UUID or path" },
   { name: "checks", description: "List installed verification checks" },
   { name: "verify", description: "Run installed verification checks" },
+  { name: "tier", description: "Show or change the manual verification tier without running checks" },
   {
     name: "timings",
     description: "Show recent durations, or explain review waits for a run ID or full commit SHA",
@@ -235,6 +237,12 @@ async function showDemo(ctx) {
 }
 
 function completeSubcommands(argumentPrefix) {
+  const tierOption = argumentPrefix.match(/^tier\s+(\S*)$/);
+  if (tierOption) {
+    return [...manualTiers, "reset"].filter(value => value.startsWith(tierOption[1]))
+      .map(value => ({ value: `tier ${value}`, label: value }));
+  }
+
   const statusOption = argumentPrefix.match(/^status\s+(\S*)$/);
   if (statusOption) {
     const options = [
@@ -499,6 +507,14 @@ export default async function verifierPlugin(pi) {
           ].join("\n"), "info");
         } catch (error) {
           return ctx.ui.notify(`Verifier advisor cleanup could not complete.\n${error.message}\nNext: Run /verifier status --details to inspect the remaining setup.`, "error");
+        }
+      }
+
+      if (action === "tier") {
+        try {
+          return ctx.ui.notify(await manualTierCommand(rest, agentDir), "info");
+        } catch (error) {
+          return ctx.ui.notify(error.message, "error");
         }
       }
 

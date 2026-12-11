@@ -151,6 +151,10 @@ async function readCounts(path, countKeys) {
   }
 
   const snapshot = JSON.parse(contents);
+  // Profiles created before the tier command have no observations for it.
+  if (countKeys.includes("tier") && snapshot?.counts && !Object.hasOwn(snapshot.counts, "tier")) {
+    snapshot.counts.tier = 0;
+  }
   if (snapshot?.version !== 1 || Object.keys(snapshot).length !== 3
     || !Number.isSafeInteger(snapshot.startedAt) || snapshot.startedAt < 0 || snapshot.startedAt > 8.64e15
     || !snapshot.counts || Object.keys(snapshot.counts).length !== countKeys.length

@@ -6,6 +6,7 @@ import { addAssessmentOptions, reportSelectedChecks } from "#root/bin/one-shot-a
 import { addRequestOption, resolveVerificationInvocation } from "#root/bin/request-invocation.js";
 import { formatRunTimings, formatVerificationInventory } from "#root/omp-plugin/reporters.js";
 import { explainReviewWait, formatReviewWait } from "#root/omp-plugin/review-wait-report.js";
+import { manualTierCommand, manualTiers, readManualTier } from "#root/omp-plugin/manual-tier.js";
 import { verifyProjectLint } from "#root/omp-plugin/project-lint.js";
 import { verifyResourceCloseout } from "#root/omp-plugin/resource-closeout.js";
 import {
@@ -44,9 +45,15 @@ export function registerVerificationCommands(program) {
     .conflicts(["limit", "explain"]));
   addReportingOptions(timings).action(showTimings);
 
+  program.command("tier [value]")
+    .description("Show or set the local profile’s manual verification tier (budget, balanced, quality, reset)")
+    .action(async value => {
+      process.stdout.write(`${await manualTierCommand(value === undefined ? [] : [value])}\n`);
+    });
+
   const verify = program.command("verify [check-id...]")
     .description("Run named checks, or fast low-cost executable checks by default")
-    .addOption(new Option("--tier <tier>", "limit manual check selection by cost").choices(["budget", "balanced", "quality"]))
+    .addOption(new Option("--tier <tier>", "override the manual verification tier for this run").choices(manualTiers))
     .option("--fresh", freshDescription)
     .option("--max-source-bytes <bytes>", "source capture budget (16000–256000)", parseSourceByteLimit);
   addAssessmentOptions(verify);
@@ -162,16 +169,17 @@ function runRestartableCommand(command, scope, options, execute, progress) {
 
 async function verifyChecks(ids, options) {
   if (options.handoff && !options.model) throw new Error("--handoff requires --model");
-  if (options.tier === "budget" && options.model) throw new Error("Budget verification cannot use --model");
-  if (options.tier === "balanced" && ids.length !== 1) throw new Error("Balanced verification requires one named check");
+  const selectedTier = options.tier ?? await readManualTier();
+  if (selectedTier === "budget" && options.model) throw new Error("Budget verification cannot use --model");
+  if (selectedTier === "balanced" && ids.length !== 1) throw new Error("Balanced verification requires one named check");
 
-  let tier = options.tier;
+  let tier = selectedTier;
   if (tier === undefined && ids.length === 0 && options.model) {
     tier = "quality";
   }
 
   let maxSourceBytes = options.maxSourceBytes ?? undefined;
-  if (maxSourceBytes === undefined && options.tier === "quality") maxSourceBytes = 64000;
+  if (maxSourceBytes === undefined && selectedTier === "quality") maxSourceBytes = 64000;
 
   let gateId;
   if (ids.length === 1) gateId = ids[0];

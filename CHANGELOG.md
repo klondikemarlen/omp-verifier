@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.60.0 - 2026-12-11
+
+- Set the profile’s manual verification tier with `verifier tier` or `/verifier tier`, without invoking a model or running checks.
+
 ## 1.59.0 - 2026-12-11
 
 - Providers can recommend manual selection for individual checks without changing routine verification for their other checks.
