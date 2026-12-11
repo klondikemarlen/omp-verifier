@@ -347,6 +347,9 @@ export async function runVerificationChecks(checks, cwd, ids = [], maxSourceByte
   });
   const results = await Promise.all(selected.map(check => {
     if (check.id === waiver?.id) return waivedVerificationResult(waiver);
+    if (fastOnly && check.recommendedUse === "manual") {
+      return { id: check.id, status: "SUPPRESSED", summary: "Provider recommends manual selection" };
+    }
     if (fastOnly && !isFastVerificationCheck(check)) {
       return { id: check.id, status: "SUPPRESSED", summary: "Check deferred by fast manual verification" };
     }

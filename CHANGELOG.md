@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.59.0 - 2026-12-11
+
+- Providers can recommend manual selection for individual checks without changing routine verification for their other checks.
+
 ## 1.58.0 - 2026-12-11
 
 - See actionable feedback from scoped executable checks while other checks are still running. Superseded source findings do not count as current advice.
