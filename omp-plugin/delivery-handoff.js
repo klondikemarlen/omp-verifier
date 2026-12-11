@@ -13,6 +13,7 @@ import { defaultPackageDirectory } from "#root/omp-plugin/verification-catalog.j
 import { claimOperationLock } from "#root/omp-plugin/file-lease.js";
 import { verificationCancellationSignal } from "#root/omp-plugin/run-timings.js";
 import { withVerificationRestart } from "#root/omp-plugin/verification-restart.js";
+import { revalidateVerificationResults } from "#root/omp-plugin/verification-freshness.js";
 
 const execFileAsync = promisify(execFile);
 const DELIVERY_DIRECTORY = resolve(tmpdir(), `omp-verifier-deliveries-${process.getuid?.() ?? "user"}`);
@@ -486,7 +487,6 @@ export async function checkDeliveryHandoff({ handoffPath, fresh = false, lintBud
         fresh,
       }, execute);
     }
-    validateCheckResults(results, record, checkout);
     await validateRepository(record);
     await validateCheckedCheckout(record, checkout);
     if (generation !== await verificationGeneration(packageDirectory)) {
@@ -494,7 +494,21 @@ export async function checkDeliveryHandoff({ handoffPath, fresh = false, lintBud
     }
 
     const hasPendingAssessment = results.some(result => result.status === "PENDING");
-    const retainedBlockers = continuesDelivery ? previous.blockers : [];
+    const priorBlockers = continuesDelivery ? previous.blockers : [];
+    validateCheckResults(priorBlockers, record, checkout);
+    const retainedBlockers = [];
+    for (const prior of await revalidateVerificationResults(priorBlockers)) {
+      if (!prior.stale && (prior.scope?.attribution !== "provider-owned" || prior.freshness)) {
+        retainedBlockers.push(prior);
+      } else if (!results.some(result => result.id === prior.id && result.freshness)) {
+        throw new Error("delivery handoff needs fresh executable evidence for a previously blocked check");
+      }
+    }
+    results = await revalidateVerificationResults(results);
+    if (results.some(result => result.stale)) {
+      throw new Error("delivery handoff source changed during verification; rerun handoff check");
+    }
+    validateCheckResults(results, record, checkout);
     const report = mergeCheckResults(results, retainedBlockers);
     if (report.some(result => result.status === "WAIVED")) {
       // An invocation waiver is not a completion receipt. Keep prior evidence

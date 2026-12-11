@@ -11,6 +11,16 @@ const MAX_FILE_BYTES = 64 * 1024 * 1024;
 const MAX_SCOPE_BYTES = 512 * 1024 * 1024;
 const MAX_SCOPE_RANGES = 100_000;
 const FILE_CONCURRENCY = 8;
+const capturedDeliverySources = new WeakMap();
+
+export function capturedDeliverySource(delivery) {
+  return capturedDeliverySources.get(delivery);
+}
+
+function rememberDeliverySource(delivery, workspace) {
+  capturedDeliverySources.set(delivery, { baseRef: delivery.baseRef, workspace });
+  return delivery;
+}
 
 function normalizePaths(paths, name) {
   if (!Array.isArray(paths) || paths.length > MAX_SCOPE_PATHS) {
@@ -361,6 +371,7 @@ async function capturePaths({ repositoryRoot, mergeBaseCommit, headCommit, candi
     .map(to => ({ from: candidates.renamed.get(to), to }));
   return {
     changedPaths,
+    workspace: worktree,
     deletedPaths,
     ...(renames.length ? { renames } : {}),
     lineRanges,
@@ -470,6 +481,7 @@ async function captureCommittedPaths({ repositoryRoot, comparisonCommit, mergeBa
   }
   return {
     changedPaths,
+    workspace: worktree,
     deletedPaths,
     ...(renames.length ? { renames } : {}),
     ...(singleModifiedTipPath === undefined ? {} : { singleModifiedTipPath }),
@@ -500,7 +512,7 @@ export async function captureDeliveryScope({ repositoryRoot, baseRef, candidateP
     const comparisonCommit = reviewScope === "final"
       ? mergeBaseCommit
       : (await deliveryGit(root, ["rev-parse", "--verify", `${headCommit}^1`])).trim();
-    const paths = await captureCommittedPaths({
+    const { workspace, ...paths } = await captureCommittedPaths({
       repositoryRoot: root,
       comparisonCommit,
       mergeBaseCommit,
@@ -511,7 +523,7 @@ export async function captureDeliveryScope({ repositoryRoot, baseRef, candidateP
     if (currentHead !== headCommit) {
       throw new Error("delivery HEAD changed while capturing committed review scope");
     }
-    return {
+    return rememberDeliverySource({
       baseRef,
       baseCommit,
       mergeBaseCommit,
@@ -521,17 +533,17 @@ export async function captureDeliveryScope({ repositoryRoot, baseRef, candidateP
       candidatePaths: normalizedCandidates,
       wholeFilePaths: normalizedWholeFiles,
       ...paths,
-    };
+    }, workspace);
   }
 
-  const paths = await capturePaths({
+  const { workspace, ...paths } = await capturePaths({
     repositoryRoot: root,
     mergeBaseCommit,
     headCommit,
     candidatePaths: normalizedCandidates,
     wholeFilePaths: normalizedWholeFiles,
   });
-  return {
+  return rememberDeliverySource({
     baseRef,
     baseCommit,
     mergeBaseCommit,
@@ -539,5 +551,5 @@ export async function captureDeliveryScope({ repositoryRoot, baseRef, candidateP
     candidatePaths: normalizedCandidates,
     wholeFilePaths: normalizedWholeFiles,
     ...paths,
-  };
+  }, workspace);
 }

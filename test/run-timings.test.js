@@ -3,7 +3,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { EventEmitter, on, once } from "node:events";
 import { watch } from "node:fs";
-import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,8 +11,8 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
+import { registerAdvisorCheckWidget } from "#root/omp-plugin/register-advisor-check-widget.js";
 import { installRuntime, runtimePaths } from "#root/omp-plugin/runtime-generations.js";
-
 import { readTimingHistory, saveTimingAssessment, saveTimingRun, watchAutomaticTiming } from "#root/omp-plugin/timing-history.js";
 
 const cliPath = fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
@@ -782,4 +782,183 @@ test("when a semantic check is pending, only its matching terminal assessment co
   assert.equal(finished.checks[0].status, "PENDING");
   assert.equal(finished.checks[0].durationMs, 15);
   assert.equal(finished.checks[0].finalStatus, "FAIL");
+});
+
+test("automatic CLI and advisor widget show a current repair, then withdraw it before a gated sibling returns", async t => {
+  // Arrange
+  const { cwd, agentDirectory, env, provider, installChecks, run } = await timingFixture(t);
+  const timeout = AbortSignal.timeout(10_000);
+  const socketPath = join(provider, "sibling.sock");
+  const server = createServer();
+  const listening = once(server, "listening", { signal: timeout });
+  const connected = once(server, "connection", { signal: timeout });
+  server.listen(socketPath);
+  t.after(() => server.close());
+  await listening;
+
+  const source = "source.js";
+  const toolCallId = randomUUID();
+  env.PI_TOOL_CALL_ID = toolCallId;
+  execFileSync("git", ["init", "--quiet"], { cwd, env });
+  await writeFile(join(cwd, source), "first revision");
+  await writeFile(join(cwd, "sibling.js"), "sibling input");
+  await installChecks([
+    {
+      id: "publisher:repair",
+      label: "Source repair",
+      description: "Returns a bounded repair for the selected file.",
+      entry: "./repair.mjs",
+      pathTriggers: [source],
+    },
+    {
+      id: "publisher:gated",
+      label: "Gated sibling",
+      description: "Returns only when the test releases it.",
+      entry: "./gated.mjs",
+      pathTriggers: ["sibling.js"],
+    },
+  ]);
+  await writeFile(join(provider, "repair.mjs"), `
+process.stdout.write(JSON.stringify({
+  status: "FAIL",
+  summary: "\\u001b[31mRemove the duplicated assignment.\\u001b[0m\\nPRIVATE-SUMMARY-DETAIL",
+  evidence: "source.js:7:3 — PRIVATE-RAW-OUTPUT",
+  nextCheck: "Keep only the first assignment.\\nPRIVATE-REPAIR-DETAIL",
+}));
+process.exitCode = 1;
+`);
+  await writeFile(join(provider, "gated.mjs"), `
+import { once } from "node:events";
+import { createConnection } from "node:net";
+
+const gate = createConnection(${JSON.stringify(socketPath)});
+await once(gate, "end");
+process.stdout.write(JSON.stringify({ status: "PASS", summary: "Sibling passed." }));
+`);
+
+  const handlers = new Map();
+  registerAdvisorCheckWidget({
+    on(event, handler) {
+      handlers.set(event, handler);
+    },
+  });
+  const widgetUpdates = new EventEmitter();
+  const widgetLines = new Map();
+  const rendered = [];
+  const ctx = {
+    agent: { name: "advisor" },
+    hasUI: true,
+    mode: "tui",
+    agentDir: agentDirectory,
+    ui: {
+      setWidget(key, lines) {
+        widgetLines.set(key, lines?.[0]);
+        rendered.push([key, lines?.[0]]);
+        widgetUpdates.emit("line", lines?.[0]);
+      },
+    },
+  };
+  const call = {
+    toolName: "bash",
+    toolCallId,
+    input: { command: "omp-verifier automatic source.js sibling.js --progress" },
+  };
+  await handlers.get("tool_call")(call, ctx);
+  t.after(() => handlers.get("session_shutdown")());
+
+  const verified = /Provisional finding · publisher:repair · source\.js:7:3 · Remove the duplicated assignment\. · Next: Keep only the first assignment\./;
+  const earlyWidget = on(widgetUpdates, "line", { signal: timeout });
+  t.after(() => earlyWidget.return());
+  const child = spawn(process.execPath, [cliPath, "automatic", source, "sibling.js", "--progress", "--reporter", "json"], {
+    cwd,
+    env,
+    detached: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  t.after(() => killProcessGroup(child.pid));
+  const finished = once(child, "close", { signal: timeout });
+  const cliUpdates = new EventEmitter();
+  let stdout = "";
+  let stderr = "";
+  child.stdout.setEncoding("utf8").on("data", chunk => {
+    stdout += chunk;
+  });
+  child.stderr.setEncoding("utf8").on("data", chunk => {
+    stderr += chunk;
+    cliUpdates.emit("output", stderr);
+  });
+  const cliObservations = on(cliUpdates, "output", { signal: timeout });
+  t.after(() => cliObservations.return());
+
+  // Act: wait for actual progress and peer entry, without releasing the sibling.
+  const [gate] = await connected;
+  t.after(() => gate.destroy());
+  for await (const [line] of earlyWidget) {
+    if (verified.test(line ?? "")) break;
+  }
+  for await (const [output] of cliObservations) {
+    if (verified.test(output)) break;
+  }
+
+  // Assert early user-facing advice and independent timing privacy.
+  assert.equal(child.exitCode, null);
+  assert.equal(stdout, "");
+  const privateText = /PRIVATE-|Remove the duplicated assignment|Keep only the first assignment|source\.js/;
+  const currentTimings = run("timings", "--reporter", "json");
+  assert.equal(currentTimings.status, 0, currentTimings.stderr);
+  assert.doesNotMatch(currentTimings.stdout, privateText);
+  assert.ok(!stderr.includes("\u001b"));
+  assert.doesNotMatch(stderr, /PRIVATE-/);
+  const timingDirectory = join(agentDirectory, "verifier", "timings", "runs");
+  const privateFiles = await readdir(timingDirectory);
+  const companions = privateFiles.filter(name => name.endsWith(".progress"));
+  assert.equal(companions.length, 1);
+  const privateFinding = join(timingDirectory, companions[0]);
+  assert.equal((await stat(privateFinding)).mode & 0o077, 0);
+  assert.doesNotMatch(await readFile(privateFinding, "utf8"), /PRIVATE-/);
+  for (const name of privateFiles.filter(entry => entry.endsWith(".json"))) {
+    assert.doesNotMatch(await readFile(join(timingDirectory, name), "utf8"), privateText);
+  }
+
+  await writeFile(join(cwd, "unrelated.js"), "does not belong to either scope");
+  // Allow the local metadata observer to run before checking for an unwanted withdrawal.
+  await delay(500, undefined, { signal: timeout });
+  assert.match([...widgetLines.values()][0], verified);
+  assert.doesNotMatch(stderr, /withdrawn/);
+
+  // Act: edit the observed file while its sibling is still pending.
+  const withdrawalWidgets = on(widgetUpdates, "line", { signal: timeout });
+  const withdrawalCLI = on(cliUpdates, "output", { signal: timeout });
+  t.after(() => withdrawalWidgets.return());
+  t.after(() => withdrawalCLI.return());
+  for (const revision of ["second revision", "third revision", "fourth revision"]) {
+    await writeFile(join(cwd, source), revision);
+  }
+  for await (const [line] of withdrawalWidgets) {
+    if (line?.startsWith("Check publisher:gated started")) break;
+  }
+  for await (const [output] of withdrawalCLI) {
+    if (output.includes("Provisional finding withdrawn: selected inputs changed.")) break;
+  }
+
+  assert.equal(child.exitCode, null);
+  assert.equal(stdout, "");
+  assert.equal(rendered.filter(([, line]) => verified.test(line ?? "")).length, 1);
+  assert.equal(new Set(rendered.map(([key]) => key)).size, 1);
+  assert.equal(stderr.match(/Provisional finding · publisher:repair/g)?.length, 1);
+  gate.end();
+  const [, signal] = await finished;
+  assert.equal(signal, null);
+  await handlers.get("tool_result")(call, ctx);
+  assert.deepEqual([...widgetLines.values()], [undefined]);
+
+  const results = JSON.parse(stdout);
+  assert.equal(results.find(result => result.id === "publisher:repair")?.status, "SUPERSEDED");
+  assert.equal(results.find(result => result.id === "publisher:gated")?.status, "PASS");
+  assert.doesNotMatch(stdout, privateText);
+  assert.ok((await readdir(timingDirectory)).every(name => !name.endsWith(".progress")));
+  const finalTimings = run("timings", "--reporter", "json");
+  assert.equal(finalTimings.status, 0, finalTimings.stderr);
+  assert.equal(JSON.parse(finalTimings.stdout)[0].checks.find(check => check.id === "publisher:repair")?.status, "FAIL");
+  assert.doesNotMatch(finalTimings.stdout, privateText);
 });

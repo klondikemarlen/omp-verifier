@@ -11,6 +11,13 @@ import { confirmFreshReviewerTarget } from "#root/omp-plugin/fresh-reviewer-targ
 import { deliveryFindingEligibility, verificationScope } from "#root/omp-plugin/finding-scope.js";
 import { MAX_FILE_EVIDENCE_BYTES, MAX_INVENTORY_FILE_BYTES } from "#root/omp-plugin/semantic-project-source.js";
 import { markVerificationTimeout, recordRestoredCheck, timeVerificationCheck, verificationCancellationSignal } from "#root/omp-plugin/run-timings.js";
+import {
+  captureVerificationFreshness,
+  ObsoleteVerificationSource,
+  obsoleteVerificationResult,
+  revalidateVerificationResult,
+  revalidateVerificationResults,
+} from "#root/omp-plugin/verification-freshness.js";
 import { currentVerificationRestart } from "#root/omp-plugin/verification-restart.js";
 import { waivedVerificationResult } from "#root/omp-plugin/waived-verification-result.js";
 
@@ -125,13 +132,15 @@ function selectedReviewHunks(delivery, changedPaths, renames = []) {
   };
 }
 
-function verificationEnvironment(changedPaths, delivery, lintRestartDirectory) {
+function verificationEnvironment(changedPaths, delivery, lintRestartDirectory, freshness) {
   const environment = { ...process.env };
   delete environment.OMP_VERIFIER_CHANGED_PATHS;
   delete environment.OMP_VERIFIER_PR_SCOPE;
   delete environment.OMP_VERIFIER_LINT_RESTART_DIRECTORY;
+  delete environment.OMP_VERIFIER_LINT_RESTART_SCOPE;
   if (lintRestartDirectory) {
     environment.OMP_VERIFIER_LINT_RESTART_DIRECTORY = lintRestartDirectory;
+    if (freshness) environment.OMP_VERIFIER_LINT_RESTART_SCOPE = freshness.digest;
   }
 
   if (!changedPaths) {
@@ -247,7 +256,7 @@ async function executeVerificationCheck(check, cwd, environment, timeoutMs, {
 }
 
 async function runVerificationCheckWithRoot(check, cwd, changedPaths, repositoryRoot, maxSourceBytes, options = {}) {
-  const { automaticScope, lintBudgetMs, hardTimeout } = options;
+  const { automaticScope, executableScope, lintBudgetMs, hardTimeout } = options;
   if (check.mode === "agentic") {
     return timeVerificationCheck(check.id, () =>
       prepareSemanticCheck(check, cwd, changedPaths, repositoryRoot, maxSourceBytes, options),
@@ -257,7 +266,8 @@ async function runVerificationCheckWithRoot(check, cwd, changedPaths, repository
   try {
     await access(check.entryPath);
   } catch (error) {
-    return blocked(check.id, "Verification could not run", error.message);
+    const result = blocked(check.id, "Verification could not run", error.message);
+    return settleExecutableResult(result, executableScope);
   }
 
   let timeoutMs = check.timeoutMs;
@@ -270,21 +280,26 @@ async function runVerificationCheckWithRoot(check, cwd, changedPaths, repository
   const delivery = automaticScope?.delivery;
   let environment;
   try {
-    environment = verificationEnvironment(changedPaths, delivery, isProjectLint ? restart?.directory : undefined);
+    environment = verificationEnvironment(changedPaths, delivery, isProjectLint ? restart?.directory : undefined, executableScope?.freshness);
   } catch (error) {
     return blocked(check.id, "Verification could not run", error.message);
   }
 
-  const key = delivery?.reviewScope === undefined
-    ? `check:${JSON.stringify([check.id, changedPaths])}`
-    : `changed-lines:${check.id}:${environment.OMP_VERIFIER_PR_SCOPE}`;
+  let restartKey;
   if (restart && !isProjectLint) {
-    const saved = await restart.read(key);
+    restartKey = executableScope
+      ? `scoped-check:${JSON.stringify([check.id, environment.OMP_VERIFIER_PR_SCOPE ?? changedPaths, executableScope.freshness.digest])}`
+      : `check:${JSON.stringify([check.id, changedPaths])}`;
+  }
+
+  if (restartKey) {
+    const saved = await restart.read(restartKey);
     if (saved?.id === check.id && saved.status === "PASS") {
       const result = resultFromOutput(check, JSON.stringify(saved));
       if (result?.status === "PASS") {
-        recordRestoredCheck(result);
-        return result;
+        const current = await settleExecutableResult(result, executableScope);
+        if (current.status === "PASS") recordRestoredCheck(current);
+        return current;
       }
     }
   }
@@ -295,11 +310,19 @@ async function runVerificationCheckWithRoot(check, cwd, changedPaths, repository
       // Project lint uses SIGTERM to clean up its own linter process group.
       hardTimeout: hardTimeout && !isProjectLint,
     });
-    if (restart && !isProjectLint && result?.status === "PASS") {
-      await restart.save(key, result);
+    const current = await settleExecutableResult(result, executableScope);
+    if (restartKey && current?.status === "PASS") {
+      const { id, status, summary, evidence, nextCheck } = current;
+      await restart.save(restartKey, { id, status, summary, evidence, nextCheck });
     }
-    return result;
+    return current;
   }, timeoutMs);
+}
+
+function settleExecutableResult(result, executableScope) {
+  if (!result || !executableScope) return result;
+
+  return revalidateVerificationResult(Object.assign(result, executableScope));
 }
 
 export async function runVerificationCheck(check, cwd, changedPaths, maxSourceBytes) {
@@ -402,6 +425,7 @@ export async function runAutomaticVerification({
   maxSourceBytes,
   lintBudgetMs,
   delivery,
+  renames,
   viewedPaths,
   tipReviewTarget,
   priorEvidenceTarget,
@@ -412,6 +436,7 @@ export async function runAutomaticVerification({
   fresh = false,
   selectionReason = "automatic-normal",
   waiver,
+  publishResult,
 }) {
   if (lintBudgetMs !== undefined) {
     validateProjectLintBudget(lintBudgetMs);
@@ -452,13 +477,33 @@ export async function runAutomaticVerification({
     results.push(...skippedResults);
     if (matches.length === 0) continue;
     const selectedPaths = matches.map(match => match.path);
+    const scope = verificationScope(repositoryRoot, selectedPaths, delivery, check.mode === "agentic" ? "semantic-findings" : "provider-owned");
+    let executableScope;
+    if (check.mode !== "agentic") {
+      try {
+        const freshness = await captureVerificationFreshness(scope, { delivery, renames });
+        executableScope = { scope, freshness };
+      } catch (error) {
+        if (error instanceof ObsoleteVerificationSource) {
+          results.push(obsoleteVerificationResult(check.id));
+        } else {
+          results.push({ ...blocked(check.id, "Could not snapshot selected verification inputs", error.message), matches, scope });
+        }
+        continue;
+      }
+    }
     if (check.tipApplicabilityPath && !hasRequiredMatch && selectedPaths.length === 1 && selectedPaths[0] === tipApplicabilityPath) {
       const suppression = await suppressInapplicableTipCheck(check, repositoryRoot, selectedPaths, delivery);
+      const current = await settleExecutableResult(suppression ?? { id: check.id }, executableScope);
+      if (current.stale) {
+        results.push(current);
+        continue;
+      }
       if (suppression) {
         results.push({
-          ...suppression,
+          ...current,
           matches,
-          scope: verificationScope(repositoryRoot, selectedPaths, delivery, "provider-owned"),
+          scope: current.scope ?? verificationScope(repositoryRoot, selectedPaths, delivery, "provider-owned"),
         });
         continue;
       }
@@ -472,12 +517,13 @@ export async function runAutomaticVerification({
 
     const result = await runVerificationCheckWithRoot(
       check,
-      cwd,
+      executableScope ? repositoryRoot : cwd,
       selectedPaths,
       repositoryRoot,
       sourceByteLimit,
       {
         automaticScope: selectedAutomaticScope,
+        executableScope,
         sourceRecovery,
         reuseExisting,
         fresh,
@@ -487,17 +533,23 @@ export async function runAutomaticVerification({
       },
     );
     if (!result) continue;
+    if (result.stale) {
+      results.push(result);
+      continue;
+    }
     if (projectLint) {
       result.lintBudgetMs = lintBudgetMs ?? DEFAULT_PROJECT_LINT_BUDGET_MS;
     }
-    const scope = result.scope ?? verificationScope(repositoryRoot, selectedPaths, delivery, check.mode === "agentic" ? "semantic-findings" : "provider-owned");
-    results.push({
-      ...result,
-      matches,
-      scope,
-    });
+    const settled = { ...result, matches, scope: result.scope ?? scope };
+    if (publishResult && settled.freshness && ["FAIL", "BLOCKED"].includes(settled.status)) {
+      const current = await revalidateVerificationResult(settled);
+      results.push(current);
+      if (current === settled) await publishResult(current);
+    } else {
+      results.push(settled);
+    }
   }
-  return reportWaivedGate(results, waiver);
+  return revalidateVerificationResults(reportWaivedGate(results, waiver));
 }
 
 export async function runAutomaticVerificationForPaths({
@@ -519,6 +571,7 @@ export async function runAutomaticVerificationForPaths({
   fresh,
   selectionReason,
   waiver,
+  publishResult,
 }) {
   if (reviewScope !== undefined && baseRef === undefined) {
     return [automaticSelectionBlocker(waiver, "Could not inspect base changes", "A delivery review scope requires the actual PR/MR base.")];
@@ -598,6 +651,7 @@ export async function runAutomaticVerificationForPaths({
     fresh,
     selectionReason,
     waiver,
+    publishResult,
   });
 }
 
@@ -610,6 +664,7 @@ export async function runCurrentAutomaticVerification({
   reuseExisting,
   selectionReason,
   waiver,
+  publishResult,
 }) {
   const changeSet = await changedProjectPaths(cwd);
   if (changeSet.error) {
@@ -622,6 +677,7 @@ export async function runCurrentAutomaticVerification({
   return runAutomaticVerification({
     cwd,
     changedPaths: changeSet.paths,
+    renames: changeSet.renames,
     packageDirectory,
     repositoryRoot: changeSet.repositoryRoot,
     maxSourceBytes,
@@ -630,6 +686,7 @@ export async function runCurrentAutomaticVerification({
     reuseExisting,
     selectionReason,
     waiver,
+    publishResult,
   });
 }
 
@@ -661,13 +718,19 @@ export async function changedProjectPaths(cwd) {
     });
     const entries = stdout.split("\0");
     const paths = new Set();
+    const renames = [];
     for (let index = 0; index < entries.length - 1; index += 1) {
       const entry = entries[index];
       const status = entry.slice(0, 2);
-      paths.add(entry.slice(3));
-      if (status.includes("R") || status.includes("C")) paths.add(entries[++index]);
+      const path = entry.slice(3);
+      paths.add(path);
+      if (status.includes("R") || status.includes("C")) {
+        const source = entries[++index];
+        paths.add(source);
+        if (status.includes("R")) renames.push({ from: source, to: path });
+      }
     }
-    return { repositoryRoot: root.repositoryRoot, paths: [...paths].filter(Boolean) };
+    return { repositoryRoot: root.repositoryRoot, paths: [...paths].filter(Boolean), renames };
   } catch (error) {
     return { error: error.message };
   }

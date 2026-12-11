@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -205,6 +206,50 @@ test("when a captured child revision is attributed to a different head, composit
   assert.equal(composed.status, 2);
   assert.equal(composed.stdout, "");
   assert.match(composed.stderr, /does not match the declared PR\/MR checkout and revisions/);
+});
+
+test("when a committed finding becomes stale, composition rejects it from any cwd while its existing report stays readable", async t => {
+  // Arrange
+  const { run, root, target } = await reportFixture(t);
+  const automatic = run(["automatic", "--base", target.baseCommit, "--final-review", "--failures-only"]);
+  const capture = captureId(automatic, "publisher:alignment");
+  const groups = [{ target, captures: [capture] }];
+  const id = reportId(composeReport(run, groups));
+
+  // Act
+  await writeFile(join(target.repositoryRoot, "unrelated.md"), "Not a selected input.\n");
+  const unrelated = run(["report", "compose", "-"], { input: JSON.stringify(groups), workingDirectory: root });
+  assert.equal(reportId(unrelated), id);
+
+  await writeFile(join(target.repositoryRoot, SOURCE_PATH), "// repaired selected source\n");
+  const stale = run(["report", "compose", "-"], { input: JSON.stringify(groups), workingDirectory: root });
+  const historical = run(["report", "show", id, "--evidence", "1"], { workingDirectory: root });
+
+  // Assert
+  assert.equal(stale.status, 2);
+  assert.equal(stale.stdout, "");
+  assert.match(stale.stderr, /capture .* is stale; rerun the check/);
+  assert.equal(historical.stdout, ALIGNMENT_EVIDENCE);
+});
+
+test("when a private automatic capture predates input provenance, it cannot compose a current findings note", async t => {
+  // Arrange
+  const { run, target, recordsDirectory } = await reportFixture(t);
+  const automatic = run(["automatic", "--base", target.baseCommit, "--failures-only"]);
+  const current = captureId(automatic, "publisher:alignment");
+  const record = JSON.parse(await readFile(join(recordsDirectory, `${current}.json`), "utf8"));
+  delete record.result.freshness;
+  const bytes = JSON.stringify(record);
+  const legacy = createHash("sha256").update(bytes).digest("hex");
+  await writeFile(join(recordsDirectory, `${legacy}.json`), bytes, { mode: 0o600 });
+
+  // Act
+  const report = composeReport(run, [{ target, captures: [legacy] }]);
+
+  // Assert
+  assert.equal(report.status, 2);
+  assert.equal(report.stdout, "");
+  assert.match(report.stderr, /cannot prove current executable evidence/);
 });
 
 test("when the exact report file changes, retrieval never substitutes another report", async t => {

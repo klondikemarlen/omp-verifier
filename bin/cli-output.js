@@ -6,6 +6,7 @@ import {
   formatSemanticReviewPage,
   serializeSemanticReviewResults,
 } from "#root/omp-plugin/semantic-review-pages.js";
+import { revalidateVerificationResults } from "#root/omp-plugin/verification-freshness.js";
 
 export function writeJson(value, { pretty = false } = {}) {
   const output = JSON.stringify(value, null, pretty ? 2 : undefined);
@@ -19,6 +20,7 @@ export async function writeResults(results, {
   review = false,
   inlineReviewPage = true,
 } = {}) {
+  results = await revalidateVerificationResults(results);
   if (process.env.OMP_VERIFIER_GENERATION) {
     const generation = JSON.parse(process.env.OMP_VERIFIER_GENERATION);
     results = results.map(result => ({
@@ -27,7 +29,7 @@ export async function writeResults(results, {
     }));
   }
 
-  const hasFailures = results.some(result => result.status === "FAIL" || result.status === "BLOCKED");
+  const hasFailures = results.some(result => result.stale || result.status === "FAIL" || result.status === "BLOCKED");
   let reported = results;
   if (failuresOnly) {
     reported = results.filter(result =>
@@ -49,10 +51,14 @@ export async function writeResults(results, {
     });
   } else if (reporter === "text") {
     output = formatVerificationResults(reported);
-  } else if (review) {
-    output = serializeSemanticReviewResults(reported);
   } else {
-    output = JSON.stringify(reported);
+    const publicResults = reported.map(result => {
+      if (!result.freshness) return result;
+      const publicResult = { ...result };
+      delete publicResult.freshness;
+      return publicResult;
+    });
+    output = review ? serializeSemanticReviewResults(publicResults) : JSON.stringify(publicResults);
   }
 
   if (output) {

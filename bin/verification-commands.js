@@ -8,10 +8,16 @@ import { formatRunTimings, formatVerificationInventory } from "#root/omp-plugin/
 import { explainReviewWait, formatReviewWait } from "#root/omp-plugin/review-wait-report.js";
 import { verifyProjectLint } from "#root/omp-plugin/project-lint.js";
 import { verifyResourceCloseout } from "#root/omp-plugin/resource-closeout.js";
-import { timeVerificationCheck, timeVerificationRun, verificationCancellationSignal } from "#root/omp-plugin/run-timings.js";
+import {
+  publishVerificationFinding,
+  timeVerificationCheck,
+  timeVerificationRun,
+  verificationCancellationSignal,
+} from "#root/omp-plugin/run-timings.js";
 import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
 import { formatRuleAttemptReport, readRuleAttemptReport } from "#root/omp-plugin/rule-attempt-report.js";
 import { validateSourceByteLimit } from "#root/omp-plugin/semantic-context.js";
+import { formatScopedFinding } from "#root/omp-plugin/verification-progress.js";
 import { readTimingHistory } from "#root/omp-plugin/timing-history.js";
 import { defaultPackageDirectory, discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";
 import { withVerificationRestart } from "#root/omp-plugin/verification-restart.js";
@@ -282,8 +288,9 @@ async function verifyAutomatic(paths, options) {
   const cwd = process.cwd();
   let progress;
   if (options.progress || (process.stdout.isTTY && process.stderr.isTTY)) {
-    progress = automaticProgress;
+    progress = createAutomaticProgress();
   }
+  const publishResult = progress || process.env.PI_TOOL_CALL_ID ? publishVerificationFinding : undefined;
 
   const scope = {
     paths: selectedPaths,
@@ -305,41 +312,91 @@ async function verifyAutomatic(paths, options) {
     "automatic",
     scope,
     options,
-    () => automaticResults(cwd, selectedPaths, options, intent, waiver, { githubPr, tipTargetBranch, priorReview }),
+    () => automaticResults(cwd, selectedPaths, options, intent, waiver, { githubPr, tipTargetBranch, priorReview, publishResult }),
     progress,
   );
   await reportSelectedChecks(results, options, waiver);
 }
 
-function writeAutomaticProgress(message) {
-  process.stderr.write(`[verifier progress] ${message}\n`);
-}
+function createAutomaticProgress() {
+  const stderr = process.stderr;
+  const mutable = stderr.isTTY;
+  let findingLine;
+  let renderedRows = 0;
 
-const automaticProgress = {
-  started() {
-    writeAutomaticProgress("Automatic verification started.");
-  },
-  checkStarted(check, elapsedMs) {
-    let details = `${elapsedMs} ms run elapsed`;
-    if (check.timeoutMs !== undefined) {
-      details += `; enforced timeout: ${check.timeoutMs} ms`;
+  function clearFinding() {
+    if (!renderedRows) return;
+
+    stderr.cursorTo(0);
+    if (renderedRows > 1) stderr.moveCursor(0, 1 - renderedRows);
+    stderr.write("\u001b[0J");
+    renderedRows = 0;
+  }
+
+  function drawFinding() {
+    if (!mutable || !findingLine) return;
+
+    const width = Math.max(2, stderr.columns - 1);
+    let column = 0;
+    let display = "";
+    renderedRows = 1;
+    for (const character of `[verifier progress] ${findingLine}`) {
+      const columns = character.codePointAt(0) <= 127 ? 1 : 2;
+      if (column + columns > width) {
+        display += "\n";
+        renderedRows += 1;
+        column = 0;
+      }
+      display += character;
+      column += columns;
     }
+    stderr.write(display);
+  }
 
-    writeAutomaticProgress(`Check ${check.id} started (${details}).`);
-  },
-  checkReturned(check) {
-    writeAutomaticProgress(`Check ${check.id} returned ${check.status} (${check.durationMs} ms check elapsed).`);
-  },
-  checkRestored(check) {
-    writeAutomaticProgress(`Check ${check.id} restored ${check.status} from the interrupted run.`);
-  },
-  cancelled(signal, elapsedMs) {
-    writeAutomaticProgress(`Automatic verification cancelled by ${signal} (${elapsedMs} ms elapsed).`);
-  },
-  finished(elapsedMs, runId) {
-    writeAutomaticProgress(`Automatic verification coordinator finished (${elapsedMs} ms elapsed). Inspect this run: /verifier timings ${runId}`);
-  },
-};
+  function write(message) {
+    clearFinding();
+    stderr.write(`[verifier progress] ${message}\n`);
+    drawFinding();
+  }
+
+  return {
+    started() {
+      write("Automatic verification started.");
+    },
+    checkStarted(check, elapsedMs) {
+      let details = `${elapsedMs} ms run elapsed`;
+      if (check.timeoutMs !== undefined) {
+        details += `; enforced timeout: ${check.timeoutMs} ms`;
+      }
+
+      write(`Check ${check.id} started (${details}).`);
+    },
+    checkReturned(check) {
+      write(`Check ${check.id} returned ${check.status} (${check.durationMs} ms check elapsed).`);
+    },
+    checkRestored(check) {
+      write(`Check ${check.id} restored ${check.status} from the interrupted run.`);
+    },
+    findingChanged(finding, { stale = false } = {}) {
+      clearFinding();
+
+      findingLine = finding ? formatScopedFinding(finding) : undefined;
+      if (stale) {
+        write("Provisional finding withdrawn: selected inputs changed.");
+      } else if (mutable) {
+        drawFinding();
+      } else if (findingLine) {
+        write(findingLine);
+      }
+    },
+    cancelled(signal, elapsedMs) {
+      write(`Automatic verification cancelled by ${signal} (${elapsedMs} ms elapsed).`);
+    },
+    finished(elapsedMs, runId) {
+      write(`Automatic verification coordinator finished (${elapsedMs} ms elapsed). Inspect this run: /verifier timings ${runId}`);
+    },
+  };
+}
 
 // Path/whole-file selectors on a direct invocation are a manual audit, not published review.
 function deliveryReviewScope(options, intent, paths) {
@@ -348,7 +405,7 @@ function deliveryReviewScope(options, intent, paths) {
   if (intent || (!paths.length && !options.wholeFile)) return "commit";
 }
 
-async function automaticResults(cwd, paths, options, intent, waiver, { githubPr, tipTargetBranch, priorReview }) {
+async function automaticResults(cwd, paths, options, intent, waiver, { githubPr, tipTargetBranch, priorReview, publishResult }) {
   let selectionReason = intent?.selectionReason ?? "manual-automatic";
   if (options.finalReview) selectionReason = "full-delivery";
   else if (intent?.selectionReason === "explicit-work-level") selectionReason = `explicit-${intent.level}`;
@@ -363,6 +420,7 @@ async function automaticResults(cwd, paths, options, intent, waiver, { githubPr,
     reuseExisting: !options.fresh && !options.full && !options.finalReview && intent?.level === "normal",
     selectionReason,
     waiver,
+    publishResult,
   };
   let results = [];
   if (waiver?.id === "verification" && (options.worktree || paths.length > 0 || options.base !== undefined)) {
