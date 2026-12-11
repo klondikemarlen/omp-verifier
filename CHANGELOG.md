@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.58.0 - 2026-12-11
+
+- See actionable feedback from scoped executable checks while other checks are still running. Superseded source findings do not count as current advice.
+
 ## 1.57.0 - 2026-12-11
 
 - Keep bare verification and routine advisory checks focused on inexpensive executable checks. Use `verify --tier quality` for deeper manual review; final PR review retains its full scope.

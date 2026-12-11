@@ -20,7 +20,9 @@ try {
     : JSON.parse(process.env.OMP_VERIFIER_PR_SCOPE);
   const cwd = process.cwd();
   const restartDirectory = process.env.OMP_VERIFIER_LINT_RESTART_DIRECTORY;
+  const restartScope = process.env.OMP_VERIFIER_LINT_RESTART_SCOPE;
   delete process.env.OMP_VERIFIER_LINT_RESTART_DIRECTORY;
+  delete process.env.OMP_VERIFIER_LINT_RESTART_SCOPE;
   let restart;
   if (restartDirectory !== undefined) {
     restart = await openRestartUnits(restartDirectory);
@@ -31,6 +33,7 @@ try {
     prScope,
     budgetMs,
     restart,
+    restartScope,
   });
   process.stdout.write(`${JSON.stringify(result)}\n`);
   process.exitCode = result.status === "FAIL" || result.status === "BLOCKED" ? 1 : 0;

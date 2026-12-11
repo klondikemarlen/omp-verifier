@@ -4,6 +4,7 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { hashTimingToolCallId, saveTimingRun } from "#root/omp-plugin/timing-history.js";
+import { isCurrentFinding, observeScopedFinding, scopedFinding } from "#root/omp-plugin/verification-progress.js";
 
 // A manual run dispatches checks concurrently. Keep their clocks independent
 // and avoid threading analytics state through the verification/selection APIs.
@@ -36,6 +37,7 @@ export function markVerificationTimeout(result) {
 function createTimingPublisher(cwd, run) {
   let writing;
   let pending = false;
+  let publishedFinding;
 
   async function flush() {
     while (pending) {
@@ -46,7 +48,13 @@ function createTimingPublisher(cwd, run) {
         ...run,
         checks: [...run.checks],
       };
-      await saveTimingRun(cwd, snapshot).catch(() => {});
+      const replaceFinding = snapshot.finding !== publishedFinding;
+      publishedFinding = snapshot.finding;
+      try {
+        await saveTimingRun(cwd, snapshot, { replaceFinding });
+      } catch {
+        // Timing/progress storage is optional.
+      }
     }
     writing = undefined;
   }
@@ -56,6 +64,53 @@ function createTimingPublisher(cwd, run) {
     writing ??= Promise.resolve().then(flush);
     return writing;
   };
+}
+
+export async function publishVerificationFinding(result) {
+  const context = activeRun.getStore();
+  if (context?.run.command !== "automatic" || context.closed) return;
+
+  const { run, progress, publish } = context;
+  if (!run.toolCallIdHash && !progress?.findingChanged) return;
+
+  const finding = scopedFinding(result);
+  if (!finding) return;
+
+  function withdraw() {
+    if (context.finding !== finding) return;
+
+    context.finding = undefined;
+    context.findingDispose = undefined;
+    progress.findingChanged(undefined, { stale: true });
+    if (run.finding === finding) {
+      run.finding = undefined;
+      publish();
+    }
+  }
+
+  // The widget revalidates its own view of the sidecar before displaying it.
+  // With CLI progress, also watch inputs while the provisional line is visible.
+  let dispose;
+  if (progress?.findingChanged) {
+    dispose = await observeScopedFinding(finding, withdraw);
+    if (!dispose) return;
+  } else if (!await isCurrentFinding(finding)) {
+    return;
+  }
+
+  if (context.closed) {
+    dispose?.();
+    return;
+  }
+
+  context.findingDispose?.();
+  context.findingDispose = dispose;
+  context.finding = finding;
+  progress?.findingChanged?.(finding);
+  if (run.toolCallIdHash) {
+    run.finding = finding;
+    publish();
+  }
 }
 
 export async function timeVerificationRun(cwd, command, execute, progress) {
@@ -75,6 +130,22 @@ export async function timeVerificationRun(cwd, command, execute, progress) {
   const cancellation = isCoordinator() ? new AbortController() : null;
   const publish = createTimingPublisher(cwd, run);
   let interruption;
+  const context = { run, publish, progress, runStarted, signal: cancellation?.signal, closed: false };
+  let findingCleanup;
+
+  function closeFinding() {
+    context.closed = true;
+    context.findingDispose?.();
+    context.findingDispose = undefined;
+    if (context.finding) {
+      context.finding = undefined;
+      progress?.findingChanged?.(undefined);
+    }
+    if (run.finding) {
+      run.finding = undefined;
+      findingCleanup = publish();
+    }
+  }
 
   function stopObserving() {
     process.off("SIGINT", observeCancellation);
@@ -90,6 +161,7 @@ export async function timeVerificationRun(cwd, command, execute, progress) {
     run.coordinatorMs = null;
     run.cancelledAfterMs = Math.round(performance.now() - runStarted);
     run.cancellationSignal = signal;
+    closeFinding();
     progress?.cancelled(signal, run.cancelledAfterMs);
     cancellation.abort();
     await publish();
@@ -104,19 +176,14 @@ export async function timeVerificationRun(cwd, command, execute, progress) {
 
   try {
     progress?.started();
-    const execution = activeRun.run({
-      run,
-      publish,
-      progress,
-      runStarted,
-      signal: cancellation?.signal,
-    }, execute);
+    const execution = activeRun.run(context, execute);
     publish();
     const results = await execution;
     if (interruption) {
       return interruption;
     }
 
+    closeFinding();
     run.coordinatorMs = Math.round(performance.now() - runStarted);
     recordUnexecutedChecks(run, results);
     await publish();
@@ -133,6 +200,8 @@ export async function timeVerificationRun(cwd, command, execute, progress) {
 
     throw error;
   } finally {
+    closeFinding();
+    if (findingCleanup) await findingCleanup;
     if (cancellation && !interruption) stopObserving();
   }
 }
@@ -141,7 +210,7 @@ function recordUnexecutedChecks(run, results) {
   // Selection blockers, suppressed matches, and retained handoff findings
   // can be reported without executing a check during this invocation.
   for (const result of results) {
-    if (!run.checks.some(check => check.id === result.id && check.status === result.status)) {
+    if (!run.checks.some(check => check.id === result.id && (check.status === result.status || result.stale))) {
       // An unmatched manual selector is arbitrary caller input, not an installed check ID.
       const id = run.command === "verify" ? "unidentified" : result.id;
       run.checks.push(checkObservation(id, result, null));

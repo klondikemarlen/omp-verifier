@@ -599,7 +599,7 @@ async function restartArgumentIdentity(cwd, argument) {
   }
 }
 
-async function lintRestartKey(plan) {
+async function lintRestartKey(plan, restartScope) {
   if (plan.restartDisabled || plan.restartArguments?.length > MAX_RESTART_ARGUMENTS) {
     return undefined;
   }
@@ -638,6 +638,7 @@ async function lintRestartKey(plan) {
     }
 
     const identity = JSON.stringify([
+      restartScope,
       plan.cwd,
       plan.language,
       plan.tool,
@@ -682,6 +683,7 @@ export async function verifyProjectLint({
   env = process.env,
   budgetMs = DEFAULT_PROJECT_LINT_BUDGET_MS,
   restart = currentVerificationRestart(),
+  restartScope,
 }) {
   validateProjectLintBudget(budgetMs);
 
@@ -713,7 +715,7 @@ export async function verifyProjectLint({
       plan.repositoryRoot = discovery.repositoryRoot;
       let restartKey;
       if (restart && Date.now() < deadline) {
-        restartKey = await lintRestartKey(plan);
+        restartKey = await lintRestartKey(plan, restartScope);
         const previous = restartKey && await restart.read(restartKey);
         cancellationSignal?.throwIfAborted();
         if (previous?.status === "PASS"
@@ -766,7 +768,7 @@ export async function verifyProjectLint({
       });
       if (completedSuccessfully) {
         outcomes.push(passedLintGroup(group, evidence, outputTruncated));
-        if (restartKey && await lintRestartKey(plan) === restartKey) {
+        if (restartKey && await lintRestartKey(plan, restartScope) === restartKey) {
           cancellationSignal?.throwIfAborted();
 
           await restart.save(restartKey, {

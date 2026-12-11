@@ -5,6 +5,8 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { projectScopedFinding } from "#root/omp-plugin/verification-progress.js";
+
 // Legacy run snapshots retain their workspace and global caps.
 const MAX_WORKSPACE_RECORDS = 50;
 const MAX_SECTION_RECORDS = 500;
@@ -13,10 +15,14 @@ const TIMESTAMP_WIDTH = 16;
 const UUID = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const UUID_PATTERN = new RegExp(`^${UUID}$`);
 const WORKSPACE_RECORD_NAME = new RegExp(`^\\d{${TIMESTAMP_WIDTH}}-${UUID}-([0-9a-f]{64})\\.json$`);
+const PROGRESS_RECORD_NAME = new RegExp(`^\\d{${TIMESTAMP_WIDTH}}-${UUID}-[0-9a-f]{64}\\.json\\.progress$`);
+// Escaping the bounded freshness paths in JSON can expand the descriptor.
+const MAX_PROGRESS_BYTES = 640 * 1024;
+const ORPHAN_PROGRESS_AGE_MS = 60_000;
 const ASSESSMENT_NAME = new RegExp(`^\\d{${TIMESTAMP_WIDTH}}-(${UUID})\\.json$`);
 const COMMANDS = new Set(["verify", "automatic", "handoff check", "lint"]);
 const TERMINAL_STATUSES = new Set(["PASS", "FAIL", "BLOCKED"]);
-const CHECK_STATUSES = new Set([...TERMINAL_STATUSES, "STARTED", "PENDING", "SUPPRESSED", "N/A"]);
+const CHECK_STATUSES = new Set([...TERMINAL_STATUSES, "STARTED", "PENDING", "SUPPRESSED", "SUPERSEDED", "N/A"]);
 const CHECK_ID = /^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
@@ -307,15 +313,27 @@ async function writeRecord(directory, name, record) {
 }
 
 async function pruneWorkspaceRecords(directory) {
-  const names = await recordNames(directory, WORKSPACE_RECORD_NAME, {
-    filesOnly: true,
-  });
+  const entries = await readdir(directory, { withFileTypes: true });
+  const names = [];
+  const progressNames = new Set();
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+
+    if (WORKSPACE_RECORD_NAME.test(entry.name)) {
+      names.push(entry.name);
+    } else if (PROGRESS_RECORD_NAME.test(entry.name)) {
+      progressNames.add(entry.name);
+    }
+  }
+  names.sort().reverse();
   const retainedByWorkspace = new Map();
   let retained = 0;
   // Apply each workspace cap before counting toward the global cap. The sort
   // key is immutable, so a finish cannot promote an old snapshot during pruning.
   for (const name of names) {
     const [, key] = WORKSPACE_RECORD_NAME.exec(name);
+    const progressName = `${name}.progress`;
+    const hasProgress = progressNames.delete(progressName);
     const workspaceCount = retainedByWorkspace.get(key) ?? 0;
     if (workspaceCount < MAX_WORKSPACE_RECORDS && retained < MAX_SECTION_RECORDS) {
       retainedByWorkspace.set(key, workspaceCount + 1);
@@ -323,6 +341,15 @@ async function pruneWorkspaceRecords(directory) {
       continue;
     }
     await unlinkIfPresent(join(directory, name));
+    if (hasProgress) await unlinkIfPresent(join(directory, progressName));
+  }
+
+  // Handles abrupt exits between creation of a companion and the run snapshot.
+  const orphanBefore = Date.now() - ORPHAN_PROGRESS_AGE_MS;
+  for (const name of progressNames) {
+    if (Number(name.slice(0, TIMESTAMP_WIDTH)) < orphanBefore) {
+      await unlinkIfPresent(join(directory, name));
+    }
   }
 }
 
@@ -454,7 +481,7 @@ export function hashTimingToolCallId(toolCallId) {
   return createHash("sha256").update(toolCallId).digest("hex");
 }
 
-export async function saveTimingRun(cwd, record) {
+export async function saveTimingRun(cwd, record, { replaceFinding = false } = {}) {
   const run = projectRun(record);
   const { toolCallIdHash } = record;
   if (run.command === "automatic" && typeof toolCallIdHash === "string" && SHA256_PATTERN.test(toolCallIdHash)) {
@@ -466,6 +493,18 @@ export async function saveTimingRun(cwd, record) {
     create: true,
   });
   const name = recordName(run.startedAt, run.id, key);
+  // Live, owner-private companions are not part of the retained timing record.
+  // The token joins atomic snapshots without presenting an older companion.
+  const finding = record.finding;
+  if (replaceFinding) {
+    const progressName = `${name}.progress`;
+    if (finding) {
+      await writeRecord(directory, progressName, finding).catch(() => {});
+    } else {
+      await unlinkIfPresent(join(directory, progressName)).catch(() => {});
+    }
+  }
+  if (finding) run.findingToken = finding.token;
   await writeRecord(directory, name, run);
   await pruneWorkspaceRecords(directory);
 }
@@ -485,7 +524,7 @@ export async function saveTimingAssessment(assessment) {
   }
 }
 
-export async function watchAutomaticTiming(agentDir, toolCallId, onRun) {
+export async function watchAutomaticTiming(agentDir, toolCallId, onRun, { findings = false } = {}) {
   const toolCallIdHash = hashTimingToolCallId(toolCallId);
   if (!agentDir || !toolCallIdHash) {
     return () => {};
@@ -505,22 +544,35 @@ export async function watchAutomaticTiming(agentDir, toolCallId, onRun) {
       return null;
     }
 
-    return projectRun(record);
+    return {
+      run: projectRun(record),
+      findingToken: findings && isUuid(record.findingToken) ? record.findingToken : undefined,
+    };
   }
 
   async function observeRun(name, key) {
     const read = Symbol();
     pendingReads.set(name, read);
     try {
-      const run = await readRecord(directory, name, projectMatchingRun);
-      if (isDisposed || pendingReads.get(name) !== read || !run || name < latestName) {
+      const observation = await readRecord(directory, name, projectMatchingRun);
+      if (isDisposed || pendingReads.get(name) !== read || !observation || name < latestName) {
         return;
       }
 
+      const { run, findingToken } = observation;
       if (name !== recordName(run.startedAt, run.id, key)) return;
 
+      let finding;
+      if (findingToken) {
+        finding = await readRecord(directory, `${name}.progress`, projectScopedFinding, {
+          maxBytes: MAX_PROGRESS_BYTES,
+        }).catch(() => undefined);
+        if (isDisposed || pendingReads.get(name) !== read || name < latestName) return;
+        if (finding?.token !== findingToken) finding = undefined;
+      }
+
       latestName = name;
-      onRun(run);
+      onRun(run, finding);
     } finally {
       if (pendingReads.get(name) === read) {
         pendingReads.delete(name);

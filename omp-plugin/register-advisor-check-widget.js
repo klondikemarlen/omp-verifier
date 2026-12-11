@@ -1,4 +1,5 @@
 import { watchAutomaticTiming } from "#root/omp-plugin/timing-history.js";
+import { formatScopedFinding, observeScopedFinding } from "#root/omp-plugin/verification-progress.js";
 
 export function registerAdvisorCheckWidget(pi) {
   const observations = new Map();
@@ -10,6 +11,7 @@ export function registerAdvisorCheckWidget(pi) {
     observations.delete(toolCallId);
     setCheckLine(observation, undefined);
     observation.dispose?.();
+    observation.disposeFinding?.();
   }
 
   pi.on("tool_call", async (event, ctx) => {
@@ -31,7 +33,7 @@ export function registerAdvisorCheckWidget(pi) {
     observations.set(toolCallId, observation);
 
     try {
-      const dispose = await watchAutomaticTiming(agentDir, toolCallId, run => {
+      const dispose = await watchAutomaticTiming(agentDir, toolCallId, (run, finding) => {
         if (observations.get(toolCallId) !== observation) return;
 
         if (run.coordinatorMs !== null || run.cancelledAfterMs !== undefined) {
@@ -40,8 +42,13 @@ export function registerAdvisorCheckWidget(pi) {
         }
 
         const check = run.checks.findLast(candidate => candidate.status === "STARTED");
-        setCheckLine(observation, startedCheckLine(check, run.id));
-      });
+        observation.checkLine = startedCheckLine(check, run.id);
+        if (observation.findingToken !== finding?.token) {
+          observeFinding(toolCallId, observation, finding).catch(() => {});
+        } else if (!observation.showingFinding) {
+          setCheckLine(observation, observation.checkLine);
+        }
+      }, { findings: true });
       if (observations.get(toolCallId) === observation) {
         observation.dispose = dispose;
       } else {
@@ -67,6 +74,35 @@ export function registerAdvisorCheckWidget(pi) {
       stopObserving(toolCallId);
     }
   });
+
+  async function observeFinding(toolCallId, observation, finding) {
+    observation.disposeFinding?.();
+    observation.disposeFinding = undefined;
+    observation.findingToken = finding?.token;
+    observation.showingFinding = false;
+    setCheckLine(observation, observation.checkLine);
+    if (!finding) return;
+
+    function isLatest() {
+      return observations.get(toolCallId) === observation && observation.findingToken === finding.token;
+    }
+
+    const dispose = await observeScopedFinding(finding, () => {
+      if (!isLatest()) return;
+
+      observation.showingFinding = false;
+      setCheckLine(observation, observation.checkLine);
+    });
+    if (!dispose) return;
+    if (!isLatest()) {
+      dispose();
+      return;
+    }
+
+    observation.disposeFinding = dispose;
+    observation.showingFinding = true;
+    setCheckLine(observation, formatScopedFinding(finding));
+  }
 }
 
 function startedCheckLine(check, runId) {

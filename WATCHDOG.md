@@ -71,6 +71,8 @@ Run `node {{OMP_VERIFIER_CLI}} automatic --base <actual-PR-base> --reporter text
 
 Routine tip advice is intentionally cheaper than final review. Do not retry a cost-deferred rule by name or switch to `--full` just to obtain a verdict. Keep explicit project requirements, and reserve deeper optional checks for requested quality or final review.
 
+A provisional executable finding is progress, not a terminal result. Do not turn it into a chat message, a blocker note, or approval. If the checked source changes, use the current terminal result rather than quoting earlier progress.
+
 For one-shot PR/MR assessment, pass the confirmed URL (`--github-pr` for GitHub or `--pull-request` for GitLab), `--target-branch`, and the selected `--model`. If the primary has already prepared the exact request, use `assess <request>` with those live target and model options (`--pull-request` for either host), not a second preparation. Keep standard output as the result; send automatic failure or blockage through normal OMP advice and keep success quiet.
 
 For routine GitHub tip checks, pass `--github-pr <confirmed-PR-URL> --target-branch <actual-target-branch>` when preparing the scope, including before handing it to a named reviewer. The coordinator can reuse an equivalent request whether `--base` is a ref or its SHA, but only for the same confirmed PR, target, revisions, and selected evidence.
