@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.60.1 - 2026-12-11
+
+- Manual Budget lint now includes committed changes on a clean GitHub PR checkout without staging files.
+
 ## 1.60.0 - 2026-12-11
 
 - Set the profile’s manual verification tier with `verifier tier` or `/verifier tier`, without invoking a model or running checks.

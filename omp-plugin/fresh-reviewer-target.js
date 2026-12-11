@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
-import { deliveryGit } from "#root/omp-plugin/delivery-git.js";
+import { deliveryGit, gitFields } from "#root/omp-plugin/delivery-git.js";
 
 const execute = promisify(execFile);
 const GITHUB_HOST = "github.com";
@@ -118,6 +118,29 @@ async function projectsOnHost(cwd, host) {
     if (project) projects.add(project);
   }
   return projects;
+}
+
+export async function cleanPullRequestPaths(cwd) {
+  const projects = await projectsOnHost(cwd, GITHUB_HOST);
+  if (!projects.size) return [];
+
+  const head = await resolveCommit(cwd, "HEAD");
+  const bases = new Set();
+  for (const project of projects) {
+    const pulls = await readHost(cwd, "gh", GITHUB_HOST, `repos/${project}/commits/${head}/pulls?per_page=100`, "pull request scope");
+    if (!Array.isArray(pulls) || pulls.length >= 100) throw new Error("Cannot establish the full set of associated pull requests");
+
+    for (const pull of pulls) {
+      if (pull.state !== "open" || pull.head?.sha !== head) continue;
+      if (!COMMIT.test(pull.base?.sha)) throw new Error("The pull request has no usable base commit");
+      bases.add(pull.base.sha);
+    }
+  }
+  if (!bases.size) return [];
+  if (bases.size !== 1) throw new Error("Multiple open pull requests at HEAD have different bases; run lint with explicit paths");
+
+  const [base] = bases;
+  return gitFields(await deliveryGit(cwd, ["diff", "--name-only", "-z", "--no-renames", "--diff-filter=ACMT", `${base}...${head}`, "--"]));
 }
 
 async function resolveCommit(cwd, ref) {

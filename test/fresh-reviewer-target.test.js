@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
 
-import { confirmFreshReviewerTarget } from "#root/omp-plugin/fresh-reviewer-target.js";
+import { cleanPullRequestPaths, confirmFreshReviewerTarget } from "#root/omp-plugin/fresh-reviewer-target.js";
 
 const githubPullRequest = "https://github.com/upstream/project/pull/42";
 const githubEndpoint = "gh api --hostname github.com repos/upstream/project/pulls/42";
@@ -91,6 +91,24 @@ function githubResponse(delivery) {
     },
   };
 }
+
+test("Budget includes earlier committed files on a clean detached pull request head", async t => {
+  const { cwd, delivery, respond } = await fixture(t);
+  await writeFile(join(cwd, "source.js"), "missingName();\n");
+  git(cwd, "add", "source.js");
+  git(cwd, "commit", "--quiet", "-m", "add source");
+  git(cwd, "commit", "--quiet", "--allow-empty", "-m", "later tip");
+  git(cwd, "checkout", "--detach", "--quiet");
+  git(cwd, "remote", "add", "origin", "https://github.com/upstream/project.git");
+  const headCommit = git(cwd, "rev-parse", "HEAD");
+  await respond({
+    [`gh api --hostname github.com repos/upstream/project/commits/${headCommit}/pulls?per_page=100`]: [
+      githubResponse({ ...delivery, headCommit }),
+    ],
+  });
+
+  assert.deepEqual(await cleanPullRequestPaths(cwd), ["source.js"]);
+});
 
 function gitlabResponse(delivery, targetTip) {
   return {
