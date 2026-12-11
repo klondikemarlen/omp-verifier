@@ -155,7 +155,7 @@ Use `verifier tier budget`, `verifier tier balanced`, or `verifier tier quality`
 
 Manual CLI presets (`verify --tier`):
 
-- `budget`: run only provider-labeled `low` executable checks. No semantic preparation or `--model`.
+- `budget`: run only provider-labeled `low` executable checks. No semantic preparation or `--model`. Project lint uses local changes first. On a clean checkout with a GitHub.com remote, it uses `gh` to find an open PR at the exact HEAD and selects paths from its merge base. The base must be available locally. An unavailable or ambiguous comparison is `BLOCKED`; no applicable lint is `N/A`, not a pass.
 - `balanced <check-id>`: run one named low- or medium-cost check with the usual evidence allowance.
 - `quality`: permit every cost class and allow 64,000 source bytes unless `--max-source-bytes` is supplied.
 

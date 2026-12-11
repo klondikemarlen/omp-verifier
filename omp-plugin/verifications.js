@@ -7,7 +7,7 @@ import { prepareSemanticEvaluation } from "#root/omp-plugin/semantic-evaluations
 import { availableTipApplicabilityPath, defaultPackageDirectory, discoverAutomaticVerification, discoverVerificationChecks, projectPath } from "#root/omp-plugin/verification-catalog.js";
 import { captureDeliveryScope } from "#root/omp-plugin/delivery-scope.js";
 import { readViewedPaths } from "#root/omp-plugin/github-viewed-paths.js";
-import { confirmFreshReviewerTarget } from "#root/omp-plugin/fresh-reviewer-target.js";
+import { cleanPullRequestPaths, confirmFreshReviewerTarget } from "#root/omp-plugin/fresh-reviewer-target.js";
 import { deliveryFindingEligibility, verificationScope } from "#root/omp-plugin/finding-scope.js";
 import { MAX_FILE_EVIDENCE_BYTES, MAX_INVENTORY_FILE_BYTES } from "#root/omp-plugin/semantic-project-source.js";
 import { markVerificationTimeout, recordRestoredCheck, timeVerificationCheck, verificationCancellationSignal } from "#root/omp-plugin/run-timings.js";
@@ -280,6 +280,12 @@ async function runVerificationCheckWithRoot(check, cwd, changedPaths, repository
   const delivery = automaticScope?.delivery;
   let environment;
   try {
+    if (isProjectLint && options.manualBudget) {
+      const workspace = await changedProjectPaths(cwd);
+      if (workspace.error) throw new Error(workspace.error);
+
+      changedPaths = workspace.paths.length ? workspace.paths : await cleanPullRequestPaths(workspace.repositoryRoot);
+    }
     environment = verificationEnvironment(changedPaths, delivery, isProjectLint ? restart?.directory : undefined, executableScope?.freshness);
   } catch (error) {
     return blocked(check.id, "Verification could not run", error.message);
@@ -309,6 +315,7 @@ async function runVerificationCheckWithRoot(check, cwd, changedPaths, repository
       lintBudgetMs,
       // Project lint uses SIGTERM to clean up its own linter process group.
       hardTimeout: hardTimeout && !isProjectLint,
+      reportNotApplicable: isProjectLint && options.manualBudget,
     });
     const current = await settleExecutableResult(result, executableScope);
     if (restartKey && current?.status === "PASS") {
@@ -357,7 +364,10 @@ export async function runVerificationChecks(checks, cwd, ids = [], maxSourceByte
       return { id: check.id, status: "SUPPRESSED", summary: `Not run at the ${tier} manual tier` };
     }
 
-    return runVerificationCheckWithRoot(check, cwd, undefined, cwd, maxSourceBytes, { hardTimeout: fastOnly });
+    return runVerificationCheckWithRoot(check, cwd, undefined, cwd, maxSourceBytes, {
+      hardTimeout: fastOnly,
+      manualBudget: tier === "budget",
+    });
   }));
   return [
     ...unknown,
