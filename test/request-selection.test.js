@@ -300,6 +300,7 @@ test("when routine verification finds a fast violation, it reports the finding w
       label: "Slow",
       description: "An expensive delivery check",
       cost: "high",
+      recommendedUse: "routine",
       entry: "./slow.mjs",
       executionScope: "changed-lines",
       pathTriggers: ["**/*.js"],
@@ -349,6 +350,53 @@ console.log(JSON.stringify({ status: "PASS", summary: "Completed the slow check.
     const result = run(...args);
     const slowCheck = JSON.parse(result.stdout).find(({ id }) => id === "publisher:slow");
     assert.equal(slowCheck?.status, "PASS", args.join(" "));
+  }
+});
+
+test("a manual hint in a mixed manifest changes only optional routine selection for that check", async t => {
+  const id = "publisher:manual";
+  const { project, provider, run, intent } = await fixture(t, {
+    optionalExecutionScope: "changed-lines",
+    additionalChecks: [{
+      id, label: "Manual", description: "Intentionally selected check",
+      cost: "low", recommendedUse: "manual", entry: "./manual.mjs",
+      executionScope: "changed-lines", pathTriggers: ["**/*.js"],
+    }],
+  });
+  await writeFile(join(provider, "manual.mjs"), `
+console.log(JSON.stringify({ status: "FAIL", summary: "Manual finding", evidence: process.env.OMP_VERIFIER_CHANGED_PATHS }));
+`);
+  await writeFile(join(project, ".omp-verifier.json"), JSON.stringify({
+    requirements: [{ id, path: "required.js" }],
+  }));
+  const base = commitSources(project, "Baseline", ["source.js", ".omp-verifier.json"]);
+  await writeFile(join(project, "source.js"), "export const value = 2;\n");
+  await writeFile(join(project, "required.js"), "export const required = true;\n");
+  commitSources(project, "Change both paths", ["source.js", "required.js"]);
+  const request = await intent("Review the published tip.");
+
+  const catalog = JSON.parse(run("checks").stdout).checks;
+  assert.equal(catalog.find(check => check.id === id).recommendedUse, "manual");
+  assert.equal(catalog.find(check => check.id === "publisher:optional").recommendedUse, undefined);
+  const bare = JSON.parse(run("verify").stdout);
+  assert.equal(bare.find(check => check.id === id).status, "SUPPRESSED");
+  assert.equal(bare.find(check => check.id === "publisher:optional").status, "FAIL");
+
+  const automatic = ["automatic", "--request", request.handle, "--base", base];
+  const tip = JSON.parse(run(...automatic).stdout);
+  const [deferred, required] = tip.filter(check => check.id === id);
+  assert.equal(deferred.status, "SUPPRESSED");
+  assert.deepEqual(deferred.matches.map(match => match.path), ["source.js"]);
+  assert.equal(required.status, "FAIL");
+  assert.deepEqual(JSON.parse(required.evidence), ["required.js"]);
+  assert.equal(tip.find(check => check.id === "publisher:optional").status, "FAIL");
+
+  for (const args of [
+    ["verify", id], ["verify", "--tier", "budget"], ["verify", id, "--tier", "balanced"],
+    ["verify", "--tier", "quality"], [...automatic, "--full"], [...automatic, "--final-review"],
+  ]) {
+    const results = JSON.parse(run(...args).stdout);
+    assert.equal(results.find(check => check.id === id).status, "FAIL", args.join(" "));
   }
 });
 

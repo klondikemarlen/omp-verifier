@@ -161,6 +161,8 @@ Bare `verify` and ordinary advisor tip reviews favor executable checks labeled `
 
 Use `verify --tier quality` for a deliberate deeper review, or name a check directly. For a final PR or automated merge, use `automatic --base <actual-PR-base> --final-review` to review the cumulative change. Neither a skipped check nor an earlier tip result satisfies that gate.
 
+A provider can set `recommendedUse` per check. `"manual"` defers optional checks in bare `verify` and routine fast tip review. `"routine"` does not bypass the usual cost, time or scope limits. A missing or unrecognized hint leaves that check’s selection unchanged, even when a sibling has a hint. Hints do not change explicit tier or named selection, project requirements, or full/final review. Inspect recognized hints with `checks --reporter json`.
+
 Providers may declare `"cost": "low"`, `"medium"` or `"high"` on each verification manifest entry. Other values are treated as unlabeled. Unlabeled executable checks qualify for balanced; unlabeled semantic checks require quality when selecting by tier. `checks --reporter json` exposes recognized labels. Deferred checks report `SUPPRESSED`, not `PASS`. Semantic checks prepare requests without inference unless you explicitly pass `--model`.
 
 ```text

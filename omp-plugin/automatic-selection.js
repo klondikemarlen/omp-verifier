@@ -76,7 +76,7 @@ function viewedResult(checkId, matches) {
 
 function selectCheckMatches({ check, matches }, { repositoryRoot, suppressions, requiredPathKeys, executionScope, viewedPaths, fastOnly }) {
   const lacksDeliveryScope = executionScope !== undefined && check.mode !== "agentic" && check.executionScope !== executionScope;
-  const deferOptional = fastOnly && !isFastVerificationCheck(check);
+  const deferOptional = fastOnly && (check.recommendedUse === "manual" || !isFastVerificationCheck(check));
   const runnableMatches = [];
   const skippedResults = [];
   const optionalUnscopedMatches = [];
@@ -121,7 +121,7 @@ function selectCheckMatches({ check, matches }, { repositoryRoot, suppressions, 
     skippedResults.push({
       id: check.id,
       status: "SUPPRESSED",
-      summary: "Optional check deferred by fast tip verification",
+      summary: check.recommendedUse === "manual" ? "Provider recommends manual selection" : "Optional check deferred by fast tip verification",
       matches: deferredMatches,
     });
   }

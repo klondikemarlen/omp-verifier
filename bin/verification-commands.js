@@ -125,11 +125,12 @@ function parseSourceByteLimit(value) {
 async function listChecks(options) {
   const { checks, blockedResults } = await discoverVerificationChecks();
   const inventory = {
-    checks: checks.map(({ id, label, description, cost, pathTriggers, mode }) => ({
+    checks: checks.map(({ id, label, description, cost, recommendedUse, pathTriggers, mode }) => ({
       id,
       label,
       description,
       ...(cost && { cost }),
+      ...(recommendedUse && { recommendedUse }),
       ...(pathTriggers ? { pathTriggers } : {}),
       ...(mode === "agentic" ? { mode } : {}),
     })),
