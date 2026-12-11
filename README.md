@@ -157,7 +157,11 @@ Manual CLI presets (`verify --tier`):
 - `balanced <check-id>`: run one named low- or medium-cost check with the usual evidence allowance.
 - `quality`: permit every cost class and allow 64,000 source bytes unless `--max-source-bytes` is supplied.
 
-Providers may declare `"cost": "low"`, `"medium"` or `"high"` on each verification manifest entry. Other values are treated as unlabeled, not as invalid checks. Unlabeled executable checks qualify for balanced; unlabeled semantic checks require quality. `checks --reporter json` exposes recognized labels. A skipped check reports `SUPPRESSED`, not `PASS`. These are selection and evidence presets, not token or time guarantees. Semantic checks prepare requests without inference unless you explicitly pass `--model`. No preset starts an advisor or changes automatic release checks. Omit `--tier` for existing behavior.
+Bare `verify` and ordinary advisor tip reviews favor executable checks labeled `low` with an execution timeout of at most two minutes. This is a per-check limit, not a deadline for the whole command. Bundled project lint qualifies for bare `verify`; its file-wide scope does not qualify for ordinary hunk-only tip review. A tip may have no applicable fast check. Project requirements remain obligations, not optional advice.
+
+Use `verify --tier quality` for a deliberate deeper review, or name a check directly. For a final PR or automated merge, use `automatic --base <actual-PR-base> --final-review` to review the cumulative change. Neither a skipped check nor an earlier tip result satisfies that gate.
+
+Providers may declare `"cost": "low"`, `"medium"` or `"high"` on each verification manifest entry. Other values are treated as unlabeled. Unlabeled executable checks qualify for balanced; unlabeled semantic checks require quality when selecting by tier. `checks --reporter json` exposes recognized labels. Deferred checks report `SUPPRESSED`, not `PASS`. Semantic checks prepare requests without inference unless you explicitly pass `--model`.
 
 ```text
 omp-verifier checks

@@ -25,6 +25,7 @@ async function verificationPackage(t, source) {
         label: "Project lint integration",
         description: "Run project lint through the verifier coordinator",
         entry: "./check.mjs",
+        cost: "low",
         pathTriggers: ["**/*.js"],
       }],
     },

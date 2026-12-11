@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
@@ -72,11 +72,11 @@ async function createSemanticCliProject(t, { source, cost } = {}) {
     PI_CODING_AGENT_DIR: join(root, "agent"),
     OMP_VERIFIER_SEMANTIC_CACHE: cacheDirectory,
   };
-  function run(args, input) {
+  function run(args, input, envOverrides) {
     return spawnSync(process.execPath, [cliPath, ...args], {
       cwd: root,
       encoding: "utf8",
-      env,
+      env: { ...env, ...envOverrides },
       input,
     });
   }
@@ -127,6 +127,50 @@ test("manual cost tiers skip unknown semantic costs until quality is explicitly 
   assert.equal(result.status, "PENDING");
   const request = JSON.parse(await readFile(result.reviewRequest.path, "utf8"));
   assert.equal(request.payload.check.id, id);
+});
+
+test("when only a low-cost semantic provider matches, fast defaults defer it without producing a verdict", async t => {
+  // Arrange
+  const { root, cacheDirectory, run } = await createSemanticCliProject(t, { cost: "low" });
+  await mkdir(cacheDirectory, { mode: 0o700 });
+  const tools = join(root, "tools");
+  await mkdir(tools);
+  await writeFile(join(tools, "omp"), '#!/bin/sh\nprintf "Unexpected OMP launch\\n" > unexpected-reviewer.txt\nexit 1\n', { mode: 0o700 });
+  const base = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+  await writeFile(join(root, "src/policy.js"), policySource.replace("<= 0", "< 1"));
+  execFileSync("git", [
+    "-c", "user.name=Verifier Tests",
+    "-c", "user.email=test@example.com",
+    "-c", "commit.gpgsign=false",
+    "-c", "core.hooksPath=/dev/null",
+    "commit", "--quiet", "-am", "Change validation",
+  ], { cwd: root });
+  const intent = await createRequestIntent({ sessionId: randomUUID(), prompt: "Review the published tip." });
+  t.after(() => rm(dirname(intent.path), { recursive: true, force: true }));
+
+  // Act
+  const manual = run(["verify"]);
+  const tipCommand = ["automatic", "--base", base, "--request", intent.handle];
+  const tip = run(tipCommand);
+  const managedTip = run([...tipCommand, "--model", "advisor"], undefined, {
+    PATH: [tools, process.env.PATH].join(delimiter),
+  });
+
+  // Assert
+  for (const result of [manual, tip, managedTip]) {
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout).map(({ id, status }) => [id, status]), [
+      ["publisher:alignment", "SUPPRESSED"],
+    ]);
+  }
+  assert.deepEqual(await readdir(cacheDirectory), []);
+  await assert.rejects(readFile(join(root, "unexpected-reviewer.txt")), { code: "ENOENT" });
+
+  const quality = run(["verify", "--tier", "quality"]);
+  assert.equal(quality.status, 0, quality.stderr);
+  const [selected] = JSON.parse(quality.stdout);
+  assert.equal(selected.status, "PENDING");
+  assert.equal(selected.reviewRequest.scope.maxSourceBytes, 64_000);
 });
 
 for (const [selection, args] of [

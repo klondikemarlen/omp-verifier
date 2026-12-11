@@ -2,6 +2,7 @@ import { access } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { isFastVerificationCheck } from "#root/omp-plugin/automatic-selection.js";
 import { prepareSemanticEvaluation } from "#root/omp-plugin/semantic-evaluations.js";
 import { availableTipApplicabilityPath, defaultPackageDirectory, discoverAutomaticVerification, discoverVerificationChecks, projectPath } from "#root/omp-plugin/verification-catalog.js";
 import { captureDeliveryScope } from "#root/omp-plugin/delivery-scope.js";
@@ -200,6 +201,7 @@ async function executeVerificationCheck(check, cwd, environment, timeoutMs, {
   entryPath = check.entryPath,
   lintBudgetMs,
   reportNotApplicable,
+  hardTimeout = false,
 } = {}) {
   const args = [entryPath];
   if (lintBudgetMs !== undefined) {
@@ -213,6 +215,7 @@ async function executeVerificationCheck(check, cwd, environment, timeoutMs, {
       cwd,
       env: environment,
       timeout: timeoutMs,
+      killSignal: hardTimeout ? "SIGKILL" : "SIGTERM",
       maxBuffer: MAX_OUTPUT_BYTES,
       signal,
     });
@@ -244,7 +247,7 @@ async function executeVerificationCheck(check, cwd, environment, timeoutMs, {
 }
 
 async function runVerificationCheckWithRoot(check, cwd, changedPaths, repositoryRoot, maxSourceBytes, options = {}) {
-  const { automaticScope, lintBudgetMs } = options;
+  const { automaticScope, lintBudgetMs, hardTimeout } = options;
   if (check.mode === "agentic") {
     return timeVerificationCheck(check.id, () =>
       prepareSemanticCheck(check, cwd, changedPaths, repositoryRoot, maxSourceBytes, options),
@@ -287,7 +290,11 @@ async function runVerificationCheckWithRoot(check, cwd, changedPaths, repository
   }
 
   return timeVerificationCheck(check.id, async () => {
-    const result = await executeVerificationCheck(check, cwd, environment, timeoutMs, { lintBudgetMs });
+    const result = await executeVerificationCheck(check, cwd, environment, timeoutMs, {
+      lintBudgetMs,
+      // Project lint uses SIGTERM to clean up its own linter process group.
+      hardTimeout: hardTimeout && !isProjectLint,
+    });
     if (restart && !isProjectLint && result?.status === "PASS") {
       await restart.save(key, result);
     }
@@ -309,6 +316,7 @@ export async function runVerificationChecks(checks, cwd, ids = [], maxSourceByte
   const byId = new Map(checks.map(check => [check.id, check]));
   const requestedIds = [...new Set(ids)];
   const selected = requestedIds.length === 0 ? checks : requestedIds.map(id => byId.get(id)).filter(Boolean);
+  const fastOnly = requestedIds.length === 0 && tier === undefined && maxSourceBytes === undefined;
   const unknown = requestedIds.filter(id => !byId.has(id)).map(id => {
     if (id === waiver?.id) return waivedVerificationResult(waiver);
 
@@ -316,11 +324,14 @@ export async function runVerificationChecks(checks, cwd, ids = [], maxSourceByte
   });
   const results = await Promise.all(selected.map(check => {
     if (check.id === waiver?.id) return waivedVerificationResult(waiver);
+    if (fastOnly && !isFastVerificationCheck(check)) {
+      return { id: check.id, status: "SUPPRESSED", summary: "Check deferred by fast manual verification" };
+    }
     if (!withinManualTier(check, tier)) {
       return { id: check.id, status: "SUPPRESSED", summary: `Not run at the ${tier} manual tier` };
     }
 
-    return runVerificationCheck(check, cwd, undefined, maxSourceBytes);
+    return runVerificationCheckWithRoot(check, cwd, undefined, cwd, maxSourceBytes, { hardTimeout: fastOnly });
   }));
   return [
     ...unknown,
@@ -396,6 +407,7 @@ export async function runAutomaticVerification({
   priorEvidenceTarget,
   workLevel = "normal",
   full = false,
+  fastOnly = false,
   reuseExisting = false,
   fresh = false,
   selectionReason = "automatic-normal",
@@ -413,6 +425,7 @@ export async function runAutomaticVerification({
     isDelivery: Boolean(delivery),
     reviewScope: delivery?.reviewScope,
     viewedPaths,
+    fastOnly,
   });
   const automaticScope = delivery ? {
     packageDirectory: selectedDirectory,
@@ -470,6 +483,7 @@ export async function runAutomaticVerification({
         fresh,
         selectionReason,
         lintBudgetMs: projectLint ? lintBudgetMs : undefined,
+        hardTimeout: fastOnly && !hasRequiredMatch,
       },
     );
     if (!result) continue;
@@ -500,6 +514,7 @@ export async function runAutomaticVerificationForPaths({
   lintBudgetMs,
   workLevel,
   full,
+  fastOnly,
   reuseExisting,
   fresh,
   selectionReason,
@@ -578,6 +593,7 @@ export async function runAutomaticVerificationForPaths({
     priorEvidenceTarget,
     workLevel,
     full,
+    fastOnly,
     reuseExisting,
     fresh,
     selectionReason,

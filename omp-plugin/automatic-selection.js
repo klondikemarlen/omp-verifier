@@ -1,5 +1,12 @@
 import { isAbsolute, relative, resolve } from "node:path";
 
+const FAST_CHECK_TIMEOUT_MS = 120_000;
+
+export function isFastVerificationCheck(check) {
+  return check.mode !== "agentic" && check.cost === "low"
+    && check.timeoutMs > 0 && check.timeoutMs <= FAST_CHECK_TIMEOUT_MS;
+}
+
 function matchesGlob(path, pattern) {
   let expression = "^";
   for (let index = 0; index < pattern.length; index += 1) {
@@ -67,13 +74,15 @@ function viewedResult(checkId, matches) {
   };
 }
 
-function selectCheckMatches({ check, matches }, { repositoryRoot, suppressions, requiredPathKeys, executionScope, viewedPaths }) {
+function selectCheckMatches({ check, matches }, { repositoryRoot, suppressions, requiredPathKeys, executionScope, viewedPaths, fastOnly }) {
   const lacksDeliveryScope = executionScope !== undefined && check.mode !== "agentic" && check.executionScope !== executionScope;
+  const deferOptional = fastOnly && !isFastVerificationCheck(check);
   const runnableMatches = [];
   const skippedResults = [];
   const optionalUnscopedMatches = [];
   const requiredUnscopedMatches = [];
   let viewedMatches;
+  let deferredMatches;
   let hasRequiredMatch = false;
 
   for (const match of matches) {
@@ -85,6 +94,8 @@ function selectCheckMatches({ check, matches }, { repositoryRoot, suppressions, 
     } else if (!lacksDeliveryScope) {
       if (viewedPaths?.has(match.path) && !isRequired) {
         (viewedMatches ??= []).push(match);
+      } else if (deferOptional && !isRequired) {
+        (deferredMatches ??= []).push(match);
       } else {
         runnableMatches.push(match);
       }
@@ -105,6 +116,14 @@ function selectCheckMatches({ check, matches }, { repositoryRoot, suppressions, 
 
   if (viewedMatches) {
     skippedResults.push(viewedResult(check.id, viewedMatches));
+  }
+  if (deferredMatches) {
+    skippedResults.push({
+      id: check.id,
+      status: "SUPPRESSED",
+      summary: "Optional check deferred by fast tip verification",
+      matches: deferredMatches,
+    });
   }
 
   // Keep these results beside their check so execution preserves reporting order and waivers.
@@ -131,6 +150,7 @@ export function planAutomaticVerification({
   isDelivery = false,
   reviewScope,
   viewedPaths,
+  fastOnly = false,
 }) {
   const checksById = new Map(checks.map(check => [check.id, check]));
   const declaredRequirementIds = new Set(requirements.map(requirement => requirement.id));
@@ -204,7 +224,7 @@ export function planAutomaticVerification({
   }
 
   const selections = Array.from(selectedById.values(), selection => selectCheckMatches(selection, {
-    repositoryRoot, suppressions, requiredPathKeys, executionScope, viewedPaths,
+    repositoryRoot, suppressions, requiredPathKeys, executionScope, viewedPaths, fastOnly,
   }));
   return { results, selections };
 }

@@ -11,7 +11,7 @@ import { createRequestIntent, openRequestWaiverAuthority } from "#root/omp-plugi
 const REPOSITORY_ROOT = process.cwd();
 const CLI = join(REPOSITORY_ROOT, "bin/omp-verifier.js");
 
-async function fixture(t, { optionalExecutionScope, requiredExecutionScope } = {}) {
+async function fixture(t, { optionalExecutionScope, requiredExecutionScope, additionalChecks = [] } = {}) {
   const root = await mkdtemp(join(tmpdir(), "verifier-request-selection-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const project = join(root, "project");
@@ -28,6 +28,7 @@ async function fixture(t, { optionalExecutionScope, requiredExecutionScope } = {
         description: "Optional source check",
         pathTriggers: ["**/*.js"],
         entry: "./optional.mjs",
+        cost: "low",
         executionScope: optionalExecutionScope,
       },
       {
@@ -37,6 +38,7 @@ async function fixture(t, { optionalExecutionScope, requiredExecutionScope } = {
         entry: "./required.mjs",
         executionScope: requiredExecutionScope,
       },
+      ...additionalChecks,
     ] },
   }));
   for (const name of ["optional", "required"]) {
@@ -287,6 +289,139 @@ console.log(JSON.stringify({
   const [overlayBlocker] = JSON.parse(dirtyDelivery.stdout);
   assert.equal(overlayBlocker.status, "BLOCKED");
   assert.match(overlayBlocker.evidence, /working source differs from committed delivery at source\.js/);
+});
+
+test("when routine verification finds a fast violation, it reports the finding without starting a slow optional sibling", async t => {
+  // Arrange
+  const { project, provider, run, intent } = await fixture(t, {
+    optionalExecutionScope: "changed-lines",
+    additionalChecks: [{
+      id: "publisher:slow",
+      label: "Slow",
+      description: "An expensive delivery check",
+      cost: "high",
+      entry: "./slow.mjs",
+      executionScope: "changed-lines",
+      pathTriggers: ["**/*.js"],
+    }],
+  });
+  await writeFile(join(provider, "slow.mjs"), `
+import { appendFileSync } from "node:fs";
+appendFileSync("executed.txt", "slow\\n");
+await new Promise(resolve => setTimeout(resolve, 250));
+console.log(JSON.stringify({ status: "PASS", summary: "Completed the slow check." }));
+`);
+  const base = commitSources(project, "Baseline");
+  await writeFile(join(project, "source.js"), "export const value = 2;\n");
+  commitSources(project, "PR change");
+  const request = await intent("Review the published tip.");
+  const scope = ["automatic", "--base", base];
+
+  // Act
+  const tip = run(...scope, "--request", request.handle, "--progress");
+  const manual = run("verify");
+
+  // Assert
+  assert.equal(tip.status, 1, tip.stderr);
+  assert.deepEqual(JSON.parse(tip.stdout).map(({ id, status }) => [id, status]), [
+    ["publisher:optional", "FAIL"],
+    ["publisher:slow", "SUPPRESSED"],
+  ]);
+  assert.match(tip.stderr, /Check publisher:optional returned FAIL/);
+  assert.doesNotMatch(tip.stderr, /Check publisher:slow started/);
+  assert.equal(manual.status, 1, manual.stderr);
+  assert.deepEqual(JSON.parse(manual.stdout).map(({ id, status }) => [id, status]), [
+    ["publisher:optional", "FAIL"],
+    ["publisher:required", "SUPPRESSED"],
+    ["publisher:slow", "SUPPRESSED"],
+  ]);
+  assert.equal(await readFile(join(project, "executed.txt"), "utf8"), "optional\noptional\n");
+
+  const extendedSelections = [
+    ["verify", "publisher:slow"],
+    ["verify", "--tier", "quality"],
+    ["automatic", "source.js"],
+    scope,
+    [...scope, "--request", request.handle, "--full"],
+    [...scope, "--request", request.handle, "--final-review"],
+  ];
+  for (const args of extendedSelections) {
+    const result = run(...args);
+    const slowCheck = JSON.parse(result.stdout).find(({ id }) => id === "publisher:slow");
+    assert.equal(slowCheck?.status, "PASS", args.join(" "));
+  }
+});
+
+test("when an expensive check has a required tip path, defers its optional paths without skipping the requirement", async t => {
+  // Arrange
+  const { project, provider, run, intent } = await fixture(t, {
+    optionalExecutionScope: "changed-lines",
+    additionalChecks: [{
+      id: "publisher:expensive",
+      label: "Expensive",
+      description: "An expensive check required for selected paths",
+      cost: "medium",
+      entry: "./expensive.mjs",
+      executionScope: "changed-lines",
+      pathTriggers: ["**/*.js"],
+    }],
+  });
+  await writeFile(join(provider, "expensive.mjs"), `
+console.log(JSON.stringify({
+  status: "FAIL",
+  summary: "Found a required violation.",
+  evidence: process.env.OMP_VERIFIER_CHANGED_PATHS,
+}));
+`);
+  await writeFile(join(project, ".omp-verifier.json"), JSON.stringify({
+    requirements: [{ id: "publisher:expensive", path: "required.js" }],
+  }));
+  const base = commitSources(project, "Baseline", ["source.js", ".omp-verifier.json"]);
+  await writeFile(join(project, "source.js"), "export const value = 2;\n");
+  await writeFile(join(project, "required.js"), "export const required = true;\n");
+  commitSources(project, "PR change", ["source.js", "required.js"]);
+  const request = await intent("Review the published tip.");
+
+  // Act
+  const result = run("automatic", "--base", base, "--request", request.handle);
+
+  // Assert
+  assert.equal(result.status, 1, result.stderr);
+  const [deferred, checked] = JSON.parse(result.stdout).filter(({ id }) => id === "publisher:expensive");
+  assert.equal(deferred.status, "SUPPRESSED");
+  assert.deepEqual(deferred.matches.map(({ path }) => path), ["source.js"]);
+  assert.equal(checked.status, "FAIL");
+  assert.deepEqual(JSON.parse(checked.evidence), ["required.js"]);
+});
+
+test("when a fast executable ignores SIGTERM, bare verification still times out without accepting its late result", async t => {
+  // Arrange
+  const { project, provider, run } = await fixture(t, {
+    additionalChecks: [{
+      id: "publisher:deadline",
+      label: "Deadline",
+      description: "An executable that does not stop on SIGTERM",
+      cost: "low",
+      entry: "./deadline.mjs",
+      timeoutMs: 500,
+    }],
+  });
+  await writeFile(join(provider, "deadline.mjs"), `
+import { writeFileSync } from "node:fs";
+process.on("SIGTERM", () => writeFileSync("soft-timeout.txt", "Provider is still running."));
+await new Promise(resolve => setTimeout(resolve, 1500));
+console.log(JSON.stringify({ status: "PASS", summary: "Reported after the deadline." }));
+`);
+
+  // Act
+  const result = run("verify");
+
+  // Assert
+  assert.equal(result.status, 1, result.stderr);
+  const check = JSON.parse(result.stdout).find(({ id }) => id === "publisher:deadline");
+  assert.equal(check.status, "BLOCKED");
+  assert.match(check.summary, /timed out/);
+  await assert.rejects(readFile(join(project, "soft-timeout.txt")), { code: "ENOENT" });
 });
 
 for (const mode of ["escalated", "manual", "default", "rearchitecture"]) {
