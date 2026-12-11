@@ -113,6 +113,20 @@ async function cacheSnapshot(directory) {
   return snapshot;
 }
 
+test("a saved tier controls manual selection unless overridden for a single run", async t => {
+  const { run } = await createSemanticCliProject(t);
+  const id = "publisher:alignment";
+  assert.equal(run(["tier", "budget"]).status, 0);
+  assert.equal(run(["verify", id, "--model", "advisor"]).status, 2);
+  assert.equal(JSON.parse(run(["verify", id]).stdout)[0].status, "SUPPRESSED");
+  assert.equal(JSON.parse(run(["verify", id, "--tier", "quality"]).stdout)[0].status, "PENDING");
+  assert.equal(JSON.parse(run(["verify", id]).stdout)[0].status, "SUPPRESSED");
+  assert.equal(run(["tier", "balanced"]).status, 0);
+  assert.match(run(["verify"]).stderr, /one named check/);
+  assert.equal(run(["tier", "quality"]).status, 0);
+  assert.equal(JSON.parse(run(["verify", id]).stdout)[0].status, "PENDING");
+});
+
 test("manual cost tiers skip unknown semantic costs until quality is explicitly requested", async t => {
   const { run, cacheDirectory } = await createSemanticCliProject(t, { cost: undefined });
   await mkdir(cacheDirectory, { mode: 0o700 });
