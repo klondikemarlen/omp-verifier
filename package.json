@@ -1,6 +1,6 @@
 {
   "name": "omp-verifier",
-  "version": "1.56.0",
+  "version": "1.57.0",
   "description": "Run evidence-first verification from the command line or an OMP advisor.",
   "type": "module",
   "license": "MIT",
@@ -45,6 +45,7 @@
     "verifications": [
       {
         "id": "verifier:project-lint",
+        "cost": "low",
         "label": "Project Lint",
         "description": "Discover and run existing project linters for JavaScript/TypeScript, Ruby, Go, Python, and Shell without provisioning tools.",
         "entry": "./omp-plugin/project-lint-check.mjs",

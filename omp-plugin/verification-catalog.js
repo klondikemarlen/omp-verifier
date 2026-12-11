@@ -398,6 +398,7 @@ export async function discoverAutomaticVerification({
   isDelivery = false,
   reviewScope,
   viewedPaths,
+  fastOnly,
 }) {
   packageDirectory = resolve(packageDirectory);
   let paths;
@@ -435,6 +436,7 @@ export async function discoverAutomaticVerification({
     isDelivery,
     reviewScope,
     viewedPaths: exactViewedPaths,
+    fastOnly,
   });
   return {
     results: [...blockedResults, ...policyBlocks, ...plan.results],

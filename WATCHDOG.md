@@ -69,6 +69,8 @@ For an eligible PR review with current authored edits, resolve candidate paths a
 
 Run `node {{OMP_VERIFIER_CLI}} automatic --base <actual-PR-base> --reporter text --failures-only` with the current host-injected `--request` in the owning checkout. Ordinary review compares the published tip with its first parent, limited to PR paths. Transcript hints do not select drafts. For the final pre-merge review, add `--final-review` to review accumulated hunks from the PR merge base; a commit verdict cannot satisfy that gate. `--full` selects all applicable checks without widening either comparison. Reconfirm live target, base and head before relying on a result.
 
+Routine tip advice is intentionally cheaper than final review. Do not retry a cost-deferred rule by name or switch to `--full` just to obtain a verdict. Keep explicit project requirements, and reserve deeper optional checks for requested quality or final review.
+
 For one-shot PR/MR assessment, pass the confirmed URL (`--github-pr` for GitHub or `--pull-request` for GitLab), `--target-branch`, and the selected `--model`. If the primary has already prepared the exact request, use `assess <request>` with those live target and model options (`--pull-request` for either host), not a second preparation. Keep standard output as the result; send automatic failure or blockage through normal OMP advice and keep success quiet.
 
 For routine GitHub tip checks, pass `--github-pr <confirmed-PR-URL> --target-branch <actual-target-branch>` when preparing the scope, including before handing it to a named reviewer. The coordinator can reuse an equivalent request whether `--base` is a ref or its SHA, but only for the same confirmed PR, target, revisions, and selected evidence.

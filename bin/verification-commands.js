@@ -39,7 +39,7 @@ export function registerVerificationCommands(program) {
   addReportingOptions(timings).action(showTimings);
 
   const verify = program.command("verify [check-id...]")
-    .description("Run selected installed checks, or all checks when no IDs are supplied")
+    .description("Run named checks, or fast low-cost executable checks by default")
     .addOption(new Option("--tier <tier>", "limit manual check selection by cost").choices(["budget", "balanced", "quality"]))
     .option("--fresh", freshDescription)
     .option("--max-source-bytes <bytes>", "source capture budget (16000–256000)", parseSourceByteLimit);
@@ -158,6 +158,11 @@ async function verifyChecks(ids, options) {
   if (options.tier === "budget" && options.model) throw new Error("Budget verification cannot use --model");
   if (options.tier === "balanced" && ids.length !== 1) throw new Error("Balanced verification requires one named check");
 
+  let tier = options.tier;
+  if (tier === undefined && ids.length === 0 && options.model) {
+    tier = "quality";
+  }
+
   let maxSourceBytes = options.maxSourceBytes ?? undefined;
   if (maxSourceBytes === undefined && options.tier === "quality") maxSourceBytes = 64000;
 
@@ -172,7 +177,7 @@ async function verifyChecks(ids, options) {
   const cwd = process.cwd();
   const scope = {
     ids,
-    tier: options.tier,
+    tier,
     maxSourceBytes,
     request: options.request,
     waiver,
@@ -180,7 +185,7 @@ async function verifyChecks(ids, options) {
   const results = await runRestartableCommand("verify", scope, options, () => runInstalledVerificationChecks({
     cwd,
     ids,
-    tier: options.tier,
+    tier,
     maxSourceBytes,
     waiver,
   }));
@@ -365,6 +370,9 @@ async function automaticResults(cwd, paths, options, intent, waiver, { githubPr,
   } else if (options.worktree) {
     results = await runCurrentAutomaticVerification(verification);
   } else if (paths.length > 0 || options.base !== undefined) {
+    const reviewScope = deliveryReviewScope(options, intent, paths);
+    const fastOnly = reviewScope === "commit" && intent?.level === "normal" && !options.full
+      && options.maxSourceBytes === undefined;
     results = await runAutomaticVerificationForPaths({
       ...verification,
       changedPaths: paths,
@@ -372,7 +380,8 @@ async function automaticResults(cwd, paths, options, intent, waiver, { githubPr,
       githubPr,
       tipTargetBranch,
       priorReview,
-      reviewScope: deliveryReviewScope(options, intent, paths),
+      reviewScope,
+      fastOnly,
       wholeFilePaths: options.wholeFile,
     });
   } else if (options.full && options.closeout === undefined) {

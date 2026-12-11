@@ -178,6 +178,9 @@ async function githubTipFixture(t, initialPrompt = "Review the published tip.") 
   git("branch", "-f", "main", base);
   git("commit", "--quiet", "-am", "Change validation");
   git("remote", "add", "origin", "https://github.com/example/project.git");
+  await writeFile(join(root, ".omp-verifier.json"), JSON.stringify({
+    requirements: [{ id: "publisher:alignment", path: "src/*.js" }],
+  }));
   const head = git("rev-parse", "HEAD");
   const tools = join(root, "tools");
   await mkdir(tools);

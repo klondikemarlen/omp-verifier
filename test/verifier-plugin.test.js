@@ -350,6 +350,12 @@ assert.match(checksMessage, /BLOCKED publisher-duplicate:check/);
 assert.match(checksMessage, /Run checks: \/verifier verify/);
 
 await verifier.handler("verify", { ...ctx, cwd: verificationCwd, verificationPackageDirectory });
+assert.match(registrations.notices.at(-1).message, /SUPPRESSED publisher-pass:check/);
+
+await verifier.handler(
+  "verify publisher-pass:check publisher-pi-only:check publisher-fail:check publisher-missing-entry:check publisher-nonzero:check publisher-invalid:check publisher-symlink:check publisher-timeout:check publisher-duplicate:check",
+  { ...ctx, cwd: verificationCwd, verificationPackageDirectory },
+);
 const verificationMessage = registrations.notices.at(-1).message;
 assert.match(verificationMessage, /PASS publisher-pass:check/);
 assert.match(verificationMessage, /PASS publisher-pi-only:check/);

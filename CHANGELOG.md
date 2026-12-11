@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.57.0 - 2026-12-11
+
+- Keep bare verification and routine advisory checks focused on inexpensive executable checks. Use `verify --tier quality` for deeper manual review; final PR review retains its full scope.
+
 ## 1.56.0 - 2026-12-10
 
 - Use `timings --rules` to compare retained one-shot reviewer durations, outcomes, and observed token usage without running a check.
