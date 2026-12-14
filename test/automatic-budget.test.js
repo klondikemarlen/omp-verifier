@@ -22,7 +22,7 @@ async function until(read) {
   assert.fail("Expected Automatic Budget state was not observed");
 }
 
-async function fixture(t) {
+async function fixture(t, otherCheckout) {
   const cwd = await projectFixture(t);
   const file = join(cwd, "answer.js");
   const evidence = join(cwd, "node_modules", "started");
@@ -60,7 +60,10 @@ export default [{ rules: { 'no-undef': 'error' } }];
   const events = new Map();
   const widgets = [];
   const ctx = { cwd, mode: "tui", agent: { kind: "main" }, ui: { setWidget: (_key, lines) => widgets.push(lines) } };
-  registerAutomaticBudget({ on: (event, handler) => events.set(event, handler) }, cwd);
+  registerAutomaticBudget({ on: (event, handler) => events.set(event, handler) }, [
+    cwd,
+    ...(otherCheckout ? [otherCheckout] : []),
+  ]);
   t.after(() => events.get("session_shutdown")());
 
   return {
@@ -151,6 +154,30 @@ test("when lint is slow, admits the next turn, coalesces edits and suppresses th
   // Assert
   assert.equal(project.widgets.filter((lines) => lines?.some((line) => /^FAIL|^BLOCKED/.test(line))).length, 0);
   assert.equal(await readFile(project.file, "utf8"), good);
+});
+
+test("when an editing turn moves to a second selected checkout, does not publish the first checkout's findings there", async (t) => {
+  // Arrange
+  const other = await fixture(t);
+  const project = await fixture(t, other.cwd);
+  await writeFile(project.gate, "hold");
+  await project.begin();
+  await writeFile(project.file, "export const answer = firstCheckoutOnly;\n");
+  project.end();
+  await until(() => project.invocations());
+
+  // Act
+  await project.begin({ cwd: other.cwd });
+  await writeFile(other.file, "export const answer = secondCheckoutOnly;\n");
+  project.end({}, { cwd: other.cwd });
+  await project.begin({ cwd: other.cwd });
+  await unlink(project.gate);
+  const finding = await until(() => project.widgets.find((lines) => lines?.includes("FAIL verifier:project-lint")));
+
+  // Assert
+  assert.match(finding.join("\n"), /secondCheckoutOnly/);
+  assert.doesNotMatch(finding.join("\n"), /firstCheckoutOnly/);
+  assert.equal(await other.invocations(), 1);
 });
 
 test("when another checkout or advisor changes a file, starts no checks", async (t) => {
