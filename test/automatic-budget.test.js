@@ -19,7 +19,7 @@ async function until(read) {
 
     await delay(20);
   }
-  assert.fail("Expected Automatic Budget state was not observed");
+  assert.fail("Expected automatic verification state was not observed");
 }
 
 async function fixture(t, otherCheckout) {

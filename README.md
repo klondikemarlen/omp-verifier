@@ -46,9 +46,9 @@ verifier tier budget
 
 In a fresh OMP session, use `/verifier verify` when you want results. Budget runs executable checks without a semantic reviewer. Ordinary edits do not start Verifier, and the plugin does not add verification instructions to the primary prompt. Mode controls activation; tier controls explicitly requested checks. `/verifier mode` and `/verifier tier` show the saved choices. To opt back into background review, select `/verifier mode advisor` and start a new OMP process. Existing processes retain their loaded extensions. Independently configured project advisors are not removed.
 
-**To try Automatic Budget**, run `/verifier mode automatic-budget` in each Git checkout you want to opt in and start a fresh OMP session. Adding a checkout keeps the others selected; unselected checkouts stay manual. Run `/verifier mode automatic-budget remove` in a checkout to opt it out, or `/verifier mode command-only` to opt out everywhere, then restart OMP. The CLI accepts the same mode arguments.
+**For automatic checks**, run `/verifier mode automatic` in each Git checkout you want to opt in and start a fresh OMP session. Adding a checkout keeps the others selected; unselected checkouts stay manual. Run `/verifier mode automatic remove` in a checkout to opt it out, or `/verifier mode command-only` to opt out everywhere, then restart OMP. The CLI accepts the same mode arguments. Checkouts saved under the former `automatic-budget` mode carry over.
 
-After a turn changes files in a selected checkout, formatting and lint run without a reviewer. Each has a 30-second outer deadline, and a newer change supersedes an older result. Failures and blockers appear in one editor widget; passing results stay quiet. Neither project-required reviews nor semantic checks are satisfied.
+After a turn changes files in a selected checkout, formatting and lint run without a reviewer, regardless of the saved manual tier. Each has a 30-second outer deadline, and a newer change supersedes an older result. Failures and blockers appear in one editor widget; passing results stay quiet. Neither project-required reviews nor semantic checks are satisfied.
 
 In advisor mode, the user-level roster is reconciled to this shape while preserving other advisors:
 
@@ -120,8 +120,8 @@ Each requirement names its trigger, check id, quality standard, executable narro
 /verifier verify
 /verifier verify <check-id...>
 /verifier checks
-/verifier mode [command-only|automatic-budget|advisor]
-/verifier mode automatic-budget remove
+/verifier mode [command-only|automatic|advisor]
+/verifier mode automatic remove
 /verifier tier [budget|balanced|quality|reset]
 /verifier uninstall
 /verifier timings [<run-id|full-head-sha>]
@@ -139,7 +139,7 @@ Each requirement names its trigger, check id, quality standard, executable narro
 
 `/verifier` and `/verifier status` show what applies in the current session and checkout: on-demand checks, automatic formatting and lint, or model-assisted advisor mode. A saved change that needs a restart is shown separately. Status does not say that any check passed or that an advisor is running; use `/advisor status` for advisor activity.
 
-Use `/verifier status --details` for the loaded version, active and saved checkout paths, advisor names, and the runtime generation. The loaded plugin and selected coordinator can have different versions. Type the start of a maintenance command (`timings`, `generation`, or `closeout`) to complete it. `/verifier uninstall` removes only Verifier-managed advisor setup; it does not uninstall the package or turn off Automatic Budget.
+Use `/verifier status --details` for the loaded version, active and saved checkout paths, advisor names, and the runtime generation. The loaded plugin and selected coordinator can have different versions. Type the start of a maintenance command (`timings`, `generation`, or `closeout`) to complete it. `/verifier uninstall` removes only Verifier-managed advisor setup; it does not uninstall the package or turn off automatic verification.
 
 Use `/verifier status --usage` to see how often each menu option was invoked across projects in your current OMP profile. The report separates bare `/verifier` from explicit `status` and shows when observation began. See [command usage](docs/references/verifier-concepts-reference.md#command-usage) for what counts and what stays private.
 

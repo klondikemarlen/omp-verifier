@@ -551,7 +551,10 @@ assert.match(
 
 await verifier.handler("uninstall", { ...ctx, cwd: repo, agentDir });
 assert.match(registrations.notices.at(-1).message, /^Verifier advisor cleanup completed\./);
-assert.match(registrations.notices.at(-1).message, /The plugin, Automatic Budget, and project setup are unchanged\./);
+assert.match(
+  registrations.notices.at(-1).message,
+  /The plugin, automatic verification, and project setup are unchanged\./,
+);
 globalWatchdog = await readFile(globalWatchdogPath, "utf8");
 assert.match(globalWatchdog, /name: default/);
 assert.match(globalWatchdog, /name: learner/);

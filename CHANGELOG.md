@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.66.0 - 2026-12-14
+
+- Use `mode automatic` to run formatting and lint after edits. Existing checkout selections carry over; the manual verification tier is unchanged.
+
 ## 1.65.1 - 2026-12-14
 
 - Let the installed one-shot reviewer open and assess its owned successor. Other requests remain outside its session.
