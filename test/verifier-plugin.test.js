@@ -4,37 +4,46 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { uninstallGlobalVerifier } from "#root/omp-plugin/global-verifier.js";
-import verifierPlugin from "#root/omp-plugin/index.js";
 import { discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";
 import { runAutomaticVerification, runVerificationChecks } from "#root/omp-plugin/verifications.js";
+
+import verifierPlugin from "#root/omp-plugin/index.js";
 
 const startupAgentDir = await mkdtemp(join(tmpdir(), "omp-verifier-startup-"));
 const registrations = { commands: new Map(), events: new Map(), notices: [], messages: [] };
 const pi = {
-  pi: { getAgentDir() { return startupAgentDir; } },
+  pi: {
+    getAgentDir() {
+      return startupAgentDir;
+    },
+  },
   setLabel() {},
-  on(event, handler) { registrations.events.set(event, handler); },
-  registerCommand(name, command) { registrations.commands.set(name, command); },
+  on(event, handler) {
+    registrations.events.set(event, handler);
+  },
+  registerCommand(name, command) {
+    registrations.commands.set(name, command);
+  },
   registerMessageRenderer() {},
-  sendMessage(message, options) { registrations.messages.push({ message, options }); },
+  sendMessage(message, options) {
+    registrations.messages.push({ message, options });
+  },
 };
-const ctx = { ui: { notify(message, level) { registrations.notices.push({ message, level }); } } };
+const ctx = {
+  ui: {
+    notify(message, level) {
+      registrations.notices.push({ message, level });
+    },
+  },
+};
 
 await verifierPlugin(pi);
 
 const verifier = registrations.commands.get("verifier");
-assert.deepEqual(verifier.getArgumentCompletions("").map(item => item.label), [
-  "status",
-  "checks",
-  "verify",
-  "tier",
-  "timings",
-  "demo",
-  "uninstall",
-  "generation",
-  "closeout",
-  "waive",
-]);
+assert.deepEqual(
+  verifier.getArgumentCompletions("").map((item) => item.label),
+  ["status", "checks", "verify", "tier", "mode", "timings", "demo", "uninstall", "generation", "closeout", "waive"],
+);
 assert.equal(verifier.getArgumentCompletions("verify "), null);
 
 assert.equal(verifier.getArgumentCompletions("status --det")[0].value, "status --details");
@@ -53,7 +62,7 @@ assert.match(retainedStatus.message.content, /Project roster: No project-specifi
 assert.match(retainedStatus.message.content, /Live activity: Run \/advisor status\./);
 assert.match(retainedStatus.message.content, /Setup details: Run \/verifier status --details\./);
 assert.doesNotMatch(retainedStatus.message.content, /Generation ID:|Generation digest:|WATCHDOG/);
-assert.ok(retainedStatus.message.content.split("\n").every(line => line.length <= 80));
+assert.ok(retainedStatus.message.content.split("\n").every((line) => line.length <= 80));
 assert.equal(registrations.notices.length, 0);
 
 await verifier.handler("status", { ...ctx, cwd: startupProject, hasUI: false });
@@ -65,60 +74,73 @@ assert.match(registrations.notices.at(-1).message, /^Verifier preview unavailabl
 assert.equal(registrations.messages.length, 1);
 
 const registryRoot = await mkdtemp(join(tmpdir(), "omp-verifier-registry-"));
-const registryPackageDirectory = join(registryRoot, "node_modules");
-await mkdir(registryPackageDirectory);
+const registryPackageDirectory = join(registryRoot, "plugins", "node_modules");
+await mkdir(registryPackageDirectory, { recursive: true });
 await writeFile(
-  join(registryRoot, "package.json"),
+  join(registryRoot, "plugins", "package.json"),
   JSON.stringify({ name: "omp-plugins", dependencies: { "publisher-registry": "1.0.0" } }),
 );
 
 const verificationCwd = await mkdtemp(join(tmpdir(), "omp-verifier-check-cwd-"));
 const verificationPackageDirectory = await mkdtemp(join(tmpdir(), "omp-verifier-packages-"));
-async function writeVerificationPackage(name, verifications, files = {}, packageDirectory = verificationPackageDirectory) {
+async function writeVerificationPackage(
+  name,
+  verifications,
+  files = {},
+  packageDirectory = verificationPackageDirectory,
+) {
   const packagePath = join(packageDirectory, name);
   await mkdir(packagePath, { recursive: true });
   await writeFile(
     join(packagePath, "package.json"),
-    JSON.stringify({ name, omp: { extensions: ["./index.js"], verifications } }),
+    JSON.stringify({ name, version: "1.0.0", omp: { extensions: ["./index.js"], verifications } }),
   );
   for (const [file, content] of Object.entries(files)) await writeFile(join(packagePath, file), content);
 }
 
-const jsonResult = (result, exitCode) => `process.stdout.write(${JSON.stringify(JSON.stringify(result))});${exitCode === undefined ? "" : `\nprocess.exitCode = ${exitCode};`}\n`;
+const jsonResult = (result, exitCode) =>
+  `process.stdout.write(${JSON.stringify(JSON.stringify(result))});${exitCode === undefined ? "" : `\nprocess.exitCode = ${exitCode};`}\n`;
 await writeVerificationPackage(
   "publisher-pass",
-  [{
-    id: "publisher-pass:check",
-    label: "Pass check",
-    description: "A passing check",
-    entry: "./pass.mjs",
-    pathTriggers: ["tests/**"],
-  }],
+  [
+    {
+      id: "publisher-pass:check",
+      label: "Pass check",
+      description: "A passing check",
+      entry: "./pass.mjs",
+      pathTriggers: ["tests/**"],
+    },
+  ],
   { "pass.mjs": jsonResult({ status: "PASS", summary: "The check passed", evidence: "fixture passed" }) },
 );
 await writeVerificationPackage(
   "publisher-scoped",
-  [{
-    id: "publisher-scoped:check",
-    label: "Scoped check",
-    description: "A check that records automatic paths",
-    entry: "./scoped.mjs",
-    executionScope: "changed-files",
-    pathTriggers: ["tests/**"],
-  }],
+  [
+    {
+      id: "publisher-scoped:check",
+      label: "Scoped check",
+      description: "A check that records automatic paths",
+      entry: "./scoped.mjs",
+      executionScope: "changed-files",
+      pathTriggers: ["tests/**"],
+    },
+  ],
   {
-    "scoped.mjs": 'const paths = process.env.OMP_VERIFIER_CHANGED_PATHS || "manual";\nprocess.stdout.write(JSON.stringify({ status: "PASS", summary: "The scoped check passed", evidence: paths }));\n',
+    "scoped.mjs":
+      'const paths = process.env.OMP_VERIFIER_CHANGED_PATHS || "manual";\nprocess.stdout.write(JSON.stringify({ status: "PASS", summary: "The scoped check passed", evidence: paths }));\n',
   },
 );
 await writeVerificationPackage(
   "publisher-unrelated",
-  [{
-    id: "publisher-unrelated:check",
-    label: "Unrelated check",
-    description: "A check for source files only",
-    entry: "./unrelated.mjs",
-    pathTriggers: ["src/**"],
-  }],
+  [
+    {
+      id: "publisher-unrelated:check",
+      label: "Unrelated check",
+      description: "A check for source files only",
+      entry: "./unrelated.mjs",
+      pathTriggers: ["src/**"],
+    },
+  ],
   { "unrelated.mjs": jsonResult({ status: "PASS", summary: "The unrelated check passed" }) },
 );
 const piOnlyPackagePath = join(verificationPackageDirectory, "publisher-pi-only");
@@ -129,26 +151,38 @@ await writeFile(
     name: "publisher-pi-only",
     pi: { extensions: ["./index.js"] },
     omp: {
-      verifications: [{
-        id: "publisher-pi-only:check",
-        label: "Pi-only check",
-        description: "A pi-only plugin check",
-        entry: "./pi-only.mjs",
-      }],
+      verifications: [
+        {
+          id: "publisher-pi-only:check",
+          label: "Pi-only check",
+          description: "A pi-only plugin check",
+          entry: "./pi-only.mjs",
+        },
+      ],
     },
   }),
 );
-await writeFile(join(piOnlyPackagePath, "pi-only.mjs"), jsonResult({ status: "PASS", summary: "The pi-only check passed" }));
+await writeFile(
+  join(piOnlyPackagePath, "pi-only.mjs"),
+  jsonResult({ status: "PASS", summary: "The pi-only check passed" }),
+);
 await writeVerificationPackage(
   "publisher-fail",
-  [{
-    id: "publisher-fail:check",
-    label: "Fail check",
-    description: "A failing check",
-    entry: "./fail.mjs",
-    pathTriggers: ["tests/**"],
-  }],
-  { "fail.mjs": jsonResult({ status: "FAIL", summary: "The check failed", evidence: "fixture failed", nextCheck: "inspect fixture" }, 1) },
+  [
+    {
+      id: "publisher-fail:check",
+      label: "Fail check",
+      description: "A failing check",
+      entry: "./fail.mjs",
+      pathTriggers: ["tests/**"],
+    },
+  ],
+  {
+    "fail.mjs": jsonResult(
+      { status: "FAIL", summary: "The check failed", evidence: "fixture failed", nextCheck: "inspect fixture" },
+      1,
+    ),
+  },
 );
 await writeVerificationPackage(
   "publisher-duplicate-one",
@@ -172,27 +206,32 @@ await writeVerificationPackage(
 );
 await writeVerificationPackage(
   "publisher-timeout",
-  [{ id: "publisher-timeout:check", label: "Timeout check", description: "Timed out check", entry: "./timeout.mjs", timeoutMs: 10 }],
+  [
+    {
+      id: "publisher-timeout:check",
+      label: "Timeout check",
+      description: "Timed out check",
+      entry: "./timeout.mjs",
+      timeoutMs: 10,
+    },
+  ],
   { "timeout.mjs": 'setTimeout(() => process.stdout.write("{}"), 1000);\n' },
 );
-await writeVerificationPackage(
-  "publisher-traversal",
-  [{ id: "publisher-traversal:check", label: "Traversal check", description: "Unsafe entry", entry: "./../escape.mjs" }],
-);
-await writeVerificationPackage(
-  "publisher-invalid-scope",
-  [{
+await writeVerificationPackage("publisher-traversal", [
+  { id: "publisher-traversal:check", label: "Traversal check", description: "Unsafe entry", entry: "./../escape.mjs" },
+]);
+await writeVerificationPackage("publisher-invalid-scope", [
+  {
     id: "publisher-invalid-scope:check",
     label: "Invalid execution scope",
     description: "An execution scope must be a string.",
     entry: "./check.mjs",
     executionScope: ["changed-files"],
-  }],
-);
-await writeVerificationPackage(
-  "publisher-missing-entry",
-  [{ id: "publisher-missing-entry:check", label: "Missing entry", description: "Missing entry", entry: "./missing.mjs" }],
-);
+  },
+]);
+await writeVerificationPackage("publisher-missing-entry", [
+  { id: "publisher-missing-entry:check", label: "Missing entry", description: "Missing entry", entry: "./missing.mjs" },
+]);
 await writeVerificationPackage(
   "publisher-nonzero",
   [{ id: "publisher-nonzero:check", label: "Non-zero check", description: "Non-zero result", entry: "./nonzero.mjs" }],
@@ -207,67 +246,97 @@ await writeFile(
 const symlinkPackagePath = join(verificationPackageDirectory, "publisher-symlink");
 const outsideCheckPath = join(verificationCwd, "outside-check.mjs");
 await mkdir(symlinkPackagePath, { recursive: true });
-await writeFile(join(symlinkPackagePath, "package.json"), JSON.stringify({
-  name: "publisher-symlink",
-  omp: {
-    extensions: ["./index.js"],
-    verifications: [{
-      id: "publisher-symlink:check",
-      label: "Symlink check",
-      description: "Unsafe symlink entry",
-      entry: "./link.mjs",
-    }],
-  },
-}));
+await writeFile(
+  join(symlinkPackagePath, "package.json"),
+  JSON.stringify({
+    name: "publisher-symlink",
+    omp: {
+      extensions: ["./index.js"],
+      verifications: [
+        {
+          id: "publisher-symlink:check",
+          label: "Symlink check",
+          description: "Unsafe symlink entry",
+          entry: "./link.mjs",
+        },
+      ],
+    },
+  }),
+);
 await writeFile(outsideCheckPath, jsonResult({ status: "PASS", summary: "should not run" }));
 await symlink(outsideCheckPath, join(symlinkPackagePath, "link.mjs"));
 
 await writeVerificationPackage(
   "publisher-registry",
-  [{ id: "publisher-registry:check", label: "Registry check", description: "Declared plugin check", entry: "./registry.mjs" }],
+  [
+    {
+      id: "publisher-registry:check",
+      label: "Registry check",
+      description: "Declared plugin check",
+      entry: "./registry.mjs",
+      cost: "low",
+    },
+  ],
   { "registry.mjs": jsonResult({ status: "PASS", summary: "should run" }) },
   registryPackageDirectory,
 );
 await writeVerificationPackage(
   "publisher-ignored",
-  [{ id: "publisher-ignored:check", label: "Ignored check", description: "Transitive package check", entry: "./ignored.mjs" }],
+  [
+    {
+      id: "publisher-ignored:check",
+      label: "Ignored check",
+      description: "Transitive package check",
+      entry: "./ignored.mjs",
+    },
+  ],
   { "ignored.mjs": jsonResult({ status: "PASS", summary: "must not be discovered" }) },
   registryPackageDirectory,
 );
 const registryDiscovered = await discoverVerificationChecks({ packageDirectory: registryPackageDirectory });
-assert.deepEqual(registryDiscovered.checks.map(check => check.id), ["publisher-registry:check"]);
+assert.deepEqual(
+  registryDiscovered.checks.map((check) => check.id),
+  ["publisher-registry:check"],
+);
 
 const discovered = await discoverVerificationChecks({ packageDirectory: verificationPackageDirectory });
-assert.deepEqual(
-  discovered.checks.map(check => check.id).sort(),
-  [
-    "publisher-fail:check",
-    "publisher-invalid:check",
-    "publisher-missing-entry:check",
-    "publisher-nonzero:check",
-    "publisher-pass:check",
-    "publisher-pi-only:check",
-    "publisher-scoped:check",
-    "publisher-timeout:check",
-    "publisher-unrelated:check",
-  ],
+assert.deepEqual(discovered.checks.map((check) => check.id).sort(), [
+  "publisher-fail:check",
+  "publisher-invalid:check",
+  "publisher-missing-entry:check",
+  "publisher-nonzero:check",
+  "publisher-pass:check",
+  "publisher-pi-only:check",
+  "publisher-scoped:check",
+  "publisher-timeout:check",
+  "publisher-unrelated:check",
+]);
+assert.equal(discovered.blockedResults.filter((result) => result.id === "publisher-duplicate:check").length, 3);
+assert.equal(discovered.blockedResults.find((result) => result.id === "publisher-traversal:check").status, "BLOCKED");
+assert.equal(
+  discovered.blockedResults.find((result) => result.id === "manifest:publisher-malformed").status,
+  "BLOCKED",
 );
-assert.equal(discovered.blockedResults.filter(result => result.id === "publisher-duplicate:check").length, 3);
-assert.equal(discovered.blockedResults.find(result => result.id === "publisher-traversal:check").status, "BLOCKED");
-assert.equal(discovered.blockedResults.find(result => result.id === "manifest:publisher-malformed").status, "BLOCKED");
-assert.equal(discovered.blockedResults.find(result => result.id === "publisher-symlink:check").status, "BLOCKED");
-const invalidScope = discovered.blockedResults.find(result => result.id === "publisher-invalid-scope:check");
+assert.equal(discovered.blockedResults.find((result) => result.id === "publisher-symlink:check").status, "BLOCKED");
+const invalidScope = discovered.blockedResults.find((result) => result.id === "publisher-invalid-scope:check");
 assert.equal(invalidScope.status, "BLOCKED");
 assert.match(invalidScope.evidence, /executionScope must be a non-empty string/);
 
-const verificationResults = await runVerificationChecks(discovered.checks, verificationCwd, ["publisher-pass:check", "publisher-pass:check", "publisher-missing:check"]);
-assert.deepEqual(verificationResults.map(result => result.id), ["publisher-missing:check", "publisher-pass:check"]);
-assert.equal(verificationResults.find(result => result.id === "publisher-pass:check").status, "PASS");
+const verificationResults = await runVerificationChecks(discovered.checks, verificationCwd, [
+  "publisher-pass:check",
+  "publisher-pass:check",
+  "publisher-missing:check",
+]);
+assert.deepEqual(
+  verificationResults.map((result) => result.id),
+  ["publisher-missing:check", "publisher-pass:check"],
+);
+assert.equal(verificationResults.find((result) => result.id === "publisher-pass:check").status, "PASS");
 const manualScopedResults = await runVerificationChecks(discovered.checks, verificationCwd, ["publisher-scoped:check"]);
-assert.equal(manualScopedResults.find(result => result.id === "publisher-scoped:check").evidence, "manual");
+assert.equal(manualScopedResults.find((result) => result.id === "publisher-scoped:check").evidence, "manual");
 
 const failureResults = await runVerificationChecks(discovered.checks, verificationCwd, ["publisher-fail:check"]);
-assert.equal(failureResults.find(result => result.id === "publisher-fail:check").status, "FAIL");
+assert.equal(failureResults.find((result) => result.id === "publisher-fail:check").status, "FAIL");
 
 const malformedResults = await runVerificationChecks(discovered.checks, verificationCwd, ["publisher-invalid:check"]);
 assert.deepEqual(
@@ -276,11 +345,13 @@ assert.deepEqual(
     status,
     evidence,
   })),
-  [{
-    id: "publisher-invalid:check",
-    status: "BLOCKED",
-    evidence: "STATUS",
-  }],
+  [
+    {
+      id: "publisher-invalid:check",
+      status: "BLOCKED",
+      evidence: "STATUS",
+    },
+  ],
 );
 
 const automaticResults = await runAutomaticVerification({
@@ -289,23 +360,35 @@ const automaticResults = await runAutomaticVerification({
   changedPaths: ["tests/active/example.test.js"],
   packageDirectory: verificationPackageDirectory,
 });
-const automaticPass = automaticResults.find(result => result.id === "publisher-pass:check" && result.status === "PASS");
-assert.deepEqual(automaticPass.matches, [{
-  path: "tests/active/example.test.js",
-  trigger: "tests/**",
-}]);
-assert.equal(automaticResults.some(result => result.id === "publisher-unrelated:check"), false);
-assert.equal(automaticResults.find(result => result.id === "publisher-fail:check").status, "FAIL");
-assert.equal(automaticResults.find(result => result.id === "publisher-scoped:check").evidence, JSON.stringify(["tests/active/example.test.js"]));
+const automaticPass = automaticResults.find(
+  (result) => result.id === "publisher-pass:check" && result.status === "PASS",
+);
+assert.deepEqual(automaticPass.matches, [
+  {
+    path: "tests/active/example.test.js",
+    trigger: "tests/**",
+  },
+]);
+assert.equal(
+  automaticResults.some((result) => result.id === "publisher-unrelated:check"),
+  false,
+);
+assert.equal(automaticResults.find((result) => result.id === "publisher-fail:check").status, "FAIL");
+assert.equal(
+  automaticResults.find((result) => result.id === "publisher-scoped:check").evidence,
+  JSON.stringify(["tests/active/example.test.js"]),
+);
 
 await writeFile(
   join(verificationCwd, ".omp-verifier.json"),
   JSON.stringify({
-    suppressions: [{
-      id: "publisher-pass:check",
-      path: "tests/suppressed/**",
-      reason: "Legacy fixture is intentionally exempt.",
-    }],
+    suppressions: [
+      {
+        id: "publisher-pass:check",
+        path: "tests/suppressed/**",
+        reason: "Legacy fixture is intentionally exempt.",
+      },
+    ],
   }),
 );
 const suppressedResults = await runAutomaticVerification({
@@ -314,10 +397,13 @@ const suppressedResults = await runAutomaticVerification({
   changedPaths: ["tests/suppressed/example.test.js"],
   packageDirectory: verificationPackageDirectory,
 });
-assert.equal(suppressedResults.find(result => result.id === "publisher-pass:check").status, "SUPPRESSED");
-assert.match(suppressedResults.find(result => result.id === "publisher-pass:check").evidence, /Legacy fixture is intentionally exempt/);
+assert.equal(suppressedResults.find((result) => result.id === "publisher-pass:check").status, "SUPPRESSED");
+assert.match(
+  suppressedResults.find((result) => result.id === "publisher-pass:check").evidence,
+  /Legacy fixture is intentionally exempt/,
+);
 
-await writeFile(join(verificationCwd, ".omp-verifier.json"), "{\"suppressions\": \"invalid\"}");
+await writeFile(join(verificationCwd, ".omp-verifier.json"), '{"suppressions": "invalid"}');
 const invalidSuppressionResults = await runAutomaticVerification({
   cwd: verificationCwd,
   repositoryRoot: verificationCwd,
@@ -328,11 +414,13 @@ const invalidSuppressionResults = await runAutomaticVerification({
 await writeFile(
   join(verificationCwd, ".omp-verifier.json"),
   JSON.stringify({
-    suppressions: [{
-      id: "publisher-missing:check",
-      path: "tests/**",
-      reason: "The installed check was removed.",
-    }],
+    suppressions: [
+      {
+        id: "publisher-missing:check",
+        path: "tests/**",
+        reason: "The installed check was removed.",
+      },
+    ],
   }),
 );
 const unknownSuppressionResults = await runAutomaticVerification({
@@ -341,8 +429,11 @@ const unknownSuppressionResults = await runAutomaticVerification({
   changedPaths: ["tests/active/example.test.js"],
   packageDirectory: verificationPackageDirectory,
 });
-assert.equal(unknownSuppressionResults.find(result => result.id === "publisher-missing:check").status, "BLOCKED");
-assert.equal(invalidSuppressionResults.find(result => result.id === "suppression:.omp-verifier.json").status, "BLOCKED");
+assert.equal(unknownSuppressionResults.find((result) => result.id === "publisher-missing:check").status, "BLOCKED");
+assert.equal(
+  invalidSuppressionResults.find((result) => result.id === "suppression:.omp-verifier.json").status,
+  "BLOCKED",
+);
 await verifier.handler("checks", { ...ctx, cwd: verificationCwd, verificationPackageDirectory });
 const checksMessage = registrations.notices.at(-1).message;
 assert.match(checksMessage, /^Installed verification checks: 9\nDiscovery blockers: /);
@@ -369,7 +460,11 @@ assert.match(verificationMessage, /BLOCKED publisher-timeout:check/);
 assert.match(verificationMessage, /BLOCKED publisher-duplicate:check/);
 
 const emptyVerificationPackageDirectory = await mkdtemp(join(tmpdir(), "omp-verifier-empty-packages-"));
-await verifier.handler("checks", { ...ctx, cwd: verificationCwd, verificationPackageDirectory: emptyVerificationPackageDirectory });
+await verifier.handler("checks", {
+  ...ctx,
+  cwd: verificationCwd,
+  verificationPackageDirectory: emptyVerificationPackageDirectory,
+});
 assert.match(registrations.notices.at(-1).message, /^No usable verification checks found\.\nNext: Install/);
 
 registrations.notices.length = 0;
@@ -443,10 +538,16 @@ await verifier.handler("status", { ...ctx, cwd: repo, agentDir });
 assert.match(registrations.messages.at(-1).message.content, /Project roster: Present/);
 
 await verifier.handler("timings", { ...ctx, cwd: repo, agentDir });
-assert.match(registrations.notices.at(-1).message, /^No recorded verification runs in this working directory\.\nRun checks: \/verifier verify/);
+assert.match(
+  registrations.notices.at(-1).message,
+  /^No recorded verification runs in this working directory\.\nRun checks: \/verifier verify/,
+);
 
 await verifier.handler("generation", { ...ctx, cwd: repo, agentDir });
-assert.match(registrations.notices.at(-1).message, /^Active verifier generation selected for new runs:\nCoordinator version: /);
+assert.match(
+  registrations.notices.at(-1).message,
+  /^Active verifier generation selected for new runs:\nCoordinator version: /,
+);
 
 await verifier.handler("uninstall", { ...ctx, cwd: repo, agentDir });
 assert.match(registrations.notices.at(-1).message, /^Verifier advisor cleanup completed\./);
@@ -479,6 +580,74 @@ assert.match(customWatchdog, /name: learner/);
 await writeFile(customGuidancePath, "custom verifier guidance\n");
 await uninstallGlobalVerifier({ agentDir: customAgentDir });
 assert.equal(await readFile(customGuidancePath, "utf8"), "custom verifier guidance\n");
+
+const commandOnlyAgentDir = join(registryRoot, "agent");
+const commandOnlyRoster = join(commandOnlyAgentDir, "WATCHDOG.yml");
+const independentAdvisor = "advisors:\n  - name: learner\n";
+await mkdir(commandOnlyAgentDir, { mode: 0o700 });
+await writeFile(commandOnlyRoster, independentAdvisor);
+const commandOnlyCtx = {
+  ...ctx,
+  cwd: repo,
+  agentDir: commandOnlyAgentDir,
+};
+await verifier.handler("mode command-only", commandOnlyCtx);
+assert.match(registrations.notices.at(-1).message, /command-only/);
+assert.match(registrations.notices.at(-1).message, /Restart OMP/);
+assert.equal(await readFile(commandOnlyRoster, "utf8"), independentAdvisor);
+
+const advisorRegistrations = [];
+let manualVerifier;
+await verifierPlugin({
+  ...pi,
+  pi: { getAgentDir: () => commandOnlyAgentDir },
+  on(event) {
+    advisorRegistrations.push(event);
+  },
+  registerCommand(name, command) {
+    if (name === "verifier") manualVerifier = command;
+  },
+  registerMessageRenderer(name) {
+    if (name === "verifier-work-intent") advisorRegistrations.push(name);
+  },
+  registerTool(tool) {
+    advisorRegistrations.push(tool.name);
+  },
+  registerTranscriptPresenter() {
+    advisorRegistrations.push("advisor presenter");
+  },
+});
+assert.deepEqual(advisorRegistrations, []);
+assert.equal(await readFile(commandOnlyRoster, "utf8"), independentAdvisor);
+
+assert.deepEqual(
+  manualVerifier.getArgumentCompletions("mode c").map((item) => item.value),
+  ["mode command-only"],
+);
+assert.equal(manualVerifier.getArgumentCompletions("mode command-only "), null);
+assert.deepEqual(manualVerifier.getArgumentCompletions("wa"), []);
+
+await manualVerifier.handler("status", commandOnlyCtx);
+const commandOnlyStatus = registrations.messages.at(-1);
+assert.equal(commandOnlyStatus.options.triggerTurn, false);
+assert.match(commandOnlyStatus.message.content, /Configured mode: command-only/);
+assert.match(commandOnlyStatus.message.content, /Global verifier advisor: Not in roster/);
+assert.doesNotMatch(commandOnlyStatus.message.content, /Restore managed setup|Live activity/);
+
+await manualVerifier.handler("waive verifier:resource-closeout", {
+  ...commandOnlyCtx,
+  hasUI: true,
+  sessionManager: { getSessionId: () => "command-only-session" },
+  ui: {
+    ...commandOnlyCtx.ui,
+    confirm: () => assert.fail("Command-only mode must not request waiver confirmation"),
+  },
+});
+assert.match(registrations.notices.at(-1).message, /does not grant waivers/);
+
+await manualVerifier.handler("verify publisher-registry:check --tier budget", commandOnlyCtx);
+assert.match(registrations.notices.at(-1).message, /PASS publisher-registry:check/);
+
 await Promise.all([
   rm(verificationPackageDirectory, { recursive: true, force: true }),
   rm(emptyVerificationPackageDirectory, { recursive: true, force: true }),

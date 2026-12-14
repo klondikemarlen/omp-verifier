@@ -33,16 +33,17 @@ import {
 import { discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";
 import { timeVerificationRun } from "#root/omp-plugin/run-timings.js";
 import { runInstalledVerificationChecks } from "#root/omp-plugin/verifications.js";
+import { InvalidVerifierMode, verifierModeCommand, verifierModes } from "#root/omp-plugin/verifier-mode.js";
 import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
 
 const WAIVER_USAGE = "/verifier waive <verification|namespace:name> [--session]";
-const COMMAND_USAGE = "/verifier [status|checks|verify|tier|timings|demo|uninstall|generation|closeout|waive]";
 const STATUS_USAGE = "/verifier status [<request>|--details|--usage]";
 const SUBCOMMANDS = [
   { name: "status", description: "Show verifier setup or retained diagnostics for a request UUID or path" },
   { name: "checks", description: "List installed verification checks" },
   { name: "verify", description: "Run installed verification checks" },
   { name: "tier", description: "Show or change the manual verification tier without running checks" },
+  { name: "mode", description: "Show or change whether fresh OMP processes use the verifier advisor" },
   {
     name: "timings",
     description: "Show recent durations, or explain review waits for a run ID or full commit SHA",
@@ -60,9 +61,14 @@ const SUBCOMMANDS = [
   {
     name: "waive",
     description: "Confirm a named Verifier waiver for the next prompt or live session",
+    advisorOnly: true,
   },
 ];
-const commandUsage = createVerifierCommandUsage(SUBCOMMANDS.map(command => command.name));
+const preferenceValues = {
+  tier: [...manualTiers, "reset"],
+  mode: verifierModes,
+};
+const commandUsage = createVerifierCommandUsage(SUBCOMMANDS.map((command) => command.name));
 const execute = promisify(execFile);
 
 function executeRuntimeCommand(agentDir, cwd, args) {
@@ -139,17 +145,22 @@ function verificationReport(output, args) {
 }
 
 async function buildVerification(cwd, ids, packageDirectory) {
-  const results = await timeVerificationRun(cwd, "verify", () => runInstalledVerificationChecks({
-    cwd,
-    ids,
-    packageDirectory,
-  }));
+  const results = await timeVerificationRun(cwd, "verify", () =>
+    runInstalledVerificationChecks({
+      cwd,
+      ids,
+      packageDirectory,
+    }),
+  );
   return formatVerificationResults(results);
 }
 
 async function showDemo(ctx) {
   if (!ctx.hasUI || ctx.mode === "rpc") {
-    return ctx.ui.notify("Verifier preview unavailable.\nOpen an interactive OMP terminal to run /verifier demo.", "warning");
+    return ctx.ui.notify(
+      "Verifier preview unavailable.\nOpen an interactive OMP terminal to run /verifier demo.",
+      "warning",
+    );
   }
 
   let ui;
@@ -203,10 +214,12 @@ async function showDemo(ctx) {
     }
 
     const title = jsx("text", {
-      spans: () => [{
-        t: `Verifier demo — sample ${sampleIndex() + 1}/${samples.length}: ${samples[sampleIndex()].status}`,
-        s: "strong",
-      }],
+      spans: () => [
+        {
+          t: `Verifier demo — sample ${sampleIndex() + 1}/${samples.length}: ${samples[sampleIndex()].status}`,
+          s: "strong",
+        },
+      ],
       wrap: "word",
     });
     const controls = jsx("text", {
@@ -229,18 +242,20 @@ async function showDemo(ctx) {
     });
 
     return jsx("card", {
-      tone: () => samples[sampleIndex()].status === "FAIL" ? "error" : "warning",
+      tone: () => (samples[sampleIndex()].status === "FAIL" ? "error" : "warning"),
       onKey: handleKey,
       children: [title, controls, finding, notice],
     });
   });
 }
 
-function completeSubcommands(argumentPrefix) {
-  const tierOption = argumentPrefix.match(/^tier\s+(\S*)$/);
-  if (tierOption) {
-    return [...manualTiers, "reset"].filter(value => value.startsWith(tierOption[1]))
-      .map(value => ({ value: `tier ${value}`, label: value }));
+function completeSubcommands(argumentPrefix, commands) {
+  const preferenceOption = argumentPrefix.match(/^(tier|mode)\s+(\S*)$/);
+  if (preferenceOption) {
+    const [, command, optionPrefix] = preferenceOption;
+    return preferenceValues[command]
+      .filter((value) => value.startsWith(optionPrefix))
+      .map((value) => ({ value: `${command} ${value}`, label: value }));
   }
 
   const statusOption = argumentPrefix.match(/^status\s+(\S*)$/);
@@ -249,24 +264,18 @@ function completeSubcommands(argumentPrefix) {
       { value: "status --details", label: "--details", description: "Show generation IDs and local paths" },
       { value: "status --usage", label: "--usage", description: "Show recorded command counts" },
     ];
-    return options.filter(option => option.label.startsWith(statusOption[1]));
+    return options.filter((option) => option.label.startsWith(statusOption[1]));
   }
 
   if (argumentPrefix.includes(" ")) return null;
-  return SUBCOMMANDS
-    .filter(command => command.name.startsWith(argumentPrefix.toLowerCase()))
-    .map(command => ({ value: `${command.name} `, label: command.name, description: command.description }));
+
+  return commands
+    .filter((command) => command.name.startsWith(argumentPrefix.toLowerCase()))
+    .map((command) => ({ value: `${command.name} `, label: command.name, description: command.description }));
 }
 
 async function verifyCloseoutReceipt(agentDir, repositoryRoot, receiptPath) {
-  const args = [
-    "closeout",
-    "verify",
-    "--reporter",
-    "json",
-    "--",
-    receiptPath,
-  ];
+  const args = ["closeout", "verify", "--reporter", "json", "--", receiptPath];
   let output;
   let exitCode = 0;
   try {
@@ -305,38 +314,39 @@ function logStartupTiming(pi, phase, startedAt) {
   }
 }
 
-export default async function verifierPlugin(pi) {
-  if (process.env.OMP_VERIFIER_ONE_SHOT_REQUEST) return;
-
-  const loadStartedAt = performance.now();
-  pi.setLabel("Verifier");
+function registerVerifierAdvisor(pi) {
   registerAdvisorCheckWidget(pi);
   pi.registerTranscriptPresenter?.(presentLintAdvisor);
   let currentIntent;
   let currentSessionId;
   if (pi.registerTool) {
     const agentDir = pi.pi.getAgentDir();
-    registerCloseoutTool(pi, (root, receipt) => verifyCloseoutReceipt(agentDir, root, receipt), async ctx => {
-      const intent = currentIntent;
-      if (intent?.waiver !== "verifier:resource-closeout" || ctx.sessionManager?.getSessionId() !== currentSessionId) {
-        return false;
-      }
+    registerCloseoutTool(
+      pi,
+      (root, receipt) => verifyCloseoutReceipt(agentDir, root, receipt),
+      async (ctx) => {
+        const intent = currentIntent;
+        if (
+          intent?.waiver !== "verifier:resource-closeout" ||
+          ctx.sessionManager?.getSessionId() !== currentSessionId
+        ) {
+          return false;
+        }
 
-      try {
-        const { waiver } = await readRequestIntent(intent.handle);
-        return intent === currentIntent && waiver === "verifier:resource-closeout";
-      } catch {
-        return false;
-      }
-    });
+        try {
+          const { waiver } = await readRequestIntent(intent.handle);
+          return intent === currentIntent && waiver === "verifier:resource-closeout";
+        } catch {
+          return false;
+        }
+      },
+    );
   }
   // Hide only the UI card; display:false also removes this metadata from advisor history.
   pi.registerMessageRenderer("verifier-work-intent", () => ({
     render: () => [],
     invalidate() {},
   }));
-  await registerVerifierStatusReport(pi);
-  await installGlobalVerifier({ agentDir: pi.pi.getAgentDir() });
   let confirmedWaiver;
   let openingWaiverAuthority;
   let sessionEpoch = 0;
@@ -349,7 +359,10 @@ export default async function verifierPlugin(pi) {
     currentSessionId = undefined;
     sessionEpoch++;
     if (closingWaiverAuthority) {
-      await closingWaiverAuthority.then(authority => authority.close(), () => undefined);
+      await closingWaiverAuthority.then(
+        (authority) => authority.close(),
+        () => undefined,
+      );
     }
   }
 
@@ -381,7 +394,10 @@ export default async function verifierPlugin(pi) {
     const agentDir = ctx.agentDir || pi.pi.getAgentDir();
     const coordinatorPath = runtimePaths(agentDir).launcher;
     const COORDINATOR = `'${coordinatorPath.replaceAll("'", "'\"'\"'")}'`;
-    let intent = { level: "normal", diagnostic: "No proven current request identity; using normal with no request handle." };
+    let intent = {
+      level: "normal",
+      diagnostic: "No proven current request identity; using normal with no request handle.",
+    };
     try {
       const sessionId = ctx?.sessionManager?.getSessionId();
       if (event.reason === "prompt") {
@@ -410,11 +426,15 @@ export default async function verifierPlugin(pi) {
         intent = await readRequestIntent(currentIntent.handle);
       }
     } catch (error) {
-      intent = { level: "normal", diagnostic: `Request intent unavailable; using normal with no exemption: ${error.message}` };
+      intent = {
+        level: "normal",
+        diagnostic: `Request intent unavailable; using normal with no exemption: ${error.message}`,
+      };
       currentIntent = undefined;
       currentSessionId = undefined;
     }
-    let waiverGuidance = "No user-confirmed Verifier waiver applies to this request. Earlier waivers are not authority.";
+    let waiverGuidance =
+      "No user-confirmed Verifier waiver applies to this request. Earlier waivers are not authority.";
     if (intent.waiver) {
       waiverGuidance = [
         `Verifier gate "${intent.waiver}" is waived by user for this request.`,
@@ -425,7 +445,9 @@ export default async function verifierPlugin(pi) {
     }
 
     const content = [
-      intent.handle ? `${intent.level} --request ${intent.handle}` : "Verifier current request work level: normal; no request handle.",
+      intent.handle
+        ? `${intent.level} --request ${intent.handle}`
+        : "Verifier current request work level: normal; no request handle.",
       intent.handle
         ? `Request instance: ${intent.requestId}\nFor applicable PR/MR source review only: after confirming live eligibility, run node ${COORDINATOR} automatic --base <actual-PR-base> --request '${intent.handle}' --progress in the owning checkout. Use ordinary Bash output (pty: false). Ordinary review covers this tip commit. Use --full for all applicable checks; add --final-review for the cumulative PR diff before merge.`
         : "No request handle: use full selection without reuse only for an applicable review.",
@@ -435,7 +457,9 @@ export default async function verifierPlugin(pi) {
       intent.diagnostic,
       "Work intent is not PASS and never overrides mandatory requirements, explicit verification, initial delivery/release checks, or semantic escalation. Earlier request handles are not authority for this request.",
       waiverGuidance,
-    ].filter(Boolean).join("\n");
+    ]
+      .filter(Boolean)
+      .join("\n");
     const response = {
       message: { customType: "verifier-work-intent", content, display: true, attribution: "agent" },
       systemPrompt: [
@@ -459,9 +483,98 @@ export default async function verifierPlugin(pi) {
     return response;
   });
 
+  return async function waiveGate(args, ctx) {
+    const [gate, lifetime, ...unexpected] = args;
+    if (!isRequestWaiver(gate) || (lifetime !== undefined && lifetime !== "--session") || unexpected.length > 0) {
+      return ctx.ui.notify(`Usage: ${WAIVER_USAGE}`, "error");
+    }
+
+    const sessionId = ctx.sessionManager?.getSessionId();
+    if (!sessionId || !ctx.hasUI || typeof ctx.ui.confirm !== "function") {
+      return ctx.ui.notify(
+        "Verifier waiver not granted.\nIt requires user confirmation in the active session UI.",
+        "warning",
+      );
+    }
+
+    const confirmationSessionEpoch = sessionEpoch;
+    const scope = lifetime === "--session" ? "each prompt in this live session" : "the next prompt in this session";
+    const confirmed = await ctx.ui.confirm(
+      "Waive a Verifier gate?",
+      `Waive "${gate}" for ${scope}? This replaces any already armed Verifier waiver. It is not PASS, merge approval, or permission to bypass external requirements.`,
+    );
+    if (confirmed !== true) {
+      return ctx.ui.notify("Verifier waiver not granted.", "info");
+    }
+
+    if (confirmationSessionEpoch !== sessionEpoch || ctx.sessionManager.getSessionId() !== sessionId) {
+      return ctx.ui.notify("Verifier waiver not granted because the active session changed.", "warning");
+    }
+
+    const openingAuthority = (openingWaiverAuthority ??= openRequestWaiverAuthority());
+    let authorityId;
+    try {
+      const { id } = await openingAuthority;
+      authorityId = id;
+    } catch (error) {
+      if (openingWaiverAuthority === openingAuthority) {
+        openingWaiverAuthority = undefined;
+      }
+
+      return ctx.ui.notify(`Verifier waiver not granted: ${error.message}`, "warning");
+    }
+
+    if (confirmationSessionEpoch !== sessionEpoch || ctx.sessionManager.getSessionId() !== sessionId) {
+      return ctx.ui.notify("Verifier waiver not granted because the active session changed.", "warning");
+    }
+
+    confirmedWaiver = {
+      sessionId,
+      gate,
+      lifetime,
+      authorityId,
+    };
+    return ctx.ui.notify(
+      [
+        `Verifier waiver confirmed for "${gate}".`,
+        `Applies to: ${scope}.`,
+        "This is not PASS or merge approval; other requirements still apply.",
+      ].join("\n"),
+      "info",
+    );
+  };
+}
+
+export default async function verifierPlugin(pi) {
+  if (process.env.OMP_VERIFIER_ONE_SHOT_REQUEST) return;
+
+  const loadStartedAt = performance.now();
+  pi.setLabel("Verifier");
+  await registerVerifierStatusReport(pi);
+  let activeMode = null;
+  try {
+    const { mode } = await installGlobalVerifier({ agentDir: pi.pi.getAgentDir() });
+    activeMode = mode;
+  } catch (error) {
+    if (!(error instanceof InvalidVerifierMode)) throw error;
+
+    pi.on("session_start", (_event, ctx) => {
+      ctx.ui.notify(`Verifier advisor disabled: ${error.message}`, "warning");
+    });
+  }
+
+  let waiveGate;
+  let commands = SUBCOMMANDS;
+  if (activeMode === "advisor") {
+    waiveGate = registerVerifierAdvisor(pi);
+  } else {
+    commands = SUBCOMMANDS.filter((command) => !command.advisorOnly);
+  }
+
+  const commandUsageSyntax = `/verifier [${commands.map((command) => command.name).join("|")}]`;
   pi.registerCommand("verifier", {
     description: "Show verifier setup or retained diagnostics, preview results, or run installed checks",
-    getArgumentCompletions: completeSubcommands,
+    getArgumentCompletions: (prefix) => completeSubcommands(prefix, commands),
     handler: async (args, ctx) => {
       const [submittedAction, ...rest] = args.trim().split(/\s+/).filter(Boolean);
       const action = submittedAction ?? "status";
@@ -491,28 +604,45 @@ export default async function verifierPlugin(pi) {
 
         try {
           const status = await collectGlobalVerifierStatus(cwd, { agentDir });
-          return showVerifierStatusReport(pi, ctx, formatVerifierStatus(status, { details }));
+          return showVerifierStatusReport(pi, ctx, formatVerifierStatus(status, { details, activeMode }));
         } catch (error) {
-          return ctx.ui.notify(`Verifier setup could not be read.\n${error.message}\nNext: Check access to WATCHDOG.yml and advisor guidance, then retry.`, "error");
+          return ctx.ui.notify(
+            `Verifier setup could not be read.\n${error.message}\nNext: Check access to the profile's Verifier settings and setup, then retry.`,
+            "error",
+          );
         }
       }
 
       if (action === "uninstall" && rest.length === 0) {
         try {
           const changes = await uninstallGlobalVerifier({ agentDir });
-          return ctx.ui.notify([
-            "Verifier advisor cleanup completed.",
-            ...changes,
-            "Scope: The plugin remains installed; project setup was not changed.",
-          ].join("\n"), "info");
+          return ctx.ui.notify(
+            [
+              "Verifier advisor cleanup completed.",
+              ...changes,
+              "Scope: The plugin remains installed; project setup was not changed.",
+            ].join("\n"),
+            "info",
+          );
         } catch (error) {
-          return ctx.ui.notify(`Verifier advisor cleanup could not complete.\n${error.message}\nNext: Run /verifier status --details to inspect the remaining setup.`, "error");
+          return ctx.ui.notify(
+            `Verifier advisor cleanup could not complete.\n${error.message}\nNext: Run /verifier status --details to inspect the remaining setup.`,
+            "error",
+          );
         }
       }
 
       if (action === "tier") {
         try {
           return ctx.ui.notify(await manualTierCommand(rest, agentDir), "info");
+        } catch (error) {
+          return ctx.ui.notify(error.message, "error");
+        }
+      }
+
+      if (action === "mode") {
+        try {
+          return ctx.ui.notify(await verifierModeCommand(rest, agentDir), "info");
         } catch (error) {
           return ctx.ui.notify(error.message, "error");
         }
@@ -537,7 +667,7 @@ export default async function verifierPlugin(pi) {
 
       if (action === "timings" && rest.length === 0) {
         const result = await runtimeCommand(agentDir, cwd, ["timings", "--reporter", "json"]);
-        return notifyRuntimeReport(ctx, result, runs => formatSlashTimings(runs, runtimePaths(agentDir).launcher));
+        return notifyRuntimeReport(ctx, result, (runs) => formatSlashTimings(runs, runtimePaths(agentDir).launcher));
       }
 
       if (action === "demo" && rest.length === 0) {
@@ -563,17 +693,20 @@ export default async function verifierPlugin(pi) {
           try {
             await installGlobalVerifier({ agentDir });
           } catch (error) {
-            return ctx.ui.notify(`Verifier generation activated, but advisor setup could not be refreshed.\n${error.message}\nNext: Start a fresh OMP session to refresh the managed setup.`, "warning");
+            return ctx.ui.notify(
+              `Verifier generation activated, but managed setup could not be refreshed.\n${error.message}\nNext: Start a fresh OMP session to refresh the managed setup.`,
+              "warning",
+            );
           }
         }
 
-        return notifyRuntimeReport(ctx, result, output => formatSlashGeneration(rest[0], output));
+        return notifyRuntimeReport(ctx, result, (output) => formatSlashGeneration(rest[0], output));
       }
 
       if (action === "closeout") {
         if (rest[0] === "prepare" && !rest.includes("--help") && !rest.includes("-h")) {
           const result = await runtimeCommand(agentDir, cwd, ["closeout", ...rest, "--reporter", "json"]);
-          return notifyRuntimeReport(ctx, result, output => {
+          return notifyRuntimeReport(ctx, result, (output) => {
             if (output.status === "PREPARED") {
               return formatSlashCloseoutReceipt(output);
             }
@@ -586,61 +719,20 @@ export default async function verifierPlugin(pi) {
       }
 
       if (action === "waive") {
-        const [gate, lifetime, ...unexpected] = rest;
-        if (!isRequestWaiver(gate) || (lifetime !== undefined && lifetime !== "--session") || unexpected.length > 0) {
-          return ctx.ui.notify(`Usage: ${WAIVER_USAGE}`, "error");
+        if (!waiveGate) {
+          return ctx.ui.notify(
+            "Verifier waivers require advisor mode. This process does not grant waivers.",
+            "warning",
+          );
         }
 
-        const sessionId = ctx.sessionManager?.getSessionId();
-        if (!sessionId || !ctx.hasUI || typeof ctx.ui.confirm !== "function") {
-          return ctx.ui.notify("Verifier waiver not granted.\nIt requires user confirmation in the active session UI.", "warning");
-        }
-
-        const confirmationSessionEpoch = sessionEpoch;
-        const scope = lifetime === "--session" ? "each prompt in this live session" : "the next prompt in this session";
-        const confirmed = await ctx.ui.confirm(
-          "Waive a Verifier gate?",
-          `Waive "${gate}" for ${scope}? This replaces any already armed Verifier waiver. It is not PASS, merge approval, or permission to bypass external requirements.`,
-        );
-        if (confirmed !== true) {
-          return ctx.ui.notify("Verifier waiver not granted.", "info");
-        }
-
-        if (confirmationSessionEpoch !== sessionEpoch || ctx.sessionManager.getSessionId() !== sessionId) {
-          return ctx.ui.notify("Verifier waiver not granted because the active session changed.", "warning");
-        }
-
-        const openingAuthority = openingWaiverAuthority ??= openRequestWaiverAuthority();
-        let authorityId;
-        try {
-          const { id } = await openingAuthority;
-          authorityId = id;
-        } catch (error) {
-          if (openingWaiverAuthority === openingAuthority) {
-            openingWaiverAuthority = undefined;
-          }
-
-          return ctx.ui.notify(`Verifier waiver not granted: ${error.message}`, "warning");
-        }
-
-        if (confirmationSessionEpoch !== sessionEpoch || ctx.sessionManager.getSessionId() !== sessionId) {
-          return ctx.ui.notify("Verifier waiver not granted because the active session changed.", "warning");
-        }
-
-        confirmedWaiver = {
-          sessionId,
-          gate,
-          lifetime,
-          authorityId,
-        };
-        return ctx.ui.notify([
-          `Verifier waiver confirmed for "${gate}".`,
-          `Applies to: ${scope}.`,
-          "This is not PASS or merge approval; other requirements still apply.",
-        ].join("\n"), "info");
+        return waiveGate(rest, ctx);
       }
 
-      return ctx.ui.notify(`Usage: ${COMMAND_USAGE}\nType /verifier followed by a space to see available commands.`, "error");
+      return ctx.ui.notify(
+        `Usage: ${commandUsageSyntax}\nType /verifier followed by a space to see available commands.`,
+        "error",
+      );
     },
   });
   logStartupTiming(pi, "extension_load", loadStartedAt);

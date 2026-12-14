@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.62.0 - 2026-12-14
+
+- Choose `command-only` mode for manual verification without a background Verifier advisor. Set the manual tier separately, then start a fresh OMP session.
+
 ## 1.61.1 - 2026-12-14
 
 - Run `npm run pre-pr` in this repository for Budget formatting and lint feedback before submission. The release check and CI include the same step.

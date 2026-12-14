@@ -1,14 +1,20 @@
 import { formatRunTimings, formatVerificationResults } from "#root/omp-plugin/reporters.js";
 import packageManifest from "../package.json" with { type: "json" };
 
-export function formatVerifierStatus(status, { details = false } = {}) {
-  const { globalNames, projectNames, isGuidanceInstalled, generation } = status;
+export function formatVerifierStatus(status, { details = false, activeMode = status.mode } = {}) {
+  const { mode, modeError, globalNames, projectNames, isGuidanceInstalled, generation } = status;
   const hasGlobalVerifier = globalNames?.includes("verifier") === true;
-  const lines = [`Loaded plugin: ${packageManifest.version}`];
-  if (hasGlobalVerifier) {
-    lines.push("Global verifier: Configured");
+  const lines = [`Loaded plugin: ${packageManifest.version}`, `Configured mode: ${mode ?? "Unavailable"}`];
+  if (activeMode !== mode) {
+    lines.push(`Session mode: ${activeMode ?? "Unavailable"}`, "Mode change: Start a fresh OMP session.");
+  }
+  if (modeError) {
+    lines.push("Mode error: Run /verifier mode command-only or /verifier mode advisor.");
+  }
+  if (mode === "advisor") {
+    lines.push(`Global verifier: ${hasGlobalVerifier ? "Configured" : "Not configured"}`);
   } else {
-    lines.push("Global verifier: Not configured");
+    lines.push(`Global verifier advisor: ${hasGlobalVerifier ? "Present in roster" : "Not in roster"}`);
   }
   if (isGuidanceInstalled) {
     lines.push("Advisor guidance: Installed");
@@ -17,16 +23,20 @@ export function formatVerifierStatus(status, { details = false } = {}) {
   }
   if (projectNames === null) {
     lines.push("Project roster: No project-specific roster");
+  } else if (mode !== "advisor" && projectNames.includes("verifier")) {
+    lines.push("Project roster: Contains a verifier advisor");
   } else {
     lines.push("Project roster: Present");
   }
-  if (!hasGlobalVerifier || !isGuidanceInstalled) {
+  if (mode === "advisor" && activeMode === mode && (!hasGlobalVerifier || !isGuidanceInstalled)) {
     lines.push("Restore managed setup: Start a fresh OMP session.");
   }
   if (!generation.value) {
     lines.push("Runtime generation: Unavailable. See /verifier generation status.");
   }
-  lines.push("Live activity: Run /advisor status.");
+  if (mode === "advisor" && activeMode === mode) {
+    lines.push("Live activity: Run /advisor status.");
+  }
 
   if (!details) {
     lines.push("Setup details: Run /verifier status --details.");
@@ -40,6 +50,9 @@ export function formatVerifierStatus(status, { details = false } = {}) {
     `Project roster path: ${status.projectPath}`,
     `Guidance path: ${status.guidancePath}`,
   );
+  if (modeError) {
+    lines.push(`Mode error details: ${modeError.message}`);
+  }
   if (generation.value) {
     lines.push(...generationIdentity(generation.value));
   } else {
@@ -132,7 +145,7 @@ function rosterNames(names) {
 }
 
 function generationIdentity(generation) {
-  const coordinator = generation.identity.packages.find(provider => provider.package === "omp-verifier");
+  const coordinator = generation.identity.packages.find((provider) => provider.package === "omp-verifier");
   return [
     `Coordinator version: ${coordinator?.version ?? "Unavailable"}`,
     `Generation ID: ${generation.id}`,

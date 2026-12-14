@@ -22,6 +22,7 @@ import { formatScopedFinding } from "#root/omp-plugin/verification-progress.js";
 import { readTimingHistory } from "#root/omp-plugin/timing-history.js";
 import { defaultPackageDirectory, discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";
 import { withVerificationRestart } from "#root/omp-plugin/verification-restart.js";
+import { verifierModeCommand } from "#root/omp-plugin/verifier-mode.js";
 import { waivedVerificationResult } from "#root/omp-plugin/waived-verification-result.js";
 import {
   runAutomaticVerificationForPaths,
@@ -32,26 +33,43 @@ import {
 const freshDescription = "discard saved work from an interrupted matching run";
 
 export function registerVerificationCommands(program) {
-  const checks = program.command("checks")
-    .description("List installed verification checks without executing them");
+  const checks = program.command("checks").description("List installed verification checks without executing them");
   addReportingOptions(checks).action(listChecks);
 
-  const timings = program.command("timings")
+  const timings = program
+    .command("timings")
     .description("Show recent run and check durations for this working directory");
   timings.option("--limit <runs>", "number of recent runs to display (1–50)", parseWholeNumber, 10);
-  timings.addOption(new Option("--explain <run-id|head>", "explain retained review waits for an exact run ID or full commit SHA")
-    .conflicts("limit"));
-  timings.addOption(new Option("--rules", "summarize retained one-shot attempts and observed token usage by rule")
-    .conflicts(["limit", "explain"]));
+  timings.addOption(
+    new Option(
+      "--explain <run-id|head>",
+      "explain retained review waits for an exact run ID or full commit SHA",
+    ).conflicts("limit"),
+  );
+  timings.addOption(
+    new Option("--rules", "summarize retained one-shot attempts and observed token usage by rule").conflicts([
+      "limit",
+      "explain",
+    ]),
+  );
   addReportingOptions(timings).action(showTimings);
 
-  program.command("tier [value]")
+  program
+    .command("mode [value]")
+    .description("Show or set the local profile’s verifier mode (command-only, advisor)")
+    .action(async (value) => {
+      process.stdout.write(`${await verifierModeCommand(value === undefined ? [] : [value])}\n`);
+    });
+
+  program
+    .command("tier [value]")
     .description("Show or set the local profile’s manual verification tier (budget, balanced, quality, reset)")
-    .action(async value => {
+    .action(async (value) => {
       process.stdout.write(`${await manualTierCommand(value === undefined ? [] : [value])}\n`);
     });
 
-  const verify = program.command("verify [check-id...]")
+  const verify = program
+    .command("verify [check-id...]")
     .description("Run named checks, or fast low-cost executable checks by default")
     .addOption(new Option("--tier <tier>", "override the manual verification tier for this run").choices(manualTiers))
     .option("--fresh", freshDescription)
@@ -62,7 +80,8 @@ export function registerVerificationCommands(program) {
     failuresOnly: true,
   }).action(verifyChecks);
 
-  const lint = program.command("lint <changed-path...>")
+  const lint = program
+    .command("lint <changed-path...>")
     .description("Run existing project lint tooling with an explicit time budget")
     .option("--fresh", freshDescription)
     .requiredOption("--budget-ms <milliseconds>", "execution budget (1–600000)", parseLintBudget);
@@ -71,11 +90,14 @@ export function registerVerificationCommands(program) {
     failuresOnly: true,
   }).action(lintPaths);
 
-  const base = new Option("--base <ref>", "actual delivery base for changed-path selection")
-    .conflicts("worktree");
-  const automatic = program.command("automatic [changed-path...]")
+  const base = new Option("--base <ref>", "actual delivery base for changed-path selection").conflicts("worktree");
+  const automatic = program
+    .command("automatic [changed-path...]")
     .description("Select checks for changed paths, the current worktree, or declared closeout")
-    .option("--fresh", "discard interrupted work and request a new assessment without reusing a completed verdict; keep the selected delivery scope")
+    .option(
+      "--fresh",
+      "discard interrupted work and request a new assessment without reusing a completed verdict; keep the selected delivery scope",
+    )
     .option("--progress", "report coordinator and check progress to stderr even when piped")
     .option("--worktree", "inspect current worktree changes instead of supplied paths")
     .addOption(base)
@@ -85,7 +107,11 @@ export function registerVerificationCommands(program) {
     .option("--final-review", "review cumulative PR hunks instead of just the tip commit; requires --base")
     .option("--whole-file <path...>", "include unchanged lines in these selected PR files for cleanup; requires --base")
     .option("--full", "select all applicable checks without widening the source scope; requires --request")
-    .option("--lint-budget-ms <milliseconds>", "shared project lint budget (1–600000); requires --full", parseLintBudget)
+    .option(
+      "--lint-budget-ms <milliseconds>",
+      "shared project lint budget (1–600000); requires --full",
+      parseLintBudget,
+    )
     .option("--closeout <receipt.json>", "also verify declared final resource dispositions")
     .option("--max-source-bytes <bytes>", "source capture budget (16000–256000)", parseSourceByteLimit);
   addAssessmentOptions(automatic);
@@ -155,23 +181,27 @@ function runRestartableCommand(command, scope, options, execute, progress) {
   const run = () => {
     if (scope.waiver) return execute();
 
-    return withVerificationRestart({
-      cwd,
-      command,
-      scope,
-      fresh: options.fresh,
-      packageDirectory: defaultPackageDirectory(),
-      signal: verificationCancellationSignal(),
-    }, execute);
+    return withVerificationRestart(
+      {
+        cwd,
+        command,
+        scope,
+        fresh: options.fresh,
+        packageDirectory: defaultPackageDirectory(),
+        signal: verificationCancellationSignal(),
+      },
+      execute,
+    );
   };
   return timeVerificationRun(cwd, command, run, progress);
 }
 
 async function verifyChecks(ids, options) {
   if (options.handoff && !options.model) throw new Error("--handoff requires --model");
-  const selectedTier = options.tier ?? await readManualTier();
+  const selectedTier = options.tier ?? (await readManualTier());
   if (selectedTier === "budget" && options.model) throw new Error("Budget verification cannot use --model");
-  if (selectedTier === "balanced" && ids.length !== 1) throw new Error("Balanced verification requires one named check");
+  if (selectedTier === "balanced" && ids.length !== 1)
+    throw new Error("Balanced verification requires one named check");
 
   let tier = selectedTier;
   if (tier === undefined && ids.length === 0 && options.model) {
@@ -197,13 +227,15 @@ async function verifyChecks(ids, options) {
     request: options.request,
     waiver,
   };
-  const results = await runRestartableCommand("verify", scope, options, () => runInstalledVerificationChecks({
-    cwd,
-    ids,
-    tier,
-    maxSourceBytes,
-    waiver,
-  }));
+  const results = await runRestartableCommand("verify", scope, options, () =>
+    runInstalledVerificationChecks({
+      cwd,
+      ids,
+      tier,
+      maxSourceBytes,
+      waiver,
+    }),
+  );
   await reportSelectedChecks(results, options, waiver);
 }
 
@@ -226,11 +258,12 @@ async function lintPaths(paths, options) {
 async function lintResults(cwd, paths, budgetMs) {
   const result = await timeVerificationCheck(
     "verifier:project-lint",
-    () => verifyProjectLint({
-      cwd,
-      changedPaths: paths,
-      budgetMs,
-    }),
+    () =>
+      verifyProjectLint({
+        cwd,
+        changedPaths: paths,
+        budgetMs,
+      }),
     budgetMs,
   );
   const results = [];
@@ -269,7 +302,8 @@ async function verifyAutomatic(paths, options) {
   }
   const { intent, result, waiver } = await resolveVerificationInvocation(options.request, gateId, {
     allowWholeRunWaiver: options.closeout === undefined,
-    invalidNextCheck: "Use the active request's host-injected handle and explicit scope. For full PR verification: automatic --request <current-handle> --full --base <actual-PR-base> <changed-path...>.",
+    invalidNextCheck:
+      "Use the active request's host-injected handle and explicit scope. For full PR verification: automatic --request <current-handle> --full --base <actual-PR-base> <changed-path...>.",
   });
   if (result) {
     await writeResults([result], options);
@@ -321,7 +355,13 @@ async function verifyAutomatic(paths, options) {
     "automatic",
     scope,
     options,
-    () => automaticResults(cwd, selectedPaths, options, intent, waiver, { githubPr, tipTargetBranch, priorReview, publishResult }),
+    () =>
+      automaticResults(cwd, selectedPaths, options, intent, waiver, {
+        githubPr,
+        tipTargetBranch,
+        priorReview,
+        publishResult,
+      }),
     progress,
   );
   await reportSelectedChecks(results, options, waiver);
@@ -402,7 +442,9 @@ function createAutomaticProgress() {
       write(`Automatic verification cancelled by ${signal} (${elapsedMs} ms elapsed).`);
     },
     finished(elapsedMs, runId) {
-      write(`Automatic verification coordinator finished (${elapsedMs} ms elapsed). Inspect this run: /verifier timings ${runId}`);
+      write(
+        `Automatic verification coordinator finished (${elapsedMs} ms elapsed). Inspect this run: /verifier timings ${runId}`,
+      );
     },
   };
 }
@@ -414,7 +456,14 @@ function deliveryReviewScope(options, intent, paths) {
   if (intent || (!paths.length && !options.wholeFile)) return "commit";
 }
 
-async function automaticResults(cwd, paths, options, intent, waiver, { githubPr, tipTargetBranch, priorReview, publishResult }) {
+async function automaticResults(
+  cwd,
+  paths,
+  options,
+  intent,
+  waiver,
+  { githubPr, tipTargetBranch, priorReview, publishResult },
+) {
   let selectionReason = intent?.selectionReason ?? "manual-automatic";
   if (options.finalReview) selectionReason = "full-delivery";
   else if (intent?.selectionReason === "explicit-work-level") selectionReason = `explicit-${intent.level}`;
@@ -438,8 +487,8 @@ async function automaticResults(cwd, paths, options, intent, waiver, { githubPr,
     results = await runCurrentAutomaticVerification(verification);
   } else if (paths.length > 0 || options.base !== undefined) {
     const reviewScope = deliveryReviewScope(options, intent, paths);
-    const fastOnly = reviewScope === "commit" && intent?.level === "normal" && !options.full
-      && options.maxSourceBytes === undefined;
+    const fastOnly =
+      reviewScope === "commit" && intent?.level === "normal" && !options.full && options.maxSourceBytes === undefined;
     results = await runAutomaticVerificationForPaths({
       ...verification,
       changedPaths: paths,
@@ -454,17 +503,19 @@ async function automaticResults(cwd, paths, options, intent, waiver, { githubPr,
   } else if (options.full && options.closeout === undefined) {
     process.stderr.write(
       "No verification scope supplied; no checks ran and no verdict was produced.\n" +
-      "For a PR, use: automatic --request <current-handle> --full --base <ref> <changed-path...>\n",
+        "For a PR, use: automatic --request <current-handle> --full --base <ref> <changed-path...>\n",
     );
   }
   if (options.closeout !== undefined) {
     if (waiver?.id === "verifier:resource-closeout") {
       results.push(waivedVerificationResult(waiver));
     } else {
-      const closeout = await timeVerificationCheck("verifier:resource-closeout", () => verifyResourceCloseout({
-        cwd,
-        receiptPath: options.closeout,
-      }));
+      const closeout = await timeVerificationCheck("verifier:resource-closeout", () =>
+        verifyResourceCloseout({
+          cwd,
+          receiptPath: options.closeout,
+        }),
+      );
       results.push(closeout);
     }
   }
