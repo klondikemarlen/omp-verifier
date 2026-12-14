@@ -155,9 +155,11 @@ Use `verifier tier budget`, `verifier tier balanced`, or `verifier tier quality`
 
 Manual CLI presets (`verify --tier`):
 
-- `budget`: run only provider-labeled `low` executable checks. No semantic preparation or `--model`. Project lint uses local changes first. On a clean checkout with a GitHub.com remote, it uses `gh` to find an open PR at the exact HEAD and selects paths from its merge base. The base must be available locally. An unavailable or ambiguous comparison is `BLOCKED`; no applicable lint is `N/A`, not a pass.
+- `budget`: run only provider-labeled `low` executable checks. No semantic preparation or `--model`. Project formatting and lint use the same local changes. On a clean checkout with a GitHub.com remote, Budget uses `gh` to find an open PR at the exact HEAD and selects paths from its merge base. The base must be available locally. An unavailable or ambiguous comparison is `BLOCKED`.
 - `balanced <check-id>`: run one named low- or medium-cost check with the usual evidence allowance.
 - `quality`: permit every cost class and allow 64,000 source bytes unless `--max-source-bytes` is supplied.
+
+`verifier:project-format` checks files with the checkout's own Prettier 3, declared in its root `package.json`. It uses built-in parsers, static JSON options, and the root `.prettierignore` and `.gitignore`. It does not install a formatter or run a project’s write script. Formatting differences are `FAIL` even when lint passes. No applicable formatter or file is `N/A` in Budget. A missing declared installation, unsupported configuration (including plugins), or exceeded check limit is `BLOCKED`, not a pass. Other formatting tools are not yet supported.
 
 Bare `verify` and ordinary advisor tip reviews favor executable checks labeled `low` with an execution timeout of at most two minutes. This is a per-check limit, not a deadline for the whole command. Bundled project lint qualifies for bare `verify`; its file-wide scope does not qualify for ordinary hunk-only tip review. A tip may have no applicable fast check. Project requirements remain obligations, not optional advice.
 
@@ -241,14 +243,16 @@ An installed OMP plugin can opt in through `package.json`:
 {
   "omp": {
     "extensions": ["./omp-plugin/index.js"],
-    "verifications": [{
-      "id": "publisher:check-id",
-      "label": "Human label",
-      "description": "What the check proves",
-      "entry": "./verifications/check-id.mjs",
-      "pathTriggers": ["tests/**", "**/*.test.js"],
-      "timeoutMs": 30000
-    }]
+    "verifications": [
+      {
+        "id": "publisher:check-id",
+        "label": "Human label",
+        "description": "What the check proves",
+        "entry": "./verifications/check-id.mjs",
+        "pathTriggers": ["tests/**", "**/*.test.js"],
+        "timeoutMs": 30000
+      }
+    ]
   }
 }
 ```
@@ -290,23 +294,26 @@ List exact paths to manuals reviewers should consult as needed, not instructions
 
 See the [semantic protocol reference](docs/references/verifier-concepts-reference.md#agentic-standards-contract) for complete-source recovery, owning guidance, evidence limits, supersession, and source/citation validation. Native blocker delivery supports correction but is not a hard [completion gate](docs/references/verifier-concepts-reference.md#completion-boundary).
 
-
 ### Scoped requirements and automatic-check suppression
 
 Use `.omp-verifier.json` at the Git root or beneath the affected subtree. Its `path` is relative to that file and must not match the entire project:
 
 ```json
 {
-  "requirements": [{
-    "id": "marlens-rules:module-boundary-alignment",
-    "path": "src/**"
-  }],
-  "suppressions": [{
-    "id": "publisher:check-id",
-    "path": "legacy-tests/**",
-    "reason": "The vendor fixture is intentionally outside this check's contract.",
-    "expires": "2026-12-31"
-  }]
+  "requirements": [
+    {
+      "id": "marlens-rules:module-boundary-alignment",
+      "path": "src/**"
+    }
+  ],
+  "suppressions": [
+    {
+      "id": "publisher:check-id",
+      "path": "legacy-tests/**",
+      "reason": "The vendor fixture is intentionally outside this check's contract.",
+      "expires": "2026-12-31"
+    }
+  ]
 }
 ```
 
@@ -316,7 +323,7 @@ A requirement names a check ID and bounded path. It selects that check for match
 
 ## Development and release
 
-Use Node `^20.19.0 || ^22.13.0 || >=24` for development (CI uses Node 22). Run `npm ci --ignore-scripts` to install the locked development tools, then `npm run lint` for non-fixing ESLint checks over the CLI, runtime, tests, and lint configuration. Recommended JavaScript rules apply with Node globals and zero allowed warnings. `npm run release:check` runs lint, syntax checks, and the test suite; it is also the CI gate. Lint tooling is development-only and is not required to run the installed plugin.
+Use Node `^20.19.0 || ^22.13.0 || >=24` for development (CI uses Node 22). Run `npm ci --ignore-scripts` to install the locked development tools. Use `npm run format:check -- <files...>` for a read-only Prettier check and `npm run lint` for ESLint with zero allowed warnings. `npm run release:check` runs lint, syntax checks, and the test suite; it is also the CI gate.
 
 For edits to `omp-plugin/semantic-*.js`, this checkout's [scoped requirement](.omp-verifier.json) selects the installed `marlens-rules:module-boundary-alignment` check even when optional checks are skipped. Review the touched implementation against the [module-boundary standard](https://github.com/klondikemarlen/marlens-skills-rules-and-tools/blob/main/docs/references/module-boundary-reference.md#ownership-before-extraction): trace who owns discovery, admission and assessment, including the failure path. Passing lint or staying under a file-size ceiling does not answer that question. A missing standards provider is `BLOCKED`, not a pass.
 
