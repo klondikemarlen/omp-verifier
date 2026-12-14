@@ -48,7 +48,7 @@ test("command-only saved before installation keeps the manual runtime and Budget
   const { stdout } = await runCli(local, cli, "mode", "command-only");
   assert.match(stdout, /Verifier mode: command-only/);
   assert.match(stdout, /Restart OMP/);
-  await assert.rejects(runCli(local, cli, "mode", "automatic"), { code: 2, stderr: /Usage: mode/ });
+  await assert.rejects(runCli(local, cli, "mode", "automatic-budget"), { code: 2, stderr: /Usage: mode/ });
   await assert.rejects(readFile(local.launcher), { code: "ENOENT" });
 
   await installGlobalVerifier(local);
@@ -103,15 +103,15 @@ test("command-only immediately removes only the marked advisor and unchanged gui
   assert.ok(!lines.some((line) => line.includes("incomplete")));
 });
 
-test("when automatic Budget is selected, binds one checkout and leaves the advisor off until manual rollback", async (context) => {
+test("when automatic verification is selected, binds one checkout and leaves the advisor off until manual rollback", async (context) => {
   // Arrange
   const local = await profile(context);
-  await assert.rejects(runCli(local, cli, "mode", "automatic-budget"), { code: 2, stderr: /from a Git checkout/ });
+  await assert.rejects(runCli(local, cli, "mode", "automatic"), { code: 2, stderr: /from a Git checkout/ });
   await execute("git", ["init", "--quiet", local.cwd]);
   await installGlobalVerifier(local);
 
   // Act
-  await runCli(local, cli, "mode", "automatic-budget");
+  await runCli(local, cli, "mode", "automatic");
   const configured = await installGlobalVerifier(local);
   const status = await collectGlobalVerifierStatus(local.cwd, local);
 
@@ -124,7 +124,7 @@ test("when automatic Budget is selected, binds one checkout and leaves the advis
   assert.equal((await runCli(local, local.launcher, "mode")).stdout, "Verifier mode: command-only\n");
 });
 
-test("when Budget adds a checkout to the legacy selection, keeps both saved but applies only the loaded selection", async (context) => {
+test("when automatic verification adds a checkout to the legacy selection, keeps both saved but applies only the loaded selection", async (context) => {
   // Arrange
   const local = await profile(context);
   const nested = join(local.cwd, "nested");
@@ -168,14 +168,16 @@ test("when Budget adds a checkout to the legacy selection, keeps both saved but 
   // Act
   const inside = await statusAt(nested);
   const outside = await statusAt(other);
-  await verifierModeCommand(["automatic-budget"], local.agentDir, other);
+  const modeOptions = command.getArgumentCompletions("mode aut");
+  const removeOption = command.getArgumentCompletions("mode automatic rem");
+  await verifierModeCommand(["automatic"], local.agentDir, other);
   const pending = await statusAt(local.cwd);
   const pendingOutside = await statusAt(other);
   const details = await statusAt(local.cwd, "status --details");
   const saved = await runCli(local, cli, "mode");
-  const removed = await runCli({ ...local, cwd: other }, cli, "mode", "automatic-budget", "remove");
+  const removed = await runCli({ ...local, cwd: other }, cli, "mode", "automatic", "remove");
   const remaining = await runCli(local, cli, "mode");
-  await runCli(local, cli, "mode", "automatic-budget", "remove");
+  await runCli(local, cli, "mode", "automatic", "remove");
   const rolledBack = await runCli(local, cli, "mode");
 
   // Assert
@@ -185,17 +187,43 @@ test("when Budget adds a checkout to the legacy selection, keeps both saved but 
   assert.doesNotMatch(inside, /Loaded plugin:|Advisor guidance:|WATCHDOG/);
   assert.ok(!inside.includes(local.cwd));
   assert.match(outside, /Verification here: On demand/);
-  assert.doesNotMatch(outside, /Automatic checks:/);
-  assert.match(pending, /Automatic checks:[\s\S]*changed Automatic Budget checkout selection\. Restart to apply/);
+  assert.doesNotMatch(outside, /Automatic checks: Formatting/);
+  assert.deepEqual(
+    modeOptions.map(({ value }) => value),
+    ["mode automatic"],
+  );
+  assert.deepEqual(
+    removeOption.map(({ value }) => value),
+    ["mode automatic remove"],
+  );
+  assert.match(pending, /Automatic checks:[\s\S]*changed automatic checkout selection\. Restart to apply/);
   assert.match(pendingOutside, /Verification here: On demand/);
-  assert.ok(details.includes(`Active Automatic Budget checkout: ${local.cwd}\n`));
-  assert.ok(details.includes(`Saved Automatic Budget checkout: ${other}\n`));
-  assert.ok(saved.stdout.includes(`Automatic Budget checkout: ${local.cwd}\n`));
-  assert.ok(saved.stdout.includes(`Automatic Budget checkout: ${other}\n`));
-  assert.match(removed.stdout, /Automatic Budget removed checkout:/);
-  assert.equal(remaining.stdout, `Verifier mode: automatic-budget\nAutomatic Budget checkout: ${local.cwd}\n`);
+  assert.ok(details.includes(`Active automatic checkout: ${local.cwd}\n`));
+  assert.ok(details.includes(`Saved automatic checkout: ${other}\n`));
+  assert.ok(saved.stdout.includes(`Automatic checkout: ${local.cwd}\n`));
+  assert.ok(saved.stdout.includes(`Automatic checkout: ${other}\n`));
+  assert.match(removed.stdout, /Removed automatic checkout:/);
+  assert.equal(remaining.stdout, `Verifier mode: automatic\nAutomatic checkout: ${local.cwd}\n`);
   assert.equal(rolledBack.stdout, "Verifier mode: command-only\n");
   assert.equal(await readFile(local.roster, "utf8"), "advisors:\n  - name: learner\n");
+});
+
+test("when legacy automatic mode has multiple opt-ins, preserves the other checkout and the manual tier", async (context) => {
+  // Arrange
+  const local = await profile(context);
+  const other = join(local.cwd, "other");
+  await execute("git", ["init", "--quiet", local.cwd]);
+  await mkdir(local.preferences, { recursive: true, mode: 0o700 });
+  const preference = join(local.preferences, "mode.json");
+  await writeFile(preference, JSON.stringify({ mode: "automatic-budget", projectRoots: [local.cwd, other] }));
+  await runCli(local, cli, "tier", "balanced");
+
+  // Act
+  await runCli(local, cli, "mode", "automatic", "remove");
+
+  // Assert
+  assert.equal((await runCli(local, cli, "mode")).stdout, `Verifier mode: automatic\nAutomatic checkout: ${other}\n`);
+  assert.equal((await runCli(local, cli, "tier")).stdout, "Manual verification tier: balanced\n");
 });
 
 test("invalid saved mode fails closed, does not destroy manual runtime, and is recoverable with an explicit mode", async (context) => {

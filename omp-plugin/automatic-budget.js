@@ -6,7 +6,7 @@ import { formatVerificationResults } from "#root/omp-plugin/reporters.js";
 import { captureVerificationFreshness, revalidateVerificationResult } from "#root/omp-plugin/verification-freshness.js";
 import { runAutomaticBudgetChecks } from "#root/omp-plugin/verifications.js";
 
-const WIDGET = "verifier:automatic-budget";
+const WIDGET = "verifier:automatic";
 const MAX_PATHS = 256;
 
 async function currentHead(root) {
@@ -19,7 +19,7 @@ async function checkoutSnapshot(root) {
     deliveryGit(root, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"]),
   ]);
   const entries = gitFields(status);
-  if (entries.length > MAX_PATHS) throw new Error(`Automatic Budget observes at most ${MAX_PATHS} changed paths.`);
+  if (entries.length > MAX_PATHS) throw new Error(`Automatic checks observe at most ${MAX_PATHS} changed paths.`);
 
   const paths = new Map();
   for (const entry of entries) {
@@ -93,13 +93,13 @@ export function registerAutomaticBudget(pi, projectRoots) {
       active = job;
       const { paths, ui, head } = job;
       try {
-        if (paths.size > MAX_PATHS) throw new Error(`Automatic Budget checks at most ${MAX_PATHS} changed paths.`);
+        if (paths.size > MAX_PATHS) throw new Error(`Automatic checks are limited to ${MAX_PATHS} changed paths.`);
         const changedPaths = [...paths];
         const scope = { repositoryRoot: projectRoot, changedPaths };
         const freshness = await captureVerificationFreshness(scope);
         if (job.discarded || queued.has(projectRoot)) continue;
 
-        if (turn?.projectRoot === projectRoot) display(ui, ["Automatic Budget: checking formatting and lint…"]);
+        if (turn?.projectRoot === projectRoot) display(ui, ["Automatic checks: checking formatting and lint…"]);
         const results = await runAutomaticBudgetChecks(projectRoot, changedPaths, shutdown.signal);
         if (job.discarded || shutdown.signal.aborted || queued.has(projectRoot) || turn?.projectRoot !== projectRoot)
           continue;
@@ -117,7 +117,7 @@ export function registerAutomaticBudget(pi, projectRoots) {
 
         display(ui, [
           ...findingLines(results),
-          "Automatic Budget only; project requirements and semantic checks were not assessed.",
+          "Formatting and lint only; project requirements and semantic checks were not assessed.",
         ]);
       } catch (error) {
         if (
@@ -126,7 +126,7 @@ export function registerAutomaticBudget(pi, projectRoots) {
           !queued.has(projectRoot) &&
           turn?.projectRoot === projectRoot
         ) {
-          display(ui, [`BLOCKED Automatic Budget: ${error.message.split("\n")[0]}`]);
+          display(ui, [`BLOCKED automatic verification: ${error.message.split("\n")[0]}`]);
         }
       } finally {
         active = undefined;
@@ -152,7 +152,7 @@ export function registerAutomaticBudget(pi, projectRoots) {
 
       current.before = await checkoutSnapshot(projectRoot);
     } catch (error) {
-      if (turn === current) display(ctx.ui, [`BLOCKED Automatic Budget: ${error.message.split("\n")[0]}`]);
+      if (turn === current) display(ctx.ui, [`BLOCKED automatic verification: ${error.message.split("\n")[0]}`]);
     }
   });
 
@@ -177,7 +177,7 @@ export function registerAutomaticBudget(pi, projectRoots) {
     current.ended = true;
     const task = settle(current)
       .catch((error) => {
-        if (turn === current) display(current.ui, [`BLOCKED Automatic Budget: ${error.message.split("\n")[0]}`]);
+        if (turn === current) display(current.ui, [`BLOCKED automatic verification: ${error.message.split("\n")[0]}`]);
       })
       .finally(() => {
         if (observation === task) observation = undefined;

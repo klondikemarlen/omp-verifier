@@ -56,9 +56,7 @@ export function registerVerificationCommands(program) {
 
   program
     .command("mode [value] [operation]")
-    .description(
-      "Show or set the verifier mode; automatic-budget adds this checkout, automatic-budget remove removes it",
-    )
+    .description("Show or set the verifier mode; automatic adds this checkout, automatic remove removes it")
     .action(async (value, operation) => {
       process.stdout.write(
         `${await verifierModeCommand([value, operation].filter((argument) => argument !== undefined))}\n`,

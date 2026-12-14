@@ -255,9 +255,9 @@ async function showDemo(ctx) {
 }
 
 function completeSubcommands(argumentPrefix, commands) {
-  const checkoutOption = argumentPrefix.match(/^mode\s+automatic-budget\s+(\S*)$/);
+  const checkoutOption = argumentPrefix.match(/^mode\s+automatic\s+(\S*)$/);
   if (checkoutOption) {
-    return "remove".startsWith(checkoutOption[1]) ? [{ value: "mode automatic-budget remove", label: "remove" }] : [];
+    return "remove".startsWith(checkoutOption[1]) ? [{ value: "mode automatic remove", label: "remove" }] : [];
   }
 
   const preferenceOption = argumentPrefix.match(/^(tier|mode)\s+(\S*)$/);
@@ -564,7 +564,7 @@ export default async function verifierPlugin(pi) {
   let active = { mode: null };
   try {
     active = await installGlobalVerifier({ agentDir: pi.pi.getAgentDir() });
-    if (active.mode === "automatic-budget") registerAutomaticBudget(pi, active.projectRoots);
+    if (active.mode === "automatic") registerAutomaticBudget(pi, active.projectRoots);
   } catch (error) {
     if (!(error instanceof InvalidVerifierMode)) throw error;
 
@@ -619,7 +619,7 @@ export default async function verifierPlugin(pi) {
           const status = await collectGlobalVerifierStatus(cwd, { agentDir });
           let budgetHere = false;
           let budgetScopeUnavailable = false;
-          if (active.mode === "automatic-budget" && ctx.agent?.kind !== "sub" && ["tui", "rpc"].includes(ctx.mode)) {
+          if (active.mode === "automatic" && ctx.agent?.kind !== "sub" && ["tui", "rpc"].includes(ctx.mode)) {
             try {
               budgetHere = Boolean(await automaticBudgetCheckout(cwd, active.projectRoots));
             } catch {
@@ -646,7 +646,7 @@ export default async function verifierPlugin(pi) {
             [
               "Verifier advisor cleanup completed.",
               ...changes,
-              "The plugin, Automatic Budget, and project setup are unchanged.",
+              "The plugin, automatic verification, and project setup are unchanged.",
             ].join("\n"),
             "info",
           );
