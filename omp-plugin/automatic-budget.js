@@ -1,0 +1,178 @@
+import { lstat, realpath } from "node:fs/promises";
+import { isAbsolute, join, relative, sep } from "node:path";
+
+import { deliveryGit, gitFields } from "#root/omp-plugin/delivery-git.js";
+import { formatVerificationResults } from "#root/omp-plugin/reporters.js";
+import { captureVerificationFreshness, revalidateVerificationResult } from "#root/omp-plugin/verification-freshness.js";
+import { runAutomaticBudgetChecks } from "#root/omp-plugin/verifications.js";
+
+const WIDGET = "verifier:automatic-budget";
+const MAX_PATHS = 256;
+
+async function currentHead(root) {
+  return (await deliveryGit(root, ["rev-parse", "--revs-only", "HEAD"])).trim();
+}
+
+async function checkoutSnapshot(root) {
+  const [head, status] = await Promise.all([
+    currentHead(root),
+    deliveryGit(root, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"]),
+  ]);
+  const entries = gitFields(status);
+  if (entries.length > MAX_PATHS) throw new Error(`Automatic Budget observes at most ${MAX_PATHS} changed paths.`);
+
+  const paths = new Map();
+  for (const entry of entries) {
+    const path = entry.slice(3);
+    const info = await lstat(join(root, path), { bigint: true, throwIfNoEntry: false });
+    paths.set(path, info ? [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":") : null);
+  }
+
+  return { head, paths };
+}
+
+async function changedSince(root, before, after) {
+  const paths = new Set();
+  for (const path of new Set([...before.paths.keys(), ...after.paths.keys()])) {
+    if (before.paths.get(path) !== after.paths.get(path)) paths.add(path);
+  }
+  if (before.head !== after.head) {
+    const args = before.head
+      ? ["diff", "--no-renames", "--name-only", "-z", before.head, after.head, "--"]
+      : ["ls-tree", "-r", "--name-only", "-z", after.head];
+    for (const path of gitFields(await deliveryGit(root, args))) paths.add(path);
+  }
+
+  return paths;
+}
+
+function findingLines(results) {
+  return results.flatMap((result) =>
+    formatVerificationResults([result])
+      .split("\n")
+      .slice(0, 6)
+      .map((line) => line.slice(0, 240)),
+  );
+}
+
+export function registerAutomaticBudget(pi, projectRoot) {
+  const shutdown = new AbortController();
+  let turn;
+  let observation;
+  let active;
+  let queued;
+  let widgetUi;
+
+  function display(ui, lines) {
+    widgetUi = ui;
+    ui.setWidget(WIDGET, lines);
+  }
+
+  function clear() {
+    widgetUi?.setWidget(WIDGET, undefined);
+    widgetUi = undefined;
+  }
+
+  async function drain() {
+    if (active || shutdown.signal.aborted) return;
+    while (queued) {
+      const job = queued;
+      queued = undefined;
+      active = job;
+      const { paths, ui, head } = job;
+      try {
+        if (paths.size > MAX_PATHS) throw new Error(`Automatic Budget checks at most ${MAX_PATHS} changed paths.`);
+        const changedPaths = [...paths];
+        const scope = { repositoryRoot: projectRoot, changedPaths };
+        const freshness = await captureVerificationFreshness(scope);
+        if (job.discarded || queued) continue;
+
+        display(ui, ["Automatic Budget: checking formatting and lint…"]);
+        const results = await runAutomaticBudgetChecks(projectRoot, changedPaths, shutdown.signal);
+        if (job.discarded || shutdown.signal.aborted || queued) continue;
+        const observed = { scope, freshness };
+        const [current, currentRevision] = await Promise.all([
+          revalidateVerificationResult(observed),
+          currentHead(projectRoot),
+        ]);
+        if (job.discarded || shutdown.signal.aborted || queued) continue;
+        if (!results.length || current !== observed || currentRevision !== head) {
+          clear();
+          continue;
+        }
+
+        display(ui, [
+          ...findingLines(results),
+          "Automatic Budget only; project requirements and semantic checks were not assessed.",
+        ]);
+      } catch (error) {
+        if (!job.discarded && !shutdown.signal.aborted && !queued) {
+          display(ui, [`BLOCKED Automatic Budget: ${error.message.split("\n")[0]}`]);
+        }
+      } finally {
+        active = undefined;
+      }
+    }
+  }
+
+  pi.on("before_agent_start", async (event, ctx) => {
+    if (ctx.agent?.kind === "sub" || !["tui", "rpc"].includes(ctx.mode) || shutdown.signal.aborted) return;
+    if (observation) await observation;
+    const relativeCwd = relative(projectRoot, ctx.cwd);
+    if (isAbsolute(relativeCwd) || relativeCwd === ".." || relativeCwd.startsWith(`..${sep}`)) return;
+
+    if (event.reason === "revive" && turn?.before && !turn.ended) return;
+
+    const current = { cwd: ctx.cwd, ui: ctx.ui };
+    turn = current;
+    try {
+      const root = await deliveryGit(ctx.cwd, ["rev-parse", "--show-toplevel"]);
+      if ((await realpath(root.trimEnd())) !== projectRoot) return;
+
+      current.before = await checkoutSnapshot(projectRoot);
+    } catch (error) {
+      if (turn === current) display(ctx.ui, [`BLOCKED Automatic Budget: ${error.message.split("\n")[0]}`]);
+    }
+  });
+
+  async function settle(current) {
+    const after = await checkoutSnapshot(projectRoot);
+    const paths = await changedSince(projectRoot, current.before, after);
+    if (turn !== current || !paths.size) return;
+
+    clear();
+    for (const job of [active, queued]) {
+      if (!job || job.discarded) continue;
+      for (const path of job.paths) paths.add(path);
+    }
+    queued = { paths, ui: current.ui, head: after.head };
+    void drain();
+  }
+
+  pi.on("agent_end", (event, ctx) => {
+    if (ctx.agent?.kind === "sub" || event.willContinue || !turn?.before || turn.ended || turn.cwd !== ctx.cwd) return;
+    const current = turn;
+    current.ended = true;
+    const task = settle(current)
+      .catch((error) => {
+        if (turn === current) display(current.ui, [`BLOCKED Automatic Budget: ${error.message.split("\n")[0]}`]);
+      })
+      .finally(() => {
+        if (observation === task) observation = undefined;
+      });
+    observation = task;
+  });
+
+  function reset() {
+    turn = undefined;
+    queued = undefined;
+    if (active) active.discarded = true;
+    clear();
+  }
+
+  for (const event of ["session_switch", "session_clear", "session_branch", "session_tree"]) pi.on(event, reset);
+  pi.on("session_shutdown", () => {
+    reset();
+    shutdown.abort();
+  });
+}

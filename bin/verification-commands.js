@@ -56,7 +56,7 @@ export function registerVerificationCommands(program) {
 
   program
     .command("mode [value]")
-    .description("Show or set the local profile’s verifier mode (command-only, advisor)")
+    .description("Show or set the verifier mode (command-only, automatic-budget for this checkout, advisor)")
     .action(async (value) => {
       process.stdout.write(`${await verifierModeCommand(value === undefined ? [] : [value])}\n`);
     });

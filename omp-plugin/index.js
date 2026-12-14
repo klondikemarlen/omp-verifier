@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
+import { registerAutomaticBudget } from "#root/omp-plugin/automatic-budget.js";
 import { registerCloseoutTool } from "#root/omp-plugin/closeout-tool.js";
 import createVerifierCommandUsage from "#root/omp-plugin/create-verifier-command-usage.js";
 import { formatSemanticDiagnostics } from "#root/omp-plugin/format-semantic-diagnostics.js";
@@ -43,7 +44,7 @@ const SUBCOMMANDS = [
   { name: "checks", description: "List installed verification checks" },
   { name: "verify", description: "Run installed verification checks" },
   { name: "tier", description: "Show or change the manual verification tier without running checks" },
-  { name: "mode", description: "Show or change whether fresh OMP processes use the verifier advisor" },
+  { name: "mode", description: "Show or change how fresh OMP processes run verification" },
   {
     name: "timings",
     description: "Show recent durations, or explain review waits for a run ID or full commit SHA",
@@ -553,8 +554,9 @@ export default async function verifierPlugin(pi) {
   await registerVerifierStatusReport(pi);
   let activeMode = null;
   try {
-    const { mode } = await installGlobalVerifier({ agentDir: pi.pi.getAgentDir() });
+    const { mode, projectRoot } = await installGlobalVerifier({ agentDir: pi.pi.getAgentDir() });
     activeMode = mode;
+    if (mode === "automatic-budget") registerAutomaticBudget(pi, projectRoot);
   } catch (error) {
     if (!(error instanceof InvalidVerifierMode)) throw error;
 
@@ -642,7 +644,7 @@ export default async function verifierPlugin(pi) {
 
       if (action === "mode") {
         try {
-          return ctx.ui.notify(await verifierModeCommand(rest, agentDir), "info");
+          return ctx.ui.notify(await verifierModeCommand(rest, agentDir, cwd), "info");
         } catch (error) {
           return ctx.ui.notify(error.message, "error");
         }

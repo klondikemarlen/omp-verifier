@@ -102,6 +102,27 @@ test("command-only immediately removes only the marked advisor and unchanged gui
   assert.ok(!lines.some((line) => line.startsWith("Restore managed setup:")));
 });
 
+test("when automatic Budget is selected, binds one checkout and leaves the advisor off until manual rollback", async (context) => {
+  // Arrange
+  const local = await profile(context);
+  await assert.rejects(runCli(local, cli, "mode", "automatic-budget"), { code: 2, stderr: /from the Git checkout/ });
+  await execute("git", ["init", "--quiet", local.cwd]);
+  await installGlobalVerifier(local);
+
+  // Act
+  await runCli(local, cli, "mode", "automatic-budget");
+  const configured = await installGlobalVerifier(local);
+  const status = await collectGlobalVerifierStatus(local.cwd, local);
+
+  // Assert
+  assert.equal(configured.projectRoot, local.cwd);
+  assert.ok(formatVerifierStatus(status).lines.includes(`Automatic Budget checkout: ${local.cwd}`));
+  assert.doesNotMatch(await readFile(local.roster, "utf8"), /name: verifier/);
+  await assert.rejects(readFile(local.guidance), { code: "ENOENT" });
+  await runCli(local, local.launcher, "mode", "command-only");
+  assert.equal((await runCli(local, local.launcher, "mode")).stdout, "Verifier mode: command-only\n");
+});
+
 test("invalid saved mode fails closed, does not destroy manual runtime, and is recoverable with an explicit mode", async (context) => {
   const local = await profile(context);
   await installGlobalVerifier(local);

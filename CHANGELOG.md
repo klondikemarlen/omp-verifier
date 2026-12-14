@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.63.0 - 2026-12-14
+
+- Opt one checkout into Automatic Budget formatting and lint without starting a background Verifier advisor or a semantic reviewer.
+
 ## 1.62.0 - 2026-12-14
 
 - Choose `command-only` mode for manual verification without a background Verifier advisor. Set the manual tier separately, then start a fresh OMP session.

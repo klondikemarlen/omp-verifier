@@ -46,6 +46,8 @@ verifier tier budget
 
 In a fresh OMP session, use `/verifier verify` when you want results. Budget runs executable checks without a semantic reviewer. Ordinary edits do not start Verifier, and the plugin does not add verification instructions to the primary prompt. Mode controls activation; tier controls explicitly requested checks. `/verifier mode` and `/verifier tier` show the saved choices. To opt back into background review, select `/verifier mode advisor` and start a new OMP process. Existing processes retain their loaded extensions. Independently configured project advisors are not removed.
 
+**To try automatic Budget in one checkout**, run `/verifier mode automatic-budget` there and start a fresh OMP session. This mode replaces command-only for the profile but only activates checks in the selected checkout; other checkouts remain manual. After a turn changes files, formatting and lint run without a reviewer. Each has a 30-second outer deadline, and a newer change supersedes an older result. Failures and blockers appear in one editor widget; passing results stay quiet. Neither project-required reviews nor semantic checks are satisfied. Roll back with `/verifier mode command-only`, then start a fresh OMP session.
+
 In advisor mode, the user-level roster is reconciled to this shape while preserving other advisors:
 
 ```yaml

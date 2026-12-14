@@ -1,0 +1,161 @@
+import assert from "node:assert/strict";
+import { cp, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+
+import { registerAutomaticBudget } from "#root/omp-plugin/automatic-budget.js";
+import { installProjectEslint, projectFixture } from "./project-lint-fixture.js";
+
+const bad = "export const answer=42;\n";
+const good = "export const answer = 42;\n";
+
+async function until(read) {
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    const value = await read();
+    if (value) return value;
+
+    await delay(20);
+  }
+  assert.fail("Expected Automatic Budget state was not observed");
+}
+
+async function fixture(t) {
+  const cwd = await projectFixture(t);
+  const file = join(cwd, "answer.js");
+  const evidence = join(cwd, "node_modules", "started");
+  const gate = join(cwd, "node_modules", "hold");
+  await mkdir(join(cwd, "node_modules"));
+  await writeFile(join(cwd, ".gitignore"), "node_modules/\n");
+  await writeFile(
+    join(cwd, ".omp-verifier.json"),
+    JSON.stringify({ requirements: [{ id: "test:semantic", path: "**/*.js" }] }),
+  );
+  await writeFile(
+    join(cwd, "package.json"),
+    JSON.stringify({
+      type: "module",
+      scripts: { lint: "eslint . --max-warnings 0" },
+      devDependencies: { prettier: "^3.0.0", eslint: "^10.0.0" },
+    }),
+  );
+  await writeFile(
+    join(cwd, "eslint.config.js"),
+    `
+import { appendFile, access } from 'node:fs/promises';
+import { setTimeout } from 'node:timers/promises';
+if (/(^|\\/)(eslint|eslint\\.js)$/.test(process.argv[1])) {
+  await appendFile(${JSON.stringify(evidence)}, 'started\\n');
+  while (await access(${JSON.stringify(gate)}).then(() => true, () => false)) await setTimeout(20);
+}
+export default [{ rules: { 'no-undef': 'error' } }];
+`,
+  );
+  await installProjectEslint(cwd);
+  const prettier = dirname(fileURLToPath(import.meta.resolve("prettier/package.json")));
+  await cp(prettier, join(cwd, "node_modules", "prettier"), { recursive: true });
+
+  const events = new Map();
+  const widgets = [];
+  const ctx = { cwd, mode: "tui", agent: { kind: "main" }, ui: { setWidget: (_key, lines) => widgets.push(lines) } };
+  registerAutomaticBudget({ on: (event, handler) => events.set(event, handler) }, cwd);
+  t.after(() => events.get("session_shutdown")());
+
+  return {
+    cwd,
+    file,
+    gate,
+    widgets,
+    begin: (overrides) => events.get("before_agent_start")({ reason: "prompt" }, { ...ctx, ...overrides }),
+    end: (event = {}, overrides) => events.get("agent_end")(event, { ...ctx, ...overrides }),
+    invocations: async () =>
+      (
+        await readFile(evidence, "utf8").catch((error) => {
+          if (error.code !== "ENOENT") throw error;
+
+          return "";
+        })
+      )
+        .split("\n")
+        .filter(Boolean).length,
+  };
+}
+
+test("when a turn misformats a file, reports only that finding without admitting semantic review", async (t) => {
+  // Arrange
+  const project = await fixture(t);
+  await writeFile(join(project.cwd, "unrelated.js"), "unrelatedUndefined();\n");
+
+  // Act
+  await project.begin();
+  await writeFile(project.file, bad);
+  project.end({ willContinue: true });
+  project.end();
+  const finding = await until(() => project.widgets.find((lines) => lines?.some((line) => line.startsWith("FAIL"))));
+  await project.begin();
+  project.end();
+  await project.begin();
+
+  // Assert
+  assert.match(
+    finding.join("\n"),
+    /FAIL verifier:project-format[\s\S]*answer\.js[\s\S]*requirements and semantic checks were not assessed/,
+  );
+  assert.doesNotMatch(finding.join("\n"), /verifier:project-lint|unrelated/);
+  assert.equal(await readFile(project.file, "utf8"), bad);
+  assert.equal(await project.invocations(), 1);
+});
+
+test("when lint is slow, admits the next turn, coalesces edits and suppresses the obsolete failure", async (t) => {
+  // Arrange
+  const project = await fixture(t);
+  await writeFile(project.gate, "hold");
+  await project.begin();
+  await writeFile(project.file, bad);
+  project.end();
+  await until(() => project.invocations());
+
+  // Act
+  for (const source of ["export const answer=7;\n", good]) {
+    await project.begin();
+    await writeFile(project.file, source);
+    project.end();
+  }
+  await project.begin();
+  assert.equal(await project.invocations(), 1);
+  await unlink(project.gate);
+  await until(
+    async () =>
+      (await project.invocations()) === 2 &&
+      project.widgets.slice(-2)[0]?.[0].includes("checking") &&
+      project.widgets.at(-1) === undefined,
+  );
+
+  // Assert
+  assert.equal(project.widgets.filter((lines) => lines?.some((line) => /^FAIL|^BLOCKED/.test(line))).length, 0);
+  assert.equal(await readFile(project.file, "utf8"), good);
+});
+
+test("when another checkout or advisor changes a file, starts no checks", async (t) => {
+  // Arrange
+  const project = await fixture(t);
+  const other = await projectFixture(t);
+  const subagent = { agent: { kind: "sub" } };
+
+  // Act
+  await project.begin({ cwd: other });
+  await writeFile(join(other, "answer.js"), bad);
+  project.end({}, { cwd: other });
+  await project.begin(subagent);
+  await writeFile(project.file, bad);
+  project.end({}, subagent);
+  await project.begin();
+  project.end();
+  await project.begin();
+
+  // Assert
+  assert.equal(await project.invocations(), 0);
+  assert.deepEqual(project.widgets, []);
+});

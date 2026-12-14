@@ -39,15 +39,18 @@ async function inspectEslint(plan) {
       if (error.code !== "MODULE_NOT_FOUND") throw error;
     }
   }
-  if (!modulePath) throw new Error("Cannot inspect the configured ESLint rules; declare the existing delegated project command explicitly");
+  if (!modulePath)
+    throw new Error(
+      "Cannot inspect the configured ESLint rules; declare the existing delegated project command explicitly",
+    );
   const { ESLint } = await import(pathToFileURL(modulePath).href);
   const engine = new ESLint({ cwd: plan.cwd, fix: false });
   const applicable = [];
   for (const path of plan.paths) {
     const absolute = resolve(plan.repositoryRoot, path);
     const configuration = await engine.calculateConfigForFile(absolute);
-    if (!configuration || await engine.isPathIgnored(absolute)) continue;
-    const enabled = Object.values(configuration.rules ?? {}).some(rule => {
+    if (!configuration || (await engine.isPathIgnored(absolute))) continue;
+    const enabled = Object.values(configuration.rules ?? {}).some((rule) => {
       const severity = Array.isArray(rule) ? rule[0] : rule;
       return severity !== 0 && severity !== "off";
     });
@@ -70,31 +73,39 @@ function lintGroupLabel(result, repositoryRoot, maxRootLength = Infinity) {
 
 function lintTimeoutSummary(outcomes, repositoryRoot, budgetMs) {
   const categories = [
-    ["Interrupted", result => result.execution === "interrupted"],
-    ["Never started", result => result.execution === "not-started"],
-    ["Finished PASS", result => result.status === "PASS" && result.execution !== "restored"],
-    ["Finished FAIL (lint violations)", result => result.status === "FAIL"],
-    ["Restored PASS", result => result.execution === "restored"],
-    ["Discovery BLOCKED", result => result.execution === "discovery"],
-    ["Other BLOCKED", result => result.status === "BLOCKED" && !result.execution],
-    ["Not applicable", result => result.status === "N/A"],
-    ["Whole-project lint selected by manifest or lint config",
-      result => result.wholeProjectTrigger, result => ` via ${result.wholeProjectTrigger}`],
-    ["Findings reported before interruption", result => result.reportedFindings],
+    ["Interrupted", (result) => result.execution === "interrupted"],
+    ["Never started", (result) => result.execution === "not-started"],
+    ["Finished PASS", (result) => result.status === "PASS" && result.execution !== "restored"],
+    ["Finished FAIL (lint violations)", (result) => result.status === "FAIL"],
+    ["Restored PASS", (result) => result.execution === "restored"],
+    ["Discovery BLOCKED", (result) => result.execution === "discovery"],
+    ["Other BLOCKED", (result) => result.status === "BLOCKED" && !result.execution],
+    ["Not applicable", (result) => result.status === "N/A"],
+    [
+      "Whole-project lint selected by manifest or lint config",
+      (result) => result.wholeProjectTrigger,
+      (result) => ` via ${result.wholeProjectTrigger}`,
+    ],
+    ["Findings reported before interruption", (result) => result.reportedFindings],
   ];
   const summary = [`Shared project lint budget of ${budgetMs} ms expired`];
   for (const [heading, matches, suffix] of categories) {
     const groups = outcomes.filter(matches);
     if (groups.length === 0) continue;
 
-    const labels = groups.slice(0, 3).map(group => lintGroupLabel(group, repositoryRoot, 72) + (suffix?.(group) ?? ""));
+    const labels = groups
+      .slice(0, 3)
+      .map((group) => lintGroupLabel(group, repositoryRoot, 72) + (suffix?.(group) ?? ""));
     if (groups.length > labels.length) {
       labels.push(`+${groups.length - labels.length} more`);
     }
 
     summary.push(`${heading}: ${labels.join(", ")}`);
   }
-  if (outcomes.some(result => result.execution === "interrupted") && !outcomes.some(result => result.reportedFindings)) {
+  if (
+    outcomes.some((result) => result.execution === "interrupted") &&
+    !outcomes.some((result) => result.reportedFindings)
+  ) {
     summary.push("No findings recognized in the interrupted output");
   }
 
@@ -109,41 +120,54 @@ function lintVerdictSummary(outcomes, repositoryRoot, exhaustedBudgetMs) {
       if (outcome.status !== status) continue;
 
       const label = lintGroupLabel(outcome, repositoryRoot);
-      rows.push(...lintVerdictRows(outcome, label, {
-        canIncreaseBudget,
-      }));
+      rows.push(
+        ...lintVerdictRows(outcome, label, {
+          canIncreaseBudget,
+        }),
+      );
     }
   }
   return rows.join("\n");
 }
 
 function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped } = {}) {
-  const applicable = outcomes.filter(result => result.status !== "N/A");
-  if (applicable.length === 0) return { status: "N/A", summary: "No supported changed source requires linting under the detected project configuration" };
+  const applicable = outcomes.filter((result) => result.status !== "N/A");
+  if (applicable.length === 0)
+    return {
+      status: "N/A",
+      summary: "No supported changed source requires linting under the detected project configuration",
+    };
   let status = "PASS";
-  if (applicable.some(result => result.status === "BLOCKED")) status = "BLOCKED";
-  if (applicable.some(result => result.status === "FAIL")) status = "FAIL";
+  if (applicable.some((result) => result.status === "BLOCKED")) status = "BLOCKED";
+  if (applicable.some((result) => result.status === "FAIL")) status = "FAIL";
 
   let summary = `Lint execution for ${applicable.length} applicable project/language group(s)`;
-  let nextCheck = "Resolve each reported violation or unavailable project/tooling prerequisite, then rerun verifier:project-lint.";
+  let nextCheck =
+    "Resolve each reported violation or unavailable project/tooling prerequisite, then rerun verifier:project-lint.";
   if (exhaustedBudgetMs !== undefined) {
     summary = lintTimeoutSummary(outcomes, repositoryRoot, exhaustedBudgetMs);
     if (exhaustedBudgetMs < MAX_PROJECT_LINT_BUDGET_MS) {
       nextCheck = `For \`automatic --full\`, retry the same request and scope from the same checkout (including any base and paths) with a larger \`--lint-budget-ms <milliseconds>\` (maximum ${MAX_PROJECT_LINT_BUDGET_MS} ms). For an applicable handoff, retry \`handoff check <same-handoff-file> --lint-budget-ms <milliseconds>\`.`;
-      if (!prScoped) nextCheck += " For lint alone, use `lint --budget-ms <milliseconds>` with the same lint-selected paths.";
+      if (!prScoped)
+        nextCheck += " For lint alone, use `lint --budget-ms <milliseconds>` with the same lint-selected paths.";
     } else {
-      nextCheck = "The lint budget is already at its maximum. Investigate the slow command before retrying the same scope.";
+      nextCheck =
+        "The lint budget is already at its maximum. Investigate the slow command before retrying the same scope.";
     }
     if (status === "FAIL") {
       nextCheck = `Resolve the reported lint violations. ${nextCheck}`;
     }
   }
 
-  const headers = outcomes.map(result => [
-    `${lintGroupLabel(result, repositoryRoot)}: ${result.status} — ${result.summary}`,
-    result.executionReason,
-    result.outputTruncated ? LINT_OUTPUT_TRUNCATED : undefined,
-  ].filter(Boolean).join("\n"));
+  const headers = outcomes.map((result) =>
+    [
+      `${lintGroupLabel(result, repositoryRoot)}: ${result.status} — ${result.summary}`,
+      result.executionReason,
+      result.outputTruncated ? LINT_OUTPUT_TRUNCATED : undefined,
+    ]
+      .filter(Boolean)
+      .join("\n"),
+  );
   const headerLength = headers.join("\n").length;
   if (headerLength > MAX_EVIDENCE) {
     const evidence = `${outcomes.length} project/language outcomes cannot be represented within ${MAX_EVIDENCE} characters; no combined lint approval was issued.`;
@@ -162,17 +186,19 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
     };
   }
   const perOutcome = Math.max(0, Math.floor((MAX_EVIDENCE - headerLength - outcomes.length * 3) / outcomes.length));
-  const evidence = outcomes.map((result, index) => {
-    let detail = result.evidence ?? "";
-    if (detail.length > perOutcome) {
-      const truncated = " [output truncated]";
-      detail = "";
-      if (perOutcome >= truncated.length) {
-        detail = result.evidence.slice(0, perOutcome - truncated.length) + truncated;
+  const evidence = outcomes
+    .map((result, index) => {
+      let detail = result.evidence ?? "";
+      if (detail.length > perOutcome) {
+        const truncated = " [output truncated]";
+        detail = "";
+        if (perOutcome >= truncated.length) {
+          detail = result.evidence.slice(0, perOutcome - truncated.length) + truncated;
+        }
       }
-    }
-    return `${headers[index]}${detail ? `\n${detail}` : ""}`;
-  }).join("\n");
+      return `${headers[index]}${detail ? `\n${detail}` : ""}`;
+    })
+    .join("\n");
   let lintVerdicts;
   if (status !== "PASS") {
     lintVerdicts = lintVerdictSummary(applicable, repositoryRoot, exhaustedBudgetMs);
@@ -181,12 +207,16 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
     status,
     summary,
     evidence,
-    ...(lintVerdicts && lintVerdicts.length <= MAX_EVIDENCE ? {
-      lintVerdicts,
-    } : {}),
-    ...(status === "PASS" ? {} : {
-      nextCheck,
-    }),
+    ...(lintVerdicts && lintVerdicts.length <= MAX_EVIDENCE
+      ? {
+          lintVerdicts,
+        }
+      : {}),
+    ...(status === "PASS"
+      ? {}
+      : {
+          nextCheck,
+        }),
   };
 }
 
@@ -221,8 +251,10 @@ function captureLintStream(stream, tool, onError) {
       if (line) {
         const clean = stripVTControlCharacters(line);
         const first = clean.trimStart()[0];
-        if (hasTextLintDiagnostic(tool, clean)
-          || ((first === "[" || first === "{") && hasLintDiagnostics(tool, clean))) {
+        if (
+          hasTextLintDiagnostic(tool, clean) ||
+          ((first === "[" || first === "{") && hasLintDiagnostics(tool, clean))
+        ) {
           finding = abbreviateLintText(clean.trim(), MAX_FINDING_DISPLAY);
           if (tool === "eslint") {
             eslintDiagnostic = stylishEslintDiagnostic(eslintPath, clean) ?? jsonEslintDiagnostic(clean);
@@ -239,7 +271,7 @@ function captureLintStream(stream, tool, onError) {
     }
   }
 
-  stream.on("data", chunk => {
+  stream.on("data", (chunk) => {
     truncated ||= length + chunk.length > MAX_LINT_STREAM_BYTES;
     if (chunk.length >= MAX_LINT_STREAM_BYTES) {
       chunk.copy(tail, 0, chunk.length - MAX_LINT_STREAM_BYTES);
@@ -286,7 +318,7 @@ function captureLintStream(stream, tool, onError) {
 function executeLint(plan, env, deadline, cancellationSignal) {
   cancellationSignal?.throwIfAborted();
 
-  return new Promise(resolve => {
+  return new Promise((resolve) => {
     const grouped = process.platform !== "win32";
     const child = spawn(plan.command[0], plan.command.slice(1), {
       cwd: plan.cwd,
@@ -309,7 +341,7 @@ function executeLint(plan, env, deadline, cancellationSignal) {
       failure ??= cancellationSignal.reason;
       stop();
     };
-    const onError = error => {
+    const onError = (error) => {
       failure ??= error;
       stop();
     };
@@ -321,7 +353,7 @@ function executeLint(plan, env, deadline, cancellationSignal) {
         process.off("SIGTERM", stopForSignal);
       }
     };
-    const stopForSignal = signal => {
+    const stopForSignal = (signal) => {
       stop();
       stopObserving();
       process.kill(process.pid, signal);
@@ -340,10 +372,13 @@ function executeLint(plan, env, deadline, cancellationSignal) {
     const finishStdout = captureLintStream(child.stdout, plan.tool, onError);
     const finishStderr = captureLintStream(child.stderr, plan.tool, onError);
     child.once("error", onError);
-    const timer = setTimeout(() => {
-      failure ??= new LintBudgetExceeded();
-      stop();
-    }, Math.max(0, deadline - Date.now()));
+    const timer = setTimeout(
+      () => {
+        failure ??= new LintBudgetExceeded();
+        stop();
+      },
+      Math.max(0, deadline - Date.now()),
+    );
     child.once("close", (code, signal) => {
       stopObserving();
       clearTimeout(timer);
@@ -368,15 +403,15 @@ function hasTextLintDiagnostic(tool, text) {
     if (/^[ \t]+\d+:\d+[ \t]+(?:error|warning)[ \t]+\S.+$/m.test(text)) return true;
   }
   if (tool === "pyflakes") return /^[^\r\n]+\.pyi?:\d+:\d+: \S.+$/m.test(text);
-  return tool === "oxlint"
-    && /^[^\r\n]+:\d+:\d+: (?:warning|error) [\w/-]+(?:\([^)]+\))?: \S.+$/m.test(text);
+  return tool === "oxlint" && /^[^\r\n]+:\d+:\d+: (?:warning|error) [\w/-]+(?:\([^)]+\))?: \S.+$/m.test(text);
 }
 
 function stylishEslintDiagnostic(path, line) {
   if (!path) return;
 
   // ESLint stylish prints an absolute file header followed by aligned diagnostic columns.
-  const match = /^[ \t]+([1-9]\d*):([1-9]\d*)[ \t]{2,}(?:error|warning)[ \t]{2,}(\S.*?)[ \t]{2,}([\w@./-]+)[ \t]*$/.exec(line);
+  const match =
+    /^[ \t]+([1-9]\d*):([1-9]\d*)[ \t]{2,}(?:error|warning)[ \t]{2,}(\S.*?)[ \t]{2,}([\w@./-]+)[ \t]*$/.exec(line);
   if (!match) return;
 
   const [, sourceLine, column, message, rule] = match;
@@ -423,8 +458,11 @@ function jsonEslintDiagnostic(text) {
 }
 
 function isEslintMessage(message) {
-  return (message?.severity === 1 || message?.severity === 2) &&
-    typeof message.message === "string" && message.message.length > 0;
+  return (
+    (message?.severity === 1 || message?.severity === 2) &&
+    typeof message.message === "string" &&
+    message.message.length > 0
+  );
 }
 
 function eslintDiagnosticForDisplay(streams, repositoryRoot) {
@@ -449,9 +487,12 @@ function eslintDiagnosticForDisplay(streams, repositoryRoot) {
 
 function hasEslintReport(text) {
   const results = parseEslintReport(text);
-  return results?.some(result =>
-    typeof result?.filePath === "string" && Array.isArray(result.messages) && result.messages.some(isEslintMessage),
-  ) ?? false;
+  return (
+    results?.some(
+      (result) =>
+        typeof result?.filePath === "string" && Array.isArray(result.messages) && result.messages.some(isEslintMessage),
+    ) ?? false
+  );
 }
 
 function hasLintDiagnostics(tool, output) {
@@ -463,14 +504,24 @@ function hasLintDiagnostics(tool, output) {
   if (tool !== "oxlint") return false;
   if (hasEslintReport(text)) return true;
 
-  if (/^\s*[!×x⚠]\s+\S.+$/m.test(text)
-    && /\[[^\]\r\n]+:\d+:\d+\]/.test(text)
-    && /Found (?:[1-9]\d* warnings? and \d+ errors?|0 warnings? and [1-9]\d* errors?)\./.test(text)) return true;
+  if (
+    /^\s*[!×x⚠]\s+\S.+$/m.test(text) &&
+    /\[[^\]\r\n]+:\d+:\d+\]/.test(text) &&
+    /Found (?:[1-9]\d* warnings? and \d+ errors?|0 warnings? and [1-9]\d* errors?)\./.test(text)
+  )
+    return true;
   try {
     const report = JSON.parse(text);
-    return Array.isArray(report.diagnostics) && report.diagnostics.some(diagnostic =>
-      ["error", "warning"].includes(diagnostic.severity) && typeof diagnostic.filename === "string"
-      && typeof diagnostic.message === "string" && diagnostic.message.length > 0);
+    return (
+      Array.isArray(report.diagnostics) &&
+      report.diagnostics.some(
+        (diagnostic) =>
+          ["error", "warning"].includes(diagnostic.severity) &&
+          typeof diagnostic.filename === "string" &&
+          typeof diagnostic.message === "string" &&
+          diagnostic.message.length > 0,
+      )
+    );
   } catch {
     return false;
   }
@@ -504,8 +555,14 @@ function lintCommandSummary(plan) {
   if (argumentsShown === plan.command.length) {
     return `Inputs (not findings):\nCommand: ${command}`;
   }
-  const invocation = plan.command.slice(0, 2).map(argument => displayArgument(argument, 100)).join(" ");
-  const sample = plan.paths.slice(0, 2).map(path => displayArgument(path, 80)).join(", ");
+  const invocation = plan.command
+    .slice(0, 2)
+    .map((argument) => displayArgument(argument, 100))
+    .join(" ");
+  const sample = plan.paths
+    .slice(0, 2)
+    .map((path) => displayArgument(path, 80))
+    .join(", ");
   return `Inputs (not findings):\nCommand: ${invocation} (${plan.paths.length} selected paths; sample: ${sample})`;
 }
 
@@ -517,32 +574,40 @@ function lintExecutionReason({ code, signal, failure }) {
 }
 
 function lintExecutionEvidence(plan, streams, { completedSuccessfully }) {
-  const outputTruncated = streams.some(stream => stream.truncated);
-  const output = streams.map(stream => stream.text).filter(Boolean).join("\n");
-  const findings = streams.map(stream => stream.finding).filter(Boolean);
+  const outputTruncated = streams.some((stream) => stream.truncated);
+  const output = streams
+    .map((stream) => stream.text)
+    .filter(Boolean)
+    .join("\n");
+  const findings = streams.map((stream) => stream.finding).filter(Boolean);
   let reportedFindings = findings.length > 0;
   if (!reportedFindings && !completedSuccessfully) {
     // These retained fragments may include complete JSON or multiline reports.
     // Exclude a partial first line so a clipped fragment cannot count as a finding.
-    const completeText = streams.map(({ text, truncated }) => {
-      if (!truncated) return text;
+    const completeText = streams
+      .map(({ text, truncated }) => {
+        if (!truncated) return text;
 
-      const newline = text.indexOf("\n");
-      return newline < 0 ? "" : text.slice(newline + 1);
-    }).filter(Boolean);
-    reportedFindings = completeText.some(text => hasLintDiagnostics(plan.tool, text))
-      || (completeText.length > 1 && hasLintDiagnostics(plan.tool, completeText.join("\n")));
+        const newline = text.indexOf("\n");
+        return newline < 0 ? "" : text.slice(newline + 1);
+      })
+      .filter(Boolean);
+    reportedFindings =
+      completeText.some((text) => hasLintDiagnostics(plan.tool, text)) ||
+      (completeText.length > 1 && hasLintDiagnostics(plan.tool, completeText.join("\n")));
   }
   let evidence = output;
   if (outputTruncated) {
-    const excerpts = streams.map(stream => stream.text.slice(-MAX_LINT_STREAM_EXCERPT));
+    const excerpts = streams.map((stream) => stream.text.slice(-MAX_LINT_STREAM_EXCERPT));
     evidence = [
       findings.length > 0 && "Retained diagnostic lines:",
       ...findings,
       lintCommandSummary(plan),
       "Retained lint output:",
       ...excerpts,
-    ].filter(Boolean).join("\n");
+    ]
+      .filter(Boolean)
+      .join("\n");
   } else if (!completedSuccessfully) {
     const retainedFindings = output.length > MAX_LINT_STREAM_EXCERPT * 2 ? findings : [];
     evidence = [
@@ -550,7 +615,9 @@ function lintExecutionEvidence(plan, streams, { completedSuccessfully }) {
       ...retainedFindings,
       lintCommandSummary(plan),
       output && `Retained lint output:\n${output}`,
-    ].filter(Boolean).join("\n");
+    ]
+      .filter(Boolean)
+      .join("\n");
   } else if (!output) {
     evidence = lintCommandSummary(plan);
   }
@@ -680,6 +747,7 @@ export async function verifyProjectLint({
   cwd,
   changedPaths,
   prScope,
+  changedFilesOnly,
   env = process.env,
   budgetMs = DEFAULT_PROJECT_LINT_BUDGET_MS,
   restart = currentVerificationRestart(),
@@ -691,7 +759,7 @@ export async function verifyProjectLint({
   cancellationSignal?.throwIfAborted();
 
   const deadline = Date.now() + budgetMs;
-  const discovery = await discoverProjectLinters({ cwd, changedPaths, prScope, env });
+  const discovery = await discoverProjectLinters({ cwd, changedPaths, prScope, changedFilesOnly, env });
   cancellationSignal?.throwIfAborted();
 
   const outcomes = [...discovery.results];
@@ -716,12 +784,14 @@ export async function verifyProjectLint({
       let restartKey;
       if (restart && Date.now() < deadline) {
         restartKey = await lintRestartKey(plan, restartScope);
-        const previous = restartKey && await restart.read(restartKey);
+        const previous = restartKey && (await restart.read(restartKey));
         cancellationSignal?.throwIfAborted();
-        if (previous?.status === "PASS"
-          && typeof previous.evidence === "string"
-          && previous.evidence.length <= MAX_RESTART_EVIDENCE
-          && Date.now() < deadline) {
+        if (
+          previous?.status === "PASS" &&
+          typeof previous.evidence === "string" &&
+          previous.evidence.length <= MAX_RESTART_EVIDENCE &&
+          Date.now() < deadline
+        ) {
           outcomes.push({
             ...passedLintGroup(group, previous.evidence, previous.outputTruncated === true),
             execution: "restored",
@@ -748,16 +818,17 @@ export async function verifyProjectLint({
         continue;
       }
 
-      const executionPlan = plan.prScoped && applicable.length !== plan.paths.length
-        ? {
-          ...plan,
-          paths: applicable,
-          command: [
-            ...plan.command.slice(0, -plan.paths.length),
-            ...applicable.map(path => prLintSourceArgument(relative(plan.cwd, join(plan.repositoryRoot, path)))),
-          ],
-        }
-        : plan;
+      const executionPlan =
+        plan.prScoped && applicable.length !== plan.paths.length
+          ? {
+              ...plan,
+              paths: applicable,
+              command: [
+                ...plan.command.slice(0, -plan.paths.length),
+                ...applicable.map((path) => prLintSourceArgument(relative(plan.cwd, join(plan.repositoryRoot, path)))),
+              ],
+            }
+          : plan;
       const execution = await executeLint(executionPlan, env, deadline, cancellationSignal);
       cancellationSignal?.throwIfAborted();
 
@@ -768,7 +839,7 @@ export async function verifyProjectLint({
       });
       if (completedSuccessfully) {
         outcomes.push(passedLintGroup(group, evidence, outputTruncated));
-        if (restartKey && await lintRestartKey(plan, restartScope) === restartKey) {
+        if (restartKey && (await lintRestartKey(plan, restartScope)) === restartKey) {
           cancellationSignal?.throwIfAborted();
 
           await restart.save(restartKey, {
@@ -802,11 +873,12 @@ export async function verifyProjectLint({
       const completedWithExit = !failure && !signal && code !== null;
       const unprovenFailure = completedWithExit && plan.requiresDiagnostics && !reportedFindings;
       const status = completedWithExit && code === 1 && !unprovenFailure ? "FAIL" : "BLOCKED";
-      const summary = status === "FAIL"
-        ? `${plan.tool} reported lint violations`
-        : unprovenFailure
-          ? `The declared command failed without recognized ${plan.tool} diagnostics; lint execution is unverified`
-          : `${plan.tool} could not complete`;
+      const summary =
+        status === "FAIL"
+          ? `${plan.tool} reported lint violations`
+          : unprovenFailure
+            ? `The declared command failed without recognized ${plan.tool} diagnostics; lint execution is unverified`
+            : `${plan.tool} could not complete`;
       let diagnostic;
       if (status === "FAIL" && plan.tool === "eslint") {
         diagnostic = eslintDiagnosticForDisplay(streams, discovery.repositoryRoot);
@@ -838,7 +910,7 @@ export async function verifyProjectLint({
   if (budgetExhausted) {
     const result = combinedResult(outcomes, discovery.repositoryRoot, {
       exhaustedBudgetMs: budgetMs,
-      prScoped: prScope !== undefined,
+      prScoped: prScope !== undefined || changedFilesOnly,
     });
     result.lintBudgetExhaustedMs = budgetMs;
     return markVerificationTimeout(result);
