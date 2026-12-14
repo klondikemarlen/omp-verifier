@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.65.1 - 2026-12-14
+
+- Let the installed one-shot reviewer open and assess its owned successor. Other requests remain outside its session.
+
 ## 1.65.0 - 2026-12-14
 
 - Continue one-shot semantic reviews across bounded supporting-evidence renewals. The same reviewer receives changed sections rather than rereading a fully delivered packet, and only the latest request can settle.

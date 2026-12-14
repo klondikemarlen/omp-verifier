@@ -76,7 +76,7 @@ function assessOptions(cwd, request) {
 }
 
 function submitVerdict(
-  { cwd, requestPath, leaseOwner },
+  { cwd, requestPath, leaseOwner, initialPath },
   requestId,
   summary = "The exported value satisfies the standard.",
 ) {
@@ -87,6 +87,23 @@ function submitVerdict(
     rationale: "The captured export is two, greater than zero.",
     citations: [{ path: FILE, line: 1, quote: SOURCE }],
   };
+  if (initialPath) {
+    const output = execFileSync(
+      process.execPath,
+      [CLI, "evaluate", requestPath, "--assessment", JSON.stringify(assessment)],
+      {
+        cwd,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          OMP_VERIFIER_ASSESSMENT_OWNER: leaseOwner,
+          OMP_VERIFIER_ONE_SHOT_REQUEST: initialPath,
+        },
+      },
+    );
+    return JSON.parse(output)[0];
+  }
+
   const stdout = execFileSync(
     process.execPath,
     [
@@ -403,12 +420,16 @@ async function prepareDelivery(t, { cumulative = false } = {}) {
   return { options: assessOptions(cwd, request), request, setPullRequest };
 }
 
-function readReviewPacket({ cwd, leaseOwner }, path, ...options) {
+function readReviewPacket({ cwd, leaseOwner, requestPath: initialPath }, path, ...options) {
   function readPage(requestPath, ...flags) {
     return execFileSync(process.execPath, [CLI, "review", requestPath, "--reporter", "text", ...flags], {
       cwd,
       encoding: "utf8",
-      env: { ...process.env, OMP_VERIFIER_ASSESSMENT_OWNER: leaseOwner },
+      env: {
+        ...process.env,
+        OMP_VERIFIER_ASSESSMENT_OWNER: leaseOwner,
+        OMP_VERIFIER_ONE_SHOT_REQUEST: initialPath,
+      },
     });
   }
 
@@ -462,7 +483,13 @@ test("when the same reviewer reads two supporting renewals, only the latest comp
       assert.fail("successor was already owned"),
     );
     assert.equal(concurrent.status, "PENDING");
-    const candidate = submitVerdict({ ...dispatch, requestPath: latestRequest.path }, latestRequest.requestId);
+    assert.throws(() => readReviewPacket({ ...dispatch, leaseOwner: "wrong-owner" }, latestRequest.path), {
+      status: 2,
+    });
+    const candidate = submitVerdict(
+      { ...dispatch, initialPath: request.path, requestPath: latestRequest.path },
+      latestRequest.requestId,
+    );
     assert.equal(candidate.status, "PASS", candidate.evidence);
   });
 
