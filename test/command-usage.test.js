@@ -34,8 +34,12 @@ async function loadVerifierCommand(agentDir, cwd) {
   await verifierPlugin({
     pi: { getAgentDir: () => agentDir },
     setLabel() {},
-    on(event, handler) { events.set(event, handler); },
-    registerCommand(name, command) { commands.set(name, command); },
+    on(event, handler) {
+      events.set(event, handler);
+    },
+    registerCommand(name, command) {
+      commands.set(name, command);
+    },
     registerMessageRenderer() {},
   });
   const command = commands.get("verifier");
@@ -50,7 +54,9 @@ async function loadVerifierCommand(agentDir, cwd) {
         hasUI: true,
         mode: "tui",
         ui: {
-          notify(message) { notices.push(message); },
+          notify(message) {
+            notices.push(message);
+          },
           confirm,
         },
         ...context,
@@ -70,7 +76,7 @@ function runCli(root, agentDir, ...args) {
   });
 }
 
-test("the verifier menu includes local tier selection", async t => {
+test("the verifier menu includes profile tier and mode selection", async (t) => {
   // Arrange
   const { root, agentDir } = await usageFixture(t);
   const command = await loadVerifierCommand(agentDir, root);
@@ -79,15 +85,19 @@ test("the verifier menu includes local tier selection", async t => {
   const menu = command.complete("");
 
   // Assert
-  assert.deepEqual(menu.map(item => item.label), [
-    "status", "checks", "verify", "tier", "timings", "demo", "uninstall", "generation", "closeout", "waive",
-  ]);
+  assert.deepEqual(
+    menu.map((item) => item.label),
+    ["status", "checks", "verify", "tier", "mode", "timings", "demo", "uninstall", "generation", "closeout", "waive"],
+  );
 });
 
-test("the slash command and CLI share a tier only within the same profile", async t => {
+test("the slash command and CLI share a tier only within the same profile", async (t) => {
   const { root, agentDir } = await usageFixture(t);
   const command = await loadVerifierCommand(agentDir, root);
-  assert.deepEqual(command.complete("tier ba").map(item => item.value), ["tier balanced"]);
+  assert.deepEqual(
+    command.complete("tier ba").map((item) => item.value),
+    ["tier balanced"],
+  );
   assert.match(await command.invoke("tier budget"), /tier: budget/);
   assert.match((await runCli(root, agentDir, "tier")).stdout, /tier: budget/);
   assert.match((await runCli(root, join(root, "other-agent"), "tier")).stdout, /not set/);
@@ -98,7 +108,41 @@ test("the slash command and CLI share a tier only within the same profile", asyn
   assert.match(await command.invoke("tier"), /not set/);
 });
 
-test("when status is submitted across projects, reports explicit and implicit invocations separately", async t => {
+test("changing mode preserves usage counts from before the mode command", async (t) => {
+  const { root, agentDir, usageDir } = await usageFixture(t);
+  const command = await loadVerifierCommand(agentDir, root);
+  await mkdir(usageDir, { mode: 0o700 });
+  await writeFile(
+    join(usageDir, "counts.json"),
+    JSON.stringify({
+      version: 1,
+      startedAt: 1_700_000_000_000,
+      counts: {
+        "implicit-status": 0,
+        status: 0,
+        checks: 2,
+        verify: 0,
+        tier: 1,
+        timings: 0,
+        demo: 0,
+        uninstall: 0,
+        generation: 0,
+        closeout: 0,
+        waive: 0,
+      },
+    }),
+    { mode: 0o600 },
+  );
+
+  await command.invoke("mode command-only");
+  const output = await command.invoke("status --usage");
+
+  assert.match(output, /^checks: 2$/m);
+  assert.match(output, /^tier: 1$/m);
+  assert.match(output, /^mode: 1$/m);
+});
+
+test("when status is submitted across projects, reports explicit and implicit invocations separately", async (t) => {
   // Arrange
   const { root, agentDir } = await usageFixture(t);
   const secondProject = join(root, "other-project");
@@ -116,28 +160,32 @@ test("when status is submitted across projects, reports explicit and implicit in
   const output = await command.invoke("status --usage", { cwd: secondProject });
 
   // Assert
-  assert.equal(output, [
-    "Verifier command usage",
-    "Observation period: 2023-11-14T22:13:20.000Z to 2023-11-14T22:14:20.000Z",
-    "Recorded invocations across projects in this OMP profile (not outcomes).",
-    "",
-    "Bare /verifier (implicit status): 1",
-    "status: 3",
-    "checks: 0",
-    "verify: 0",
-    "tier: 0",
-    "timings: 0",
-    "demo: 0",
-    "uninstall: 0",
-    "generation: 0",
-    "closeout: 0",
-    "waive: 0",
-    "",
-    "0 = not observed in this period. Status includes uses of this report.",
-  ].join("\n"));
+  assert.equal(
+    output,
+    [
+      "Verifier command usage",
+      "Observation period: 2023-11-14T22:13:20.000Z to 2023-11-14T22:14:20.000Z",
+      "Recorded invocations across projects in this OMP profile (not outcomes).",
+      "",
+      "Bare /verifier (implicit status): 1",
+      "status: 3",
+      "checks: 0",
+      "verify: 0",
+      "tier: 0",
+      "mode: 0",
+      "timings: 0",
+      "demo: 0",
+      "uninstall: 0",
+      "generation: 0",
+      "closeout: 0",
+      "waive: 0",
+      "",
+      "0 = not observed in this period. Status includes uses of this report.",
+    ].join("\n"),
+  );
 });
 
-test("when the completion menu is previewed without submission, leaves usage observation unstarted", async t => {
+test("when the completion menu is previewed without submission, leaves usage observation unstarted", async (t) => {
   // Arrange
   const { root, agentDir } = await usageFixture(t);
   const command = await loadVerifierCommand(agentDir, root);
@@ -148,10 +196,13 @@ test("when the completion menu is previewed without submission, leaves usage obs
   const output = await command.invoke("status --usage", { hasUI: false, mode: "print" });
 
   // Assert
-  assert.equal(output, "Verifier command usage\nObservation has not begun; no interactive invocations have been recorded.");
+  assert.equal(
+    output,
+    "Verifier command usage\nObservation has not begun; no interactive invocations have been recorded.",
+  );
 });
 
-test("when an unknown subcommand is submitted, does not create usage storage", async t => {
+test("when an unknown subcommand is submitted, does not create usage storage", async (t) => {
   // Arrange
   const { root, agentDir, usageDir } = await usageFixture(t);
   const command = await loadVerifierCommand(agentDir, root);
@@ -165,7 +216,7 @@ test("when an unknown subcommand is submitted, does not create usage storage", a
   });
 });
 
-test("when status is invoked without an interactive UI, does not create usage storage", async t => {
+test("when status is invoked without an interactive UI, does not create usage storage", async (t) => {
   // Arrange
   const { root, agentDir, usageDir } = await usageFixture(t);
   const command = await loadVerifierCommand(agentDir, root);
@@ -179,7 +230,7 @@ test("when status is invoked without an interactive UI, does not create usage st
   });
 });
 
-test("when automatic advisor work starts, does not create usage storage", async t => {
+test("when automatic advisor work starts, does not create usage storage", async (t) => {
   // Arrange
   const { root, agentDir, usageDir } = await usageFixture(t);
   const command = await loadVerifierCommand(agentDir, root);
@@ -194,7 +245,7 @@ test("when automatic advisor work starts, does not create usage storage", async 
   });
 });
 
-test("when checks are listed through the direct CLI, does not create usage storage", async t => {
+test("when checks are listed through the direct CLI, does not create usage storage", async (t) => {
   // Arrange
   const { root, agentDir, usageDir } = await usageFixture(t);
 
@@ -207,7 +258,7 @@ test("when checks are listed through the direct CLI, does not create usage stora
   });
 });
 
-test("when a user cancels a waiver, counts the invocation in the usage report", async t => {
+test("when a user cancels a waiver, counts the invocation in the usage report", async (t) => {
   // Arrange
   const { root, agentDir } = await usageFixture(t);
   const command = await loadVerifierCommand(agentDir, root);
@@ -222,7 +273,7 @@ test("when a user cancels a waiver, counts the invocation in the usage report", 
   assert.match(output, /^waive: 1$/m);
 });
 
-test("when a user cancels a waiver, reports that no waiver was granted", async t => {
+test("when a user cancels a waiver, reports that no waiver was granted", async (t) => {
   // Arrange
   const { root, agentDir } = await usageFixture(t);
   const command = await loadVerifierCommand(agentDir, root);
@@ -236,7 +287,7 @@ test("when a user cancels a waiver, reports that no waiver was granted", async t
   assert.equal(notice, "Verifier waiver not granted.");
 });
 
-test("when a recognized invocation carries raw arguments, persists only the fixed aggregate fields", async t => {
+test("when a recognized invocation carries raw arguments, persists only the fixed aggregate fields", async (t) => {
   // Arrange
   const { root, agentDir, usageDir } = await usageFixture(t);
   const command = await loadVerifierCommand(agentDir, root);
@@ -257,6 +308,7 @@ test("when a recognized invocation carries raw arguments, persists only the fixe
       checks: 1,
       verify: 0,
       tier: 0,
+      mode: 0,
       timings: 0,
       demo: 0,
       uninstall: 0,
@@ -267,7 +319,7 @@ test("when a recognized invocation carries raw arguments, persists only the fixe
   });
 });
 
-test("when multiple processes share a profile, preserves every increment", async t => {
+test("when multiple processes share a profile, preserves every increment", async (t) => {
   // Arrange
   const { agentDir, usageDir } = await usageFixture(t);
   const writeInProcess = `
@@ -279,9 +331,11 @@ test("when multiple processes share a profile, preserves every increment", async
   `;
 
   // Act
-  await Promise.all(Array.from({ length: 4 }, () => execute(process.execPath, [
-    "--input-type=module", "--eval", writeInProcess, agentDir,
-  ])));
+  await Promise.all(
+    Array.from({ length: 4 }, () =>
+      execute(process.execPath, ["--input-type=module", "--eval", writeInProcess, agentDir]),
+    ),
+  );
 
   // Assert
   const snapshot = JSON.parse(await readFile(join(usageDir, "counts.json"), "utf8"));
@@ -291,7 +345,7 @@ test("when multiple processes share a profile, preserves every increment", async
   });
 });
 
-test("when a write leaves a staging file behind, increments the last committed aggregate", async t => {
+test("when a write leaves a staging file behind, increments the last committed aggregate", async (t) => {
   // Arrange
   const { agentDir, usageDir } = await usageFixture(t);
   const commandUsage = createVerifierCommandUsage(["status"]);
@@ -323,7 +377,7 @@ test("when a write leaves a staging file behind, increments the last committed a
   });
 });
 
-test("when recovering from an incomplete write, leaves no staged history behind", async t => {
+test("when recovering from an incomplete write, leaves no staged history behind", async (t) => {
   // Arrange
   const { agentDir, usageDir } = await usageFixture(t);
   const commandUsage = createVerifierCommandUsage(["status"]);
@@ -337,7 +391,7 @@ test("when recovering from an incomplete write, leaves no staged history behind"
   assert.deepEqual((await readdir(usageDir)).sort(), ["counts.json", "lock"]);
 });
 
-test("when usage storage is unreadable, still reports the normal verifier status", async t => {
+test("when usage storage is unreadable, still reports the normal verifier status", async (t) => {
   // Arrange
   const { root, agentDir, usageDir } = await usageFixture(t);
   const command = await loadVerifierCommand(agentDir, root);
@@ -351,7 +405,7 @@ test("when usage storage is unreadable, still reports the normal verifier status
   assert.match(status, /Setup details: Run \/verifier status --details\./);
 });
 
-test("when stored counts are unreadable, reports unavailable rather than zero", async t => {
+test("when stored counts are unreadable, reports unavailable rather than zero", async (t) => {
   // Arrange
   const { root, agentDir, usageDir } = await usageFixture(t);
   const command = await loadVerifierCommand(agentDir, root);
@@ -365,7 +419,7 @@ test("when stored counts are unreadable, reports unavailable rather than zero", 
   assert.equal(output, "Verifier command usage\nLocal usage counts are unavailable.");
 });
 
-test("when the aggregate is unreadable, preserves the original data", async t => {
+test("when the aggregate is unreadable, preserves the original data", async (t) => {
   // Arrange
   const { agentDir, usageDir } = await usageFixture(t);
   const commandUsage = createVerifierCommandUsage(["status"]);
@@ -380,7 +434,7 @@ test("when the aggregate is unreadable, preserves the original data", async t =>
   assert.equal(await readFile(countsPath, "utf8"), "invalid aggregate");
 });
 
-test("when the agent directory is inside a checkout, does not create usage storage", async t => {
+test("when the agent directory is inside a checkout, does not create usage storage", async (t) => {
   // Arrange
   const { root, agentDir, usageDir } = await usageFixture(t);
   await mkdir(join(root, ".git"));

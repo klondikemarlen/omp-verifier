@@ -1,6 +1,6 @@
 # OMP Verifier
 
-An OMP plugin that uses a focused `verifier` advisor to execute declared checks and supplied standards contracts after OMP's stock `default` advisor.
+Run verification on demand with `/verifier verify`, or use a dedicated `verifier` advisor for background review.
 
 ## Documentation
 
@@ -9,7 +9,7 @@ An OMP plugin that uses a focused `verifier` advisor to execute declared checks 
 
 ## Scope
 
-The plugin does five things:
+In advisor mode (the default for profiles without a saved mode), the plugin:
 
 1. Preserves or restores the stock `default` advisor entry.
 2. Adds a marked `verifier` advisor entry immediately after it.
@@ -37,7 +37,16 @@ omp plugin install github:klondikemarlen/omp-verifier
 
 Runtime generation handover requires Linux `flock` and storage for the installed verification providers and their dependency closure. See [runtime generations](docs/references/verifier-concepts-reference.md#runtime-generations) for activation, retention, and migration boundaries.
 
-On the next OMP session, the user-level roster is reconciled to this shape while preserving other advisors:
+**For commands without background review**, set the profile preferences before starting a new OMP session. Run the installed package’s `verifier` CLI, or use `node bin/omp-verifier.js` in a checkout of this release:
+
+```sh
+verifier mode command-only
+verifier tier budget
+```
+
+In a fresh OMP session, use `/verifier verify` when you want results. Budget runs executable checks without a semantic reviewer. Ordinary edits do not start Verifier, and the plugin does not add verification instructions to the primary prompt. Mode controls activation; tier controls explicitly requested checks. `/verifier mode` and `/verifier tier` show the saved choices. To opt back into background review, select `/verifier mode advisor` and start a new OMP process. Existing processes retain their loaded extensions. Independently configured project advisors are not removed.
+
+In advisor mode, the user-level roster is reconciled to this shape while preserving other advisors:
 
 ```yaml
 advisors:
