@@ -16,17 +16,44 @@ import {
 } from "#root/omp-plugin/semantic-evaluations.js";
 
 export function registerSemanticCommands(program) {
-  const requestArgument = process.env.OMP_VERIFIER_REQUEST_ID_ARGUMENT === "1"
-    ? "Exact request ID in this checkout, or the full request file path"
-    : "Full request file path";
-  const review = program.command("review")
+  const requestArgument =
+    process.env.OMP_VERIFIER_REQUEST_ID_ARGUMENT === "1"
+      ? "Exact request ID in this checkout, or the full request file path"
+      : "Full request file path";
+  const review = program
+    .command("review")
     .description("Read a semantic review request and recover supporting context")
     .argument("<request>", requestArgument)
-    .option("--context <path>", "Add source context: exact other changed path for commit/final hunks; manual audits may use #Lstart-Lend", appendContext, [])
-    .option("--surrounding <side:path#Lline>", "Read up to three unchanged lines on either side of a selected present or deleted hunk line", appendContext, [])
-    .option("--supporting-range <path#Lstart-Lend>", "Read an exact line range from a regular text file at the pinned delivery head (up to 8 ranges, 64 lines each)", appendContext, [])
-    .option("--caller-context <path>", "Add caller source context (not for commit/final hunk reviews)", appendContext, [])
-    .option("--external-context <path>", "Add pinned external source; commit and final reviews require public raw GitHub line ranges", appendContext, [])
+    .option(
+      "--context <path>",
+      "Add source context: exact other changed path for commit/final hunks; manual audits may use #Lstart-Lend",
+      appendContext,
+      [],
+    )
+    .option(
+      "--surrounding <side:path#Lline>",
+      "Read up to three unchanged lines on either side of a selected present or deleted hunk line",
+      appendContext,
+      [],
+    )
+    .option(
+      "--supporting-range <path#Lstart-Lend>",
+      "Read an exact line range from a regular text file at the pinned delivery head (up to 8 ranges, 64 lines each)",
+      appendContext,
+      [],
+    )
+    .option(
+      "--caller-context <path>",
+      "Add caller source context (not for commit/final hunk reviews)",
+      appendContext,
+      [],
+    )
+    .option(
+      "--external-context <path>",
+      "Add pinned external source; commit and final reviews require public raw GitHub line ranges",
+      appendContext,
+      [],
+    )
     .option("--remove-context <path>", "Remove a retained context selector", appendContext, [])
     .option("--max-context-paths <count>", "Context path limit from 30 to 256", parseWholeNumber)
     .option("--page <index>", "Zero-based text review page", parseWholeNumber)
@@ -36,16 +63,20 @@ export function registerSemanticCommands(program) {
   addRequestOption(addReportingOptions(review));
   review.action(reviewRequest);
 
-  const evaluate = program.command("evaluate")
+  const evaluate = program
+    .command("evaluate")
     .description("Complete a semantic review using a structured assessment")
     .argument("<request>", requestArgument)
     .requiredOption("--assessment <json>", "Assessment JSON, or - to read stdin");
-  addRequestOption(addReportingOptions(evaluate, {
-    failuresOnly: true,
-  }));
+  addRequestOption(
+    addReportingOptions(evaluate, {
+      failuresOnly: true,
+    }),
+  );
   evaluate.action(evaluateRequest);
 
-  const assess = program.command("assess")
+  const assess = program
+    .command("assess")
     .description("Finish an exact semantic request in its owning checkout")
     .argument("<request>", requestArgument)
     .option("--pull-request <url>", "Intended GitHub PR or GitLab MR for a delivery review")
@@ -54,21 +85,25 @@ export function registerSemanticCommands(program) {
   addRequestOption(addReportingOptions(assess, { failuresOnly: true }));
   assess.action(async (requestPath, options) => {
     const invocation = await resolveVerificationInvocation(options.request);
-    const result = invocation.result ?? await assessRequest(requestPath, options, invocation.waiver);
+    const result = invocation.result ?? (await assessRequest(requestPath, options, invocation.waiver));
     await reportOneShotResults([result], options);
   });
 
-  const handoff = program.command("resume-checkpoint")
+  const handoff = program
+    .command("resume-checkpoint")
     .description("Hand a checkpointed request to a fresh native verifier in its owning checkout")
     .argument("<request>", requestArgument)
     .option("--pull-request <url>", "Intended GitHub PR or GitLab MR URL for a delivery review")
     .option("--target-branch <name>", "Expected target branch of that PR or MR");
-  addRequestOption(addReportingOptions(handoff, {
-    failuresOnly: true,
-  }));
+  addRequestOption(
+    addReportingOptions(handoff, {
+      failuresOnly: true,
+    }),
+  );
   handoff.action(resumeCheckpointRequest);
 
-  const diagnostics = program.command("diagnostics")
+  const diagnostics = program
+    .command("diagnostics")
     .description("Read privacy-safe semantic request diagnostics")
     .argument("<request>", requestArgument);
   addReportingOptions(diagnostics);
@@ -84,19 +119,27 @@ async function reviewRequest(requestPath, options) {
   if (options.page !== undefined && options.reporter !== "text") {
     throw new Error("--page requires review --reporter text");
   }
-  const hasContextOptions = options.context.length > 0 || options.callerContext.length > 0
-    || options.externalContext.length > 0 || options.removeContext.length > 0
-    || options.surrounding.length > 0 || options.supportingRange.length > 0
-    || options.maxContextPaths !== undefined;
+  const hasContextOptions =
+    options.context.length > 0 ||
+    options.callerContext.length > 0 ||
+    options.externalContext.length > 0 ||
+    options.removeContext.length > 0 ||
+    options.surrounding.length > 0 ||
+    options.supportingRange.length > 0 ||
+    options.maxContextPaths !== undefined;
   if (options.resume && options.reporter !== "text") {
     throw new Error("--resume requires review --reporter text");
   }
-  if (options.resume && (options.page !== undefined || options.batch !== undefined
-    || options.continue || hasContextOptions)) {
+  if (
+    options.resume &&
+    (options.page !== undefined || options.batch !== undefined || options.continue || hasContextOptions)
+  ) {
     throw new Error("--resume cannot be combined with --page, --batch, --continue, or context options");
   }
   if (pageIndex > 0 && hasContextOptions) {
-    throw new Error("Context recovery must start at page 0; read later pages from the renewed request without context options");
+    throw new Error(
+      "Context recovery must start at page 0; read later pages from the renewed request without context options",
+    );
   }
   if (options.continue && pageIndex !== 0) {
     throw new Error("--continue must start at page 0");
@@ -126,6 +169,7 @@ async function reviewRequest(requestPath, options) {
     continuation: options.continue,
     batchIndex: options.batch,
     resume: options.resume,
+    textPageIndex: options.reporter === "text" ? pageIndex : undefined,
     waiver: invocation.waiver,
   });
   await writeResults([result], {
@@ -160,13 +204,15 @@ async function evaluateRequest(requestPath, options) {
 
 async function resumeCheckpointRequest(requestPath, options) {
   const invocation = await resolveVerificationInvocation(options.request);
-  const result = invocation.result ?? await resumeCheckpoint({
-    cwd: process.cwd(),
-    requestPath,
-    pullRequest: options.pullRequest,
-    targetBranch: options.targetBranch,
-    waiver: invocation.waiver,
-  });
+  const result =
+    invocation.result ??
+    (await resumeCheckpoint({
+      cwd: process.cwd(),
+      requestPath,
+      pullRequest: options.pullRequest,
+      targetBranch: options.targetBranch,
+      waiver: invocation.waiver,
+    }));
   await writeResults([result], {
     reporter: options.reporter,
     failuresOnly: options.failuresOnly,

@@ -7,7 +7,11 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { captureDeliveryScope } from "#root/omp-plugin/delivery-scope.js";
-import { completeSemanticEvaluation, prepareSemanticEvaluation, readSemanticDiagnostics } from "#root/omp-plugin/semantic-evaluations.js";
+import {
+  completeSemanticEvaluation,
+  prepareSemanticEvaluation,
+  readSemanticDiagnostics,
+} from "#root/omp-plugin/semantic-evaluations.js";
 import { discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";
 
 import { assessSemanticRequest } from "#root/omp-plugin/manual-assessment.js";
@@ -31,14 +35,16 @@ async function makeFixture(t) {
       version: "1.0.0",
       omp: {
         extensions: ["./index.js"],
-        verifications: [{
-          id: CHECK_ID,
-          mode: "agentic",
-          label: "Nonnegative Values",
-          description: "Check exported values against the lower bound.",
-          contract: "./contract.json",
-          pathTriggers: [FILE],
-        }],
+        verifications: [
+          {
+            id: CHECK_ID,
+            mode: "agentic",
+            label: "Nonnegative Values",
+            description: "Check exported values against the lower bound.",
+            contract: "./contract.json",
+            pathTriggers: [FILE],
+          },
+        ],
       },
     }),
     [join(provider, "contract.json")]: JSON.stringify({
@@ -57,7 +63,7 @@ async function makeFixture(t) {
     await writeFile(path, contents);
   }
   const { checks } = await discoverVerificationChecks({ packageDirectory });
-  return { cwd, packageDirectory, check: checks.find(check => check.id === CHECK_ID) };
+  return { cwd, packageDirectory, check: checks.find((check) => check.id === CHECK_ID) };
 }
 
 async function prepareRequest({ cwd, check }, automaticScope) {
@@ -69,7 +75,11 @@ function assessOptions(cwd, request) {
   return { cwd, requestPath: request.path, model: MODEL };
 }
 
-function submitVerdict({ cwd, requestPath, leaseOwner }, requestId, summary = "The exported value satisfies the standard.") {
+function submitVerdict(
+  { cwd, requestPath, leaseOwner },
+  requestId,
+  summary = "The exported value satisfies the standard.",
+) {
   const assessment = {
     requestId,
     status: "PASS",
@@ -77,35 +87,53 @@ function submitVerdict({ cwd, requestPath, leaseOwner }, requestId, summary = "T
     rationale: "The captured export is two, greater than zero.",
     citations: [{ path: FILE, line: 1, quote: SOURCE }],
   };
-  const stdout = execFileSync(process.execPath, ["--input-type=module", "-e", `
+  const stdout = execFileSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
     import { completeSemanticEvaluation } from ${JSON.stringify(EVALUATIONS.href)};
     const [requestPath, assessment] = process.argv.slice(1);
     const result = await completeSemanticEvaluation({ cwd: process.cwd(), requestPath, assessment: JSON.parse(assessment) });
     console.log(JSON.stringify(result));
-  `, requestPath, JSON.stringify(assessment)], {
-    cwd,
-    encoding: "utf8",
-    env: { ...process.env, OMP_VERIFIER_ASSESSMENT_OWNER: leaseOwner },
-  });
+  `,
+      requestPath,
+      JSON.stringify(assessment),
+    ],
+    {
+      cwd,
+      encoding: "utf8",
+      env: { ...process.env, OMP_VERIFIER_ASSESSMENT_OWNER: leaseOwner },
+    },
+  );
   return JSON.parse(stdout);
 }
 
-test("only the exact lease owner can submit a verdict and it is retained once the reviewer exits", async t => {
+test("only the exact lease owner can submit a verdict and it is retained once the reviewer exits", async (t) => {
   const fixture = await makeFixture(t);
   const { cwd } = fixture;
   const request = await prepareRequest(fixture);
   const options = assessOptions(cwd, request);
   const duplicateDispatch = t.mock.fn();
-  const wrongAssessment = { requestId: request.requestId, status: "BLOCKED", summary: "Not the lease owner's assessment" };
+  const wrongAssessment = {
+    requestId: request.requestId,
+    status: "BLOCKED",
+    summary: "Not the lease owner's assessment",
+  };
   assert.equal((await readSemanticDiagnostics(options)).pickup, "unconfirmed");
 
-  const result = await assessSemanticRequest(options, async dispatch => {
+  const result = await assessSemanticRequest(options, async (dispatch) => {
     const duplicate = await assessSemanticRequest(options, duplicateDispatch);
     const ordinary = await completeSemanticEvaluation({ cwd, requestPath: request.path, assessment: wrongAssessment });
     const wrongOwner = submitVerdict({ ...dispatch, leaseOwner: "wrong-owner" }, request.requestId);
     const candidate = submitVerdict(dispatch, request.requestId);
     const afterCandidate = await readSemanticDiagnostics({ cwd, requestPath: request.path });
-    const repeatedCandidate = submitVerdict(dispatch, request.requestId, "A duplicate cannot replace the first verdict.");
+    const repeatedCandidate = submitVerdict(
+      dispatch,
+      request.requestId,
+      "A duplicate cannot replace the first verdict.",
+    );
 
     assert.equal(duplicate.status, "PENDING");
     assert.equal(ordinary.status, "PENDING");
@@ -126,20 +154,26 @@ test("only the exact lease owner can submit a verdict and it is retained once th
   assert.equal(duplicateDispatch.mock.callCount(), 0);
 });
 
-test("a missing advisor binding leaves the same request available for the configured model and effort", async t => {
+test("a missing advisor binding leaves the same request available for the configured model and effort", async (t) => {
   const fixture = await makeFixture(t);
   const { cwd } = fixture;
   const request = await prepareRequest(fixture);
   const options = { cwd, requestPath: request.path, model: "advisor" };
   const tools = join(cwd, "tools");
   await mkdir(tools);
-  await writeFile(join(tools, "omp"), '#!/bin/sh\n[ "$*" = "config get modelRoles --json" ] || exit 1\ncat roles.json\n', { mode: 0o700 });
+  await writeFile(
+    join(tools, "omp"),
+    '#!/bin/sh\n[ "$*" = "config get modelRoles --json" ] || exit 1\ncat roles.json\n',
+    { mode: 0o700 },
+  );
   const previousPath = process.env.PATH;
   process.env.PATH = [tools, previousPath].join(delimiter);
-  t.after(() => { process.env.PATH = previousPath; });
+  t.after(() => {
+    process.env.PATH = previousPath;
+  });
   const roleSettings = join(cwd, "roles.json");
   await writeFile(roleSettings, JSON.stringify({ value: { default: "provider/primary" } }));
-  const mockReviewerDispatch = t.mock.fn(worker => submitVerdict(worker, request.requestId));
+  const mockReviewerDispatch = t.mock.fn((worker) => submitVerdict(worker, request.requestId));
 
   const unavailable = await assessSemanticRequest(options, mockReviewerDispatch);
   assert.equal(unavailable.status, "BLOCKED");
@@ -155,11 +189,11 @@ test("a missing advisor binding leaves the same request available for the config
   assert.equal((await readSemanticDiagnostics(options)).modelSource, "modelRoles.advisor");
 });
 
-test("an explicitly selected worker is reported as explicit in the settled request", async t => {
+test("an explicitly selected worker is reported as explicit in the settled request", async (t) => {
   const fixture = await makeFixture(t);
   const request = await prepareRequest(fixture);
   const options = { cwd: fixture.cwd, requestPath: request.path, model: "provider/selected:low" };
-  const mockReviewerDispatch = t.mock.fn(worker => submitVerdict(worker, request.requestId));
+  const mockReviewerDispatch = t.mock.fn((worker) => submitVerdict(worker, request.requestId));
 
   const result = await assessSemanticRequest(options, mockReviewerDispatch);
   const diagnostics = await readSemanticDiagnostics(options);
@@ -169,7 +203,7 @@ test("an explicitly selected worker is reported as explicit in the settled reque
   assert.equal(diagnostics.modelSource, "explicit");
 });
 
-test("rule history counts a failed dispatch and its successful retry but not verdict reuse", async t => {
+test("rule history counts a failed dispatch and its successful retry but not verdict reuse", async (t) => {
   const fixture = await makeFixture(t);
   const previousDirectory = process.env.PI_CODING_AGENT_DIR;
   const agentDirectory = await mkdtemp(join(tmpdir(), "omp-attempt-profile-"));
@@ -183,8 +217,10 @@ test("rule history counts a failed dispatch and its successful retry but not ver
   const options = assessOptions(fixture.cwd, request);
   const usage = { input: 37, output: 13, cacheRead: 7, cacheWrite: 3 };
 
-  await assessSemanticRequest(options, () => { throw new Error("reviewer disconnected"); });
-  const retry = await assessSemanticRequest(options, dispatch => {
+  await assessSemanticRequest(options, () => {
+    throw new Error("reviewer disconnected");
+  });
+  const retry = await assessSemanticRequest(options, (dispatch) => {
     dispatch.onUsage(usage);
     submitVerdict(dispatch, request.requestId);
   });
@@ -204,7 +240,7 @@ test("rule history counts a failed dispatch and its successful retry but not ver
   assert.deepEqual(rule.usage.totals, usage);
 });
 
-test("an unavailable analytics database does not invalidate a settled verdict", async t => {
+test("an unavailable analytics database does not invalidate a settled verdict", async (t) => {
   const fixture = await makeFixture(t);
   const previousDirectory = process.env.PI_CODING_AGENT_DIR;
   const profile = await mkdtemp(join(tmpdir(), "omp-unavailable-analytics-"));
@@ -219,24 +255,24 @@ test("an unavailable analytics database does not invalidate a settled verdict", 
   await mkdir(join(directory, "rule-attempts.sqlite"));
   const request = await prepareRequest(fixture);
   const options = assessOptions(fixture.cwd, request);
-  const result = await assessSemanticRequest(options, dispatch => submitVerdict(dispatch, request.requestId));
+  const result = await assessSemanticRequest(options, (dispatch) => submitVerdict(dispatch, request.requestId));
   assert.equal(result.status, "PASS");
   assert.deepEqual(await assessSemanticRequest(options, () => assert.fail("verdict was redispatched")), result);
 });
 
-test("a missing verdict and a dispatch failure leave the exact request unassessed", async t => {
+test("a missing verdict and a dispatch failure leave the exact request unassessed", async (t) => {
   const fixture = await makeFixture(t);
   const request = await prepareRequest(fixture);
   const options = assessOptions(fixture.cwd, request);
 
   const empty = await assessSemanticRequest(options, () => {});
-  const interrupted = await assessSemanticRequest(options, dispatch => {
+  const interrupted = await assessSemanticRequest(options, (dispatch) => {
     const candidate = submitVerdict(dispatch, request.requestId);
     assert.equal(candidate.status, "PASS");
     throw new Error("reviewer cancelled mid-run");
   });
   const current = await readSemanticDiagnostics(options);
-  const retry = await assessSemanticRequest(options, dispatch => {
+  const retry = await assessSemanticRequest(options, (dispatch) => {
     submitVerdict(dispatch, request.requestId, "The retry observed the value is two.");
   });
 
@@ -250,7 +286,7 @@ test("a missing verdict and a dispatch failure leave the exact request unassesse
   assert.equal(retry.summary, "The retry observed the value is two.");
 });
 
-test("an exact request from another checkout or stale capture does not dispatch", async t => {
+test("an exact request from another checkout or stale capture does not dispatch", async (t) => {
   const fixture = await makeFixture(t);
   const otherCheckout = await makeFixture(t);
   const request = await prepareRequest(fixture);
@@ -267,12 +303,12 @@ test("an exact request from another checkout or stale capture does not dispatch"
   assert.equal(dispatch.mock.callCount(), 0);
 });
 
-test("a replacement arriving during dispatch is not assessed using the predecessor's capability", async t => {
+test("a replacement arriving during dispatch is not assessed using the predecessor's capability", async (t) => {
   const fixture = await makeFixture(t);
   const request = await prepareRequest(fixture);
   let replacement;
 
-  const obsolete = await assessSemanticRequest(assessOptions(fixture.cwd, request), async dispatch => {
+  const obsolete = await assessSemanticRequest(assessOptions(fixture.cwd, request), async (dispatch) => {
     replacement = await prepareRequest(fixture);
     const attempted = submitVerdict({ ...dispatch, requestPath: replacement.path }, replacement.requestId);
 
@@ -291,41 +327,171 @@ function git(cwd, ...args) {
   return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 }
 
-async function prepareDelivery(t) {
+async function prepareDelivery(t, { cumulative = false } = {}) {
   const fixture = await makeFixture(t);
   const { cwd, packageDirectory } = fixture;
   await writeFile(join(cwd, FILE), "export const value = -1;\n");
+  if (cumulative) {
+    await writeFile(
+      join(cwd, "support.js"),
+      "// first evidence\nexport const upper = 3;\n// second evidence\nexport const lower = 0;\n",
+    );
+    for (const file of ["README.md", "AGENTS.md", "WATCHDOG.md"]) {
+      await writeFile(join(cwd, file), "Stable project guidance.\n".repeat(550));
+    }
+  }
   git(cwd, "init", "--quiet");
   git(cwd, "add", ".");
-  git(cwd, "-c", "user.name=Verifier Tests", "-c", "user.email=tests@example.invalid", "commit", "--quiet", "-m", "baseline");
+  git(
+    cwd,
+    "-c",
+    "user.name=Verifier Tests",
+    "-c",
+    "user.email=tests@example.invalid",
+    "commit",
+    "--quiet",
+    "-m",
+    "baseline",
+  );
   const baseCommit = git(cwd, "rev-parse", "HEAD");
   await writeFile(join(cwd, FILE), `${SOURCE}\n`);
-  git(cwd, "-c", "user.name=Verifier Tests", "-c", "user.email=tests@example.invalid", "commit", "--quiet", "-am", "correct value");
+  git(
+    cwd,
+    "-c",
+    "user.name=Verifier Tests",
+    "-c",
+    "user.email=tests@example.invalid",
+    "commit",
+    "--quiet",
+    "-am",
+    "correct value",
+  );
   git(cwd, "remote", "add", "origin", "https://github.com/upstream/project.git");
   const headCommit = git(cwd, "rev-parse", "HEAD");
-  const delivery = await captureDeliveryScope({ repositoryRoot: cwd, baseRef: baseCommit, reviewScope: "commit" });
+  const delivery = await captureDeliveryScope({
+    repositoryRoot: cwd,
+    baseRef: baseCommit,
+    reviewScope: cumulative ? "final" : "commit",
+  });
   const tipReviewTarget = { url: PULL_REQUEST, targetBranch: "main", baseCommit, headCommit };
   const request = await prepareRequest(fixture, { packageDirectory, delivery, tipReviewTarget });
 
   const tools = join(cwd, "tools");
   await mkdir(tools);
-  await writeFile(join(tools, "gh"), '#!/bin/sh\n[ "$*" = "api --hostname github.com repos/upstream/project/pulls/42" ] || exit 1\ncat "$0.json"\n', { mode: 0o700 });
+  await writeFile(
+    join(tools, "gh"),
+    '#!/bin/sh\n[ "$*" = "api --hostname github.com repos/upstream/project/pulls/42" ] || exit 1\ncat "$0.json"\n',
+    { mode: 0o700 },
+  );
   const previousPath = process.env.PATH;
   process.env.PATH = [tools, previousPath].join(delimiter);
-  t.after(() => { process.env.PATH = previousPath; });
+  t.after(() => {
+    process.env.PATH = previousPath;
+  });
   async function setPullRequest(state) {
-    await writeFile(join(tools, "gh.json"), JSON.stringify({
-      number: 42,
-      html_url: PULL_REQUEST,
-      state,
-      base: { ref: "main", sha: baseCommit, repo: { full_name: "upstream/project" } },
-      head: { sha: headCommit },
-    }));
+    await writeFile(
+      join(tools, "gh.json"),
+      JSON.stringify({
+        number: 42,
+        html_url: PULL_REQUEST,
+        state,
+        base: { ref: "main", sha: baseCommit, repo: { full_name: "upstream/project" } },
+        head: { sha: headCommit },
+      }),
+    );
   }
   return { options: assessOptions(cwd, request), request, setPullRequest };
 }
 
-test("a captured delivery cannot dispatch for a different or no longer open pull request", async t => {
+function readReviewPacket({ cwd, leaseOwner }, path, ...options) {
+  function readPage(requestPath, ...flags) {
+    return execFileSync(process.execPath, [CLI, "review", requestPath, "--reporter", "text", ...flags], {
+      cwd,
+      encoding: "utf8",
+      env: { ...process.env, OMP_VERIFIER_ASSESSMENT_OWNER: leaseOwner },
+    });
+  }
+
+  const firstPage = readPage(path, ...options);
+  const [, count] = /^Page index: 0 of (\d+)/m.exec(firstPage);
+  const [, latestPath] = /^Request path: (.+)$/m.exec(firstPage);
+  let contents = "";
+  for (let index = 0; index < Number(count); index += 1) {
+    const output = index === 0 ? firstPage : readPage(latestPath, "--page", String(index));
+    contents += output.split("JSON fragment:\n")[1].split("\nNext page index:")[0].replaceAll("\\\n", "");
+  }
+
+  const [{ reviewRequest }] = JSON.parse(contents);
+  return { request: reviewRequest, pages: Number(count), bytes: Buffer.byteLength(contents) };
+}
+
+test("when the same reviewer reads two supporting renewals, only the latest complete evidence can settle", async (t) => {
+  // Arrange
+  const { options, request, setPullRequest } = await prepareDelivery(t, { cumulative: true });
+  await setPullRequest("open");
+  const firstRange = "support.js#L1-L2";
+  const secondRange = "support.js#L3-L4";
+  let latestRequest;
+
+  // Act
+  const result = await assessSemanticRequest(options, async (dispatch) => {
+    const initial = readReviewPacket(dispatch, request.path);
+    const added = readReviewPacket(dispatch, request.path, "--supporting-range", firstRange);
+    const replaced = readReviewPacket(
+      dispatch,
+      added.request.path,
+      "--remove-context",
+      firstRange,
+      "--supporting-range",
+      secondRange,
+    );
+    latestRequest = replaced.request;
+
+    // Assert
+    assert.equal(added.request.retainedEvidence.requestId, request.requestId);
+    assert.ok(added.request.retainedEvidence.unchanged.includes("standard"));
+    assert.ok(added.request.retainedEvidence.unchangedContext.includes("projectGuidance"));
+    assert.match(JSON.stringify(added.request.context), /first evidence/);
+    assert.equal(replaced.request.retainedEvidence.requestId, added.request.requestId);
+    assert.match(JSON.stringify(replaced.request.context), /second evidence/);
+    assert.doesNotMatch(JSON.stringify(replaced.request.context), /first evidence/);
+    assert.ok(added.pages < initial.pages && replaced.pages < initial.pages);
+    assert.ok(added.bytes + replaced.bytes < initial.bytes);
+    assert.equal(submitVerdict(dispatch, request.requestId).status, "BLOCKED");
+    const concurrent = await assessSemanticRequest(assessOptions(options.cwd, latestRequest), () =>
+      assert.fail("successor was already owned"),
+    );
+    assert.equal(concurrent.status, "PENDING");
+    const candidate = submitVerdict({ ...dispatch, requestPath: latestRequest.path }, latestRequest.requestId);
+    assert.equal(candidate.status, "PASS", candidate.evidence);
+  });
+
+  assert.equal(result.status, "PASS", result.evidence ?? result.summary);
+  assert.equal(result.evaluation.requestId, latestRequest.requestId);
+});
+
+test("when a worker has no complete page receipt, renewal delivers the full packet", async (t) => {
+  // Arrange
+  const { options, request, setPullRequest } = await prepareDelivery(t, { cumulative: true });
+  await setPullRequest("open");
+  let renewedRequest;
+
+  // Act
+  const result = await assessSemanticRequest(options, (dispatch) => {
+    const packet = readReviewPacket(dispatch, request.path, "--supporting-range", "support.js#L1-L2");
+    renewedRequest = packet.request;
+    const verdict = submitVerdict({ ...dispatch, requestPath: renewedRequest.path }, renewedRequest.requestId);
+    assert.equal(verdict.status, "PASS", verdict.evidence);
+  });
+
+  // Assert
+  assert.equal(result.status, "PASS", result.evidence ?? result.summary);
+  assert.equal(renewedRequest.retainedEvidence, undefined);
+  assert.equal(renewedRequest.standard.gold, "Exported values must be nonnegative.");
+  assert.ok(renewedRequest.context.projectGuidance.length > 0);
+});
+
+test("a captured delivery cannot dispatch for a different or no longer open pull request", async (t) => {
   const { options, setPullRequest } = await prepareDelivery(t);
   const dispatch = t.mock.fn();
   await setPullRequest("closed");
@@ -340,15 +506,19 @@ test("a captured delivery cannot dispatch for a different or no longer open pull
   assert.equal(dispatch.mock.callCount(), 0);
 });
 
-test("a pull request closed after a candidate verdict cannot leave an accepted result", async t => {
+test("a pull request closed after a candidate verdict cannot leave an accepted result", async (t) => {
   const { options, request, setPullRequest } = await prepareDelivery(t);
   await setPullRequest("open");
 
-  const result = await assessSemanticRequest(options, async dispatch => {
+  const result = await assessSemanticRequest(options, async (dispatch) => {
     const ordinary = await completeSemanticEvaluation({
       cwd: options.cwd,
       requestPath: request.path,
-      assessment: { requestId: request.requestId, status: "BLOCKED", summary: "A separate automatic worker would fail this review." },
+      assessment: {
+        requestId: request.requestId,
+        status: "BLOCKED",
+        summary: "A separate automatic worker would fail this review.",
+      },
     });
     assert.equal(ordinary.status, "PENDING");
     const candidate = submitVerdict(dispatch, request.requestId);

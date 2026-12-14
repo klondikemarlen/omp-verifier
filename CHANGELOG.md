@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.65.0 - 2026-12-14
+
+- Continue one-shot semantic reviews across bounded supporting-evidence renewals. The same reviewer receives changed sections rather than rereading a fully delivered packet, and only the latest request can settle.
+
 ## 1.64.0 - 2026-12-14
 
 - Add or remove individual Automatic Budget checkouts without changing the rest of the selection. Existing selections carry over.

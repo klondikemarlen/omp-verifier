@@ -23,16 +23,19 @@ const SESSION_STATS = {
   contextUsage: { tokens: 909 },
 };
 
-async function arrangeReviewer(t, {
-  resolved = RESOLVED_MODEL,
-  tools = ["bash"],
-  configuredThinkingLevel = "medium",
-  status = "completed",
-  sessionSettled = true,
-  promptAccepted = true,
-  statsResponse = SESSION_STATS,
-  exitCode = 0,
-} = {}) {
+async function arrangeReviewer(
+  t,
+  {
+    resolved = RESOLVED_MODEL,
+    tools = ["bash"],
+    configuredThinkingLevel = "medium",
+    status = "completed",
+    sessionSettled = true,
+    promptAccepted = true,
+    statsResponse = SESSION_STATS,
+    exitCode = 0,
+  } = {},
+) {
   const cwd = await mkdtemp(join(tmpdir(), "omp-one-shot-"));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const env = {
@@ -52,7 +55,9 @@ async function arrangeReviewer(t, {
 
   const requestPath = join(cwd, 'request "$(untrusted)"\nname.json');
   const coordinator = join(cwd, "coordinator's launcher.mjs");
-  await writeFile(join(cwd, "omp"), `#!/usr/bin/env node
+  await writeFile(
+    join(cwd, "omp"),
+    `#!/usr/bin/env node
 const { appendFileSync, writeFileSync } = require('node:fs');
 const { createInterface } = require('node:readline');
 const args = process.argv.slice(2);
@@ -73,7 +78,7 @@ createInterface({ input: process.stdin }).on('line', line => {
   if (type === 'get_state') response.data = {
     model: ${JSON.stringify(resolved)},
     isStreaming: false,
-    dumpTools: ${JSON.stringify(tools.map(name => ({ name })))},
+    dumpTools: ${JSON.stringify(tools.map((name) => ({ name })))},
     configuredThinkingLevel,
     thinkingLevel,
   };
@@ -112,7 +117,9 @@ createInterface({ input: process.stdin }).on('line', line => {
   }
 });
 process.exitCode = ${exitCode};
-`, { mode: 0o700 });
+`,
+    { mode: 0o700 },
+  );
   return {
     cwd,
     requestPath,
@@ -130,56 +137,75 @@ process.exitCode = ${exitCode};
 }
 
 async function readCommands(cwd) {
-  return (await readFile(join(cwd, "commands.jsonl"), "utf8")).trimEnd().split("\n").map(line => JSON.parse(line));
+  return (await readFile(join(cwd, "commands.jsonl"), "utf8"))
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line));
 }
 
-test("one-shot review checks the route before giving one protected OMP process its exact request", SHELL_STUB_OPTIONS, async t => {
-  // Arrange
-  const review = await arrangeReviewer(t);
+test(
+  "one-shot review checks the route before giving one protected OMP process its exact request",
+  SHELL_STUB_OPTIONS,
+  async (t) => {
+    // Arrange
+    const review = await arrangeReviewer(t);
 
-  // Act
-  const result = await runOneShotReviewer({ ...review, model: `${review.model}:medium` });
+    // Act
+    const result = await runOneShotReviewer({ ...review, model: `${review.model}:medium` });
 
-  // Assert
-  assert.equal(result, undefined, "the child transcript is not a verdict");
-  const launch = JSON.parse(await readFile(join(review.cwd, "launch.json"), "utf8"));
-  assert.equal(launch.request, review.requestPath);
-  assert.equal(launch.coordinator, review.coordinator);
-  assert.equal(launch.owner, review.leaseOwner);
-  assert.equal(launch.checkpoint, undefined);
-  assert.equal(launch.session, undefined);
-  assert.ok(launch.args.includes(`--model=${SELECTOR}:medium`));
-  assert.ok(launch.args.includes(`--verifier-exact-model=${SELECTOR}`));
-  assert.ok(launch.args.includes("--no-session"));
-  assert.ok(launch.args.includes("--tools=bash"));
-  assert.ok(launch.args.includes("--no-prewalk"));
-  assert.ok(!launch.args.some(arg => /^--(?:advisor|no-tools|no-extensions|auto-approve|approval-mode)(?:=|$)/.test(arg)));
-  assert.ok(!launch.args.some(arg => arg.includes(review.requestPath) || arg.includes(review.coordinator) || arg.includes(review.leaseOwner)));
-  const instructions = launch.args.find(arg => arg.startsWith("--append-system-prompt="));
-  assert.match(instructions, /earlier pages.*already delivered/);
-  assert.match(instructions, /evaluate "\$OMP_VERIFIER_ONE_SHOT_REQUEST" --assessment -/);
-  const commands = await readCommands(review.cwd);
-  assert.deepEqual(commands.map(command => command.type), ["get_state", "set_event_filter", "prompt"]);
-  assert.deepEqual(commands[1].events, []);
-  assert.deepEqual(JSON.parse(commands[2].message.split("\n")[1]), {
-    reviewTarget: review.reviewTarget,
-    taskContext: review.handoff,
-  });
-});
+    // Assert
+    assert.equal(result, undefined, "the child transcript is not a verdict");
+    const launch = JSON.parse(await readFile(join(review.cwd, "launch.json"), "utf8"));
+    assert.equal(launch.request, review.requestPath);
+    assert.equal(launch.coordinator, review.coordinator);
+    assert.equal(launch.owner, review.leaseOwner);
+    assert.equal(launch.checkpoint, undefined);
+    assert.equal(launch.session, undefined);
+    assert.ok(launch.args.includes(`--model=${SELECTOR}:medium`));
+    assert.ok(launch.args.includes(`--verifier-exact-model=${SELECTOR}`));
+    assert.ok(launch.args.includes("--no-session"));
+    assert.ok(launch.args.includes("--tools=bash"));
+    assert.ok(launch.args.includes("--no-prewalk"));
+    assert.ok(
+      !launch.args.some((arg) => /^--(?:advisor|no-tools|no-extensions|auto-approve|approval-mode)(?:=|$)/.test(arg)),
+    );
+    assert.ok(
+      !launch.args.some(
+        (arg) =>
+          arg.includes(review.requestPath) || arg.includes(review.coordinator) || arg.includes(review.leaseOwner),
+      ),
+    );
+    const instructions = launch.args.find((arg) => arg.startsWith("--append-system-prompt="));
+    assert.match(instructions, /earlier pages.*already delivered/);
+    const commands = await readCommands(review.cwd);
+    assert.deepEqual(
+      commands.map((command) => command.type),
+      ["get_state", "set_event_filter", "prompt"],
+    );
+    assert.deepEqual(commands[1].events, []);
+    assert.deepEqual(JSON.parse(commands[2].message.split("\n")[1]), {
+      reviewTarget: review.reviewTarget,
+      taskContext: review.handoff,
+    });
+  },
+);
 
-test("one-shot review reports only the matched cumulative session token counters", SHELL_STUB_OPTIONS, async t => {
+test("one-shot review reports only the matched cumulative session token counters", SHELL_STUB_OPTIONS, async (t) => {
   // Arrange
   const review = await arrangeReviewer(t);
   const usage = [];
 
   // Act
-  const result = await runOneShotReviewer({ ...review, onUsage: counts => usage.push(counts) });
+  const result = await runOneShotReviewer({ ...review, onUsage: (counts) => usage.push(counts) });
 
   // Assert
   assert.equal(result, undefined);
   assert.deepEqual(usage, [{ input: 191, output: 28, cacheRead: 440, cacheWrite: 0 }]);
   const commands = await readCommands(review.cwd);
-  assert.deepEqual(commands.map(command => command.type), ["get_state", "set_event_filter", "prompt", "get_session_stats"]);
+  assert.deepEqual(
+    commands.map((command) => command.type),
+    ["get_state", "set_event_filter", "prompt", "get_session_stats"],
+  );
   assert.deepEqual(commands[1].events, []);
 });
 
@@ -192,15 +218,18 @@ for (const [scenario, statsResponse] of [
   ["an invalid token counter", { ...SESSION_STATS, tokens: { ...SESSION_STATS.tokens, output: -1 } }],
   ["a reported count of calls missing usage", { ...SESSION_STATS, tokensMissingCalls: 1 }],
   ["a malformed count of calls missing usage", { ...SESSION_STATS, tokensMissingCalls: null }],
-  ["an ambiguous all-zero token total", { ...SESSION_STATS, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }],
+  [
+    "an ambiguous all-zero token total",
+    { ...SESSION_STATS, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+  ],
 ]) {
-  test(`one-shot review leaves usage unknown with ${scenario}`, SHELL_STUB_OPTIONS, async t => {
+  test(`one-shot review leaves usage unknown with ${scenario}`, SHELL_STUB_OPTIONS, async (t) => {
     // Arrange
     const review = await arrangeReviewer(t, { statsResponse });
     const usage = [];
 
     // Act
-    const result = await runOneShotReviewer({ ...review, onUsage: counts => usage.push(counts) });
+    const result = await runOneShotReviewer({ ...review, onUsage: (counts) => usage.push(counts) });
 
     // Assert
     assert.equal(result, undefined);
@@ -208,42 +237,52 @@ for (const [scenario, statsResponse] of [
   });
 }
 
-test("one-shot review leaves usage unknown when the prompt result reports unfinished session work", SHELL_STUB_OPTIONS, async t => {
-  // Arrange
-  const review = await arrangeReviewer(t, { sessionSettled: false });
-  const usage = [];
+test(
+  "one-shot review leaves usage unknown when the prompt result reports unfinished session work",
+  SHELL_STUB_OPTIONS,
+  async (t) => {
+    // Arrange
+    const review = await arrangeReviewer(t, { sessionSettled: false });
+    const usage = [];
 
-  // Act
-  const result = await runOneShotReviewer({ ...review, onUsage: counts => usage.push(counts) });
+    // Act
+    const result = await runOneShotReviewer({ ...review, onUsage: (counts) => usage.push(counts) });
 
-  // Assert
-  assert.equal(result, undefined);
-  assert.deepEqual(usage, []);
-  assert.equal((await readCommands(review.cwd)).at(-1).type, "prompt");
-});
+    // Assert
+    assert.equal(result, undefined);
+    assert.deepEqual(usage, []);
+    assert.equal((await readCommands(review.cwd)).at(-1).type, "prompt");
+  },
+);
 
-test("one-shot review reports a dispatch error when optional stats prevent a clean OMP exit", SHELL_STUB_OPTIONS, async t => {
-  // Arrange
-  const review = await arrangeReviewer(t, { statsResponse: "unresponsive" });
-  const usage = [];
+test(
+  "one-shot review reports a dispatch error when optional stats prevent a clean OMP exit",
+  SHELL_STUB_OPTIONS,
+  async (t) => {
+    // Arrange
+    const review = await arrangeReviewer(t, { statsResponse: "unresponsive" });
+    const usage = [];
 
-  // Act and assert
-  await assert.rejects(
-    runOneShotReviewer({ ...review, onUsage: counts => usage.push(counts) }),
-    /^Error: One-shot verifier did not exit after requesting optional session stats$/,
-  );
-  assert.deepEqual(usage, []);
-  assert.equal((await readCommands(review.cwd)).at(-1).type, "get_session_stats");
-});
+    // Act and assert
+    await assert.rejects(
+      runOneShotReviewer({ ...review, onUsage: (counts) => usage.push(counts) }),
+      /^Error: One-shot verifier did not exit after requesting optional session stats$/,
+    );
+    assert.deepEqual(usage, []);
+    assert.equal((await readCommands(review.cwd)).at(-1).type, "get_session_stats");
+  },
+);
 
-test("one-shot review completes when the optional usage observer rejects", SHELL_STUB_OPTIONS, async t => {
+test("one-shot review completes when the optional usage observer rejects", SHELL_STUB_OPTIONS, async (t) => {
   // Arrange
   const review = await arrangeReviewer(t);
 
   // Act and assert
   const result = await runOneShotReviewer({
     ...review,
-    onUsage: async () => { throw new Error("Observer failed"); },
+    onUsage: async () => {
+      throw new Error("Observer failed");
+    },
   });
   assert.equal(result, undefined);
 });
@@ -252,91 +291,117 @@ for (const resolved of [
   { ...RESOLVED_MODEL, id: "organization/review-model.v2-newer" },
   { ...RESOLVED_MODEL, provider: "another-provider" },
 ]) {
-  test(`one-shot review supplies no evidence to ${resolved.provider}/${resolved.id}`, SHELL_STUB_OPTIONS, async t => {
+  test(`one-shot review supplies no evidence to ${resolved.provider}/${resolved.id}`, SHELL_STUB_OPTIONS, async (t) => {
     // Arrange
     const review = await arrangeReviewer(t, { resolved });
 
     // Act and assert
-    await assert.rejects(runOneShotReviewer(review), /^Error: One-shot verifier could not confirm the exact selected provider\/model$/);
+    await assert.rejects(
+      runOneShotReviewer(review),
+      /^Error: One-shot verifier could not confirm the exact selected provider\/model$/,
+    );
     assert.deepEqual(await readCommands(review.cwd), [{ type: "get_state" }]);
   });
 }
 
-test("one-shot review pins OMP's existing effective effort instead of running the automatic classifier", SHELL_STUB_OPTIONS, async t => {
-  // Arrange
-  const review = await arrangeReviewer(t, { configuredThinkingLevel: "auto" });
+test(
+  "one-shot review pins OMP's existing effective effort instead of running the automatic classifier",
+  SHELL_STUB_OPTIONS,
+  async (t) => {
+    // Arrange
+    const review = await arrangeReviewer(t, { configuredThinkingLevel: "auto" });
 
-  // Act
-  await runOneShotReviewer(review);
+    // Act
+    await runOneShotReviewer(review);
 
-  // Assert
-  const commands = await readCommands(review.cwd);
-  assert.deepEqual(commands.slice(0, 3), [
-    { type: "get_state" },
-    { type: "set_thinking_level", level: "medium" },
-    { type: "get_state" },
-  ]);
-  assert.equal(commands[4].type, "prompt");
-});
+    // Assert
+    const commands = await readCommands(review.cwd);
+    assert.deepEqual(commands.slice(0, 3), [
+      { type: "get_state" },
+      { type: "set_thinking_level", level: "medium" },
+      { type: "get_state" },
+    ]);
+    assert.equal(commands[4].type, "prompt");
+  },
+);
 
-test("one-shot review refuses a model whose effective effort differs from the caller's explicit effort", SHELL_STUB_OPTIONS, async t => {
-  // Arrange
-  const review = await arrangeReviewer(t, { configuredThinkingLevel: "medium" });
+test(
+  "one-shot review refuses a model whose effective effort differs from the caller's explicit effort",
+  SHELL_STUB_OPTIONS,
+  async (t) => {
+    // Arrange
+    const review = await arrangeReviewer(t, { configuredThinkingLevel: "medium" });
 
-  // Act and assert
-  await assert.rejects(
-    runOneShotReviewer({ ...review, model: `${review.model}:high` }),
-    /^Error: One-shot verifier could not confirm the exact selected effort$/,
-  );
-  assert.deepEqual(await readCommands(review.cwd), [{ type: "get_state" }]);
-});
+    // Act and assert
+    await assert.rejects(
+      runOneShotReviewer({ ...review, model: `${review.model}:high` }),
+      /^Error: One-shot verifier could not confirm the exact selected effort$/,
+    );
+    assert.deepEqual(await readCommands(review.cwd), [{ type: "get_state" }]);
+  },
+);
 
-test("one-shot review refuses a session with writable extension tools in its active roster", SHELL_STUB_OPTIONS, async t => {
-  // Arrange
-  const review = await arrangeReviewer(t, { tools: ["bash", "extension-write"] });
+test(
+  "one-shot review refuses a session with writable extension tools in its active roster",
+  SHELL_STUB_OPTIONS,
+  async (t) => {
+    // Arrange
+    const review = await arrangeReviewer(t, { tools: ["bash", "extension-write"] });
 
-  // Act and assert
-  await assert.rejects(runOneShotReviewer(review), /^Error: One-shot verifier could not confirm an idle Bash-only session$/);
-  assert.deepEqual(await readCommands(review.cwd), [{ type: "get_state" }]);
-});
+    // Act and assert
+    await assert.rejects(
+      runOneShotReviewer(review),
+      /^Error: One-shot verifier could not confirm an idle Bash-only session$/,
+    );
+    assert.deepEqual(await readCommands(review.cwd), [{ type: "get_state" }]);
+  },
+);
 
-test("one-shot review reports usage but discards content from a failed OMP prompt", SHELL_STUB_OPTIONS, async t => {
+test("one-shot review reports usage but discards content from a failed OMP prompt", SHELL_STUB_OPTIONS, async (t) => {
   // Arrange
   const review = await arrangeReviewer(t, { status: "error" });
   const usage = [];
 
   // Act and assert
   await assert.rejects(
-    runOneShotReviewer({ ...review, onUsage: counts => usage.push(counts) }),
+    runOneShotReviewer({ ...review, onUsage: (counts) => usage.push(counts) }),
     /^Error: One-shot verifier prompt did not complete$/,
   );
   assert.deepEqual(usage, [{ input: 191, output: 28, cacheRead: 440, cacheWrite: 0 }]);
   assert.equal((await readCommands(review.cwd)).at(-1).type, "get_session_stats");
 });
 
-test("one-shot review does not collect usage when OMP rejects the prompt before a result frame", SHELL_STUB_OPTIONS, async t => {
-  // Arrange
-  const review = await arrangeReviewer(t, { promptAccepted: false });
-  const usage = [];
+test(
+  "one-shot review does not collect usage when OMP rejects the prompt before a result frame",
+  SHELL_STUB_OPTIONS,
+  async (t) => {
+    // Arrange
+    const review = await arrangeReviewer(t, { promptAccepted: false });
+    const usage = [];
 
-  // Act and assert
-  await assert.rejects(
-    runOneShotReviewer({ ...review, onUsage: counts => usage.push(counts) }),
-    /^Error: One-shot verifier prompt did not complete$/,
-  );
-  assert.deepEqual(usage, []);
-  assert.equal((await readCommands(review.cwd)).at(-1).type, "prompt");
-});
+    // Act and assert
+    await assert.rejects(
+      runOneShotReviewer({ ...review, onUsage: (counts) => usage.push(counts) }),
+      /^Error: One-shot verifier prompt did not complete$/,
+    );
+    assert.deepEqual(usage, []);
+    assert.equal((await readCommands(review.cwd)).at(-1).type, "prompt");
+  },
+);
 
-test("one-shot review treats exit failure after a completed turn as infrastructure failure", SHELL_STUB_OPTIONS, async t => {
-  // Arrange
-  const review = await arrangeReviewer(t, { exitCode: 7 });
-  const usage = [];
+test(
+  "one-shot review treats exit failure after a completed turn as infrastructure failure",
+  SHELL_STUB_OPTIONS,
+  async (t) => {
+    // Arrange
+    const review = await arrangeReviewer(t, { exitCode: 7 });
+    const usage = [];
 
-  // Act and assert
-  await assert.rejects(
-    runOneShotReviewer({ ...review, onUsage: counts => usage.push(counts) }),
-    /^Error: One-shot verifier exited with status 7$/,
-  );
-  assert.deepEqual(usage, [{ input: 191, output: 28, cacheRead: 440, cacheWrite: 0 }]);
-});
+    // Act and assert
+    await assert.rejects(
+      runOneShotReviewer({ ...review, onUsage: (counts) => usage.push(counts) }),
+      /^Error: One-shot verifier exited with status 7$/,
+    );
+    assert.deepEqual(usage, [{ input: 191, output: 28, cacheRead: 440, cacheWrite: 0 }]);
+  },
+);
