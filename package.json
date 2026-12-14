@@ -1,6 +1,6 @@
 {
   "name": "omp-verifier",
-  "version": "1.60.1",
+  "version": "1.61.0",
   "description": "Run evidence-first verification from the command line or an OMP advisor.",
   "type": "module",
   "license": "MIT",
@@ -44,6 +44,16 @@
       "./omp-plugin/index.js"
     ],
     "verifications": [
+      {
+        "id": "verifier:project-format",
+        "cost": "low",
+        "recommendedUse": "manual",
+        "label": "Project Formatting",
+        "description": "Check changed files with the project's own Prettier without writing files.",
+        "entry": "./omp-plugin/project-format-check.mjs",
+        "executionScope": "changed-files",
+        "timeoutMs": 60000
+      },
       {
         "id": "verifier:project-lint",
         "cost": "low",
@@ -105,6 +115,7 @@
   "scripts": {
     "check": "node --check bin/omp-verifier.js && node --check omp-plugin/index.js && node --check omp-plugin/reporters.js && node --check omp-plugin/verifications.js && node --check omp-plugin/project-lint-check.mjs && node --check test/verifier-plugin.test.js",
     "lint": "eslint . --max-warnings 0",
+    "format:check": "prettier --check --ignore-unknown",
     "test": "node --test test/*.test.js",
     "release:check": "npm run lint && npm run check && npm test",
     "reinstall": "node bin/reinstall.mjs"
@@ -112,7 +123,8 @@
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "eslint": "10.13.0",
-    "globals": "17.13.0"
+    "globals": "17.13.0",
+    "prettier": "3.10.3"
   },
   "dependencies": {
     "commander": "14.0.3",

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.61.0 - 2026-12-14
+
+- Budget checks changed files with the project's installed Prettier. Formatting and lint report independently; neither rewrites files.
+
 ## 1.60.1 - 2026-12-11
 
 - Manual Budget lint now includes committed changes on a clean GitHub PR checkout without staging files.
