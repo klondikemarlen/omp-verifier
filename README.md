@@ -115,9 +115,12 @@ Each requirement names its trigger, check id, quality standard, executable narro
 /verifier status
 /verifier status --details
 /verifier status --usage
-/verifier checks
 /verifier verify
 /verifier verify <check-id...>
+/verifier checks
+/verifier mode [command-only|automatic-budget|advisor]
+/verifier tier [budget|balanced|quality|reset]
+/verifier uninstall
 /verifier timings [<run-id|full-head-sha>]
 /verifier demo
 /verifier generation
@@ -128,13 +131,12 @@ Each requirement names its trigger, check id, quality standard, executable narro
 /verifier closeout prepare <declaration.json>
 /verifier closeout verify <receipt.json>
 /verifier closeout review <handoff-id>
-/verifier uninstall
 /verifier waive <verification|namespace:name> [--session]
 ```
 
-`/verifier` and `/verifier status` show a setup snapshot: the version loaded by this OMP process, whether the verifier is configured globally, whether advisor guidance is installed, and whether the project has its own roster. No project roster is required. If global setup is missing, start a fresh OMP session to restore managed files. Use `/advisor status` to check live activity; a setup snapshot does not say whether the verifier is running.
+`/verifier` and `/verifier status` show what applies in the current session and checkout: on-demand checks, automatic formatting and lint, or model-assisted advisor mode. A saved change that needs a restart is shown separately. Status does not say that any check passed or that an advisor is running; use `/advisor status` for advisor activity.
 
-Use `/verifier status --details` for advisor names, full generation identifiers, and configuration paths. The setup report stays in the conversation on supported OMP hosts without starting a model turn. Its text carries the same facts if the custom frame is unavailable. The loaded plugin and selected coordinator generation can have different versions; use the details view to compare them.
+Use `/verifier status --details` for the loaded version, active and saved checkout paths, advisor names, and the runtime generation. The loaded plugin and selected coordinator can have different versions. Type the start of a maintenance command (`timings`, `generation`, or `closeout`) to complete it. `/verifier uninstall` removes only Verifier-managed advisor setup; it does not uninstall the package or turn off Automatic Budget.
 
 Use `/verifier status --usage` to see how often each menu option was invoked across projects in your current OMP profile. The report separates bare `/verifier` from explicit `status` and shows when observation began. See [command usage](docs/references/verifier-concepts-reference.md#command-usage) for what counts and what stays private.
 

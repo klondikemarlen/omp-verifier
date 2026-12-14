@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { collectGlobalVerifierStatus, installGlobalVerifier } from "#root/omp-plugin/global-verifier.js";
+import verifierPlugin from "#root/omp-plugin/index.js";
 import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
 import { formatVerifierStatus } from "#root/omp-plugin/slash-command-reports.js";
 import { verifierModeCommand } from "#root/omp-plugin/verifier-mode.js";
@@ -93,13 +94,13 @@ test("command-only immediately removes only the marked advisor and unchanged gui
   assert.equal(await readFile(local.guidance, "utf8"), "User-authored guidance\n");
 
   const status = await collectGlobalVerifierStatus(local.cwd, local);
-  const { lines } = formatVerifierStatus(status, { activeMode: "advisor", details: true });
+  const { lines } = formatVerifierStatus(status, { active: { mode: "advisor" }, details: true });
   assert.ok(lines.includes("Configured mode: command-only"));
   assert.ok(lines.includes("Session mode: advisor"));
-  assert.ok(lines.includes("Global verifier advisor: Present in roster"));
+  assert.ok(lines.includes("Saved for the next OMP session: command-only. Restart to apply."));
   assert.ok(lines.includes("Global advisors: default, learner, verifier"));
   assert.ok(lines.includes("Project advisors: verifier"));
-  assert.ok(!lines.some((line) => line.startsWith("Restore managed setup:")));
+  assert.ok(!lines.some((line) => line.includes("incomplete")));
 });
 
 test("when automatic Budget is selected, binds one checkout and leaves the advisor off until manual rollback", async (context) => {
@@ -116,11 +117,68 @@ test("when automatic Budget is selected, binds one checkout and leaves the advis
 
   // Assert
   assert.equal(configured.projectRoot, local.cwd);
-  assert.ok(formatVerifierStatus(status).lines.includes(`Automatic Budget checkout: ${local.cwd}`));
+  assert.equal(status.projectRoot, local.cwd);
   assert.doesNotMatch(await readFile(local.roster, "utf8"), /name: verifier/);
   await assert.rejects(readFile(local.guidance), { code: "ENOENT" });
   await runCli(local, local.launcher, "mode", "command-only");
   assert.equal((await runCli(local, local.launcher, "mode")).stdout, "Verifier mode: command-only\n");
+});
+
+test("when the saved Budget checkout moves, status follows the loaded checkout until restart", async (context) => {
+  // Arrange
+  const local = await profile(context);
+  const nested = join(local.cwd, "nested");
+  const other = join(local.cwd, "other");
+  await mkdir(nested);
+  await mkdir(other);
+  await execute("git", ["init", "--quiet", local.cwd]);
+  await execute("git", ["init", "--quiet", other]);
+  await verifierModeCommand(["automatic-budget"], local.agentDir, local.cwd);
+  await writeFile(local.roster, "advisors:\n  - name: learner\n");
+
+  let command;
+  let notice;
+  await verifierPlugin({
+    pi: { getAgentDir: () => local.agentDir },
+    setLabel() {},
+    on() {},
+    registerMessageRenderer() {},
+    registerCommand(_name, registered) {
+      command = registered;
+    },
+  });
+  const statusAt = async (cwd, args = "status") => {
+    await command.handler(args, {
+      cwd,
+      mode: "tui",
+      hasUI: false,
+      ui: {
+        notify: (message) => {
+          notice = message;
+        },
+      },
+    });
+    return notice;
+  };
+
+  // Act
+  const inside = await statusAt(nested);
+  const outside = await statusAt(other);
+  await verifierModeCommand(["automatic-budget"], local.agentDir, other);
+  const pending = await statusAt(local.cwd);
+  const details = await statusAt(local.cwd, "status --details");
+
+  // Assert
+  assert.match(inside, /Automatic checks: Formatting and lint after edits \(no model\)/);
+  assert.match(inside, /Model review: Off for the managed Verifier advisor/);
+  assert.match(inside, /Other advisors: See \/advisor status/);
+  assert.doesNotMatch(inside, /Loaded plugin:|Advisor guidance:|WATCHDOG/);
+  assert.ok(!inside.includes(local.cwd));
+  assert.match(outside, /Verification here: On demand/);
+  assert.doesNotMatch(outside, /Automatic checks:/);
+  assert.match(pending, /Automatic checks:[\s\S]*different Automatic Budget checkout\. Restart to apply/);
+  assert.ok(details.includes(`Active Automatic Budget checkout: ${local.cwd}\n`));
+  assert.ok(details.includes(`Saved Automatic Budget checkout: ${other}\n`));
 });
 
 test("invalid saved mode fails closed, does not destroy manual runtime, and is recoverable with an explicit mode", async (context) => {
@@ -140,5 +198,5 @@ test("invalid saved mode fails closed, does not destroy manual runtime, and is r
   await assert.rejects(runCli(local, local.launcher, "mode"), { code: 2, stderr: /Invalid saved verifier mode/ });
   await verifierModeCommand(["command-only"], local.agentDir);
   const status = await collectGlobalVerifierStatus(local.cwd, local);
-  assert.ok(formatVerifierStatus(status).lines.includes("Global verifier advisor: Not in roster"));
+  assert.equal(status.mode, "command-only");
 });
