@@ -218,6 +218,8 @@ A quiet interval does not establish a hang. From the same directory, use `/verif
 
 To compare one-shot reviewers by rule, run `omp-verifier timings --rules --reporter text` in the reviewed checkout. It reads retained attempts without dispatching a reviewer. Use the token coverage counts alongside the totals: an attempt with unavailable usage still contributes its duration and outcome.
 
+A one-shot semantic reviewer can add supporting evidence and continue on the new request in the same session, up to four renewals. Once that worker has received the complete prior packet, a renewal sends changed sections and identifies retained or removed sections. A new worker or an incomplete delivery gets the full packet. Only an assessment of the latest complete evidence counts.
+
 After a cancellation, rerun the same `automatic`, `verify`, `lint`, or `handoff check` command in the same checkout. Verifier restores completed work; the check or lint group that was still running starts again. Use `--fresh` if an external input changed. See [interrupted verification](docs/references/verifier-concepts-reference.md#interrupted-verification) for the reuse boundaries.
 
 For commit and final PR reviews, pass `--external-context 'https://raw.githubusercontent.com/<owner>/<repo>/<full-commit>/<path>#Lstart-Lend'` for each required public dependency excerpt. Use the applicable generation's current request on the verified base and head. An admitted excerpt is supporting evidence, not a finding target or a verdict.
