@@ -1,55 +1,55 @@
 import { formatRunTimings, formatVerificationResults } from "#root/omp-plugin/reporters.js";
 import packageManifest from "../package.json" with { type: "json" };
 
-export function formatVerifierStatus(status, { details = false, activeMode = status.mode } = {}) {
+export function formatVerifierStatus(status, { active, budgetHere, budgetScopeUnavailable, details = false }) {
   const { mode, modeError, globalNames, projectNames, isGuidanceInstalled, generation } = status;
+  const activeMode = active.mode;
   const hasGlobalVerifier = globalNames?.includes("verifier") === true;
-  const lines = [`Loaded plugin: ${packageManifest.version}`, `Configured mode: ${mode ?? "Unavailable"}`];
-  if (activeMode !== mode) {
-    lines.push(`Session mode: ${activeMode ?? "Unavailable"}`, "Mode change: Start a fresh OMP session.");
-  }
-  if (modeError) {
-    lines.push("Mode error: Run /verifier mode command-only to restore manual verification.");
-  }
-  if (mode === "automatic-budget") {
-    lines.push(
-      `Automatic Budget checkout: ${status.projectRoot}`,
-      "Scope: Formatting and lint only; project requirements and semantic checks are not assessed.",
-    );
-  }
-  if (mode === "advisor") {
-    lines.push(`Global verifier: ${hasGlobalVerifier ? "Configured" : "Not configured"}`);
+  const lines = [];
+
+  if (activeMode === "advisor") {
+    lines.push("Verification here: Model-assisted advisor mode", "Advisor activity: Run /advisor status.");
+    if (!hasGlobalVerifier || !isGuidanceInstalled) {
+      const missing = [!hasGlobalVerifier && "roster entry", !isGuidanceInstalled && "guidance"].filter(Boolean);
+      lines.push(`Managed advisor setup is incomplete (${missing.join(" and ")}). Start a fresh OMP session.`);
+    }
   } else {
-    lines.push(`Global verifier advisor: ${hasGlobalVerifier ? "Present in roster" : "Not in roster"}`);
-  }
-  if (isGuidanceInstalled) {
-    lines.push("Advisor guidance: Installed");
-  } else {
-    lines.push("Advisor guidance: Missing");
-  }
-  if (projectNames === null) {
-    lines.push("Project roster: No project-specific roster");
-  } else if (mode !== "advisor" && projectNames.includes("verifier")) {
-    lines.push("Project roster: Contains a verifier advisor");
-  } else {
-    lines.push("Project roster: Present");
-  }
-  if (mode === "advisor" && activeMode === mode && (!hasGlobalVerifier || !isGuidanceInstalled)) {
-    lines.push("Restore managed setup: Start a fresh OMP session.");
-  }
-  if (!generation.value) {
-    lines.push("Runtime generation: Unavailable. See /verifier generation status.");
-  }
-  if (mode === "advisor" && activeMode === mode) {
-    lines.push("Live activity: Run /advisor status.");
+    if (budgetHere) {
+      lines.push("Automatic checks: Formatting and lint after edits (no model)");
+    } else {
+      lines.push("Verification here: On demand (/verifier verify)");
+      if (activeMode === "automatic-budget" && !budgetScopeUnavailable) {
+        lines.push("Automatic Budget does not apply in this session and checkout.");
+      }
+    }
+    lines.push("Model review: Off for the managed Verifier advisor.");
+    if (globalNames?.length || projectNames !== null) {
+      lines.push("Other advisors: See /advisor status.");
+    }
   }
 
+  if (budgetScopeUnavailable)
+    lines.push("Automatic Budget could not resolve this checkout. See /verifier status --details.");
+  if (modeError) {
+    lines.push("Saved mode unreadable. Use /verifier mode command-only, then restart OMP.");
+  } else if (mode !== activeMode || status.projectRoot !== active.projectRoot) {
+    const next = mode === activeMode ? "a different Automatic Budget checkout" : mode;
+    lines.push(`Saved for the next OMP session: ${next}. Restart to apply.`);
+  }
+  if (!generation.value) lines.push("Verification runtime unavailable. See /verifier generation status.");
+
   if (!details) {
-    lines.push("Setup details: Run /verifier status --details.");
+    lines.push("Details: /verifier status --details");
     return { title: "Verifier status", lines };
   }
 
   lines.push(
+    `Loaded plugin: ${packageManifest.version}`,
+    `Session mode: ${activeMode ?? "Unavailable"}`,
+    `Configured mode: ${mode ?? "Unavailable"}`,
+    ...(active.projectRoot ? [`Active Automatic Budget checkout: ${active.projectRoot}`] : []),
+    ...(status.projectRoot ? [`Saved Automatic Budget checkout: ${status.projectRoot}`] : []),
+    `Advisor guidance: ${isGuidanceInstalled ? "Installed" : "Missing"}`,
     `Global advisors: ${rosterNames(globalNames)}`,
     `Global roster path: ${status.globalPath}`,
     `Project advisors: ${rosterNames(projectNames)}`,

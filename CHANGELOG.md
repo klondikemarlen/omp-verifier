@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.63.2 - 2026-12-14
+
+- Show what verification applies in this session and checkout. Keep healthy setup details out of the default report and complete maintenance commands by prefix.
+
 ## 1.63.1 - 2026-12-14
 
 - Show the lint location and rule in Automatic Budget findings instead of clipping the report at the command preview.

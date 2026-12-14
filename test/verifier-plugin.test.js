@@ -42,7 +42,7 @@ await verifierPlugin(pi);
 const verifier = registrations.commands.get("verifier");
 assert.deepEqual(
   verifier.getArgumentCompletions("").map((item) => item.label),
-  ["status", "checks", "verify", "tier", "mode", "timings", "demo", "uninstall", "generation", "closeout", "waive"],
+  ["status", "verify", "checks", "mode", "tier", "uninstall", "demo"],
 );
 assert.equal(verifier.getArgumentCompletions("verify "), null);
 
@@ -55,13 +55,13 @@ assert.equal(retainedStatus.message.customType, "verifier-status");
 assert.equal(retainedStatus.message.display, true);
 assert.equal(retainedStatus.message.attribution, "user");
 assert.equal(retainedStatus.options.triggerTurn, false);
-assert.match(retainedStatus.message.content, /^Verifier status\nLoaded plugin: \d+\.\d+\.\d+\n/);
-assert.match(retainedStatus.message.content, /Global verifier: Configured/);
-assert.match(retainedStatus.message.content, /Advisor guidance: Installed/);
-assert.match(retainedStatus.message.content, /Project roster: No project-specific roster/);
-assert.match(retainedStatus.message.content, /Live activity: Run \/advisor status\./);
-assert.match(retainedStatus.message.content, /Setup details: Run \/verifier status --details\./);
-assert.doesNotMatch(retainedStatus.message.content, /Generation ID:|Generation digest:|WATCHDOG/);
+assert.match(retainedStatus.message.content, /^Verifier status\nVerification here: Model-assisted advisor mode\n/);
+assert.match(retainedStatus.message.content, /Advisor activity: Run \/advisor status\./);
+assert.match(retainedStatus.message.content, /Details: \/verifier status --details/);
+assert.doesNotMatch(
+  retainedStatus.message.content,
+  /Loaded plugin:|Generation ID:|Generation digest:|WATCHDOG|Advisor guidance:/,
+);
 assert.ok(retainedStatus.message.content.split("\n").every((line) => line.length <= 80));
 assert.equal(registrations.notices.length, 0);
 
@@ -534,8 +534,8 @@ assert.equal(statusDetails.title, "Verifier status details");
 assert.equal(statusMessage, [statusDetails.title, ...statusDetails.lines].join("\n"));
 
 await writeFile(join(repo, "WATCHDOG.yml"), "advisors:\n  - name: learner\n");
-await verifier.handler("status", { ...ctx, cwd: repo, agentDir });
-assert.match(registrations.messages.at(-1).message.content, /Project roster: Present/);
+await verifier.handler("status --details", { ...ctx, cwd: repo, agentDir });
+assert.match(registrations.messages.at(-1).message.content, /Project advisors: learner/);
 
 await verifier.handler("timings", { ...ctx, cwd: repo, agentDir });
 assert.match(
@@ -551,7 +551,7 @@ assert.match(
 
 await verifier.handler("uninstall", { ...ctx, cwd: repo, agentDir });
 assert.match(registrations.notices.at(-1).message, /^Verifier advisor cleanup completed\./);
-assert.match(registrations.notices.at(-1).message, /The plugin remains installed; project setup was not changed\./);
+assert.match(registrations.notices.at(-1).message, /The plugin, Automatic Budget, and project setup are unchanged\./);
 globalWatchdog = await readFile(globalWatchdogPath, "utf8");
 assert.match(globalWatchdog, /name: default/);
 assert.match(globalWatchdog, /name: learner/);
@@ -562,10 +562,11 @@ assert.doesNotMatch(await readFile(globalWatchdogPath, "utf8"), /name: verifier/
 
 await verifier.handler("", { ...ctx, cwd: repo, agentDir });
 const missingSetup = registrations.messages.at(-1).message.content;
-assert.match(missingSetup, /Global verifier: Not configured/);
-assert.match(missingSetup, /Advisor guidance: Missing/);
-assert.match(missingSetup, /Restore managed setup: Start a fresh OMP session/);
-assert.match(retainedStatus.message.content, /Advisor guidance: Installed/);
+assert.match(
+  missingSetup,
+  /Managed advisor setup is incomplete \(roster entry and guidance\)\. Start a fresh OMP session/,
+);
+assert.doesNotMatch(retainedStatus.message.content, /incomplete/);
 
 const customAgentDir = await mkdtemp(join(tmpdir(), "omp-verifier-custom-"));
 const customWatchdogPath = join(customAgentDir, "WATCHDOG.yml");
@@ -630,9 +631,9 @@ assert.deepEqual(manualVerifier.getArgumentCompletions("wa"), []);
 await manualVerifier.handler("status", commandOnlyCtx);
 const commandOnlyStatus = registrations.messages.at(-1);
 assert.equal(commandOnlyStatus.options.triggerTurn, false);
-assert.match(commandOnlyStatus.message.content, /Configured mode: command-only/);
-assert.match(commandOnlyStatus.message.content, /Global verifier advisor: Not in roster/);
-assert.doesNotMatch(commandOnlyStatus.message.content, /Restore managed setup|Live activity/);
+assert.match(commandOnlyStatus.message.content, /Verification here: On demand/);
+assert.match(commandOnlyStatus.message.content, /Model review: Off for the managed Verifier advisor/);
+assert.doesNotMatch(commandOnlyStatus.message.content, /incomplete|Advisor activity|Advisor guidance/);
 
 await manualVerifier.handler("waive verifier:resource-closeout", {
   ...commandOnlyCtx,

@@ -56,6 +56,14 @@ function findingLines(results) {
   });
 }
 
+export async function isAutomaticBudgetCheckout(cwd, projectRoot) {
+  const relativeCwd = relative(projectRoot, cwd);
+  if (isAbsolute(relativeCwd) || relativeCwd === ".." || relativeCwd.startsWith(`..${sep}`)) return false;
+
+  const root = await deliveryGit(cwd, ["rev-parse", "--show-toplevel"]);
+  return (await realpath(root.trimEnd())) === projectRoot;
+}
+
 export function registerAutomaticBudget(pi, projectRoot) {
   const shutdown = new AbortController();
   let turn;
@@ -119,16 +127,12 @@ export function registerAutomaticBudget(pi, projectRoot) {
   pi.on("before_agent_start", async (event, ctx) => {
     if (ctx.agent?.kind === "sub" || !["tui", "rpc"].includes(ctx.mode) || shutdown.signal.aborted) return;
     if (observation) await observation;
-    const relativeCwd = relative(projectRoot, ctx.cwd);
-    if (isAbsolute(relativeCwd) || relativeCwd === ".." || relativeCwd.startsWith(`..${sep}`)) return;
-
-    if (event.reason === "revive" && turn?.before && !turn.ended) return;
+    if (event.reason === "revive" && turn?.before && !turn.ended && turn.cwd === ctx.cwd) return;
 
     const current = { cwd: ctx.cwd, ui: ctx.ui };
     turn = current;
     try {
-      const root = await deliveryGit(ctx.cwd, ["rev-parse", "--show-toplevel"]);
-      if ((await realpath(root.trimEnd())) !== projectRoot) return;
+      if (!(await isAutomaticBudgetCheckout(ctx.cwd, projectRoot))) return;
 
       current.before = await checkoutSnapshot(projectRoot);
     } catch (error) {

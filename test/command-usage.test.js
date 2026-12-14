@@ -76,7 +76,7 @@ function runCli(root, agentDir, ...args) {
   });
 }
 
-test("the verifier menu includes profile tier and mode selection", async (t) => {
+test("when completing verifier commands, shows everyday actions and finds maintenance commands by prefix", async (t) => {
   // Arrange
   const { root, agentDir } = await usageFixture(t);
   const command = await loadVerifierCommand(agentDir, root);
@@ -87,8 +87,14 @@ test("the verifier menu includes profile tier and mode selection", async (t) => 
   // Assert
   assert.deepEqual(
     menu.map((item) => item.label),
-    ["status", "checks", "verify", "tier", "mode", "timings", "demo", "uninstall", "generation", "closeout", "waive"],
+    ["status", "verify", "checks", "mode", "tier", "uninstall", "demo"],
   );
+  for (const name of ["timings", "generation", "closeout", "waive"]) {
+    assert.deepEqual(
+      command.complete(name.slice(0, 3)).map((item) => item.label),
+      [name],
+    );
+  }
 });
 
 test("the slash command and CLI share a tier only within the same profile", async (t) => {
@@ -169,13 +175,13 @@ test("when status is submitted across projects, reports explicit and implicit in
       "",
       "Bare /verifier (implicit status): 1",
       "status: 3",
-      "checks: 0",
       "verify: 0",
-      "tier: 0",
+      "checks: 0",
       "mode: 0",
+      "tier: 0",
+      "uninstall: 0",
       "timings: 0",
       "demo: 0",
-      "uninstall: 0",
       "generation: 0",
       "closeout: 0",
       "waive: 0",
@@ -402,7 +408,7 @@ test("when usage storage is unreadable, still reports the normal verifier status
   const status = await command.invoke("status");
 
   // Assert
-  assert.match(status, /Setup details: Run \/verifier status --details\./);
+  assert.match(status, /Details: \/verifier status --details/);
 });
 
 test("when stored counts are unreadable, reports unavailable rather than zero", async (t) => {

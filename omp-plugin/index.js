@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
-import { registerAutomaticBudget } from "#root/omp-plugin/automatic-budget.js";
+import { isAutomaticBudgetCheckout, registerAutomaticBudget } from "#root/omp-plugin/automatic-budget.js";
 import { registerCloseoutTool } from "#root/omp-plugin/closeout-tool.js";
 import createVerifierCommandUsage from "#root/omp-plugin/create-verifier-command-usage.js";
 import { formatSemanticDiagnostics } from "#root/omp-plugin/format-semantic-diagnostics.js";
@@ -40,29 +40,33 @@ import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
 const WAIVER_USAGE = "/verifier waive <verification|namespace:name> [--session]";
 const STATUS_USAGE = "/verifier status [<request>|--details|--usage]";
 const SUBCOMMANDS = [
-  { name: "status", description: "Show verifier setup or retained diagnostics for a request UUID or path" },
-  { name: "checks", description: "List installed verification checks" },
-  { name: "verify", description: "Run installed verification checks" },
-  { name: "tier", description: "Show or change the manual verification tier without running checks" },
-  { name: "mode", description: "Show or change how fresh OMP processes run verification" },
+  { name: "status", description: "Show what verification applies here" },
+  { name: "verify", description: "Run verification now" },
+  { name: "checks", description: "List available checks" },
+  { name: "mode", description: "Choose when verification runs" },
+  { name: "tier", description: "Choose how much manual verification runs" },
+  { name: "uninstall", description: "Remove managed advisor setup, not the plugin" },
   {
     name: "timings",
     description: "Show recent durations, or explain review waits for a run ID or full commit SHA",
+    advanced: true,
   },
   { name: "demo", description: "Preview sample verifier findings without running checks" },
-  { name: "uninstall", description: "Remove the verifier advisor" },
   {
     name: "generation",
     description: "Prepare, activate, inspect, or collect verifier artifacts",
+    advanced: true,
   },
   {
     name: "closeout",
     description: "Capture or verify declared final resource dispositions",
+    advanced: true,
   },
   {
     name: "waive",
     description: "Confirm a named Verifier waiver for the next prompt or live session",
     advisorOnly: true,
+    advanced: true,
   },
 ];
 const preferenceValues = {
@@ -271,7 +275,7 @@ function completeSubcommands(argumentPrefix, commands) {
   if (argumentPrefix.includes(" ")) return null;
 
   return commands
-    .filter((command) => command.name.startsWith(argumentPrefix.toLowerCase()))
+    .filter((command) => (argumentPrefix || !command.advanced) && command.name.startsWith(argumentPrefix.toLowerCase()))
     .map((command) => ({ value: `${command.name} `, label: command.name, description: command.description }));
 }
 
@@ -552,11 +556,10 @@ export default async function verifierPlugin(pi) {
   const loadStartedAt = performance.now();
   pi.setLabel("Verifier");
   await registerVerifierStatusReport(pi);
-  let activeMode = null;
+  let active = { mode: null };
   try {
-    const { mode, projectRoot } = await installGlobalVerifier({ agentDir: pi.pi.getAgentDir() });
-    activeMode = mode;
-    if (mode === "automatic-budget") registerAutomaticBudget(pi, projectRoot);
+    active = await installGlobalVerifier({ agentDir: pi.pi.getAgentDir() });
+    if (active.mode === "automatic-budget") registerAutomaticBudget(pi, active.projectRoot);
   } catch (error) {
     if (!(error instanceof InvalidVerifierMode)) throw error;
 
@@ -567,15 +570,18 @@ export default async function verifierPlugin(pi) {
 
   let waiveGate;
   let commands = SUBCOMMANDS;
-  if (activeMode === "advisor") {
+  if (active.mode === "advisor") {
     waiveGate = registerVerifierAdvisor(pi);
   } else {
     commands = SUBCOMMANDS.filter((command) => !command.advisorOnly);
   }
 
-  const commandUsageSyntax = `/verifier [${commands.map((command) => command.name).join("|")}]`;
+  const commandUsageSyntax = `/verifier [${commands
+    .filter((command) => !command.advanced)
+    .map((command) => command.name)
+    .join("|")}]`;
   pi.registerCommand("verifier", {
-    description: "Show verifier setup or retained diagnostics, preview results, or run installed checks",
+    description: "Show what verification applies here or run checks now",
     getArgumentCompletions: (prefix) => completeSubcommands(prefix, commands),
     handler: async (args, ctx) => {
       const [submittedAction, ...rest] = args.trim().split(/\s+/).filter(Boolean);
@@ -606,7 +612,20 @@ export default async function verifierPlugin(pi) {
 
         try {
           const status = await collectGlobalVerifierStatus(cwd, { agentDir });
-          return showVerifierStatusReport(pi, ctx, formatVerifierStatus(status, { details, activeMode }));
+          let budgetHere = false;
+          let budgetScopeUnavailable = false;
+          if (active.mode === "automatic-budget" && ctx.agent?.kind !== "sub" && ["tui", "rpc"].includes(ctx.mode)) {
+            try {
+              budgetHere = await isAutomaticBudgetCheckout(cwd, active.projectRoot);
+            } catch {
+              budgetScopeUnavailable = true;
+            }
+          }
+          return showVerifierStatusReport(
+            pi,
+            ctx,
+            formatVerifierStatus(status, { details, active, budgetHere, budgetScopeUnavailable }),
+          );
         } catch (error) {
           return ctx.ui.notify(
             `Verifier setup could not be read.\n${error.message}\nNext: Check access to the profile's Verifier settings and setup, then retry.`,
@@ -622,7 +641,7 @@ export default async function verifierPlugin(pi) {
             [
               "Verifier advisor cleanup completed.",
               ...changes,
-              "Scope: The plugin remains installed; project setup was not changed.",
+              "The plugin, Automatic Budget, and project setup are unchanged.",
             ].join("\n"),
             "info",
           );
