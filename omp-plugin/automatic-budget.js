@@ -47,12 +47,13 @@ async function changedSince(root, before, after) {
 }
 
 function findingLines(results) {
-  return results.flatMap((result) =>
-    formatVerificationResults([result])
-      .split("\n")
-      .slice(0, 6)
-      .map((line) => line.slice(0, 240)),
-  );
+  return results.flatMap((result) => {
+    const report = result.lintVerdicts
+      ? `${result.status} ${result.id}\n${result.lintVerdicts}`
+      : formatVerificationResults([result]);
+
+    return report.split("\n", 6).map((line) => line.slice(0, 240));
+  });
 }
 
 export function registerAutomaticBudget(pi, projectRoot) {

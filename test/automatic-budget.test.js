@@ -108,6 +108,21 @@ test("when a turn misformats a file, reports only that finding without admitting
   assert.equal(await project.invocations(), 1);
 });
 
+test("when lint finds a violation, shows the source location and rule instead of the invocation", async (t) => {
+  // Arrange
+  const project = await fixture(t);
+
+  // Act
+  await project.begin();
+  await writeFile(project.file, "export const answer = unknownValue;\n");
+  project.end();
+  const finding = await until(() => project.widgets.find((lines) => lines?.includes("FAIL verifier:project-lint")));
+
+  // Assert
+  assert.match(finding.join("\n"), /Finding: answer\.js:1:\d+ · no-undef[\s\S]*Message: 'unknownValue' is not defined/);
+  assert.doesNotMatch(finding.join("\n"), /Inputs \(not findings\)|Command:/);
+});
+
 test("when lint is slow, admits the next turn, coalesces edits and suppresses the obsolete failure", async (t) => {
   // Arrange
   const project = await fixture(t);

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.63.1 - 2026-12-14
+
+- Show the lint location and rule in Automatic Budget findings instead of clipping the report at the command preview.
+
 ## 1.63.0 - 2026-12-14
 
 - Opt one checkout into Automatic Budget formatting and lint without starting a background Verifier advisor or a semantic reviewer.
