@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.64.0 - 2026-12-14
+
+- Add or remove individual Automatic Budget checkouts without changing the rest of the selection. Existing selections carry over.
+
 ## 1.63.2 - 2026-12-14
 
 - Show what verification applies in this session and checkout. Keep healthy setup details out of the default report and complete maintenance commands by prefix.

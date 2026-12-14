@@ -32,8 +32,8 @@ export function formatVerifierStatus(status, { active, budgetHere, budgetScopeUn
     lines.push("Automatic Budget could not resolve this checkout. See /verifier status --details.");
   if (modeError) {
     lines.push("Saved mode unreadable. Use /verifier mode command-only, then restart OMP.");
-  } else if (mode !== activeMode || status.projectRoot !== active.projectRoot) {
-    const next = mode === activeMode ? "a different Automatic Budget checkout" : mode;
+  } else if (mode !== activeMode || JSON.stringify(status.projectRoots) !== JSON.stringify(active.projectRoots)) {
+    const next = mode === activeMode ? "a changed Automatic Budget checkout selection" : mode;
     lines.push(`Saved for the next OMP session: ${next}. Restart to apply.`);
   }
   if (!generation.value) lines.push("Verification runtime unavailable. See /verifier generation status.");
@@ -47,8 +47,8 @@ export function formatVerifierStatus(status, { active, budgetHere, budgetScopeUn
     `Loaded plugin: ${packageManifest.version}`,
     `Session mode: ${activeMode ?? "Unavailable"}`,
     `Configured mode: ${mode ?? "Unavailable"}`,
-    ...(active.projectRoot ? [`Active Automatic Budget checkout: ${active.projectRoot}`] : []),
-    ...(status.projectRoot ? [`Saved Automatic Budget checkout: ${status.projectRoot}`] : []),
+    ...(active.projectRoots ?? []).map((root) => `Active Automatic Budget checkout: ${root}`),
+    ...(status.projectRoots ?? []).map((root) => `Saved Automatic Budget checkout: ${root}`),
     `Advisor guidance: ${isGuidanceInstalled ? "Installed" : "Missing"}`,
     `Global advisors: ${rosterNames(globalNames)}`,
     `Global roster path: ${status.globalPath}`,

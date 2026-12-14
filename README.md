@@ -46,7 +46,9 @@ verifier tier budget
 
 In a fresh OMP session, use `/verifier verify` when you want results. Budget runs executable checks without a semantic reviewer. Ordinary edits do not start Verifier, and the plugin does not add verification instructions to the primary prompt. Mode controls activation; tier controls explicitly requested checks. `/verifier mode` and `/verifier tier` show the saved choices. To opt back into background review, select `/verifier mode advisor` and start a new OMP process. Existing processes retain their loaded extensions. Independently configured project advisors are not removed.
 
-**To try automatic Budget in one checkout**, run `/verifier mode automatic-budget` there and start a fresh OMP session. This mode replaces command-only for the profile but only activates checks in the selected checkout; other checkouts remain manual. After a turn changes files, formatting and lint run without a reviewer. Each has a 30-second outer deadline, and a newer change supersedes an older result. Failures and blockers appear in one editor widget; passing results stay quiet. Neither project-required reviews nor semantic checks are satisfied. Roll back with `/verifier mode command-only`, then start a fresh OMP session.
+**To try Automatic Budget**, run `/verifier mode automatic-budget` in each Git checkout you want to opt in and start a fresh OMP session. Adding a checkout keeps the others selected; unselected checkouts stay manual. Run `/verifier mode automatic-budget remove` in a checkout to opt it out, or `/verifier mode command-only` to opt out everywhere, then restart OMP. The CLI accepts the same mode arguments.
+
+After a turn changes files in a selected checkout, formatting and lint run without a reviewer. Each has a 30-second outer deadline, and a newer change supersedes an older result. Failures and blockers appear in one editor widget; passing results stay quiet. Neither project-required reviews nor semantic checks are satisfied.
 
 In advisor mode, the user-level roster is reconciled to this shape while preserving other advisors:
 
@@ -119,6 +121,7 @@ Each requirement names its trigger, check id, quality standard, executable narro
 /verifier verify <check-id...>
 /verifier checks
 /verifier mode [command-only|automatic-budget|advisor]
+/verifier mode automatic-budget remove
 /verifier tier [budget|balanced|quality|reset]
 /verifier uninstall
 /verifier timings [<run-id|full-head-sha>]

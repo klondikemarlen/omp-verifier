@@ -2,12 +2,12 @@ import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 
-import { atomicJson, privateDirectory, readJson } from "#root/bin/omp-verifier-runtime.mjs";
+import { atomicJson, readJson, withRuntimeLock } from "#root/bin/omp-verifier-runtime.mjs";
 import { deliveryGit } from "#root/omp-plugin/delivery-git.js";
 import { removeManagedVerifierSetup } from "#root/omp-plugin/managed-verifier-setup.js";
 
 export const verifierModes = ["command-only", "automatic-budget", "advisor"];
-const usage = `mode [${verifierModes.join("|")}]`;
+const usage = `mode [${verifierModes.join("|")}] (use mode automatic-budget remove to opt this checkout out)`;
 
 export class InvalidVerifierMode extends Error {
   constructor(message, options) {
@@ -32,8 +32,15 @@ export async function readVerifierMode(agentDir = process.env.PI_CODING_AGENT_DI
     throw new InvalidVerifierMode(`Could not read verifier mode at ${path}: ${error.message}.`, { cause: error });
   }
   if (mode === "advisor" || mode === "command-only") return { mode };
-  if (mode?.mode === "automatic-budget" && typeof mode.projectRoot === "string" && isAbsolute(mode.projectRoot)) {
-    return { mode: mode.mode, projectRoot: mode.projectRoot };
+  if (mode?.mode === "automatic-budget") {
+    const projectRoots = mode.projectRoots ?? [mode.projectRoot];
+    if (
+      Array.isArray(projectRoots) &&
+      projectRoots.length &&
+      projectRoots.every((root) => typeof root === "string" && isAbsolute(root))
+    ) {
+      return { mode: mode.mode, projectRoots: [...new Set(projectRoots)].sort() };
+    }
   }
 
   throw new InvalidVerifierMode(`Invalid saved verifier mode at ${path}.`);
@@ -44,47 +51,62 @@ export async function verifierModeCommand(
   agentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".omp", "agent"),
   cwd = process.cwd(),
 ) {
-  const [mode] = args;
+  const [mode, operation] = args;
   if (args.length === 0) {
     const configured = await readVerifierMode(agentDir);
 
     return [
       `Verifier mode: ${configured.mode}`,
-      configured.projectRoot && `Automatic Budget checkout: ${configured.projectRoot}`,
-    ]
-      .filter(Boolean)
-      .join("\n");
+      ...(configured.projectRoots ?? []).map((root) => `Automatic Budget checkout: ${root}`),
+    ].join("\n");
   }
-  if (args.length !== 1 || !verifierModes.includes(mode)) throw new Error(`Usage: ${usage}`);
+  if (
+    !verifierModes.includes(mode) ||
+    (args.length !== 1 && !(args.length === 2 && mode === "automatic-budget" && operation === "remove"))
+  ) {
+    throw new Error(`Usage: ${usage}`);
+  }
 
-  const lines = [`Verifier mode: ${mode}`];
-  let preference = mode;
+  let checkout;
   if (mode === "automatic-budget") {
     const root = await deliveryGit(cwd, ["rev-parse", "--show-toplevel"]).catch((cause) => {
-      throw new Error("Select automatic-budget from the Git checkout you want to enable.", { cause });
+      throw new Error("Select automatic-budget from a Git checkout.", { cause });
     });
-    const projectRoot = await realpath(root.trimEnd());
-    preference = { mode, projectRoot };
-    lines.push(
-      `Automatic Budget checkout: ${projectRoot}`,
-      "Scope: Formatting and lint only; project requirements are not assessed.",
-    );
+    checkout = await realpath(root.trimEnd());
   }
 
   const path = preferencePath(agentDir);
-  await privateDirectory(dirname(path));
-  await atomicJson(path, preference);
+  return withRuntimeLock(dirname(path), async () => {
+    let preference = mode;
+    const removing = operation === "remove";
+    if (checkout) {
+      const current = await readVerifierMode(agentDir).catch((error) => {
+        if (removing || !(error instanceof InvalidVerifierMode)) throw error;
+        return { mode: "command-only" };
+      });
+      const selected = new Set(current.projectRoots);
+      if (removing && !selected.delete(checkout)) return "This checkout is not selected for Automatic Budget.";
+      if (!removing) selected.add(checkout);
 
-  if (mode !== "advisor") {
-    try {
-      lines.push(...(await removeManagedVerifierSetup(agentDir)));
-    } catch (error) {
-      throw new Error(
-        `Saved ${mode} mode, but managed advisor cleanup could not complete: ${error.message}. Retry mode ${mode} before restarting OMP.`,
-        { cause: error },
-      );
+      preference = selected.size ? { mode, projectRoots: [...selected].sort() } : "command-only";
     }
-  }
-  lines.push("Restart OMP for this mode to take effect.");
-  return lines.join("\n");
+
+    const savedMode = typeof preference === "string" ? preference : preference.mode;
+    await atomicJson(path, preference);
+    const lines = [`Verifier mode: ${savedMode}`];
+    if (checkout) {
+      lines.push(`Automatic Budget ${removing ? "removed" : "selected"} checkout: ${checkout}`);
+    }
+    if (savedMode !== "advisor") {
+      try {
+        lines.push(...(await removeManagedVerifierSetup(agentDir)));
+      } catch (error) {
+        throw new Error(`Saved ${savedMode} mode, but managed advisor cleanup could not complete: ${error.message}.`, {
+          cause: error,
+        });
+      }
+    }
+    lines.push("Restart OMP for this mode to take effect.");
+    return lines.join("\n");
+  });
 }

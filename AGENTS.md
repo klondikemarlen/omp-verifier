@@ -40,7 +40,7 @@ Current scope:
 - `/verifier uninstall` removes only the marked verifier advisor block and unchanged generated guidance; it does not uninstall the package.
 - In advisor mode, plugin load preserves or restores OMP's stock `default` advisor, inserts `verifier` second with `bash`, and refreshes `<agent-dir>/verifier/WATCHDOG.md` with the installed coordinator path.
 - In command-only mode, keep manual commands and their runtime available without installing the managed advisor or injecting request guidance. Activation is independent of manual tier selection.
-- Automatic Budget runs formatting and lint after a turn changes files in the selected checkout. It neither registers the advisor nor considers project-required or semantic reviews.
+- Automatic Budget runs formatting and lint after a turn changes files in an opted-in checkout. It neither registers the advisor nor considers project-required or semantic reviews.
 - Advisor source checks apply to current PR/MR changes, not routine housekeeping. Resource verification is opt-in. `PASS`, `SUPPRESSED`, and no results stay silent; `FAIL` and `BLOCKED` use standard blocker advice.
 - Independent advisors remain untouched.
 - Plugin uninstall cleanup removes only the marked verifier advisor block and unchanged guidance file.

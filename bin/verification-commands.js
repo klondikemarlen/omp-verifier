@@ -55,10 +55,14 @@ export function registerVerificationCommands(program) {
   addReportingOptions(timings).action(showTimings);
 
   program
-    .command("mode [value]")
-    .description("Show or set the verifier mode (command-only, automatic-budget for this checkout, advisor)")
-    .action(async (value) => {
-      process.stdout.write(`${await verifierModeCommand(value === undefined ? [] : [value])}\n`);
+    .command("mode [value] [operation]")
+    .description(
+      "Show or set the verifier mode; automatic-budget adds this checkout, automatic-budget remove removes it",
+    )
+    .action(async (value, operation) => {
+      process.stdout.write(
+        `${await verifierModeCommand([value, operation].filter((argument) => argument !== undefined))}\n`,
+      );
     });
 
   program

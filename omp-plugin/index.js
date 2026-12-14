@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
-import { isAutomaticBudgetCheckout, registerAutomaticBudget } from "#root/omp-plugin/automatic-budget.js";
+import { automaticBudgetCheckout, registerAutomaticBudget } from "#root/omp-plugin/automatic-budget.js";
 import { registerCloseoutTool } from "#root/omp-plugin/closeout-tool.js";
 import createVerifierCommandUsage from "#root/omp-plugin/create-verifier-command-usage.js";
 import { formatSemanticDiagnostics } from "#root/omp-plugin/format-semantic-diagnostics.js";
@@ -255,6 +255,11 @@ async function showDemo(ctx) {
 }
 
 function completeSubcommands(argumentPrefix, commands) {
+  const checkoutOption = argumentPrefix.match(/^mode\s+automatic-budget\s+(\S*)$/);
+  if (checkoutOption) {
+    return "remove".startsWith(checkoutOption[1]) ? [{ value: "mode automatic-budget remove", label: "remove" }] : [];
+  }
+
   const preferenceOption = argumentPrefix.match(/^(tier|mode)\s+(\S*)$/);
   if (preferenceOption) {
     const [, command, optionPrefix] = preferenceOption;
@@ -559,7 +564,7 @@ export default async function verifierPlugin(pi) {
   let active = { mode: null };
   try {
     active = await installGlobalVerifier({ agentDir: pi.pi.getAgentDir() });
-    if (active.mode === "automatic-budget") registerAutomaticBudget(pi, active.projectRoot);
+    if (active.mode === "automatic-budget") registerAutomaticBudget(pi, active.projectRoots);
   } catch (error) {
     if (!(error instanceof InvalidVerifierMode)) throw error;
 
@@ -616,7 +621,7 @@ export default async function verifierPlugin(pi) {
           let budgetScopeUnavailable = false;
           if (active.mode === "automatic-budget" && ctx.agent?.kind !== "sub" && ["tui", "rpc"].includes(ctx.mode)) {
             try {
-              budgetHere = await isAutomaticBudgetCheckout(cwd, active.projectRoot);
+              budgetHere = Boolean(await automaticBudgetCheckout(cwd, active.projectRoots));
             } catch {
               budgetScopeUnavailable = true;
             }

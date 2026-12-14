@@ -56,20 +56,24 @@ function findingLines(results) {
   });
 }
 
-export async function isAutomaticBudgetCheckout(cwd, projectRoot) {
-  const relativeCwd = relative(projectRoot, cwd);
-  if (isAbsolute(relativeCwd) || relativeCwd === ".." || relativeCwd.startsWith(`..${sep}`)) return false;
+export async function automaticBudgetCheckout(cwd, projectRoots) {
+  const possible = projectRoots.some((root) => {
+    const path = relative(root, cwd);
+    return !isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`);
+  });
+  if (!possible) return undefined;
 
   const root = await deliveryGit(cwd, ["rev-parse", "--show-toplevel"]);
-  return (await realpath(root.trimEnd())) === projectRoot;
+  const canonical = await realpath(root.trimEnd());
+  return projectRoots.includes(canonical) ? canonical : undefined;
 }
 
-export function registerAutomaticBudget(pi, projectRoot) {
+export function registerAutomaticBudget(pi, projectRoots) {
   const shutdown = new AbortController();
   let turn;
   let observation;
   let active;
-  let queued;
+  const queued = new Map();
   let widgetUi;
 
   function display(ui, lines) {
@@ -84,9 +88,8 @@ export function registerAutomaticBudget(pi, projectRoot) {
 
   async function drain() {
     if (active || shutdown.signal.aborted) return;
-    while (queued) {
-      const job = queued;
-      queued = undefined;
+    for (const [projectRoot, job] of queued) {
+      queued.delete(projectRoot);
       active = job;
       const { paths, ui, head } = job;
       try {
@@ -94,17 +97,19 @@ export function registerAutomaticBudget(pi, projectRoot) {
         const changedPaths = [...paths];
         const scope = { repositoryRoot: projectRoot, changedPaths };
         const freshness = await captureVerificationFreshness(scope);
-        if (job.discarded || queued) continue;
+        if (job.discarded || queued.has(projectRoot)) continue;
 
-        display(ui, ["Automatic Budget: checking formatting and lint…"]);
+        if (turn?.projectRoot === projectRoot) display(ui, ["Automatic Budget: checking formatting and lint…"]);
         const results = await runAutomaticBudgetChecks(projectRoot, changedPaths, shutdown.signal);
-        if (job.discarded || shutdown.signal.aborted || queued) continue;
+        if (job.discarded || shutdown.signal.aborted || queued.has(projectRoot) || turn?.projectRoot !== projectRoot)
+          continue;
         const observed = { scope, freshness };
         const [current, currentRevision] = await Promise.all([
           revalidateVerificationResult(observed),
           currentHead(projectRoot),
         ]);
-        if (job.discarded || shutdown.signal.aborted || queued) continue;
+        if (job.discarded || shutdown.signal.aborted || queued.has(projectRoot) || turn?.projectRoot !== projectRoot)
+          continue;
         if (!results.length || current !== observed || currentRevision !== head) {
           clear();
           continue;
@@ -115,7 +120,12 @@ export function registerAutomaticBudget(pi, projectRoot) {
           "Automatic Budget only; project requirements and semantic checks were not assessed.",
         ]);
       } catch (error) {
-        if (!job.discarded && !shutdown.signal.aborted && !queued) {
+        if (
+          !job.discarded &&
+          !shutdown.signal.aborted &&
+          !queued.has(projectRoot) &&
+          turn?.projectRoot === projectRoot
+        ) {
           display(ui, [`BLOCKED Automatic Budget: ${error.message.split("\n")[0]}`]);
         }
       } finally {
@@ -129,10 +139,16 @@ export function registerAutomaticBudget(pi, projectRoot) {
     if (observation) await observation;
     if (event.reason === "revive" && turn?.before && !turn.ended && turn.cwd === ctx.cwd) return;
 
-    const current = { cwd: ctx.cwd, ui: ctx.ui };
+    const sameDirectory = turn?.cwd === ctx.cwd;
+    if (!sameDirectory) clear();
+    const current = { cwd: ctx.cwd, ui: ctx.ui, projectRoot: sameDirectory ? turn.projectRoot : undefined };
     turn = current;
     try {
-      if (!(await isAutomaticBudgetCheckout(ctx.cwd, projectRoot))) return;
+      const projectRoot = await automaticBudgetCheckout(ctx.cwd, projectRoots);
+      if (turn !== current) return;
+      if (current.projectRoot !== projectRoot) clear();
+      current.projectRoot = projectRoot;
+      if (!projectRoot) return;
 
       current.before = await checkoutSnapshot(projectRoot);
     } catch (error) {
@@ -141,16 +157,17 @@ export function registerAutomaticBudget(pi, projectRoot) {
   });
 
   async function settle(current) {
+    const { projectRoot } = current;
     const after = await checkoutSnapshot(projectRoot);
     const paths = await changedSince(projectRoot, current.before, after);
     if (turn !== current || !paths.size) return;
 
     clear();
-    for (const job of [active, queued]) {
-      if (!job || job.discarded) continue;
+    for (const job of [active, queued.get(projectRoot)]) {
+      if (!job || job.discarded || job.projectRoot !== projectRoot) continue;
       for (const path of job.paths) paths.add(path);
     }
-    queued = { paths, ui: current.ui, head: after.head };
+    queued.set(projectRoot, { projectRoot, paths, ui: current.ui, head: after.head });
     void drain();
   }
 
@@ -170,7 +187,7 @@ export function registerAutomaticBudget(pi, projectRoot) {
 
   function reset() {
     turn = undefined;
-    queued = undefined;
+    queued.clear();
     if (active) active.discarded = true;
     clear();
   }
