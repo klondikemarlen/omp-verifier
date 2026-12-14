@@ -1,6 +1,6 @@
 {
   "name": "omp-verifier",
-  "version": "1.61.0",
+  "version": "1.61.1",
   "description": "Run evidence-first verification from the command line or an OMP advisor.",
   "type": "module",
   "license": "MIT",
@@ -117,7 +117,8 @@
     "lint": "eslint . --max-warnings 0",
     "format:check": "prettier --check --ignore-unknown",
     "test": "node --test test/*.test.js",
-    "release:check": "npm run lint && npm run check && npm test",
+    "pre-pr": "node scripts/pre-pr.mjs",
+    "release:check": "npm run pre-pr && npm run check && npm test",
     "reinstall": "node bin/reinstall.mjs"
   },
   "devDependencies": {

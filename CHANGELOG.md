@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.61.1 - 2026-12-14
+
+- Run `npm run pre-pr` in this repository for Budget formatting and lint feedback before submission. The release check and CI include the same step.
+
 ## 1.61.0 - 2026-12-14
 
 - Budget checks changed files with the project's installed Prettier. Formatting and lint report independently; neither rewrites files.
