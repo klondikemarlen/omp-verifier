@@ -597,6 +597,15 @@ function assessmentLeasePath(target, state) {
   );
 }
 
+export async function isOwnedReviewSuccessor({ cwd, requestPath, initialPath }) {
+  const target = await loadRequestForOperation({ cwd, requestPath });
+  return withCheckLock(target.cacheDirectory, target.checkId, async () => {
+    const state = await readRequiredCurrentState(target.cacheDirectory, target.checkId);
+    const owner = await exactReviewOwner(target, state);
+    return Boolean(owner?.leaseRequestId && assessmentLeasePath(target, state) === initialPath);
+  });
+}
+
 async function exactReviewOwner(target, state) {
   const owner = process.env.OMP_VERIFIER_ASSESSMENT_OWNER;
   const assessment = state.oneShotAssessment;
