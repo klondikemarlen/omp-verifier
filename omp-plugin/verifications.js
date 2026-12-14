@@ -43,6 +43,7 @@ export const DEFAULT_PROJECT_LINT_BUDGET_MS = 100_000;
 export const MAX_PROJECT_LINT_BUDGET_MS = 600_000;
 const PROJECT_LINT_PROVIDER_ALLOWANCE_MS = 20_000;
 const PROJECT_LINT_ENTRY = "omp-plugin/project-lint-check.mjs";
+const BUNDLED_LINT_ENTRY_PATH = fileURLToPath(new URL("../" + PROJECT_LINT_ENTRY, import.meta.url));
 const AUTOMATIC_SOURCE_RECOVERY = Object.freeze({
   chunkBytes: MAX_FILE_EVIDENCE_BYTES,
   maxSourceBytes: MAX_INVENTORY_FILE_BYTES,
@@ -62,7 +63,7 @@ function validString(value, name, required = true) {
   return value;
 }
 
-function resultFromOutput(check, output, { reportNotApplicable = false } = {}) {
+function resultFromOutput(check, output, { reportNotApplicable = false, executedEntryPath } = {}) {
   if (output.length > MAX_OUTPUT_BYTES) return blocked(check.id, "Verification output exceeded the limit");
 
   let result;
@@ -93,7 +94,8 @@ function resultFromOutput(check, output, { reportNotApplicable = false } = {}) {
 
     const installedProjectLint =
       (result.lintBudgetExhaustedMs !== undefined || result.lintVerdicts !== undefined) &&
-      isInstalledProjectLint(check, resolve(defaultPackageDirectory()));
+      ((check.id === "verifier:project-lint" && executedEntryPath === BUNDLED_LINT_ENTRY_PATH) ||
+        isInstalledProjectLint(check, resolve(defaultPackageDirectory())));
     let lintVerdicts;
     if (
       installedProjectLint &&
@@ -288,7 +290,7 @@ async function executeVerificationCheck(
       signal,
     });
     if (stderr) return blocked(check.id, "Verification wrote to stderr", stderr.slice(0, MAX_FIELD_LENGTH));
-    return resultFromOutput(check, stdout.trim(), { reportNotApplicable });
+    return resultFromOutput(check, stdout.trim(), { reportNotApplicable, executedEntryPath: entryPath });
   } catch (error) {
     signal?.throwIfAborted();
 
@@ -301,7 +303,7 @@ async function executeVerificationCheck(
     }
 
     if (typeof error?.code === "number" && !error.stderr) {
-      const result = resultFromOutput(check, String(error.stdout || "").trim());
+      const result = resultFromOutput(check, String(error.stdout || "").trim(), { executedEntryPath: entryPath });
       if (result?.status === "FAIL" || result?.status === "BLOCKED") return result;
     }
     if (typeof error?.code === "number")
