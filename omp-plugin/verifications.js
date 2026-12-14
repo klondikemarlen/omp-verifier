@@ -2,6 +2,8 @@ import { access } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
+import packageManifest from "../package.json" with { type: "json" };
 import { isFastVerificationCheck } from "#root/omp-plugin/automatic-selection.js";
 import { prepareSemanticEvaluation } from "#root/omp-plugin/semantic-evaluations.js";
 import {
@@ -175,6 +177,7 @@ function verificationEnvironment(changedPaths, delivery, lintRestartDirectory, f
   delete environment.OMP_VERIFIER_PR_SCOPE;
   delete environment.OMP_VERIFIER_LINT_RESTART_DIRECTORY;
   delete environment.OMP_VERIFIER_LINT_RESTART_SCOPE;
+  delete environment.OMP_VERIFIER_LINT_CHANGED_FILES_ONLY;
   if (lintRestartDirectory) {
     environment.OMP_VERIFIER_LINT_RESTART_DIRECTORY = lintRestartDirectory;
     if (freshness) environment.OMP_VERIFIER_LINT_RESTART_SCOPE = freshness.digest;
@@ -261,14 +264,19 @@ async function executeVerificationCheck(
   cwd,
   environment,
   timeoutMs,
-  { entryPath = check.entryPath, lintBudgetMs, reportNotApplicable, hardTimeout = false } = {},
+  {
+    entryPath = check.entryPath,
+    lintBudgetMs,
+    reportNotApplicable,
+    hardTimeout = false,
+    signal = verificationCancellationSignal(),
+  } = {},
 ) {
   const args = [entryPath];
   if (lintBudgetMs !== undefined) {
     args.push(String(lintBudgetMs));
   }
 
-  const signal = verificationCancellationSignal();
   try {
     signal?.throwIfAborted();
     const { stdout, stderr } = await execFileAsync(NODE_RUNTIME, args, {
@@ -406,6 +414,29 @@ function settleExecutableResult(result, executableScope) {
 
 export async function runVerificationCheck(check, cwd, changedPaths, maxSourceBytes) {
   return runVerificationCheckWithRoot(check, cwd, changedPaths, cwd, maxSourceBytes);
+}
+
+export async function runAutomaticBudgetChecks(repositoryRoot, changedPaths, signal) {
+  if (changedPaths.length === 0) return [];
+
+  const environment = verificationEnvironment(changedPaths);
+  environment.OMP_VERIFIER_LINT_CHANGED_FILES_ONLY = "1";
+  const results = await Promise.all(
+    ["verifier:project-format", "verifier:project-lint"].map((id) => {
+      const check = packageManifest.omp.verifications.find((entry) => entry.id === id);
+      const entryPath = fileURLToPath(new URL(check.entry, new URL("../", import.meta.url)));
+      const lint = id === "verifier:project-lint";
+
+      return executeVerificationCheck(check, repositoryRoot, environment, 30_000, {
+        entryPath,
+        lintBudgetMs: lint ? 25_000 : undefined,
+        hardTimeout: !lint,
+        signal,
+      });
+    }),
+  );
+
+  return results.filter((result) => result?.status === "FAIL" || result?.status === "BLOCKED");
 }
 
 function withinManualTier(check, tier) {

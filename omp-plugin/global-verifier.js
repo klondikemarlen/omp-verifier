@@ -19,7 +19,7 @@ function resolveAgentDir(ctx) {
 
 export async function installGlobalVerifier(ctx) {
   const agentDir = resolveAgentDir(ctx);
-  const { mode, modeError } = await configuredMode(agentDir);
+  const { mode, modeError, projectRoot } = await configuredMode(agentDir);
   let changes;
   if (mode !== "advisor") {
     changes = await removeManagedVerifierSetup(agentDir);
@@ -32,7 +32,7 @@ export async function installGlobalVerifier(ctx) {
   if (mode === "advisor") {
     changes = await writeManagedVerifierSetup(agentDir);
   }
-  return { mode, changes };
+  return { mode, changes, projectRoot };
 }
 
 export async function uninstallGlobalVerifier(ctx) {
@@ -49,7 +49,7 @@ function advisorNames(content) {
 
 async function configuredMode(agentDir) {
   try {
-    return { mode: await readVerifierMode(agentDir) };
+    return await readVerifierMode(agentDir);
   } catch (modeError) {
     return { mode: null, modeError };
   }

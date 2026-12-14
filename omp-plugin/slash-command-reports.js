@@ -9,7 +9,13 @@ export function formatVerifierStatus(status, { details = false, activeMode = sta
     lines.push(`Session mode: ${activeMode ?? "Unavailable"}`, "Mode change: Start a fresh OMP session.");
   }
   if (modeError) {
-    lines.push("Mode error: Run /verifier mode command-only or /verifier mode advisor.");
+    lines.push("Mode error: Run /verifier mode command-only to restore manual verification.");
+  }
+  if (mode === "automatic-budget") {
+    lines.push(
+      `Automatic Budget checkout: ${status.projectRoot}`,
+      "Scope: Formatting and lint only; project requirements and semantic checks are not assessed.",
+    );
   }
   if (mode === "advisor") {
     lines.push(`Global verifier: ${hasGlobalVerifier ? "Configured" : "Not configured"}`);
