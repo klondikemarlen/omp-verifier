@@ -323,7 +323,9 @@ A requirement names a check ID and bounded path. It selects that check for match
 
 ## Development and release
 
-Use Node `^20.19.0 || ^22.13.0 || >=24` for development (CI uses Node 22). Run `npm ci --ignore-scripts` to install the locked development tools. Use `npm run format:check -- <files...>` for a read-only Prettier check and `npm run lint` for ESLint with zero allowed warnings. `npm run release:check` runs lint, syntax checks, and the test suite; it is also the CI gate.
+Use Node `^20.19.0 || ^22.13.0 || >=24` for development (CI uses Node 22). After `npm ci --ignore-scripts`, run `npm run pre-pr` for fast feedback before opening or updating a PR. It runs this checkout’s two read-only Budget checks: Prettier on proposed files (including uncommitted changes) and full ESLint with zero allowed warnings. It does not install or enable an OMP advisor. Fetch the target branch first; the comparison defaults to `origin/main`. For a stacked PR, for example, use `PRE_PR_BASE=origin/parent-branch npm run pre-pr`. An unavailable base blocks the check.
+
+`npm run release:check` includes that same step, followed by syntax checks and tests, so there is no need to run both commands back to back. Hosted CI uses the PR base commit, or the previous `main` commit on push.
 
 For edits to `omp-plugin/semantic-*.js`, this checkout's [scoped requirement](.omp-verifier.json) selects the installed `marlens-rules:module-boundary-alignment` check even when optional checks are skipped. Review the touched implementation against the [module-boundary standard](https://github.com/klondikemarlen/marlens-skills-rules-and-tools/blob/main/docs/references/module-boundary-reference.md#ownership-before-extraction): trace who owns discovery, admission and assessment, including the failure path. Passing lint or staying under a file-size ceiling does not answer that question. A missing standards provider is `BLOCKED`, not a pass.
 

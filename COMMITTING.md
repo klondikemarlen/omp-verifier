@@ -36,6 +36,8 @@ Examples:
 npm run release:check
 ```
 
+`release:check` starts with `npm run pre-pr`: it checks the proposed files with Prettier and runs full ESLint once, before syntax checks and tests. Run `npm run pre-pr` alone for fast feedback before opening or updating a PR. It uses your local `origin/main`; fetch the target first and set `PRE_PR_BASE=origin/<target>` for a different base. No Git hook, OMP plugin installation, or model is involved.
+
 After all commits:
 
 1. Open a linked draft pull request.
