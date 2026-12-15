@@ -148,12 +148,13 @@ test("when global Automatic is enabled, already-open sessions share mode and tie
   assert.match(before, /Profile mode: command-only/);
   assert.match(consent, /all eligible Git checkouts, including project-local linter code/);
   assert.equal(stillOff, before);
-  assert.match(inside, /Profile mode: automatic\nManual tier: budget\nAutomatic checks here: Formatting and lint/);
+  assert.match(inside, /Profile mode: automatic\nAutomatic checks here: Budget \(formatting and lint; no model\)/);
+  assert.match(inside, /On-demand tier: budget/);
   assert.match(inside, /Model review: On demand only/);
   assert.equal(elsewhere, inside);
   assert.match(headless, /Profile mode: automatic[\s\S]*Not supported in this type of OMP session/);
   assert.match(outsideGit, /Profile mode: automatic[\s\S]*No usable Git checkout/);
-  assert.match(rolledBack, /Profile mode: command-only\nManual tier: budget\nAutomatic checks: Off/);
+  assert.match(rolledBack, /Profile mode: command-only\nAutomatic checks: Off\nOn-demand tier: budget/);
   assert.deepEqual(
     first.getArgumentCompletions("mode automatic --all").map(({ value }) => value),
     ["mode automatic --allow-project-tools"],
@@ -184,11 +185,14 @@ test("when upgrading an enrolled checkout, leaves Automatic off until explicit g
   const enabled = await runCli({ ...local, cwd: local.agentDir }, cli, "mode", "automatic", "--allow-project-tools");
 
   // Assert
-  assert.match(status, /Profile mode: command-only\nManual tier: quality/);
+  assert.match(status, /Profile mode: command-only[\s\S]*On-demand tier: quality/);
   assert.match(status, /Checkout-only Automatic was retired/);
   assert.equal(unchanged, legacy);
   assert.match(enabled.stdout, /Verifier mode: automatic/);
-  assert.match(await verifierStatus(command, local.cwd), /Profile mode: automatic\nManual tier: quality/);
+  assert.match(
+    await verifierStatus(command, local.cwd),
+    /Profile mode: automatic\nAutomatic checks here: Budget[^\n]*\nOn-demand tier: quality/,
+  );
 });
 
 test("invalid saved mode fails closed, does not destroy manual runtime, and is recoverable with an explicit mode", async (context) => {

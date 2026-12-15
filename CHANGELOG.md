@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.71.1 - 2026-12-15
+
+- Show Automatic's model-free Budget checks separately from the tier used for on-demand runs.
+
 ## 1.71.0 - 2026-12-15
 
 - Share Automatic mode and the manual tier across open sessions. Existing checkout-only opt-ins stay on demand until you explicitly enable global Automatic with `--allow-project-tools`.
