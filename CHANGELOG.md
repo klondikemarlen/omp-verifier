@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.68.0 - 2026-12-14
+
+- Run Balanced without naming a check. It selects bounded executable checks on changed paths; semantic review stays explicit.
+
 ## 1.67.0 - 2026-12-14
 
 - Retire the background Verifier advisor. Automatic formatting and lint stay model-free; semantic review runs on demand. Use OMP's native plugin install and uninstall commands.
