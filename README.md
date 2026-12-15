@@ -76,7 +76,7 @@ The preview is display-only: it runs no checks, sends no advisor messages, recor
 /verifier closeout review <handoff-id>
 ```
 
-`/verifier` and `/verifier status` show whether automatic formatting and lint apply in this checkout. A saved mode change that needs a restart is shown separately. Status does not say that any check ran or passed.
+`/verifier` and `/verifier status` show whether automatic formatting and lint apply here, and why they are off if they do not. Mode and checkout selections are saved in your OMP profile, not per session. A change that the running session has not loaded is shown separately. Status does not say that any check ran or passed.
 
 Use `/verifier status --details` for the loaded version, active and saved checkout paths, and the runtime generation. The loaded plugin and selected coordinator can have different versions. Type the start of a maintenance command (`timings`, `generation`, or `closeout`) to complete it.
 

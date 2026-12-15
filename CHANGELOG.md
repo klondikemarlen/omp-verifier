@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.70.1 - 2026-12-15
+
+- Explain why automatic checks are off here and distinguish pending profile changes from the settings currently in use.
+
 ## 1.70.0 - 2026-12-15
 
 - Default manual verification to Balanced when no tier is saved. The tier menu now offers only Budget, Balanced, and Quality. Saved tiers and automatic checks are unchanged.

@@ -53,11 +53,11 @@ async function loadVerifierCommand(agentDir) {
   return command;
 }
 
-async function verifierStatus(command, cwd, args = "status") {
+async function verifierStatus(command, cwd, args = "status", mode = "tui") {
   let notice;
   await command.handler(args, {
     cwd,
-    mode: "tui",
+    mode,
     hasUI: false,
     ui: {
       notify: (message) => {
@@ -112,7 +112,7 @@ test("loading a legacy advisor profile removes only the marked roster block and 
   assert.equal((await runCli(local, local.launcher, "mode")).stdout, "Verifier mode: command-only\n");
   const status = await verifierStatus(command, local.cwd, "status --details");
   assert.match(status, /Session mode: command-only/);
-  assert.match(status, /Configured mode: command-only/);
+  assert.match(status, /Saved profile mode: command-only/);
   assert.doesNotMatch(status, /WATCHDOG|Global advisors:|Project advisors:|Advisor guidance:/);
 
   const customized = `${generated}\n`;
@@ -164,6 +164,7 @@ test("when automatic verification adds a checkout to the legacy selection, keeps
   // Act
   const inside = await verifierStatus(command, nested);
   const outside = await verifierStatus(command, other);
+  const headless = await verifierStatus(command, local.cwd, "status", "print");
   const modeOptions = command.getArgumentCompletions("mode aut");
   const removeOption = command.getArgumentCompletions("mode automatic rem");
   await verifierModeCommand(["automatic"], local.agentDir, other);
@@ -182,7 +183,10 @@ test("when automatic verification adds a checkout to the legacy selection, keeps
   assert.doesNotMatch(inside, /Loaded plugin:|Advisor guidance:|WATCHDOG/);
   assert.ok(!inside.includes(local.cwd));
   assert.match(outside, /Verification here: On demand/);
-  assert.doesNotMatch(outside, /Automatic checks: Formatting/);
+  assert.match(outside, /Off here \(not in the active checkout selection\)/);
+  assert.match(outside, /\/verifier mode automatic, then restart OMP/);
+  assert.match(headless, /Off in this type of OMP session/);
+  assert.doesNotMatch(headless, /\/verifier mode automatic/);
   assert.deepEqual(
     modeOptions.map(({ value }) => value),
     ["mode automatic"],
@@ -191,8 +195,9 @@ test("when automatic verification adds a checkout to the legacy selection, keeps
     removeOption.map(({ value }) => value),
     ["mode automatic remove"],
   );
-  assert.match(pending, /Automatic checks:[\s\S]*changed automatic checkout selection\. Restart to apply/);
-  assert.match(pendingOutside, /Verification here: On demand/);
+  assert.match(pending, /Automatic checks:[\s\S]*changed automatic checkout selection\. Restart OMP to apply/);
+  assert.match(pendingOutside, /Off here[\s\S]*Profile change pending:/);
+  assert.doesNotMatch(pendingOutside, /\/verifier mode automatic/);
   assert.ok(details.includes(`Active automatic checkout: ${local.cwd}\n`));
   assert.ok(details.includes(`Saved automatic checkout: ${other}\n`));
   assert.ok(saved.stdout.includes(`Automatic checkout: ${local.cwd}\n`));

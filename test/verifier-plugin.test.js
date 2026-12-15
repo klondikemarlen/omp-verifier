@@ -56,6 +56,7 @@ assert.equal(retainedStatus.message.attribution, "user");
 assert.equal(retainedStatus.options.triggerTurn, false);
 assert.match(retainedStatus.message.content, /^Verifier status\nVerification here: On demand \(\/verifier run\)\n/);
 assert.match(retainedStatus.message.content, /Details: \/verifier status --details/);
+assert.match(retainedStatus.message.content, /Automatic checks: Off \(on-demand profile mode\)/);
 assert.doesNotMatch(
   retainedStatus.message.content,
   /Loaded plugin:|Generation ID:|Generation digest:|WATCHDOG|Advisor guidance:/,
