@@ -41,9 +41,9 @@ await verifierPlugin(pi);
 const verifier = registrations.commands.get("verifier");
 assert.deepEqual(
   verifier.getArgumentCompletions("").map((item) => item.label),
-  ["status", "verify", "checks", "mode", "tier", "demo"],
+  ["status", "run", "checks", "mode", "tier", "demo"],
 );
-assert.equal(verifier.getArgumentCompletions("verify "), null);
+assert.equal(verifier.getArgumentCompletions("run "), null);
 
 assert.equal(verifier.getArgumentCompletions("status --det")[0].value, "status --details");
 
@@ -54,7 +54,7 @@ assert.equal(retainedStatus.message.customType, "verifier-status");
 assert.equal(retainedStatus.message.display, true);
 assert.equal(retainedStatus.message.attribution, "user");
 assert.equal(retainedStatus.options.triggerTurn, false);
-assert.match(retainedStatus.message.content, /^Verifier status\nVerification here: On demand \(\/verifier verify\)\n/);
+assert.match(retainedStatus.message.content, /^Verifier status\nVerification here: On demand \(\/verifier run\)\n/);
 assert.match(retainedStatus.message.content, /Details: \/verifier status --details/);
 assert.doesNotMatch(
   retainedStatus.message.content,
@@ -437,13 +437,13 @@ const checksMessage = registrations.notices.at(-1).message;
 assert.match(checksMessage, /^Installed verification checks: 9\nDiscovery blockers: /);
 assert.match(checksMessage, /publisher-pass:check — Pass check/);
 assert.match(checksMessage, /BLOCKED publisher-duplicate:check/);
-assert.match(checksMessage, /Run checks: \/verifier verify/);
+assert.match(checksMessage, /Run checks: \/verifier run/);
 
-await verifier.handler("verify", { ...ctx, cwd: verificationCwd, verificationPackageDirectory });
+await verifier.handler("run", { ...ctx, cwd: verificationCwd, verificationPackageDirectory });
 assert.match(registrations.notices.at(-1).message, /SUPPRESSED publisher-pass:check/);
 
 await verifier.handler(
-  "verify publisher-pass:check publisher-pi-only:check publisher-fail:check publisher-missing-entry:check publisher-nonzero:check publisher-invalid:check publisher-symlink:check publisher-timeout:check publisher-duplicate:check",
+  "run publisher-pass:check publisher-pi-only:check publisher-fail:check publisher-missing-entry:check publisher-nonzero:check publisher-invalid:check publisher-symlink:check publisher-timeout:check publisher-duplicate:check",
   { ...ctx, cwd: verificationCwd, verificationPackageDirectory },
 );
 const verificationMessage = registrations.notices.at(-1).message;
@@ -478,7 +478,7 @@ assert.equal(statusMessage, [statusDetails.title, ...statusDetails.lines].join("
 await verifier.handler("timings", { ...ctx, cwd: repo, agentDir });
 assert.match(
   registrations.notices.at(-1).message,
-  /^No recorded verification runs in this working directory\.\nRun checks: \/verifier verify/,
+  /^No recorded verification runs in this working directory\.\nRun checks: \/verifier run/,
 );
 
 await verifier.handler("generation", { ...ctx, cwd: repo, agentDir });
@@ -539,7 +539,7 @@ assert.equal(commandOnlyStatus.options.triggerTurn, false);
 assert.match(commandOnlyStatus.message.content, /Verification here: On demand/);
 assert.doesNotMatch(commandOnlyStatus.message.content, /incomplete|Advisor activity|Advisor guidance/);
 
-await manualVerifier.handler("verify publisher-registry:check --tier budget", commandOnlyCtx);
+await manualVerifier.handler("run publisher-registry:check --tier budget", commandOnlyCtx);
 assert.match(registrations.notices.at(-1).message, /PASS publisher-registry:check/);
 
 await Promise.all([

@@ -82,7 +82,7 @@ test("when completing verifier commands, shows everyday actions and finds mainte
   // Assert
   assert.deepEqual(
     menu.map((item) => item.label),
-    ["status", "verify", "checks", "mode", "tier", "demo"],
+    ["status", "run", "checks", "mode", "tier", "demo"],
   );
   for (const name of ["timings", "generation", "closeout"]) {
     assert.deepEqual(
@@ -124,7 +124,7 @@ test("changing mode preserves usage counts from before the mode command", async 
         checks: 2,
         uninstall: 1,
         waive: 1,
-        verify: 0,
+        verify: 3,
         tier: 1,
         timings: 0,
         demo: 0,
@@ -141,6 +141,8 @@ test("changing mode preserves usage counts from before the mode command", async 
   assert.match(output, /^checks: 2$/m);
   assert.match(output, /^tier: 1$/m);
   assert.match(output, /^mode: 1$/m);
+  assert.match(output, /^run: 3$/m);
+  assert.doesNotMatch(output, /^verify:/m);
   assert.doesNotMatch(output, /^(uninstall|waive):/m);
 });
 
@@ -171,7 +173,7 @@ test("when status is submitted across projects, reports explicit and implicit in
       "",
       "Bare /verifier (implicit status): 1",
       "status: 3",
-      "verify: 0",
+      "run: 0",
       "checks: 0",
       "mode: 0",
       "tier: 0",
@@ -262,7 +264,7 @@ test("when a recognized invocation carries raw arguments, persists only the fixe
       "implicit-status": 0,
       status: 1,
       checks: 1,
-      verify: 0,
+      run: 0,
       tier: 0,
       mode: 0,
       timings: 0,

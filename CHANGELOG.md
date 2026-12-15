@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.69.0 - 2026-12-14
+
+- Use `/verifier run` to run checks in OMP. The standalone `omp-verifier verify` command is unchanged.
+
 ## 1.68.0 - 2026-12-14
 
 - Run Balanced without naming a check. It selects bounded executable checks on changed paths; semantic review stays explicit.
