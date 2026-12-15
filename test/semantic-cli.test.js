@@ -233,7 +233,7 @@ test("when only a low-cost semantic provider matches, fast defaults defer it wit
 });
 
 for (const [selection, args] of [
-  ["untiered", ["verify", "publisher:alignment"]],
+  ["quality", ["verify", "publisher:alignment", "--tier", "quality"]],
   ["automatic", ["automatic", "src/policy.js"]],
 ]) {
   test(`${selection} selection still prepares a provider check with a legacy numeric cost`, async (t) => {
@@ -250,7 +250,7 @@ test("balanced selection does not promote a legacy numeric cost to a recognized 
   assert.equal(JSON.parse(result.stdout)[0].status, "SUPPRESSED");
 });
 
-test("when Balanced has no named check, runs bounded executable providers on changed files without preparing a review", async (t) => {
+test("when no tier or check is selected, runs bounded executable providers on changed files without preparing a review", async (t) => {
   // Arrange
   const { root, run, cacheDirectory } = await createSemanticCliProject(t, {
     cost: "low",
@@ -265,7 +265,7 @@ test("when Balanced has no named check, runs bounded executable providers on cha
   await writeFile(join(root, "src/policy.js"), policySource.replace("<= 0", "< 0"));
 
   // Act
-  const balanced = run(["verify", "--tier", "balanced"]);
+  const balanced = run(["verify"]);
 
   // Assert
   assert.equal(balanced.status, 1, balanced.stderr);

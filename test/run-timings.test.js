@@ -378,7 +378,7 @@ process.stdout.write(JSON.stringify({
   }
 
   // Act
-  const verified = run("verify", "publisher:first", "publisher:second");
+  const verified = run("verify", "publisher:first", "publisher:second", "--tier", "quality");
   const report = run("timings", "--reporter", "json");
 
   // Assert
@@ -458,7 +458,7 @@ process.stdout.write(JSON.stringify({
     signal: timeout,
   });
   const beforeRun = Date.now();
-  const child = spawn(process.execPath, [cliPath, "verify", fastId, slowId], {
+  const child = spawn(process.execPath, [cliPath, "verify", fastId, slowId, "--tier", "quality"], {
     cwd,
     env,
     detached: true,

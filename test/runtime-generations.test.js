@@ -400,7 +400,9 @@ test("when semantic command help is requested, the launcher does not require a r
 test("when inspecting one retained request, status shows readable diagnostics from current and older coordinators", async (t) => {
   // Arrange
   const current = await fixture(t, { agentDirectoryName: "agent  profile" });
-  const [prepared] = JSON.parse(await current.cli(["verify", "probe:semantic"]));
+  const [prepared] = JSON.parse(
+    await current.cli(["verify", "probe:semantic", "--tier", "quality", "--max-source-bytes", "16000"]),
+  );
   const { requestId, path: requestPath } = prepared.reviewRequest;
   let verifierCommand;
   await verifierPlugin({
@@ -476,7 +478,9 @@ test("when a review handle is shortened between pages, retrying the exact footer
     const source = `${"// Additional review evidence.\n".repeat(450)}export const ${name} = 1;\n`;
     await writeFile(join(current.project, "src", `${name}.js`), source);
   }
-  const prepared = JSON.parse(await current.cli(["verify", "probe:semantic"]));
+  const prepared = JSON.parse(
+    await current.cli(["verify", "probe:semantic", "--tier", "quality", "--max-source-bytes", "16000"]),
+  );
   const { path, requestId } = prepared[0].reviewRequest;
   const firstPage = await current.cli(["review", path, "--reporter", "text"]);
   const nextCommand = firstPage.match(/^Next command: (.+)$/m)[1];
@@ -541,7 +545,9 @@ test("when a review handle is shortened between pages, retrying the exact footer
 test("when a complete request belongs to another runtime, its own launcher can still read it", async (context) => {
   // Arrange
   const current = await fixture(context);
-  const prepared = JSON.parse(await current.cli(["verify", "probe:semantic"]));
+  const prepared = JSON.parse(
+    await current.cli(["verify", "probe:semantic", "--tier", "quality", "--max-source-bytes", "16000"]),
+  );
   const { path, requestId } = prepared[0].reviewRequest;
   const otherAgentDir = join(current.root, "other-agent");
   await installRuntime(otherAgentDir);
@@ -565,7 +571,9 @@ test("when a complete request belongs to another runtime, its own launcher can s
 test("when the generation for a complete request is missing, the launcher reports a generation blocker", async (context) => {
   // Arrange
   const current = await fixture(context);
-  const prepared = JSON.parse(await current.cli(["verify", "probe:semantic"]));
+  const prepared = JSON.parse(
+    await current.cli(["verify", "probe:semantic", "--tier", "quality", "--max-source-bytes", "16000"]),
+  );
   const { path } = prepared[0].reviewRequest;
   const candidate = await current.replacement();
   await activateGeneration(candidate.id, {
@@ -587,7 +595,9 @@ test("when the generation for a complete request is missing, the launcher report
 test("when a retained generation's checkout cache is a symlink, it is ignored during UUID lookup", async (context) => {
   // Arrange
   const current = await fixture(context);
-  const [prepared] = JSON.parse(await current.cli(["verify", "probe:semantic"]));
+  const [prepared] = JSON.parse(
+    await current.cli(["verify", "probe:semantic", "--tier", "quality", "--max-source-bytes", "16000"]),
+  );
   const { path, requestId } = prepared.reviewRequest;
   const checkoutCache = dirname(dirname(path));
   const candidate = await current.replacement();
@@ -611,12 +621,16 @@ test("when a retained generation's checkout cache is a symlink, it is ignored du
 test("when two retained generations contain the exact request UUID, the launcher rejects ambiguity", async (context) => {
   // Arrange
   const current = await fixture(context);
-  const [original] = JSON.parse(await current.cli(["verify", "probe:semantic"]));
+  const [original] = JSON.parse(
+    await current.cli(["verify", "probe:semantic", "--tier", "quality", "--max-source-bytes", "16000"]),
+  );
   const candidate = await current.replacement();
   await activateGeneration(candidate.id, {
     agentDir: current.agentDir,
   });
-  const [replacement] = JSON.parse(await current.cli(["verify", "probe:semantic"]));
+  const [replacement] = JSON.parse(
+    await current.cli(["verify", "probe:semantic", "--tier", "quality", "--max-source-bytes", "16000"]),
+  );
   const { path, requestId } = original.reviewRequest;
   await copyFile(path, join(dirname(replacement.reviewRequest.path), basename(path)));
 
@@ -633,7 +647,9 @@ test("when another checkout uses a valid request ID, the launcher does not open 
   const current = await fixture(context);
   const otherProject = join(current.root, "other-project");
   execFileSync("git", ["init", "-q", otherProject]);
-  const [prepared] = JSON.parse(await current.cli(["verify", "probe:semantic"]));
+  const [prepared] = JSON.parse(
+    await current.cli(["verify", "probe:semantic", "--tier", "quality", "--max-source-bytes", "16000"]),
+  );
   const { requestId } = prepared.reviewRequest;
 
   // Act / Assert
@@ -653,8 +669,12 @@ test("when another checkout uses a valid request ID, the launcher does not open 
 test("when a one-shot reviewer is bound to a request, it must keep using the handed-off path", async (context) => {
   // Arrange
   const current = await fixture(context);
-  const [original] = JSON.parse(await current.cli(["verify", "probe:semantic"]));
-  const [replacement] = JSON.parse(await current.cli(["verify", "probe:semantic"]));
+  const [original] = JSON.parse(
+    await current.cli(["verify", "probe:semantic", "--tier", "quality", "--max-source-bytes", "16000"]),
+  );
+  const [replacement] = JSON.parse(
+    await current.cli(["verify", "probe:semantic", "--tier", "quality", "--max-source-bytes", "16000"]),
+  );
   const environment = {
     OMP_VERIFIER_ONE_SHOT_REQUEST: replacement.reviewRequest.path,
     OMP_VERIFIER_REQUEST_ID_ARGUMENT: "1",
@@ -678,11 +698,15 @@ test("when an opted-in provider is reinstalled during semantic review, evaluatio
   const current = await fixture(context, {
     verificationDependencies: ["probe-dependency"],
   });
-  const prepared = JSON.parse(await current.cli(["verify", "probe:semantic"]));
+  const prepared = JSON.parse(
+    await current.cli(["verify", "probe:semantic", "--tier", "quality", "--max-source-bytes", "16000"]),
+  );
   const request = prepared[0].reviewRequest;
   const candidate = await current.replacement();
   await activateGeneration(candidate.id, { agentDir: current.agentDir });
-  const [active] = JSON.parse(await current.cli(["verify", "probe:semantic"]));
+  const [active] = JSON.parse(
+    await current.cli(["verify", "probe:semantic", "--tier", "quality", "--max-source-bytes", "16000"]),
+  );
   await rm(join(current.root, "plugins"), { recursive: true });
   const reviewSubdirectory = await execute(
     process.execPath,

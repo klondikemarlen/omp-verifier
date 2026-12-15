@@ -101,12 +101,32 @@ test("the slash command and CLI share a tier only within the same profile", asyn
   );
   assert.match(await command.invoke("tier budget"), /tier: budget/);
   assert.match((await runCli(root, agentDir, "tier")).stdout, /tier: budget/);
-  assert.match((await runCli(root, join(root, "other-agent"), "tier")).stdout, /not set/);
+  assert.match((await runCli(root, join(root, "other-agent"), "tier")).stdout, /tier: balanced/);
   assert.match(await command.invoke("tier invalid"), /Usage:/);
   assert.match(await command.invoke("tier balanced quality"), /Usage:/);
   assert.match(await command.invoke("tier"), /tier: budget/);
-  await runCli(root, agentDir, "tier", "reset");
-  assert.match(await command.invoke("tier"), /not set/);
+  assert.deepEqual(
+    command.complete("tier ").map(({ label }) => label),
+    ["budget", "balanced", "quality"],
+  );
+  await assert.rejects(runCli(root, agentDir, "tier", "reset"), { code: 2, stderr: /Usage:/ });
+  assert.match(await command.invoke("tier reset"), /Usage:/);
+  assert.match(await command.invoke("tier"), /tier: budget/);
+});
+
+test("when the saved tier is invalid, choosing a supported tier replaces it", async (t) => {
+  // Arrange
+  const { root, agentDir } = await usageFixture(t);
+  const preferences = join(agentDir, "verifier", "preferences");
+  await mkdir(preferences, { mode: 0o700 });
+  await writeFile(join(preferences, "manual-tier.json"), JSON.stringify("invalid"));
+  await assert.rejects(runCli(root, agentDir, "tier"), { code: 2, stderr: /set one with tier/ });
+
+  // Act
+  await runCli(root, agentDir, "tier", "quality");
+
+  // Assert
+  assert.equal((await runCli(root, agentDir, "tier")).stdout, "Manual verification tier: quality\n");
 });
 
 test("changing mode preserves usage counts from before the mode command", async (t) => {

@@ -49,7 +49,7 @@ const SUBCOMMANDS = [
   },
 ];
 const preferenceValues = {
-  tier: [...manualTiers, "reset"],
+  tier: manualTiers,
   mode: verifierModes,
 };
 const commandUsage = createVerifierCommandUsage(SUBCOMMANDS.map((command) => command.name));

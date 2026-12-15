@@ -63,7 +63,7 @@ The preview is display-only: it runs no checks, sends no advisor messages, recor
 /verifier checks
 /verifier mode [command-only|automatic]
 /verifier mode automatic remove
-/verifier tier [budget|balanced|quality|reset]
+/verifier tier [budget|balanced|quality]
 /verifier timings [<run-id|full-head-sha>]
 /verifier demo
 /verifier generation
@@ -96,7 +96,7 @@ The installed Verifier package supplies its own lint manifest; additional plugin
 
 A person or an agent can run the same checks. Run `verify` to select checks explicitly, `automatic` to select by change scope, or `assess` to finish an existing request without preparing another one. To name the worker explicitly, pass `--model provider/model`. Use `--handoff '…'` to include the accepted task or authorized runtime proof when the standard needs it. The CLI returns the coordinator result, not the worker's final message. Use the default JSON for automation, `--reporter text` for the terminal, or `/verifier run … --model provider/model` for an OMP notification.
 
-Use `verifier tier budget`, `verifier tier balanced`, or `verifier tier quality` to save a default for manual `verify` commands in the current OMP profile, across projects. `verifier tier` shows the preference; `verifier tier reset` restores the built-in behavior. The same commands are available as `omp-verifier tier` and `/verifier tier`. Changing the preference runs no checks, uses no model tokens, and does not enable Verifier. An explicit `verify --tier` overrides it for one run. Automatic selection and final review do not read it.
+Use `verifier tier budget`, `verifier tier balanced`, or `verifier tier quality` to save a default for manual `verify` commands in the current OMP profile, across projects. `verifier tier` shows the effective tier. Profiles without a saved choice use Balanced. The same commands are available as `omp-verifier tier` and `/verifier tier`. Changing the preference runs no checks, uses no model tokens, and does not enable Verifier. An explicit `verify --tier` overrides it for one run. Automatic selection and final review do not read it.
 
 Manual CLI presets (`verify --tier`):
 
@@ -106,11 +106,11 @@ Manual CLI presets (`verify --tier`):
 
 `verifier:project-format` checks files with the checkout's own Prettier 3, declared in its root `package.json`. It uses built-in parsers, static JSON options, and the root `.prettierignore` and `.gitignore`. It does not install a formatter or run a project’s write script. Formatting differences are `FAIL` even when lint passes. No applicable formatter or file is `N/A` in Budget. A missing declared installation, unsupported configuration (including plugins), or exceeded check limit is `BLOCKED`, not a pass. Other formatting tools are not yet supported.
 
-Bare `verify` and ordinary advisor tip reviews favor executable checks labeled `low` with an execution timeout of at most two minutes. This is a per-check limit, not a deadline for the whole command. Bundled project lint qualifies for bare `verify`; its file-wide scope does not qualify for ordinary hunk-only tip review. A tip may have no applicable fast check. Project requirements remain obligations, not optional advice.
+Routine fast tip reviews favor executable checks labeled `low` with an execution timeout of at most two minutes. This is a per-check limit, not a deadline for the whole command. Bundled project lint runs in manual Balanced; its file-wide scope does not qualify for ordinary hunk-only tip review. A tip may have no applicable fast check. Project requirements remain obligations, not optional advice.
 
 Use `verify --tier quality` for a deliberate deeper review, or name a check directly. For a final PR or automated merge, use `automatic --base <actual-PR-base> --final-review` to review the cumulative change. Neither a skipped check nor an earlier tip result satisfies that gate.
 
-A provider can set `recommendedUse` per check. `"manual"` defers optional checks in bare `verify` and routine fast tip review. `"routine"` does not bypass the usual cost, time or scope limits. A missing or unrecognized hint leaves that check’s selection unchanged, even when a sibling has a hint. Hints do not change explicit tier or named selection, project requirements, or full/final review. Inspect recognized hints with `checks --reporter json`.
+A provider can set `recommendedUse` per check. `"manual"` defers optional checks in routine fast tip review. `"routine"` does not bypass the usual cost, time or scope limits. A missing or unrecognized hint leaves that check’s selection unchanged, even when a sibling has a hint. Hints do not change explicit tier or named selection, project requirements, or full/final review. Inspect recognized hints with `checks --reporter json`.
 
 Providers may declare `"cost": "low"`, `"medium"` or `"high"` on each verification manifest entry. Other values are treated as unlabeled. Unlabeled executable checks qualify for balanced; unlabeled semantic checks require quality when selecting by tier. `checks --reporter json` exposes recognized labels. Deferred checks report `SUPPRESSED`, not `PASS`. Semantic checks prepare requests without inference unless you explicitly pass `--model`.
 

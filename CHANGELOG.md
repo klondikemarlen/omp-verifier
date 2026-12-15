@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.70.0 - 2026-12-15
+
+- Default manual verification to Balanced when no tier is saved. The tier menu now offers only Budget, Balanced, and Quality. Saved tiers and automatic checks are unchanged.
+
 ## 1.69.0 - 2026-12-14
 
 - Use `/verifier run` to run checks in OMP. The standalone `omp-verifier verify` command is unchanged.
