@@ -27,7 +27,7 @@ import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
 const STATUS_USAGE = "/verifier status [<request>|--details|--usage]";
 const SUBCOMMANDS = [
   { name: "status", description: "Show what verification applies here" },
-  { name: "verify", description: "Run verification now" },
+  { name: "run", description: "Run verification now" },
   { name: "checks", description: "List available checks" },
   { name: "mode", description: "Choose when verification runs" },
   { name: "tier", description: "Choose how much manual verification runs" },
@@ -71,7 +71,7 @@ async function runtimeCommand(agentDir, cwd, args) {
   } catch (error) {
     if (args[0] === "verify" && ["SIGINT", "SIGTERM"].includes(error.signal)) {
       return {
-        output: `Verification interrupted by ${error.signal}.\nNext: Rerun the same /verifier verify command.`,
+        output: `Verification interrupted by ${error.signal}.\nNext: Rerun the same /verifier run command.`,
         level: "warning",
       };
     }
@@ -379,7 +379,7 @@ export default async function verifierPlugin(pi) {
         return showDemo(ctx);
       }
 
-      if (action === "verify") {
+      if (action === "run") {
         if (ctx.verificationPackageDirectory) {
           const output = await buildVerification(cwd, rest, ctx.verificationPackageDirectory);
           return ctx.ui.notify(verificationReport(output, rest), "info");

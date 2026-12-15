@@ -1,6 +1,6 @@
 # OMP Verifier
 
-Run verification on demand with `/verifier verify` or `omp-verifier verify`. Opt individual checkouts into automatic formatting and lint without calling a model.
+Run verification on demand with `/verifier run` or `omp-verifier verify`. Opt individual checkouts into automatic formatting and lint without calling a model.
 
 ## Documentation
 
@@ -25,7 +25,7 @@ Runtime generation handover requires Linux `flock` and storage for the installed
 
 Start a fresh OMP process after installing or uninstalling. Upgrade from a version that installed the background advisor before uninstalling: on startup, Verifier removes its marked roster block and unchanged generated guidance. Independent advisors, custom guidance, and verification history are not removed.
 
-**On-demand verification** is the default. Run `/verifier verify` when you want results. `/verifier tier budget` selects executable checks without a model; the saved tier applies only to explicitly requested checks.
+**On-demand verification** is the default. Run `/verifier run` when you want results. `/verifier tier budget` selects executable checks without a model; the saved tier applies only to explicitly requested checks.
 
 **For automatic checks**, run `/verifier mode automatic` in each Git checkout you want to opt in and start a fresh OMP session. Adding a checkout keeps the others selected; unselected checkouts stay manual. Run `/verifier mode automatic remove` in a checkout to opt it out, or `/verifier mode command-only` to opt out everywhere, then restart OMP. The CLI accepts the same mode arguments. Checkouts saved under the former `automatic-budget` mode carry over.
 
@@ -49,7 +49,7 @@ node "<agent-dir>/verifier/omp-verifier.mjs" report show <report-id> --evidence 
 
 Run `/verifier demo` in an interactive OMP terminal to preview sample `FAIL` and `BLOCKED` findings. Press **Tab** to switch samples and **Escape** or **Enter** to close the preview and return to the editor. The preview illustrates finding content, not the exact appearance of a live advisor note.
 
-The preview is display-only: it runs no checks, sends no advisor messages, records no verdicts, and changes no verification state. Every card is labeled as a sample, not a finding about your project. Normal `/verifier verify` remains a plain manual-result notification. Internal request coordination stays hidden, and automatic advisor silence is not proof of success.
+The preview is display-only: it runs no checks, sends no advisor messages, records no verdicts, and changes no verification state. Every card is labeled as a sample, not a finding about your project. Normal `/verifier run` remains a plain manual-result notification. Internal request coordination stays hidden, and automatic advisor silence is not proof of success.
 
 ## Commands
 
@@ -58,8 +58,8 @@ The preview is display-only: it runs no checks, sends no advisor messages, recor
 /verifier status
 /verifier status --details
 /verifier status --usage
-/verifier verify
-/verifier verify <check-id...>
+/verifier run
+/verifier run <check-id...>
 /verifier checks
 /verifier mode [command-only|automatic]
 /verifier mode automatic remove
@@ -82,7 +82,7 @@ Use `/verifier status --details` for the loaded version, active and saved checko
 
 Use `/verifier status --usage` to see how often each menu option was invoked across projects in your current OMP profile. The report separates bare `/verifier` from explicit `status` and shows when observation began. See [command usage](docs/references/verifier-concepts-reference.md#command-usage) for what counts and what stays private.
 
-`/verifier checks` lists checks declared by installed plugins. `/verifier verify` runs all discovered checks; named IDs select just those checks. Deterministic checks need no model. To finish a semantic check in the owning checkout, pass `--model provider/model`. Without it, preparation returns a `PENDING` request, not a verdict.
+`/verifier checks` lists checks declared by installed plugins. `/verifier run` selects checks using the manual tier; named IDs select just those checks. Deterministic checks need no model. To finish a semantic check in the owning checkout, pass `--model provider/model`. Without it, preparation returns a `PENDING` request, not a verdict.
 
 Verifier includes `verifier:project-lint`, a bounded catalog for JavaScript/TypeScript (ESLint or Oxlint), Ruby (RuboCop), Go (golangci-lint), Python (Ruff or explicitly selected Pyflakes), and Shell (ShellCheck). It discovers existing project tooling before running it; missing or unsupported tooling is `BLOCKED`, actual lint violations are `FAIL`, and successful applicable commands are `PASS`. It never installs tools or creates lint configuration. See [project lint discovery and wrappers](docs/references/verifier-concepts-reference.md#project-lint-catalog) for supported signals, scope, and wrapper declarations.
 
@@ -92,9 +92,9 @@ Before removing a clean committed delivery worktree whose final review is still 
 
 Routine cleanup does not require a Verifier receipt. Use the project's normal safety checks for ownership, unmerged work, unique data, and active consumers. If resource verification is explicitly requested, use the separate [resource closeout check](docs/references/verifier-concepts-reference.md#resource-closeout). Skipping that check is not a PASS or permission to delete.
 
-The installed Verifier package supplies its own lint manifest; additional plugins may supply other checks. In an isolated package directory with no compatible manifests, `/verifier checks` reports that no usable checks were found and `/verifier verify` reports `BLOCKED`. Installed but inapplicable checks return no selected results; that is not a verdict. An applicable requirement whose provider is absent returns `BLOCKED` instead. Advisor setup and cleanup remain independent of the check surface.
+The installed Verifier package supplies its own lint manifest; additional plugins may supply other checks. In an isolated package directory with no compatible manifests, `/verifier checks` reports that no usable checks were found and `/verifier run` reports `BLOCKED`. Installed but inapplicable checks return no selected results; that is not a verdict. An applicable requirement whose provider is absent returns `BLOCKED` instead. Advisor setup and cleanup remain independent of the check surface.
 
-A person or an agent can run the same checks. Run `verify` to select checks explicitly, `automatic` to select by change scope, or `assess` to finish an existing request without preparing another one. To name the worker explicitly, pass `--model provider/model`. Use `--handoff '…'` to include the accepted task or authorized runtime proof when the standard needs it. The CLI returns the coordinator result, not the worker's final message. Use the default JSON for automation, `--reporter text` for the terminal, or `/verifier verify … --model provider/model` for an OMP notification.
+A person or an agent can run the same checks. Run `verify` to select checks explicitly, `automatic` to select by change scope, or `assess` to finish an existing request without preparing another one. To name the worker explicitly, pass `--model provider/model`. Use `--handoff '…'` to include the accepted task or authorized runtime proof when the standard needs it. The CLI returns the coordinator result, not the worker's final message. Use the default JSON for automation, `--reporter text` for the terminal, or `/verifier run … --model provider/model` for an OMP notification.
 
 Use `verifier tier budget`, `verifier tier balanced`, or `verifier tier quality` to save a default for manual `verify` commands in the current OMP profile, across projects. `verifier tier` shows the preference; `verifier tier reset` restores the built-in behavior. The same commands are available as `omp-verifier tier` and `/verifier tier`. Changing the preference runs no checks, uses no model tokens, and does not enable Verifier. An explicit `verify --tier` overrides it for one run. Automatic selection and final review do not read it.
 
@@ -135,7 +135,7 @@ Use `omp-verifier --help` for the command list and `omp-verifier <command> --hel
 
 JSON remains the default reporter; `--reporter json` selects it explicitly. `checks` writes `{ "checks": [...], "blockedResults": [...] }`; discovery never executes entries. `verify`, `automatic`, and `evaluate` write result arrays and support `--reporter text` and `--failures-only`. Failure-only output retains `PENDING` and `SUPERSEDED` results needed for recovery, as well as final `FAIL`/`BLOCKED`; successful results are omitted.
 
-Final `FAIL`/`BLOCKED` results exit `1`. A scoped executable result invalidated by a source change also exits `1`: `SUPERSEDED` means rerun, not a current defect. Invocation errors exit `2`. Otherwise successful execution exits `0`, including semantic preparation, retrieval, and missing-page recovery. Exit `0` alone is not PASS. `evaluate --assessment -` reads literal JSON from stdin. Named verification shares its runner with `/verifier verify`; the generated prompt uses the installed CLI's absolute path rather than requiring it on `PATH`.
+Final `FAIL`/`BLOCKED` results exit `1`. A scoped executable result invalidated by a source change also exits `1`: `SUPERSEDED` means rerun, not a current defect. Invocation errors exit `2`. Otherwise successful execution exits `0`, including semantic preparation, retrieval, and missing-page recovery. Exit `0` alone is not PASS. `evaluate --assessment -` reads literal JSON from stdin. Named verification shares its runner with `/verifier run`; the generated prompt uses the installed CLI's absolute path rather than requiring it on `PATH`.
 
 Use `review <request-file> --reporter text` to inspect a semantic request. Follow its page-footer commands until the complete scope has been reviewed and assessed; retrieval success alone is not PASS. The [semantic protocol reference](docs/references/verifier-concepts-reference.md#agentic-standards-contract) owns page delivery, request identity, recovery, and citation details.
 
@@ -195,13 +195,13 @@ An installed OMP plugin can opt in through `package.json`:
 }
 ```
 
-Without `mode`, an entry is a package-relative `.mjs` module that writes one JSON result with `PASS`, `FAIL`, or `BLOCKED`. Valid `FAIL` and `BLOCKED` results may exit nonzero when stderr is empty; the verifier preserves their summary, evidence, and next check. A `PASS` paired with a nonzero exit is `BLOCKED`, not successful verification. Automatic executable entries receive `OMP_VERIFIER_CHANGED_PATHS` as a JSON array of their matching project-relative paths; manual `/verifier verify` removes it. The package must expose an `omp.extensions` or `pi.extensions` entry; executable checks run without a shell in the active project directory. `pathTriggers` is an optional non-empty array of project-relative glob patterns. Invalid manifests, traversal, duplicate IDs, timeouts, malformed output, missing entries, and other non-zero exits fail closed as `BLOCKED`; model-supplied executable paths are never accepted.
+Without `mode`, an entry is a package-relative `.mjs` module that writes one JSON result with `PASS`, `FAIL`, or `BLOCKED`. Valid `FAIL` and `BLOCKED` results may exit nonzero when stderr is empty; the verifier preserves their summary, evidence, and next check. A `PASS` paired with a nonzero exit is `BLOCKED`, not successful verification. Automatic executable entries receive `OMP_VERIFIER_CHANGED_PATHS` as a JSON array of their matching project-relative paths; manual `/verifier run` removes it. The package must expose an `omp.extensions` or `pi.extensions` entry; executable checks run without a shell in the active project directory. `pathTriggers` is an optional non-empty array of project-relative glob patterns. Invalid manifests, traversal, duplicate IDs, timeouts, malformed output, missing entries, and other non-zero exits fail closed as `BLOCKED`; model-supplied executable paths are never accepted.
 
 Before enabling automatic PR execution, read the [manifest contract](docs/references/verifier-concepts-reference.md#manifest-contract). A filename trigger selects a check; it does not prove the provider limits its execution or findings to the selected changes.
 
 A deterministic entry may instead return `N/A` with a non-empty summary and exit `0` when it has no applicable work. The coordinator removes that non-verdict from manual and automatic result arrays; it is not `PASS`. A nonzero exit cannot hide behind `N/A`. Semantic assessments still require `PASS`, `FAIL`, or `BLOCKED`.
 
-`/verifier verify` does not scan remote repositories or execute arbitrary `verify-*` files. Installed plugin code remains trusted; the manifest is a discovery convention, not a sandbox.
+`/verifier run` does not scan remote repositories or execute arbitrary `verify-*` files. Installed plugin code remains trusted; the manifest is a discovery convention, not a sandbox.
 
 ### Supplied standards verification
 

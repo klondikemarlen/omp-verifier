@@ -172,13 +172,13 @@ The public commands are:
 
 ```text
 /verifier checks
-/verifier verify
-/verifier verify <check-id...>
+/verifier run
+/verifier run <check-id...>
 ```
 
-Verifier itself declares the project-lint manifest. An isolated package directory without compatible manifests reports no usable checks from `/verifier checks` and `BLOCKED` from `/verifier verify`. Installed checks with no applicable work produce no verdict (an empty array in the CLI). Advisor setup and cleanup are independent of check availability.
+Verifier itself declares the project-lint manifest. An isolated package directory without compatible manifests reports no usable checks from `/verifier checks` and `BLOCKED` from `/verifier run`. Installed checks with no applicable work produce no verdict (an empty array in the CLI). Advisor setup and cleanup are independent of check availability.
 
-The packaged CLI also exposes `checks` and `verify [<check-id>...]` to the `bash`-only advisor. By default, `checks` returns a JSON object with public check metadata (`id`, `label`, `description`, optional `pathTriggers`) and `blockedResults`; it does not execute entries. `verify` returns the existing result array, shares manual execution with `/verifier verify`, and runs only exact requested IDs when supplied. Both commands also support `--reporter text`. The model selects named checks only for explicit applicable requirements, not as a catch-all review substitute.
+The packaged CLI also exposes `checks` and `verify [<check-id>...]` to the `bash`-only advisor. By default, `checks` returns a JSON object with public check metadata (`id`, `label`, `description`, optional `pathTriggers`) and `blockedResults`; it does not execute entries. `verify` returns the existing result array, shares manual execution with `/verifier run`, and runs only exact requested IDs when supplied. Both commands also support `--reporter text`. The model selects named checks only for explicit applicable requirements, not as a catch-all review substitute.
 
 ## Request Intent and Proof Reuse
 
@@ -383,7 +383,7 @@ To retry lint alone, run the packaged CLI in the same owning checkout with the c
 omp-verifier lint --budget-ms 300000 api/src/changed.ts web/src/changed.vue --reporter text
 ```
 
-Replace the example paths with every path selected for the original lint check, including relevant configuration edits. The budget is an integer from 1 through 600000 milliseconds, shared by the entire recovery invocation. Both the budget and explicit paths are required. Give the calling shell enough time to allow the requested budget plus discovery/startup overhead. This standalone command avoids the manifest's outer timeout without changing automatic verification, persistent configuration, or `/verifier verify`.
+Replace the example paths with every path selected for the original lint check, including relevant configuration edits. The budget is an integer from 1 through 600000 milliseconds, shared by the entire recovery invocation. Both the budget and explicit paths are required. Give the calling shell enough time to allow the requested budget plus discovery/startup overhead. This standalone command avoids the manifest's outer timeout without changing automatic verification, persistent configuration, or `/verifier run`.
 
 Recovery reuses existing discovery, fixed argv bindings, and npm execution wrappers. It does not bypass `bin/dev`, provision tools, change rules/warnings, append paths to whole-project commands, or convert selected-file checks into full-project proof. A fixed `bin/dev lint api` / `bin/dev lint web` binding or `eslint .` script still checks its whole project; `appendPaths` and native changed-file commands retain their narrower scope. This is an explicit lint execution, not automatic requirement/suppression selection. It reruns the supplied selection rather than caching an earlier project's PASS or resuming a killed process.
 
@@ -568,7 +568,7 @@ Each manifest entry has a namespaced lowercase `id`, `label`, `description`, and
 Selection differs by interface:
 
 - `/verifier checks` lists valid installed checks and any manifest discovery blocks.
-- `/verifier verify` runs every discovered check; `/verifier verify <id...>` runs only those exact IDs. `pathTriggers` do not restrict explicit runs. With no checks installed, `verify` reports `BLOCKED`.
+- `/verifier run` selects checks using the manual tier; `/verifier run <id...>` runs only those exact IDs. `pathTriggers` do not restrict explicit runs. With no checks installed, `verify` reports `BLOCKED`.
 - The automatic coordinator receives only paths changed by the current completed run, as project-relative arguments. Matching manifest `pathTriggers` or bounded project `requirements` select installed checks and record each selected path and trigger. Checks selected by neither remain manual-only. `automatic --worktree` is a separate explicit mode that derives all current Git-worktree changes.
 
 Automatic executable entries receive matching paths as the `OMP_VERIFIER_CHANGED_PATHS` JSON-array environment variable. The runner removes any inherited value first; manual executable checks do not receive it. Other environment variables are inherited. Agentic entries capture matching current source instead. The coordinator applies `.omp-verifier.json` from the repository root and affected ancestors: bounded `requirements` select named checks and make missing providers observable, while bounded `suppressions` preserve an explicit reason and optional valid expiry. A suppression may name an installed check or an explicitly required absent provider. Invalid/expired configuration and other unknown IDs produce BLOCKED; an exception is SUPPRESSED, never PASS.

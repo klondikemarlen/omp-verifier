@@ -35,7 +35,7 @@ Verifier output must be evidence-first:
 Current scope:
 
 - `/verifier status` reports whether automatic checks apply here. `--details` includes checkout selections and the active generation.
-- `/verifier checks` and `/verifier verify` expose declared checks. Semantic review requires explicit dispatch.
+- `/verifier checks` and `/verifier run` expose declared checks. Semantic review requires explicit dispatch.
 - The installed `verifier:project-lint` manifest discovers existing lint tools for JavaScript/TypeScript, Ruby, Go, Python, and Shell. It does not provision tools.
 - Automatic mode runs formatting and lint after a turn changes files in an opted-in checkout. It does not run project-required or semantic reviews.
 - Startup removes only the retired marked advisor block and unchanged generated guidance. Independent advisors are untouched. OMP owns package install and uninstall.

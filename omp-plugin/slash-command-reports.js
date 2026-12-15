@@ -9,7 +9,7 @@ export function formatVerifierStatus(status, { active, budgetHere, budgetScopeUn
   if (budgetHere) {
     lines.push("Automatic checks: Formatting and lint after edits (no model)");
   } else {
-    lines.push("Verification here: On demand (/verifier verify)");
+    lines.push("Verification here: On demand (/verifier run)");
     if (activeMode === "automatic" && !budgetScopeUnavailable) {
       lines.push("Automatic checks do not apply in this session and checkout.");
     }
@@ -67,7 +67,7 @@ export function formatSlashChecks({ checks, blockedResults }) {
   }
 
   if (checks.length > 0) {
-    lines.push("Run checks: /verifier verify");
+    lines.push("Run checks: /verifier run");
   } else if (blockedResults.length === 0) {
     lines.push("Next: Install a plugin that declares verification checks.");
   }
@@ -76,7 +76,7 @@ export function formatSlashChecks({ checks, blockedResults }) {
 
 export function formatSlashTimings(runs, launcher) {
   if (runs.length === 0) {
-    return "No recorded verification runs in this working directory.\nRun checks: /verifier verify";
+    return "No recorded verification runs in this working directory.\nRun checks: /verifier run";
   }
 
   return `Recent verification runs in this directory: ${runs.length}\n\n${formatRunTimings(runs, launcher)}`;
