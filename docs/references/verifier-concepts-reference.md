@@ -2,7 +2,7 @@
 
 ## Product Shape
 
-On-demand checks use the same coordinator from OMP and the CLI. Explicit semantic reviews use a one-shot reviewer to assess a supplied standard; the coordinator validates and retains the result. Automatic checks run only formatting and lint after edits in selected checkouts.
+On-demand checks use the same coordinator from OMP and the CLI. Explicit semantic reviews use a one-shot reviewer to assess a supplied standard; the coordinator validates and retains the result. Automatic mode is shared by the OMP profile and runs only formatting and lint after edits in eligible Git checkouts.
 
 ## Lifecycle
 

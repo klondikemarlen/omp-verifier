@@ -1,9 +1,10 @@
 import { lstat, realpath } from "node:fs/promises";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { join } from "node:path";
 
 import { deliveryGit, gitFields } from "#root/omp-plugin/delivery-git.js";
 import { formatVerificationResults } from "#root/omp-plugin/reporters.js";
 import { captureVerificationFreshness, revalidateVerificationResult } from "#root/omp-plugin/verification-freshness.js";
+import { readVerifierMode } from "#root/omp-plugin/verifier-mode.js";
 import { runAutomaticBudgetChecks } from "#root/omp-plugin/verifications.js";
 
 const WIDGET = "verifier:automatic";
@@ -16,7 +17,15 @@ async function currentHead(root) {
 async function checkoutSnapshot(root) {
   const [head, status] = await Promise.all([
     currentHead(root),
-    deliveryGit(root, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"]),
+    deliveryGit(root, [
+      "-c",
+      "core.fsmonitor=false",
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "--no-renames",
+      "--untracked-files=all",
+    ]),
   ]);
   const entries = gitFields(status);
   if (entries.length > MAX_PATHS) throw new Error(`Automatic checks observe at most ${MAX_PATHS} changed paths.`);
@@ -56,19 +65,23 @@ function findingLines(results) {
   });
 }
 
-export async function automaticBudgetCheckout(cwd, projectRoots) {
-  const possible = projectRoots.some((root) => {
-    const path = relative(root, cwd);
-    return !isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`);
-  });
-  if (!possible) return undefined;
-
-  const root = await deliveryGit(cwd, ["rev-parse", "--show-toplevel"]);
-  const canonical = await realpath(root.trimEnd());
-  return projectRoots.includes(canonical) ? canonical : undefined;
+export function supportsAutomaticChecks(ctx) {
+  return ctx.agent?.kind !== "sub" && (ctx.mode === "tui" || ctx.mode === "rpc");
 }
 
-export function registerAutomaticBudget(pi, projectRoots) {
+export async function automaticBudgetCheckout(cwd) {
+  let root;
+  try {
+    root = await deliveryGit(cwd, ["rev-parse", "--show-toplevel"]);
+  } catch (error) {
+    // Git uses 128 when this directory has no usable working tree.
+    if (error.code === 128) return undefined;
+    throw error;
+  }
+  return realpath(root.slice(0, -1));
+}
+
+export function registerAutomaticBudget(pi, agentDir) {
   const shutdown = new AbortController();
   let turn;
   let observation;
@@ -86,6 +99,11 @@ export function registerAutomaticBudget(pi, projectRoots) {
     widgetUi = undefined;
   }
 
+  async function automaticEnabled() {
+    const { mode } = await readVerifierMode(agentDir);
+    return mode === "automatic";
+  }
+
   async function drain() {
     if (active || shutdown.signal.aborted) return;
     for (const [projectRoot, job] of queued) {
@@ -97,7 +115,11 @@ export function registerAutomaticBudget(pi, projectRoots) {
         const changedPaths = [...paths];
         const scope = { repositoryRoot: projectRoot, changedPaths };
         const freshness = await captureVerificationFreshness(scope);
-        if (job.discarded || queued.has(projectRoot)) continue;
+        if (!(await automaticEnabled())) {
+          if (turn?.projectRoot === projectRoot) clear();
+          continue;
+        }
+        if (job.discarded || queued.has(projectRoot) || shutdown.signal.aborted) continue;
 
         if (turn?.projectRoot === projectRoot) display(ui, ["Automatic checks: checking formatting and lint…"]);
         const results = await runAutomaticBudgetChecks(projectRoot, changedPaths, shutdown.signal);
@@ -108,9 +130,10 @@ export function registerAutomaticBudget(pi, projectRoots) {
           revalidateVerificationResult(observed),
           currentHead(projectRoot),
         ]);
+        const enabled = await automaticEnabled();
         if (job.discarded || shutdown.signal.aborted || queued.has(projectRoot) || turn?.projectRoot !== projectRoot)
           continue;
-        if (!results.length || current !== observed || currentRevision !== head) {
+        if (!enabled || !results.length || current !== observed || currentRevision !== head) {
           clear();
           continue;
         }
@@ -135,16 +158,24 @@ export function registerAutomaticBudget(pi, projectRoots) {
   }
 
   pi.on("before_agent_start", async (event, ctx) => {
-    if (ctx.agent?.kind === "sub" || !["tui", "rpc"].includes(ctx.mode) || shutdown.signal.aborted) return;
+    if (!supportsAutomaticChecks(ctx) || shutdown.signal.aborted) return;
     if (observation) await observation;
-    if (event.reason === "revive" && turn?.before && !turn.ended && turn.cwd === ctx.cwd) return;
-
-    const sameDirectory = turn?.cwd === ctx.cwd;
+    const previous = turn;
+    const sameDirectory = previous?.cwd === ctx.cwd;
     if (!sameDirectory) clear();
     const current = { cwd: ctx.cwd, ui: ctx.ui, projectRoot: sameDirectory ? turn.projectRoot : undefined };
     turn = current;
     try {
-      const projectRoot = await automaticBudgetCheckout(ctx.cwd, projectRoots);
+      if (!(await automaticEnabled())) {
+        if (turn === current) reset();
+        return;
+      }
+      if (event.reason === "revive" && previous?.before && !previous.ended && sameDirectory) {
+        if (turn === current) turn = previous;
+        return;
+      }
+
+      const projectRoot = await automaticBudgetCheckout(ctx.cwd);
       if (turn !== current) return;
       if (current.projectRoot !== projectRoot) clear();
       current.projectRoot = projectRoot;
@@ -158,6 +189,11 @@ export function registerAutomaticBudget(pi, projectRoots) {
 
   async function settle(current) {
     const { projectRoot } = current;
+    if (!(await automaticEnabled())) {
+      if (turn === current) reset();
+      return;
+    }
+    if (turn !== current) return;
     const after = await checkoutSnapshot(projectRoot);
     const paths = await changedSince(projectRoot, current.before, after);
     if (turn !== current || !paths.size) return;
@@ -172,7 +208,8 @@ export function registerAutomaticBudget(pi, projectRoots) {
   }
 
   pi.on("agent_end", (event, ctx) => {
-    if (ctx.agent?.kind === "sub" || event.willContinue || !turn?.before || turn.ended || turn.cwd !== ctx.cwd) return;
+    if (!supportsAutomaticChecks(ctx) || event.willContinue || !turn?.before || turn.ended || turn.cwd !== ctx.cwd)
+      return;
     const current = turn;
     current.ended = true;
     const task = settle(current)

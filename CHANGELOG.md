@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.71.0 - 2026-12-15
+
+- Share Automatic mode and the manual tier across open sessions. Existing checkout-only opt-ins stay on demand until you explicitly enable global Automatic with `--allow-project-tools`.
+
 ## 1.70.1 - 2026-12-15
 
 - Explain why automatic checks are off here and distinguish pending profile changes from the settings currently in use.

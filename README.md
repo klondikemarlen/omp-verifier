@@ -27,9 +27,9 @@ Start a fresh OMP process after installing or uninstalling. Upgrade from a versi
 
 **On-demand verification** is the default. Run `/verifier run` when you want results. `/verifier tier budget` selects executable checks without a model; the saved tier applies only to explicitly requested checks.
 
-**For automatic checks**, run `/verifier mode automatic` in each Git checkout you want to opt in and start a fresh OMP session. Adding a checkout keeps the others selected; unselected checkouts stay manual. Run `/verifier mode automatic remove` in a checkout to opt it out, or `/verifier mode command-only` to opt out everywhere, then restart OMP. The CLI accepts the same mode arguments. Checkouts saved under the former `automatic-budget` mode carry over.
+**For automatic checks**, run `/verifier mode automatic --allow-project-tools`. This opts your OMP profile into running existing formatter and linter tooling in all Git checkouts used by eligible sessions. Linters can execute project-local configuration. `/verifier mode command-only` turns it off everywhere. Both commands also work in the CLI and take effect on the next turn in already-open sessions running this release. Old checkout-only opt-ins stay on demand until you explicitly enable global Automatic.
 
-After a turn changes files in a selected checkout, formatting and lint run without a reviewer, regardless of the saved manual tier. Each has a 30-second outer deadline, and a newer change supersedes an older result. Failures and blockers appear in one editor widget; passing results stay quiet. Neither project-required reviews nor semantic checks are satisfied.
+After a turn changes files in a Git checkout, Automatic runs formatting and lint without a reviewer, regardless of the saved manual tier. Each has a 30-second outer deadline, and a newer change supersedes an older result. Failures and blockers appear in one editor widget; passing checks and changes with no applicable tools stay quiet. Neither project-required reviews nor semantic checks are satisfied.
 
 ## Read retained findings
 
@@ -61,8 +61,7 @@ The preview is display-only: it runs no checks, sends no advisor messages, recor
 /verifier run
 /verifier run <check-id...>
 /verifier checks
-/verifier mode [command-only|automatic]
-/verifier mode automatic remove
+/verifier mode [command-only|automatic --allow-project-tools]
 /verifier tier [budget|balanced|quality]
 /verifier timings [<run-id|full-head-sha>]
 /verifier demo
@@ -76,9 +75,9 @@ The preview is display-only: it runs no checks, sends no advisor messages, recor
 /verifier closeout review <handoff-id>
 ```
 
-`/verifier` and `/verifier status` show whether automatic formatting and lint apply here, and why they are off if they do not. Mode and checkout selections are saved in your OMP profile, not per session. A change that the running session has not loaded is shown separately. Status does not say that any check ran or passed.
+`/verifier` and `/verifier status` show the shared profile mode and manual tier, and whether the current context can run automatic checks. Status does not say that any check ran or passed.
 
-Use `/verifier status --details` for the loaded version, active and saved checkout paths, and the runtime generation. The loaded plugin and selected coordinator can have different versions. Type the start of a maintenance command (`timings`, `generation`, or `closeout`) to complete it.
+Use `/verifier status --details` for the loaded version and runtime generation. The loaded plugin and selected coordinator can have different versions. Type the start of a maintenance command (`timings`, `generation`, or `closeout`) to complete it.
 
 Use `/verifier status --usage` to see how often each menu option was invoked across projects in your current OMP profile. The report separates bare `/verifier` from explicit `status` and shows when observation began. See [command usage](docs/references/verifier-concepts-reference.md#command-usage) for what counts and what stays private.
 

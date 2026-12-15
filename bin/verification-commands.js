@@ -22,7 +22,7 @@ import { formatScopedFinding } from "#root/omp-plugin/verification-progress.js";
 import { readTimingHistory } from "#root/omp-plugin/timing-history.js";
 import { defaultPackageDirectory, discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";
 import { withVerificationRestart } from "#root/omp-plugin/verification-restart.js";
-import { verifierModeCommand } from "#root/omp-plugin/verifier-mode.js";
+import { projectToolsConsent, verifierModeCommand } from "#root/omp-plugin/verifier-mode.js";
 import { waivedVerificationResult } from "#root/omp-plugin/waived-verification-result.js";
 import {
   runAutomaticVerificationForPaths,
@@ -55,12 +55,13 @@ export function registerVerificationCommands(program) {
   addReportingOptions(timings).action(showTimings);
 
   program
-    .command("mode [value] [operation]")
-    .description("Show or set the verifier mode; automatic adds this checkout, automatic remove removes it")
-    .action(async (value, operation) => {
-      process.stdout.write(
-        `${await verifierModeCommand([value, operation].filter((argument) => argument !== undefined))}\n`,
-      );
+    .command("mode [value]")
+    .description("Show or set the shared verifier mode")
+    .option(projectToolsConsent, "allow Automatic to run project-local tooling in all eligible Git checkouts")
+    .action(async (value, { allowProjectTools }) => {
+      const args = value === undefined ? [] : [value];
+      if (allowProjectTools) args.push(projectToolsConsent);
+      process.stdout.write(`${await verifierModeCommand(args)}\n`);
     });
 
   program

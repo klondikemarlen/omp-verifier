@@ -54,9 +54,9 @@ assert.equal(retainedStatus.message.customType, "verifier-status");
 assert.equal(retainedStatus.message.display, true);
 assert.equal(retainedStatus.message.attribution, "user");
 assert.equal(retainedStatus.options.triggerTurn, false);
-assert.match(retainedStatus.message.content, /^Verifier status\nVerification here: On demand \(\/verifier run\)\n/);
+assert.match(retainedStatus.message.content, /^Verifier status\nProfile mode: command-only\n/);
 assert.match(retainedStatus.message.content, /Details: \/verifier status --details/);
-assert.match(retainedStatus.message.content, /Automatic checks: Off \(on-demand profile mode\)/);
+assert.match(retainedStatus.message.content, /Automatic checks: Off\. Run \/verifier run on demand\./);
 assert.doesNotMatch(
   retainedStatus.message.content,
   /Loaded plugin:|Generation ID:|Generation digest:|WATCHDOG|Advisor guidance:/,
@@ -500,7 +500,7 @@ const commandOnlyCtx = {
 };
 await verifier.handler("mode command-only", commandOnlyCtx);
 assert.match(registrations.notices.at(-1).message, /command-only/);
-assert.match(registrations.notices.at(-1).message, /Restart OMP/);
+assert.match(registrations.notices.at(-1).message, /Applies across this profile from the next turn/);
 assert.equal(await readFile(commandOnlyRoster, "utf8"), independentAdvisor);
 
 const advisorRegistrations = [];
@@ -524,7 +524,7 @@ await verifierPlugin({
     advisorRegistrations.push("advisor presenter");
   },
 });
-assert.deepEqual(advisorRegistrations, []);
+assert.ok(!advisorRegistrations.some((event) => event.startsWith("advisor")));
 assert.equal(await readFile(commandOnlyRoster, "utf8"), independentAdvisor);
 
 assert.deepEqual(
@@ -537,7 +537,7 @@ assert.deepEqual(manualVerifier.getArgumentCompletions("wa"), []);
 await manualVerifier.handler("status", commandOnlyCtx);
 const commandOnlyStatus = registrations.messages.at(-1);
 assert.equal(commandOnlyStatus.options.triggerTurn, false);
-assert.match(commandOnlyStatus.message.content, /Verification here: On demand/);
+assert.match(commandOnlyStatus.message.content, /Profile mode: command-only/);
 assert.doesNotMatch(commandOnlyStatus.message.content, /incomplete|Advisor activity|Advisor guidance/);
 
 await manualVerifier.handler("run publisher-registry:check --tier budget", commandOnlyCtx);
