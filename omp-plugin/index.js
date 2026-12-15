@@ -315,20 +315,20 @@ export default async function verifierPlugin(pi) {
 
         try {
           const status = await collectGlobalVerifierStatus({ agentDir });
-          let budgetHere = false;
-          let budgetScopeUnavailable = false;
-          if (active.mode === "automatic" && ctx.agent?.kind !== "sub" && ["tui", "rpc"].includes(ctx.mode)) {
-            try {
-              budgetHere = Boolean(await automaticBudgetCheckout(cwd, active.projectRoots));
-            } catch {
-              budgetScopeUnavailable = true;
+          let automaticChecks = "off";
+          if (active.mode === "automatic") {
+            if (ctx.agent?.kind === "sub" || !["tui", "rpc"].includes(ctx.mode)) {
+              automaticChecks = "unsupported-session";
+            } else {
+              try {
+                const checkout = await automaticBudgetCheckout(cwd, active.projectRoots);
+                automaticChecks = checkout ? "enabled" : "unselected";
+              } catch {
+                automaticChecks = "unresolved";
+              }
             }
           }
-          return showVerifierStatusReport(
-            pi,
-            ctx,
-            formatVerifierStatus(status, { details, active, budgetHere, budgetScopeUnavailable }),
-          );
+          return showVerifierStatusReport(pi, ctx, formatVerifierStatus(status, { details, active, automaticChecks }));
         } catch (error) {
           return ctx.ui.notify(
             `Verifier setup could not be read.\n${error.message}\nNext: Check access to the profile's Verifier settings and setup, then retry.`,

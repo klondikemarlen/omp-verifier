@@ -1,28 +1,37 @@
 import { formatRunTimings, formatVerificationResults } from "#root/omp-plugin/reporters.js";
 import packageManifest from "../package.json" with { type: "json" };
 
-export function formatVerifierStatus(status, { active, budgetHere, budgetScopeUnavailable, details = false }) {
+export function formatVerifierStatus(status, { active, automaticChecks, details = false }) {
   const { mode, modeError, generation } = status;
   const activeMode = active.mode;
+  const restartPending =
+    !modeError && (mode !== activeMode || JSON.stringify(status.projectRoots) !== JSON.stringify(active.projectRoots));
   const lines = [];
 
-  if (budgetHere) {
+  if (automaticChecks === "enabled") {
     lines.push("Automatic checks: Formatting and lint after edits (no model)");
   } else {
     lines.push("Verification here: On demand (/verifier run)");
-    if (activeMode === "automatic" && !budgetScopeUnavailable) {
-      lines.push("Automatic checks do not apply in this session and checkout.");
+    if (automaticChecks === "unselected") {
+      lines.push("Automatic checks: Off here (not in the active checkout selection).");
+      if (!restartPending && !modeError) {
+        lines.push("To enroll a Git checkout: /verifier mode automatic, then restart OMP.");
+      }
+    } else if (automaticChecks === "unsupported-session") {
+      lines.push("Automatic checks: Off in this type of OMP session.");
+    } else if (automaticChecks === "unresolved") {
+      lines.push("Automatic checks: Could not resolve the current checkout.");
+    } else if (activeMode === "command-only") {
+      lines.push("Automatic checks: Off (on-demand profile mode).");
     }
   }
   lines.push("Model review: On demand only");
 
-  if (budgetScopeUnavailable)
-    lines.push("Could not resolve the checkout for automatic checks. See /verifier status --details.");
   if (modeError) {
     lines.push("Saved mode unreadable. Use /verifier mode command-only, then restart OMP.");
-  } else if (mode !== activeMode || JSON.stringify(status.projectRoots) !== JSON.stringify(active.projectRoots)) {
+  } else if (restartPending) {
     const next = mode === activeMode ? "a changed automatic checkout selection" : mode;
-    lines.push(`Saved for the next OMP session: ${next}. Restart to apply.`);
+    lines.push(`Profile change pending: ${next}. Restart OMP to apply.`);
   }
   if (!generation.value) lines.push("Verification runtime unavailable. See /verifier generation status.");
 
@@ -34,7 +43,7 @@ export function formatVerifierStatus(status, { active, budgetHere, budgetScopeUn
   lines.push(
     `Loaded plugin: ${packageManifest.version}`,
     `Session mode: ${activeMode ?? "Unavailable"}`,
-    `Configured mode: ${mode ?? "Unavailable"}`,
+    `Saved profile mode: ${mode ?? "Unavailable"}`,
     ...(active.projectRoots ?? []).map((root) => `Active automatic checkout: ${root}`),
     ...(status.projectRoots ?? []).map((root) => `Saved automatic checkout: ${root}`),
   );
