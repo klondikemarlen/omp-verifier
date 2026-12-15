@@ -4,9 +4,8 @@ import { dirname, isAbsolute, join } from "node:path";
 
 import { atomicJson, readJson, withRuntimeLock } from "#root/bin/omp-verifier-runtime.mjs";
 import { deliveryGit } from "#root/omp-plugin/delivery-git.js";
-import { removeManagedVerifierSetup } from "#root/omp-plugin/managed-verifier-setup.js";
 
-export const verifierModes = ["command-only", "automatic", "advisor"];
+export const verifierModes = ["command-only", "automatic"];
 const usage = `mode [${verifierModes.join("|")}] (use mode automatic remove to opt this checkout out)`;
 
 export class InvalidVerifierMode extends Error {
@@ -25,13 +24,13 @@ export async function readVerifierMode(agentDir = process.env.PI_CODING_AGENT_DI
   try {
     mode = await readJson(path);
   } catch (error) {
-    if (error.code === "ENOENT") return { mode: "advisor" };
+    if (error.code === "ENOENT") return { mode: "command-only" };
     if (error instanceof SyntaxError)
       throw new InvalidVerifierMode(`Invalid saved verifier mode at ${path}.`, { cause: error });
 
     throw new InvalidVerifierMode(`Could not read verifier mode at ${path}: ${error.message}.`, { cause: error });
   }
-  if (mode === "advisor" || mode === "command-only") return { mode };
+  if (mode === "advisor" || mode === "command-only") return { mode: "command-only" };
   if (mode?.mode === "automatic" || mode?.mode === "automatic-budget") {
     const projectRoots = mode.projectRoots ?? [mode.projectRoot];
     if (
@@ -96,15 +95,6 @@ export async function verifierModeCommand(
     const lines = [`Verifier mode: ${savedMode}`];
     if (checkout) {
       lines.push(`${removing ? "Removed" : "Selected"} automatic checkout: ${checkout}`);
-    }
-    if (savedMode !== "advisor") {
-      try {
-        lines.push(...(await removeManagedVerifierSetup(agentDir)));
-      } catch (error) {
-        throw new Error(`Saved ${savedMode} mode, but managed advisor cleanup could not complete: ${error.message}.`, {
-          cause: error,
-        });
-      }
     }
     lines.push("Restart OMP for this mode to take effect.");
     return lines.join("\n");

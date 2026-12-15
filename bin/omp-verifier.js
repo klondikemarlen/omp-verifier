@@ -21,8 +21,7 @@ registerFindingsReportCommands(program);
 
 // The fresh session owns an existing review, not another coordinator run.
 program.hook("preAction", async (_program, command) => {
-  const oneShot = process.env.OMP_VERIFIER_ONE_SHOT_REQUEST;
-  const boundRequest = oneShot || process.env.OMP_VERIFIER_FRESH_REVIEWER;
+  const boundRequest = process.env.OMP_VERIFIER_ONE_SHOT_REQUEST;
   if (!boundRequest) return;
 
   const options = command.opts();
@@ -35,9 +34,8 @@ program.hook("preAction", async (_program, command) => {
     options.context?.length ||
     options.callerContext?.length ||
     options.externalContext?.length ||
-    (!oneShot && options.removeContext?.length) ||
     (requestPath !== boundRequest &&
-      !(oneShot && (await isOwnedReviewSuccessor({ cwd: process.cwd(), requestPath, initialPath: boundRequest }))))
+      !(await isOwnedReviewSuccessor({ cwd: process.cwd(), requestPath, initialPath: boundRequest })))
   ) {
     throw new Error(
       "Fresh reviewer may only inspect or evaluate its handed-off request; return to the owning session for renewal",

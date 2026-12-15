@@ -11,7 +11,12 @@ import { promisify } from "node:util";
 import { activeGeneration, generationDirectory, withRuntimeLock } from "#root/bin/omp-verifier-runtime.mjs";
 
 import verifierPlugin from "#root/omp-plugin/index.js";
-import { activateGeneration, installRuntime, prepareGeneration, runtimePaths } from "#root/omp-plugin/runtime-generations.js";
+import {
+  activateGeneration,
+  installRuntime,
+  prepareGeneration,
+  runtimePaths,
+} from "#root/omp-plugin/runtime-generations.js";
 
 const execute = promisify(execFile);
 
@@ -56,14 +61,19 @@ async function provider(root, version, verificationDependencies) {
     },
   });
   await writeFile(join(directory, "runtime-dependency.txt"), "probe-dependency\n");
-  await writeFile(join(directory, "index.js"), `import { readFile } from 'node:fs/promises';
+  await writeFile(
+    join(directory, "index.js"),
+    `import { readFile } from 'node:fs/promises';
 export async function capturedVersion() {
   const dependencyName = (await readFile(new URL('./runtime-dependency.txt', import.meta.url), 'utf8')).trim();
   const { version } = await import(dependencyName);
   return version;
 }
-`);
-  await writeFile(join(directory, "version.mjs"), `import { access, writeFile } from 'node:fs/promises';
+`,
+  );
+  await writeFile(
+    join(directory, "version.mjs"),
+    `import { access, writeFile } from 'node:fs/promises';
 import { setTimeout } from 'node:timers/promises';
 import { capturedVersion } from './index.js';
 if (process.env.PROBE_GATE) {
@@ -78,7 +88,8 @@ process.stdout.write(JSON.stringify({
   status: 'PASS',
   summary: version,
 }));
-`);
+`,
+  );
   await writeFile(join(directory, "standard.md"), "# Value\nThe exported value must be positive.\n");
   await writeJson(join(directory, "contract.json"), {
     version: 1,
@@ -184,7 +195,7 @@ async function ready(path) {
   }
 }
 
-test("when a provider is reinstalled during two checks, both retain their original dynamic dependencies", async context => {
+test("when a provider is reinstalled during two checks, both retain their original dynamic dependencies", async (context) => {
   // Arrange
   const current = await fixture(context, {
     verificationDependencies: ["probe-dependency"],
@@ -208,13 +219,13 @@ test("when a provider is reinstalled during two checks, both retain their origin
   await rm(join(current.root, "plugins"), { recursive: true });
   await writeFile(gate, "continue");
   const results = await Promise.all([first, second]);
-  const versions = results.map(output => JSON.parse(output)[0].summary);
+  const versions = results.map((output) => JSON.parse(output)[0].summary);
 
   // Assert
   assert.deepEqual(versions, ["1.0.0", "1.0.0"]);
 });
 
-test("when a provider is reinstalled, its checks use only the selected dependency graph", async context => {
+test("when a provider is reinstalled, its checks use only the selected dependency graph", async (context) => {
   // Arrange
   const current = await fixture(context, {
     verificationDependencies: ["probe-dependency", "probe-optional"],
@@ -234,10 +245,12 @@ test("when a provider is reinstalled, its checks use only the selected dependenc
   const dependencies = join(directory, "node_modules", "probe-provider", "node_modules");
   const snapshots = join(directory, "packages");
   const packageIds = await readdir(snapshots);
-  const capturedPackages = await Promise.all(packageIds.map(async id => {
-    const contents = await readFile(join(snapshots, id, "package.json"), "utf8");
-    return JSON.parse(contents).name;
-  }));
+  const capturedPackages = await Promise.all(
+    packageIds.map(async (id) => {
+      const contents = await readFile(join(snapshots, id, "package.json"), "utf8");
+      return JSON.parse(contents).name;
+    }),
+  );
 
   // Assert
   assert.equal(results[0].summary, "2.0.0");
@@ -248,12 +261,19 @@ test("when a provider is reinstalled, its checks use only the selected dependenc
   });
 });
 
-test("when a provider omits dependency selection, its unused runtime dependency is still captured", async context => {
+test("when a provider omits dependency selection, its unused runtime dependency is still captured", async (context) => {
   // Arrange
   const current = await fixture(context);
 
   const directory = generationDirectory(current.paths.root, current.initial.id);
-  const unusedManifest = join(directory, "node_modules", "probe-provider", "node_modules", "probe-unused", "package.json");
+  const unusedManifest = join(
+    directory,
+    "node_modules",
+    "probe-provider",
+    "node_modules",
+    "probe-unused",
+    "package.json",
+  );
   // Act
   const manifest = JSON.parse(await readFile(unusedManifest, "utf8"));
 
@@ -261,7 +281,7 @@ test("when a provider omits dependency selection, its unused runtime dependency 
   assert.equal(manifest.name, "probe-unused");
 });
 
-test("when an opted-in provider is also a dependency, its consumer can use the full dependency graph", async context => {
+test("when an opted-in provider is also a dependency, its consumer can use the full dependency graph", async (context) => {
   // Arrange
   const current = await fixture(context, {
     verificationDependencies: [],
@@ -288,13 +308,16 @@ test("when an opted-in provider is also a dependency, its consumer can use the f
       ],
     },
   });
-  await writeFile(join(consumer, "index.mjs"), `import { capturedVersion } from 'probe-provider';
+  await writeFile(
+    join(consumer, "index.mjs"),
+    `import { capturedVersion } from 'probe-provider';
 const version = await capturedVersion();
 process.stdout.write(JSON.stringify({
   status: 'PASS',
   summary: version,
 }));
-`);
+`,
+  );
   await writeJson(join(plugins, "package.json"), {
     name: "omp-plugins",
     dependencies: {
@@ -317,9 +340,12 @@ process.stdout.write(JSON.stringify({
 
   // Assert
   const initialDirectory = generationDirectory(current.paths.root, current.initial.id);
-  await assert.rejects(lstat(join(initialDirectory, "node_modules", "probe-provider", "node_modules", "probe-dependency")), {
-    code: "ENOENT",
-  });
+  await assert.rejects(
+    lstat(join(initialDirectory, "node_modules", "probe-provider", "node_modules", "probe-dependency")),
+    {
+      code: "ENOENT",
+    },
+  );
   assert.equal(results[0].summary, "1.0.0");
 
   const candidateDirectory = generationDirectory(current.paths.root, candidate.id);
@@ -329,7 +355,7 @@ process.stdout.write(JSON.stringify({
   assert.equal(cyclicManifest.name, "probe-provider");
 });
 
-test("when provider dependency selection is invalid, generation preparation rejects it", async context => {
+test("when provider dependency selection is invalid, generation preparation rejects it", async (context) => {
   // Arrange
   const current = await fixture(context);
   const manifestPath = join(current.providerPath, "package.json");
@@ -348,14 +374,17 @@ test("when provider dependency selection is invalid, generation preparation reje
       await writeJson(manifestPath, manifest);
 
       // Assert
-      await assert.rejects(prepareGeneration({
-        agentDir: current.agentDir,
-      }), /verificationDependencies/);
+      await assert.rejects(
+        prepareGeneration({
+          agentDir: current.agentDir,
+        }),
+        /verificationDependencies/,
+      );
     });
   }
 });
 
-test("when semantic command help is requested, the launcher does not require a review identity", async context => {
+test("when semantic command help is requested, the launcher does not require a review identity", async (context) => {
   // Arrange
   const current = await fixture(context);
 
@@ -368,7 +397,7 @@ test("when semantic command help is requested, the launcher does not require a r
   }
 });
 
-test("when inspecting one retained request, status shows readable diagnostics from current and older coordinators", async t => {
+test("when inspecting one retained request, status shows readable diagnostics from current and older coordinators", async (t) => {
   // Arrange
   const current = await fixture(t, { agentDirectoryName: "agent  profile" });
   const [prepared] = JSON.parse(await current.cli(["verify", "probe:semantic"]));
@@ -388,7 +417,11 @@ test("when inspecting one retained request, status shows readable diagnostics fr
     await verifierCommand.handler(`status ${request}`, {
       cwd: current.project,
       hasUI: true,
-      ui: { notify(message) { output = message; } },
+      ui: {
+        notify(message) {
+          output = message;
+        },
+      },
     });
     return output;
   }
@@ -401,14 +434,20 @@ test("when inspecting one retained request, status shows readable diagnostics fr
 
   // Reproduce the old generation's JSON response while retaining the real request lookup.
   const coordinatorDirectory = join(
-    generationDirectory(current.paths.root, current.initial.id), "node_modules", "omp-verifier", "bin",
+    generationDirectory(current.paths.root, current.initial.id),
+    "node_modules",
+    "omp-verifier",
+    "bin",
   );
   const coordinator = join(coordinatorDirectory, "omp-verifier.js");
   await copyFile(coordinator, join(coordinatorDirectory, "retained-cli.js"));
-  await writeFile(coordinator, `
+  await writeFile(
+    coordinator,
+    `
     if (process.argv[2] === "diagnostics") process.argv[5] = "json";
     await import("./retained-cli.js");
-  `);
+  `,
+  );
 
   const legacyStatus = await showRequestStatus(requestPath);
   assert.match(legacyStatus, /^Semantic — PENDING \(probe:semantic\)/);
@@ -416,7 +455,7 @@ test("when inspecting one retained request, status shows readable diagnostics fr
   assert.ok(legacyStatus.includes(`Current request: ${requestId}`));
 });
 
-test("when installation refreshes an obsolete launcher, command help works without replacing its active generation", async context => {
+test("when installation refreshes an obsolete launcher, command help works without replacing its active generation", async (context) => {
   // Arrange
   const current = await fixture(context);
   await writeFile(current.paths.launcher, "process.exit(42);\n");
@@ -430,7 +469,7 @@ test("when installation refreshes an obsolete launcher, command help works witho
   assert.equal(installed.id, current.initial.id);
 });
 
-test("when a review handle is shortened between pages, retrying the exact footer advances the original request", async context => {
+test("when a review handle is shortened between pages, retrying the exact footer advances the original request", async (context) => {
   // Arrange
   const current = await fixture(context);
   for (const name of ["first", "second", "third"]) {
@@ -462,7 +501,7 @@ test("when a review handle is shortened between pages, retrying the exact footer
     ["diagnostics", `${requestId}\n`],
     ["diagnostics", `${requestId[0] === "0" ? "1" : "0"}${requestId.slice(1)}`],
   ];
-  const failures = await Promise.allSettled(invalidCommands.map(args => current.cli(args)));
+  const failures = await Promise.allSettled(invalidCommands.map((args) => current.cli(args)));
 
   const afterInvalidCommands = JSON.parse(await current.cli(["diagnostics", path]));
 
@@ -499,7 +538,7 @@ test("when a review handle is shortened between pages, retrying the exact footer
   assert.equal(renewedDiagnostics.lineage.predecessors[0].packets[0].uniquePages, 2);
 });
 
-test("when a complete request belongs to another runtime, its own launcher can still read it", async context => {
+test("when a complete request belongs to another runtime, its own launcher can still read it", async (context) => {
   // Arrange
   const current = await fixture(context);
   const prepared = JSON.parse(await current.cli(["verify", "probe:semantic"]));
@@ -512,7 +551,7 @@ test("when a complete request belongs to another runtime, its own launcher can s
   const foreignFailure = await execute(process.execPath, [otherPaths.launcher, "review", path], {
     cwd: current.project,
     timeout: 30_000,
-  }).catch(error => error);
+  }).catch((error) => error);
   const reported = JSON.parse(await current.cli(["review", path]))[0];
 
   // Assert
@@ -523,7 +562,7 @@ test("when a complete request belongs to another runtime, its own launcher can s
   assert.equal(reported.reviewRequest.requestId, requestId);
 });
 
-test("when the generation for a complete request is missing, the launcher reports a generation blocker", async context => {
+test("when the generation for a complete request is missing, the launcher reports a generation blocker", async (context) => {
   // Arrange
   const current = await fixture(context);
   const prepared = JSON.parse(await current.cli(["verify", "probe:semantic"]));
@@ -537,7 +576,7 @@ test("when the generation for a complete request is missing, the launcher report
   });
 
   // Act
-  const failure = await current.cli(["review", path]).catch(error => error);
+  const failure = await current.cli(["review", path]).catch((error) => error);
 
   // Assert
   assert.equal(failure.code, 1);
@@ -545,7 +584,7 @@ test("when the generation for a complete request is missing, the launcher report
   assert.match(failure.stderr, /^BLOCKED verifier:generation$/m);
 });
 
-test("when a retained generation's checkout cache is a symlink, it is ignored during UUID lookup", async context => {
+test("when a retained generation's checkout cache is a symlink, it is ignored during UUID lookup", async (context) => {
   // Arrange
   const current = await fixture(context);
   const [prepared] = JSON.parse(await current.cli(["verify", "probe:semantic"]));
@@ -569,7 +608,7 @@ test("when a retained generation's checkout cache is a symlink, it is ignored du
   assert.equal(diagnostics.currentId, requestId);
 });
 
-test("when two retained generations contain the exact request UUID, the launcher rejects ambiguity", async context => {
+test("when two retained generations contain the exact request UUID, the launcher rejects ambiguity", async (context) => {
   // Arrange
   const current = await fixture(context);
   const [original] = JSON.parse(await current.cli(["verify", "probe:semantic"]));
@@ -589,7 +628,7 @@ test("when two retained generations contain the exact request UUID, the launcher
   });
 });
 
-test("when another checkout uses a valid request ID, the launcher does not open the original review", async context => {
+test("when another checkout uses a valid request ID, the launcher does not open the original review", async (context) => {
   // Arrange
   const current = await fixture(context);
   const otherProject = join(current.root, "other-project");
@@ -598,23 +637,26 @@ test("when another checkout uses a valid request ID, the launcher does not open 
   const { requestId } = prepared.reviewRequest;
 
   // Act / Assert
-  await assert.rejects(execute(process.execPath, [current.paths.launcher, "diagnostics", requestId], {
-    cwd: otherProject,
-    timeout: 30_000,
-  }), {
-    code: 2,
-    stderr: /No exact review request UUID found in this checkout/,
-    stdout: "",
-  });
+  await assert.rejects(
+    execute(process.execPath, [current.paths.launcher, "diagnostics", requestId], {
+      cwd: otherProject,
+      timeout: 30_000,
+    }),
+    {
+      code: 2,
+      stderr: /No exact review request UUID found in this checkout/,
+      stdout: "",
+    },
+  );
 });
 
-test("when a fresh reviewer is bound to a request, it must keep using the handed-off path", async context => {
+test("when a one-shot reviewer is bound to a request, it must keep using the handed-off path", async (context) => {
   // Arrange
   const current = await fixture(context);
   const [original] = JSON.parse(await current.cli(["verify", "probe:semantic"]));
   const [replacement] = JSON.parse(await current.cli(["verify", "probe:semantic"]));
   const environment = {
-    OMP_VERIFIER_FRESH_REVIEWER: replacement.reviewRequest.path,
+    OMP_VERIFIER_ONE_SHOT_REQUEST: replacement.reviewRequest.path,
     OMP_VERIFIER_REQUEST_ID_ARGUMENT: "1",
   };
 
@@ -631,7 +673,7 @@ test("when a fresh reviewer is bound to a request, it must keep using the handed
   assert.ok(page.match(/^Next command: (.+)$/m)?.[1].includes(replacement.reviewRequest.path));
 });
 
-test("when an opted-in provider is reinstalled during semantic review, evaluation and reporting retain the original standard", async context => {
+test("when an opted-in provider is reinstalled during semantic review, evaluation and reporting retain the original standard", async (context) => {
   // Arrange
   const current = await fixture(context, {
     verificationDependencies: ["probe-dependency"],
@@ -642,12 +684,14 @@ test("when an opted-in provider is reinstalled during semantic review, evaluatio
   await activateGeneration(candidate.id, { agentDir: current.agentDir });
   const [active] = JSON.parse(await current.cli(["verify", "probe:semantic"]));
   await rm(join(current.root, "plugins"), { recursive: true });
-  const reviewSubdirectory = await execute(process.execPath, [
-    current.paths.launcher, "review", request.requestId, "--reporter", "text",
-  ], {
-    cwd: join(current.project, "src"),
-    timeout: 30_000,
-  });
+  const reviewSubdirectory = await execute(
+    process.execPath,
+    [current.paths.launcher, "review", request.requestId, "--reporter", "text"],
+    {
+      cwd: join(current.project, "src"),
+      timeout: 30_000,
+    },
+  );
   const page = reviewSubdirectory.stdout;
   const pageCount = Number(page.match(/Page index: 0 of (\d+)/)[1]);
   for (let index = 1; index < pageCount; index++) {
@@ -668,7 +712,9 @@ test("when an opted-in provider is reinstalled during semantic review, evaluatio
   };
 
   // Act
-  const result = JSON.parse(await current.cli(["evaluate", request.requestId, "--assessment", JSON.stringify(assessment)]))[0];
+  const result = JSON.parse(
+    await current.cli(["evaluate", request.requestId, "--assessment", JSON.stringify(assessment)]),
+  )[0];
   const reported = JSON.parse(await current.cli(["review", request.path]))[0];
   const activeDiagnostics = JSON.parse(await current.cli(["diagnostics", active.reviewRequest.requestId]));
 
@@ -683,7 +729,7 @@ test("when an opted-in provider is reinstalled during semantic review, evaluatio
   assert.equal(reported.status, "PASS");
 });
 
-test("when candidate contents change after preparation, activation preserves the working generation", async context => {
+test("when candidate contents change after preparation, activation preserves the working generation", async (context) => {
   // Arrange
   const current = await fixture(context);
   const candidate = await current.replacement();
@@ -705,7 +751,7 @@ test("when candidate contents change after preparation, activation preserves the
   assert.equal(result.generation.id, current.initial.id);
 });
 
-test("when the activation lock owner is interrupted, the working generation remains usable", async context => {
+test("when the activation lock owner is interrupted, the working generation remains usable", async (context) => {
   // Arrange
   const current = await fixture(context);
   const module = import.meta.resolve("#root/bin/omp-verifier-runtime.mjs");
@@ -727,7 +773,7 @@ await withRuntimeLock(${JSON.stringify(current.paths.root)}, async () => {
   assert.equal(result.summary, "1.0.0");
 });
 
-test("when finished generations are collected, the active artifact remains available", async context => {
+test("when finished generations are collected, the active artifact remains available", async (context) => {
   // Arrange
   const current = await fixture(context);
   const candidate = await current.replacement();

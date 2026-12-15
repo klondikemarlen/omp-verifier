@@ -34,14 +34,9 @@ Verifier output must be evidence-first:
 
 Current scope:
 
-- `/verifier` and `/verifier status` report setup, not live activity. `--details` includes advisor names, the active generation, and file paths.
-- `/verifier checks` and `/verifier verify` expose explicit manifest checks.
-- The installed `verifier:project-lint` manifest discovers and executes existing lint tooling for JavaScript/TypeScript, Ruby, Go, Python, and Shell; it does not provision tools.
-- `/verifier uninstall` removes only the marked verifier advisor block and unchanged generated guidance; it does not uninstall the package.
-- In advisor mode, plugin load preserves or restores OMP's stock `default` advisor, inserts `verifier` second with `bash`, and refreshes `<agent-dir>/verifier/WATCHDOG.md` with the installed coordinator path.
-- In command-only mode, keep manual commands and their runtime available without installing the managed advisor or injecting request guidance. Activation is independent of manual tier selection.
-- Automatic mode runs formatting and lint after a turn changes files in an opted-in checkout. It neither registers the advisor nor considers project-required or semantic reviews.
-- Advisor source checks apply to current PR/MR changes, not routine housekeeping. Resource verification is opt-in. `PASS`, `SUPPRESSED`, and no results stay silent; `FAIL` and `BLOCKED` use standard blocker advice.
-- Independent advisors remain untouched.
-- Plugin uninstall cleanup removes only the marked verifier advisor block and unchanged guidance file.
-- `WATCHDOG.md` is the generated-guidance template, not a user customization surface.
+- `/verifier status` reports whether automatic checks apply here. `--details` includes checkout selections and the active generation.
+- `/verifier checks` and `/verifier verify` expose declared checks. Semantic review requires explicit dispatch.
+- The installed `verifier:project-lint` manifest discovers existing lint tools for JavaScript/TypeScript, Ruby, Go, Python, and Shell. It does not provision tools.
+- Automatic mode runs formatting and lint after a turn changes files in an opted-in checkout. It does not run project-required or semantic reviews.
+- Startup removes only the retired marked advisor block and unchanged generated guidance. Independent advisors are untouched. OMP owns package install and uninstall.
+- `WATCHDOG.md` remains as a migration template for identifying unchanged legacy guidance, not a customization surface.

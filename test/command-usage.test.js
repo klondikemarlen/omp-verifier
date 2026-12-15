@@ -30,13 +30,10 @@ async function usageFixture(t) {
 
 async function loadVerifierCommand(agentDir, cwd) {
   const commands = new Map();
-  const events = new Map();
   await verifierPlugin({
     pi: { getAgentDir: () => agentDir },
     setLabel() {},
-    on(event, handler) {
-      events.set(event, handler);
-    },
+    on() {},
     registerCommand(name, command) {
       commands.set(name, command);
     },
@@ -46,8 +43,7 @@ async function loadVerifierCommand(agentDir, cwd) {
 
   return {
     complete: command.getArgumentCompletions,
-    beforeAgentStart: events.get("before_agent_start"),
-    async invoke(args, context = {}, confirm = () => false) {
+    async invoke(args, context = {}) {
       const notices = [];
       await command.handler(args, {
         cwd,
@@ -57,7 +53,6 @@ async function loadVerifierCommand(agentDir, cwd) {
           notify(message) {
             notices.push(message);
           },
-          confirm,
         },
         ...context,
       });
@@ -87,9 +82,9 @@ test("when completing verifier commands, shows everyday actions and finds mainte
   // Assert
   assert.deepEqual(
     menu.map((item) => item.label),
-    ["status", "verify", "checks", "mode", "tier", "uninstall", "demo"],
+    ["status", "verify", "checks", "mode", "tier", "demo"],
   );
-  for (const name of ["timings", "generation", "closeout", "waive"]) {
+  for (const name of ["timings", "generation", "closeout"]) {
     assert.deepEqual(
       command.complete(name.slice(0, 3)).map((item) => item.label),
       [name],
@@ -127,14 +122,14 @@ test("changing mode preserves usage counts from before the mode command", async 
         "implicit-status": 0,
         status: 0,
         checks: 2,
+        uninstall: 1,
+        waive: 1,
         verify: 0,
         tier: 1,
         timings: 0,
         demo: 0,
-        uninstall: 0,
         generation: 0,
         closeout: 0,
-        waive: 0,
       },
     }),
     { mode: 0o600 },
@@ -146,6 +141,7 @@ test("changing mode preserves usage counts from before the mode command", async 
   assert.match(output, /^checks: 2$/m);
   assert.match(output, /^tier: 1$/m);
   assert.match(output, /^mode: 1$/m);
+  assert.doesNotMatch(output, /^(uninstall|waive):/m);
 });
 
 test("when status is submitted across projects, reports explicit and implicit invocations separately", async (t) => {
@@ -179,12 +175,10 @@ test("when status is submitted across projects, reports explicit and implicit in
       "checks: 0",
       "mode: 0",
       "tier: 0",
-      "uninstall: 0",
       "timings: 0",
       "demo: 0",
       "generation: 0",
       "closeout: 0",
-      "waive: 0",
       "",
       "0 = not observed in this period. Status includes uses of this report.",
     ].join("\n"),
@@ -236,21 +230,6 @@ test("when status is invoked without an interactive UI, does not create usage st
   });
 });
 
-test("when automatic advisor work starts, does not create usage storage", async (t) => {
-  // Arrange
-  const { root, agentDir, usageDir } = await usageFixture(t);
-  const command = await loadVerifierCommand(agentDir, root);
-
-  // Act
-  await command.beforeAgentStart({ reason: "prompt", systemPrompt: [] }, { agentDir });
-  await runCli(root, agentDir, "automatic");
-
-  // Assert
-  await assert.rejects(stat(usageDir), {
-    code: "ENOENT",
-  });
-});
-
 test("when checks are listed through the direct CLI, does not create usage storage", async (t) => {
   // Arrange
   const { root, agentDir, usageDir } = await usageFixture(t);
@@ -262,35 +241,6 @@ test("when checks are listed through the direct CLI, does not create usage stora
   await assert.rejects(stat(usageDir), {
     code: "ENOENT",
   });
-});
-
-test("when a user cancels a waiver, counts the invocation in the usage report", async (t) => {
-  // Arrange
-  const { root, agentDir } = await usageFixture(t);
-  const command = await loadVerifierCommand(agentDir, root);
-  const sessionManager = { getSessionId: () => "private-session" };
-  const declineWaiver = () => false;
-
-  // Act
-  await command.invoke("waive private:gate --session", { sessionManager }, declineWaiver);
-  const output = await command.invoke("status --usage");
-
-  // Assert
-  assert.match(output, /^waive: 1$/m);
-});
-
-test("when a user cancels a waiver, reports that no waiver was granted", async (t) => {
-  // Arrange
-  const { root, agentDir } = await usageFixture(t);
-  const command = await loadVerifierCommand(agentDir, root);
-  const sessionManager = { getSessionId: () => "private-session" };
-  const declineWaiver = () => false;
-
-  // Act
-  const notice = await command.invoke("waive private:gate --session", { sessionManager }, declineWaiver);
-
-  // Assert
-  assert.equal(notice, "Verifier waiver not granted.");
 });
 
 test("when a recognized invocation carries raw arguments, persists only the fixed aggregate fields", async (t) => {
@@ -317,10 +267,8 @@ test("when a recognized invocation carries raw arguments, persists only the fixe
       mode: 0,
       timings: 0,
       demo: 0,
-      uninstall: 0,
       generation: 0,
       closeout: 0,
-      waive: 0,
     },
   });
 });

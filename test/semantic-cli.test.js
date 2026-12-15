@@ -14,10 +14,12 @@ const policySource = "export function positive(value) { if (value <= 0) throw ne
 
 async function createSemanticCliProject(t, { source, cost } = {}) {
   const root = await mkdtemp(join(tmpdir(), "omp-verifier-semantic-cli-"));
-  t.after(() => rm(root, {
-    recursive: true,
-    force: true,
-  }));
+  t.after(() =>
+    rm(root, {
+      recursive: true,
+      force: true,
+    }),
+  );
   const provider = join(root, "plugins", "node_modules", "publisher");
   const cacheDirectory = join(root, "private-cache");
   await mkdir(provider, {
@@ -66,7 +68,11 @@ async function createSemanticCliProject(t, { source, cost } = {}) {
   };
   execFileSync("git", ["init", "--quiet"], gitOptions);
   execFileSync("git", ["add", "."], gitOptions);
-  execFileSync("git", ["-c", "user.name=Verifier Tests", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", "baseline"], gitOptions);
+  execFileSync(
+    "git",
+    ["-c", "user.name=Verifier Tests", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", "baseline"],
+    gitOptions,
+  );
   const env = {
     ...process.env,
     PI_CODING_AGENT_DIR: join(root, "agent"),
@@ -113,7 +119,7 @@ async function cacheSnapshot(directory) {
   return snapshot;
 }
 
-test("a saved tier controls manual selection unless overridden for a single run", async t => {
+test("a saved tier controls manual selection unless overridden for a single run", async (t) => {
   const { run } = await createSemanticCliProject(t);
   const id = "publisher:alignment";
   assert.equal(run(["tier", "budget"]).status, 0);
@@ -127,7 +133,7 @@ test("a saved tier controls manual selection unless overridden for a single run"
   assert.equal(JSON.parse(run(["verify", id]).stdout)[0].status, "PENDING");
 });
 
-test("manual cost tiers skip unknown semantic costs until quality is explicitly requested", async t => {
+test("manual cost tiers skip unknown semantic costs until quality is explicitly requested", async (t) => {
   const { run, cacheDirectory } = await createSemanticCliProject(t, { cost: undefined });
   await mkdir(cacheDirectory, { mode: 0o700 });
   const id = "publisher:alignment";
@@ -143,22 +149,37 @@ test("manual cost tiers skip unknown semantic costs until quality is explicitly 
   assert.equal(request.payload.check.id, id);
 });
 
-test("when only a low-cost semantic provider matches, fast defaults defer it without producing a verdict", async t => {
+test("when only a low-cost semantic provider matches, fast defaults defer it without producing a verdict", async (t) => {
   // Arrange
   const { root, cacheDirectory, run } = await createSemanticCliProject(t, { cost: "low" });
   await mkdir(cacheDirectory, { mode: 0o700 });
   const tools = join(root, "tools");
   await mkdir(tools);
-  await writeFile(join(tools, "omp"), '#!/bin/sh\nprintf "Unexpected OMP launch\\n" > unexpected-reviewer.txt\nexit 1\n', { mode: 0o700 });
+  await writeFile(
+    join(tools, "omp"),
+    '#!/bin/sh\nprintf "Unexpected OMP launch\\n" > unexpected-reviewer.txt\nexit 1\n',
+    { mode: 0o700 },
+  );
   const base = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
   await writeFile(join(root, "src/policy.js"), policySource.replace("<= 0", "< 1"));
-  execFileSync("git", [
-    "-c", "user.name=Verifier Tests",
-    "-c", "user.email=test@example.com",
-    "-c", "commit.gpgsign=false",
-    "-c", "core.hooksPath=/dev/null",
-    "commit", "--quiet", "-am", "Change validation",
-  ], { cwd: root });
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=Verifier Tests",
+      "-c",
+      "user.email=test@example.com",
+      "-c",
+      "commit.gpgsign=false",
+      "-c",
+      "core.hooksPath=/dev/null",
+      "commit",
+      "--quiet",
+      "-am",
+      "Change validation",
+    ],
+    { cwd: root },
+  );
   const intent = await createRequestIntent({ sessionId: randomUUID(), prompt: "Review the published tip." });
   t.after(() => rm(dirname(intent.path), { recursive: true, force: true }));
 
@@ -173,9 +194,10 @@ test("when only a low-cost semantic provider matches, fast defaults defer it wit
   // Assert
   for (const result of [manual, tip, managedTip]) {
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(JSON.parse(result.stdout).map(({ id, status }) => [id, status]), [
-      ["publisher:alignment", "SUPPRESSED"],
-    ]);
+    assert.deepEqual(
+      JSON.parse(result.stdout).map(({ id, status }) => [id, status]),
+      [["publisher:alignment", "SUPPRESSED"]],
+    );
   }
   assert.deepEqual(await readdir(cacheDirectory), []);
   await assert.rejects(readFile(join(root, "unexpected-reviewer.txt")), { code: "ENOENT" });
@@ -191,7 +213,7 @@ for (const [selection, args] of [
   ["untiered", ["verify", "publisher:alignment"]],
   ["automatic", ["automatic", "src/policy.js"]],
 ]) {
-  test(`${selection} selection still prepares a provider check with a legacy numeric cost`, async t => {
+  test(`${selection} selection still prepares a provider check with a legacy numeric cost`, async (t) => {
     const { run } = await createSemanticCliProject(t, { cost: 1 });
     const [result] = JSON.parse(run(args).stdout);
     assert.equal(result.id, "publisher:alignment");
@@ -199,7 +221,7 @@ for (const [selection, args] of [
   });
 }
 
-test("balanced selection does not promote a legacy numeric cost to a recognized semantic tier", async t => {
+test("balanced selection does not promote a legacy numeric cost to a recognized semantic tier", async (t) => {
   const { run } = await createSemanticCliProject(t, { cost: 1 });
   const result = run(["verify", "publisher:alignment", "--tier", "balanced"]);
   assert.equal(JSON.parse(result.stdout)[0].status, "SUPPRESSED");
@@ -212,12 +234,14 @@ test("balanced verification requires a named check", () => {
 });
 
 test("budget verification rejects explicit model dispatch", () => {
-  const result = spawnSync(process.execPath, [cliPath, "verify", "--tier", "budget", "--model", "advisor"], { encoding: "utf8" });
+  const result = spawnSync(process.execPath, [cliPath, "verify", "--tier", "budget", "--model", "advisor"], {
+    encoding: "utf8",
+  });
   assert.equal(result.status, 2);
   assert.match(result.stderr, /Budget verification cannot use --model/);
 });
 
-test("when review inputs conflict or flags are irrelevant, request state does not advance", async t => {
+test("when review inputs conflict or flags are irrelevant, request state does not advance", async (t) => {
   // Arrange
   const fixture = await semanticCliFixture(t);
   const before = await cacheSnapshot(fixture.cacheDirectory);
@@ -249,7 +273,7 @@ test("when review inputs conflict or flags are irrelevant, request state does no
     reviewArguments.push(["--resume", "--reporter", "text", ...args]);
   }
   reviewArguments.push(["--resume"], ["--resume", "--reporter", "json"]);
-  const rejectedCommands = reviewArguments.map(args => ["review", requestPath, ...args]);
+  const rejectedCommands = reviewArguments.map((args) => ["review", requestPath, ...args]);
   rejectedCommands.push(
     ["evaluate", requestPath, "--assessment", "-", "--context", "src/first.js"],
     ["evaluate", requestPath, "--assessment", "-", "--continue"],
@@ -269,7 +293,7 @@ test("when review inputs conflict or flags are irrelevant, request state does no
   }
 });
 
-test("when a fresh reviewer attempts to renew its checkpoint, the original request remains current", async t => {
+test("when a bound reviewer attempts continuation renewal, the original request remains current", async (t) => {
   // Arrange
   const fixture = await semanticCliFixture(t);
   const before = await cacheSnapshot(fixture.cacheDirectory);
@@ -279,7 +303,7 @@ test("when a fresh reviewer attempts to renew its checkpoint, the original reque
     cwd: fixture.root,
     env: {
       ...process.env,
-      OMP_VERIFIER_FRESH_REVIEWER: fixture.request.path,
+      OMP_VERIFIER_ONE_SHOT_REQUEST: fixture.request.path,
       OMP_VERIFIER_SEMANTIC_CACHE: fixture.cacheDirectory,
     },
     encoding: "utf8",
@@ -291,28 +315,24 @@ test("when a fresh reviewer attempts to renew its checkpoint, the original reque
   assert.deepEqual(await cacheSnapshot(fixture.cacheDirectory), before);
 });
 
-test("when context options repeat, both selectors and citation coordinates survive review", async t => {
+test("when context options repeat, both selectors and citation coordinates survive review", async (t) => {
   // Arrange
   const fixture = await semanticCliFixture(t);
   const selectors = ["src/first.js", "src/second.js"];
 
   // Act
-  const reviewed = fixture.run([
-    "review", fixture.request.path,
-    "--context", selectors[0],
-    "--context", selectors[1],
-  ]);
+  const reviewed = fixture.run(["review", fixture.request.path, "--context", selectors[0], "--context", selectors[1]]);
 
   // Assert
   assert.equal(reviewed.status, 0, reviewed.stderr);
   const result = JSON.parse(reviewed.stdout)[0];
   assert.deepEqual(result.reviewRequest.scope.contextPaths, selectors);
   assert.notEqual(result.reviewRequest.requestId, fixture.request.requestId);
-  const changedCode = result.reviewRequest.context.changedCode.find(record => record.path === "src/policy.js");
+  const changedCode = result.reviewRequest.context.changedCode.find((record) => record.path === "src/policy.js");
   assert.equal(changedCode.content[1], policySource.trim());
 });
 
-test("when an assessment arrives on stdin, completion retains JSON and failure-only text behavior", async t => {
+test("when an assessment arrives on stdin, completion retains JSON and failure-only text behavior", async (t) => {
   // Arrange
   const fixture = await semanticCliFixture(t);
   const quote = policySource.trim();
@@ -333,9 +353,10 @@ test("when an assessment arrives on stdin, completion retains JSON and failure-o
 
   // Act
   const completed = fixture.run(["evaluate", fixture.request.path, "--assessment", "-"], assessmentInput);
-  const replay = fixture.run([
-    "evaluate", fixture.request.path, "--assessment", "-", "--reporter", "text", "--failures-only",
-  ], assessmentInput);
+  const replay = fixture.run(
+    ["evaluate", fixture.request.path, "--assessment", "-", "--reporter", "text", "--failures-only"],
+    assessmentInput,
+  );
   const diagnostics = fixture.run(["diagnostics", fixture.request.path, "--reporter", "json"]);
 
   // Assert
@@ -353,7 +374,7 @@ test("when an assessment arrives on stdin, completion retains JSON and failure-o
   });
 });
 
-test("after a fresh preparation, only its own request reports the final verdict and reviewed scope", async t => {
+test("after a fresh preparation, only its own request reports the final verdict and reviewed scope", async (t) => {
   // Arrange
   const fixture = await semanticCliFixture(t);
   const git = (...args) => execFileSync("git", ["-C", fixture.root, ...args], { encoding: "utf8" }).trim();
@@ -385,13 +406,16 @@ test("after a fresh preparation, only its own request reports the final verdict 
   assert.equal(review.status, 0, review.stderr);
 
   const assessmentStartedAt = Date.now();
-  const completed = fixture.run(["evaluate", renewedRequest.path, "--assessment", "-"], JSON.stringify({
-    requestId: renewedRequest.requestId,
-    status: "PASS",
-    summary: "The positive function rejects non-positive inputs.",
-    rationale: "The input <= 0 guard throws before returning the input.",
-    citations: [{ path: "src/policy.js", line: 1, quote }],
-  }));
+  const completed = fixture.run(
+    ["evaluate", renewedRequest.path, "--assessment", "-"],
+    JSON.stringify({
+      requestId: renewedRequest.requestId,
+      status: "PASS",
+      summary: "The positive function rejects non-positive inputs.",
+      rationale: "The input <= 0 guard throws before returning the input.",
+      citations: [{ path: "src/policy.js", line: 1, quote }],
+    }),
+  );
   const assessmentReturnedAt = Date.now();
   assert.equal(completed.status, 0, completed.stderr);
   assert.equal(JSON.parse(completed.stdout)[0].status, "PASS");
@@ -418,7 +442,10 @@ test("after a fresh preparation, only its own request reports the final verdict 
     assert.equal(Object.hasOwn(diagnostics, "checkLabel"), false);
     const { completedAt, scope } = diagnostics.settlement;
     assert.match(completedAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
-    assert.ok(Date.parse(completedAt) >= assessmentStartedAt && Date.parse(completedAt) <= assessmentReturnedAt, completedAt);
+    assert.ok(
+      Date.parse(completedAt) >= assessmentStartedAt && Date.parse(completedAt) <= assessmentReturnedAt,
+      completedAt,
+    );
     assert.deepEqual(scope, { mode: "changed-lines", reviewScope: "final", headCommit, baseCommit, comparisonCommit });
     assert.doesNotMatch(observed.stdout, /src\/policy|positive function/);
     assert.deepEqual(diagnostics.lineage.current.scope, scope);
@@ -435,21 +462,24 @@ test("after a fresh preparation, only its own request reports the final verdict 
 
   const settled = fixture.run(["diagnostics", renewedRequest.path, "--reporter", "text"]);
   assert.equal(settled.status, 0, settled.stderr);
-  assert.equal(settled.stdout, [
-    "Positive Validation — PASS (publisher:alignment)",
-    "  Retained verdict; freshness not checked",
-    "  Scope: cumulative final review",
-    `  Head: ${headCommit}`,
-    `  Base: ${baseCommit}`,
-    `  Comparison: ${comparisonCommit}`,
-    `  Current request: ${renewedRequest.requestId}`,
-    "",
-  ].join("\n"));
+  assert.equal(
+    settled.stdout,
+    [
+      "Positive Validation — PASS (publisher:alignment)",
+      "  Retained verdict; freshness not checked",
+      "  Scope: cumulative final review",
+      `  Head: ${headCommit}`,
+      `  Base: ${baseCommit}`,
+      `  Comparison: ${comparisonCommit}`,
+      `  Current request: ${renewedRequest.requestId}`,
+      "",
+    ].join("\n"),
+  );
 
   assert.deepEqual(await cacheSnapshot(fixture.cacheDirectory), before);
 });
 
-test("when a tip review is blocked, diagnostics report its retained verdict without failing the read", async t => {
+test("when a tip review is blocked, diagnostics report its retained verdict without failing the read", async (t) => {
   // Arrange
   const fixture = await semanticCliFixture(t);
   const git = (...args) => execFileSync("git", ["-C", fixture.root, ...args], { encoding: "utf8" }).trim();
@@ -463,12 +493,15 @@ test("when a tip review is blocked, diagnostics report its retained verdict with
   const request = JSON.parse(prepared.stdout)[0].reviewRequest;
   const review = fixture.run(["review", request.path, "--resume", "--reporter", "text"]);
   assert.equal(review.status, 0, review.stderr);
-  const completed = fixture.run(["evaluate", request.path, "--assessment", "-"], JSON.stringify({
-    requestId: request.requestId,
-    status: "BLOCKED",
-    summary: "Runtime evidence is unavailable.",
-    rationale: "The required service did not respond.",
-  }));
+  const completed = fixture.run(
+    ["evaluate", request.path, "--assessment", "-"],
+    JSON.stringify({
+      requestId: request.requestId,
+      status: "BLOCKED",
+      summary: "Runtime evidence is unavailable.",
+      rationale: "The required service did not respond.",
+    }),
+  );
   assert.equal(completed.status, 1, completed.stderr);
   assert.equal(JSON.parse(completed.stdout)[0].status, "BLOCKED");
 
@@ -477,19 +510,22 @@ test("when a tip review is blocked, diagnostics report its retained verdict with
 
   // Assert
   assert.equal(observed.status, 0, observed.stderr);
-  assert.equal(observed.stdout, [
-    "Positive Validation — BLOCKED (publisher:alignment)",
-    "  Retained verdict; freshness not checked",
-    "  Scope: tip review",
-    `  Head: ${headCommit}`,
-    `  Base: ${baseCommit}`,
-    `  Comparison: ${baseCommit}`,
-    `  Current request: ${request.requestId}`,
-    "",
-  ].join("\n"));
+  assert.equal(
+    observed.stdout,
+    [
+      "Positive Validation — BLOCKED (publisher:alignment)",
+      "  Retained verdict; freshness not checked",
+      "  Scope: tip review",
+      `  Head: ${headCommit}`,
+      `  Base: ${baseCommit}`,
+      `  Comparison: ${baseCommit}`,
+      `  Current request: ${request.requestId}`,
+      "",
+    ].join("\n"),
+  );
 });
 
-test("when a paged review renews twice, either handle exposes separate source-free delivery costs", async t => {
+test("when a paged review renews twice, either handle exposes separate source-free delivery costs", async (t) => {
   // Arrange
   const fixture = await semanticCliFixture(t, {
     source: policySource + "// PRIVATE_SOURCE_MARKER\n".repeat(1_300),
@@ -531,7 +567,10 @@ test("when a paged review renews twice, either handle exposes separate source-fr
   ]) {
     const observed = fixture.run(["diagnostics", path]);
     assert.equal(observed.status, 0, observed.stderr);
-    assert.doesNotMatch(observed.stdout, /PRIVATE_SOURCE_MARKER|src\/|positive function|export function|plugins|private-cache/);
+    assert.doesNotMatch(
+      observed.stdout,
+      /PRIVATE_SOURCE_MARKER|src\/|positive function|export function|plugins|private-cache/,
+    );
     const diagnostics = JSON.parse(observed.stdout);
     assert.equal(diagnostics.currentId, thirdId);
     assert.equal(diagnostics.status, "PENDING");
@@ -541,27 +580,63 @@ test("when a paged review renews twice, either handle exposes separate source-fr
     const { current, predecessors, requestedRelation, unavailablePredecessor } = diagnostics.lineage;
     assert.equal(requestedRelation, relation);
     assert.equal(unavailablePredecessor, null);
-    assert.deepEqual([current, ...predecessors].map(entry => ({
-      requestId: entry.requestId,
-      previousRequestId: entry.previousRequestId,
-      reason: entry.reason,
-      packets: entry.packets,
-    })), [
-      {
-        requestId: thirdId, previousRequestId: secondId, reason: "context-enrichment",
-        packets: [{ batchIndex: null, pages: pageCount(thirdPage), payloadBytes: payloadBytes(thirdPage), uniquePages: 1, repeatedPages: 1 }],
-      },
-      {
-        requestId: secondId, previousRequestId: firstId, reason: "context-enrichment",
-        packets: [{ batchIndex: null, pages: pageCount(secondPage), payloadBytes: payloadBytes(secondPage), uniquePages: 1, repeatedPages: 0 }],
-      },
-      {
-        requestId: firstId, previousRequestId: null, reason: "initial",
-        packets: [{ batchIndex: null, pages: pageCount(firstPage), payloadBytes: payloadBytes(firstPage), uniquePages: 1, repeatedPages: 1 }],
-      },
-    ]);
+    assert.deepEqual(
+      [current, ...predecessors].map((entry) => ({
+        requestId: entry.requestId,
+        previousRequestId: entry.previousRequestId,
+        reason: entry.reason,
+        packets: entry.packets,
+      })),
+      [
+        {
+          requestId: thirdId,
+          previousRequestId: secondId,
+          reason: "context-enrichment",
+          packets: [
+            {
+              batchIndex: null,
+              pages: pageCount(thirdPage),
+              payloadBytes: payloadBytes(thirdPage),
+              uniquePages: 1,
+              repeatedPages: 1,
+            },
+          ],
+        },
+        {
+          requestId: secondId,
+          previousRequestId: firstId,
+          reason: "context-enrichment",
+          packets: [
+            {
+              batchIndex: null,
+              pages: pageCount(secondPage),
+              payloadBytes: payloadBytes(secondPage),
+              uniquePages: 1,
+              repeatedPages: 0,
+            },
+          ],
+        },
+        {
+          requestId: firstId,
+          previousRequestId: null,
+          reason: "initial",
+          packets: [
+            {
+              batchIndex: null,
+              pages: pageCount(firstPage),
+              payloadBytes: payloadBytes(firstPage),
+              uniquePages: 1,
+              repeatedPages: 1,
+            },
+          ],
+        },
+      ],
+    );
     const [second, first] = predecessors;
-    for (const [entry, atDelivery] of [[first, firstTiming], [second, secondTiming]]) {
+    for (const [entry, atDelivery] of [
+      [first, firstTiming],
+      [second, secondTiming],
+    ]) {
       assert.equal(entry.timing.coordinatorMs, atDelivery.coordinatorMs);
       assert.equal(entry.timing.captureMs, atDelivery.captureMs);
       assert.equal(entry.timing.operations, atDelivery.operations);
@@ -580,11 +655,14 @@ test("when a paged review renews twice, either handle exposes separate source-fr
   assert.match(pending.stdout, /^Positive Validation — PENDING \(publisher:alignment\)$/m);
   assert.match(pending.stdout, /No retained verdict; freshness not checked/);
   assert.match(pending.stdout, new RegExp(`^  Current request: ${thirdId}$`, "m"));
-  assert.doesNotMatch(pending.stdout, /PRIVATE_SOURCE_MARKER|src\/|positive function|export function|plugins|private-cache/);
+  assert.doesNotMatch(
+    pending.stdout,
+    /PRIVATE_SOURCE_MARKER|src\/|positive function|export function|plugins|private-cache/,
+  );
   assert.deepEqual(await cacheSnapshot(fixture.cacheDirectory), before);
 });
 
-test("when diagnostics cannot read a request, private paths and source-bearing errors remain hidden", async t => {
+test("when diagnostics cannot read a request, private paths and source-bearing errors remain hidden", async (t) => {
   // Arrange
   const fixture = await semanticCliFixture(t);
   const privatePath = join(fixture.root, "private-customer-source-secret.json");
@@ -606,7 +684,7 @@ test("when diagnostics cannot read a request, private paths and source-bearing e
   assert.equal(text.stdout, "Diagnostics unavailable — check and verdict unknown\n");
 });
 
-test("when the user waives a pending semantic assessment, review leaves the saved evidence intact", async t => {
+test("when the user waives a pending semantic assessment, review leaves the saved evidence intact", async (t) => {
   // Arrange
   const fixture = await semanticCliFixture(t);
   const before = await cacheSnapshot(fixture.cacheDirectory);
@@ -618,14 +696,22 @@ test("when the user waives a pending semantic assessment, review leaves the save
     waiver: "publisher:alignment",
     waiverAuthorityId: authority.id,
   });
-  t.after(() => rm(dirname(intent.path), {
-    recursive: true,
-    force: true,
-  }));
+  t.after(() =>
+    rm(dirname(intent.path), {
+      recursive: true,
+      force: true,
+    }),
+  );
 
   // Act
   const result = fixture.run([
-    "review", fixture.request.path, "--resume", "--reporter", "text", "--request", intent.handle,
+    "review",
+    fixture.request.path,
+    "--resume",
+    "--reporter",
+    "text",
+    "--request",
+    intent.handle,
   ]);
 
   // Assert

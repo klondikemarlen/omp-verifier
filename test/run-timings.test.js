@@ -11,18 +11,24 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import { registerAdvisorCheckWidget } from "#root/omp-plugin/register-advisor-check-widget.js";
 import { installRuntime, runtimePaths } from "#root/omp-plugin/runtime-generations.js";
-import { readTimingHistory, saveTimingAssessment, saveTimingRun, watchAutomaticTiming } from "#root/omp-plugin/timing-history.js";
+import {
+  readTimingHistory,
+  saveTimingAssessment,
+  saveTimingRun,
+  watchAutomaticTiming,
+} from "#root/omp-plugin/timing-history.js";
 
 const cliPath = fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
 
 async function timingFixture(t) {
   const root = await mkdtemp(join(tmpdir(), "omp-verifier-run-timings-"));
-  t.after(() => rm(root, {
-    recursive: true,
-    force: true,
-  }));
+  t.after(() =>
+    rm(root, {
+      recursive: true,
+      force: true,
+    }),
+  );
   const cwd = join(root, "checkout");
   const agentDirectory = join(root, "agent");
   const packageDirectory = join(root, "plugins", "node_modules");
@@ -39,13 +45,16 @@ async function timingFixture(t) {
   };
 
   async function installChecks(verifications) {
-    await writeFile(join(provider, "package.json"), JSON.stringify({
-      name: "publisher",
-      omp: {
-        extensions: ["./index.js"],
-        verifications,
-      },
-    }));
+    await writeFile(
+      join(provider, "package.json"),
+      JSON.stringify({
+        name: "publisher",
+        omp: {
+          extensions: ["./index.js"],
+          verifications,
+        },
+      }),
+    );
   }
 
   function run(...args) {
@@ -134,7 +143,7 @@ async function readTimingsAfterFastCheck({ agentDirectory, run }, checkId, signa
       const report = run("timings", "--reporter", "json");
       assert.equal(report.status, 0, report.stderr);
       const records = JSON.parse(report.stdout);
-      if (records[0]?.checks.some(check => check.id === checkId && check.status === "PASS")) {
+      if (records[0]?.checks.some((check) => check.id === checkId && check.status === "PASS")) {
         return records;
       }
 
@@ -150,21 +159,26 @@ async function interruptInstalledRun(fixture, signal) {
   const { cwd, agentDirectory, provider, env, installChecks } = fixture;
   const checkId = "publisher:slow";
   const readyFile = "slow-check-started";
-  await installChecks([{
-    id: checkId,
-    label: "Slow check",
-    description: "Waits for the test to interrupt verification.",
-    entry: "./slow.mjs",
-    timeoutMs: 40_000,
-  }]);
-  await writeFile(join(provider, "slow.mjs"), `
+  await installChecks([
+    {
+      id: checkId,
+      label: "Slow check",
+      description: "Waits for the test to interrupt verification.",
+      entry: "./slow.mjs",
+      timeoutMs: 40_000,
+    },
+  ]);
+  await writeFile(
+    join(provider, "slow.mjs"),
+    `
 import { writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 
 await delay(150);
 await writeFile(${JSON.stringify(readyFile)}, "");
 await delay(30_000);
-`);
+`,
+  );
   await installRuntime(agentDirectory);
   const { launcher } = runtimePaths(agentDirectory);
   const child = spawn(process.execPath, [launcher, "verify", checkId], {
@@ -174,7 +188,7 @@ await delay(30_000);
     stdio: ["ignore", "pipe", "inherit"],
   });
   let stdout = "";
-  child.stdout.setEncoding("utf8").on("data", chunk => {
+  child.stdout.setEncoding("utf8").on("data", (chunk) => {
     stdout += chunk;
   });
   const timeout = AbortSignal.timeout(20_000);
@@ -207,7 +221,7 @@ await delay(30_000);
   }
 }
 
-test("when source changes between verify and automatic, history retains both outcomes without storing private input or output", async t => {
+test("when source changes between verify and automatic, history retains both outcomes without storing private input or output", async (t) => {
   // Arrange
   const { cwd, agentDirectory, provider, env, installChecks, run } = await timingFixture(t);
   const toolCallId = "private-native-tool-call-id";
@@ -215,14 +229,18 @@ test("when source changes between verify and automatic, history retains both out
   const updates = new EventEmitter();
   const checkId = "publisher:source";
   const sourcePath = "private-source.fixture";
-  await installChecks([{
-    id: checkId,
-    label: "Source check",
-    description: "Reports whether the source fixture was corrected.",
-    entry: "./private-command.mjs",
-    pathTriggers: [sourcePath],
-  }]);
-  await writeFile(join(provider, "private-command.mjs"), `
+  await installChecks([
+    {
+      id: checkId,
+      label: "Source check",
+      description: "Reports whether the source fixture was corrected.",
+      entry: "./private-command.mjs",
+      pathTriggers: [sourcePath],
+    },
+  ]);
+  await writeFile(
+    join(provider, "private-command.mjs"),
+    `
 import { appendFile, readFile } from "node:fs/promises";
 
 const source = await readFile(${JSON.stringify(sourcePath)}, "utf8");
@@ -236,14 +254,15 @@ const result = {
 };
 process.stdout.write(JSON.stringify(result));
 process.exitCode = isCorrected ? 0 : 1;
-`);
+`,
+  );
   execFileSync("git", ["init", "--quiet"], {
     cwd,
     env,
   });
   await writeFile(join(cwd, sourcePath), "private-source-before");
 
-  const dispose = await watchAutomaticTiming(agentDirectory, toolCallId, run => {
+  const dispose = await watchAutomaticTiming(agentDirectory, toolCallId, (run) => {
     if (run.coordinatorMs !== null) {
       updates.emit("finished", run);
     }
@@ -263,20 +282,24 @@ process.exitCode = isCorrected ? 0 : 1;
     recursive: true,
     withFileTypes: true,
   });
-  const storedContent = await Promise.all(storedEntries.filter(entry => entry.isFile()).map(entry =>
-    readFile(join(entry.parentPath, entry.name), "utf8"),
-  ));
+  const storedContent = await Promise.all(
+    storedEntries
+      .filter((entry) => entry.isFile())
+      .map((entry) => readFile(join(entry.parentPath, entry.name), "utf8")),
+  );
   const [observedRun] = await observedFinish;
 
   // Assert
   assert.equal(failed.status, 1, failed.stderr);
-  assert.deepEqual(JSON.parse(failed.stdout), [{
-    id: checkId,
-    status: "FAIL",
-    summary: "private-summary",
-    evidence: "private-source-before",
-    nextCheck: "private-next-check",
-  }]);
+  assert.deepEqual(JSON.parse(failed.stdout), [
+    {
+      id: checkId,
+      status: "FAIL",
+      summary: "private-summary",
+      evidence: "private-source-before",
+      nextCheck: "private-next-check",
+    },
+  ]);
   assert.equal(corrected.status, 0, corrected.stderr);
   assert.equal(corrected.stdout, "");
   assert.equal(report.status, 0, report.stderr);
@@ -289,7 +312,10 @@ process.exitCode = isCorrected ? 0 : 1;
 
   assert.doesNotMatch(report.stdout, /toolCallIdHash/);
   const runs = JSON.parse(report.stdout);
-  assert.deepEqual(runs.map(run => run.command), ["automatic", "verify"]);
+  assert.deepEqual(
+    runs.map((run) => run.command),
+    ["automatic", "verify"],
+  );
   const [newer, older] = runs;
   assert.notEqual(newer.id, older.id);
   assert.equal(observedRun.id, newer.id);
@@ -298,8 +324,14 @@ process.exitCode = isCorrected ? 0 : 1;
   assert.ok(Number.isSafeInteger(newer.startedAt));
   assert.ok(Number.isSafeInteger(older.startedAt));
   assert.ok(newer.startedAt >= older.startedAt);
-  assert.deepEqual(newer.checks.map(check => [check.id, check.status]), [[checkId, "PASS"]]);
-  assert.deepEqual(older.checks.map(check => [check.id, check.status]), [[checkId, "FAIL"]]);
+  assert.deepEqual(
+    newer.checks.map((check) => [check.id, check.status]),
+    [[checkId, "PASS"]],
+  );
+  assert.deepEqual(
+    older.checks.map((check) => [check.id, check.status]),
+    [[checkId, "FAIL"]],
+  );
   for (const run of runs) {
     assert.ok(run.checks[0].durationMs > 0);
     assert.ok(run.coordinatorMs >= run.checks[0].durationMs);
@@ -309,10 +341,10 @@ process.exitCode = isCorrected ? 0 : 1;
   }
 });
 
-test("when two verify checks overlap, wall time contains each check without adding their durations", async t => {
+test("when two verify checks overlap, wall time contains each check without adding their durations", async (t) => {
   // Arrange
   const { provider, installChecks, run } = await timingFixture(t);
-  const checks = ["first", "second"].map(name => ({
+  const checks = ["first", "second"].map((name) => ({
     id: `publisher:${name}`,
     label: name,
     description: "Synchronizes with the peer check before passing.",
@@ -320,8 +352,13 @@ test("when two verify checks overlap, wall time contains each check without addi
     timeoutMs: 12_000,
   }));
   await installChecks(checks);
-  for (const [name, peer] of [["first", "second"], ["second", "first"]]) {
-    await writeFile(join(provider, `${name}.mjs`), `
+  for (const [name, peer] of [
+    ["first", "second"],
+    ["second", "first"],
+  ]) {
+    await writeFile(
+      join(provider, `${name}.mjs`),
+      `
 import { existsSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -336,7 +373,8 @@ process.stdout.write(JSON.stringify({
   status: "PASS",
   summary: "Both checks reached the barrier.",
 }));
-`);
+`,
+    );
   }
 
   // Act
@@ -347,16 +385,19 @@ process.stdout.write(JSON.stringify({
   assert.equal(verified.status, 0, verified.stdout || verified.stderr);
   assert.equal(report.status, 0, report.stderr);
   const [record] = JSON.parse(report.stdout);
-  assert.deepEqual(record.checks.map(check => check.id).sort(), ["publisher:first", "publisher:second"]);
-  assert.deepEqual(record.checks.map(check => check.status), ["PASS", "PASS"]);
-  const durations = record.checks.map(check => check.durationMs);
-  assert.ok(durations.every(duration => duration > 0));
+  assert.deepEqual(record.checks.map((check) => check.id).sort(), ["publisher:first", "publisher:second"]);
+  assert.deepEqual(
+    record.checks.map((check) => check.status),
+    ["PASS", "PASS"],
+  );
+  const durations = record.checks.map((check) => check.durationMs);
+  assert.ok(durations.every((duration) => duration > 0));
   assert.ok(record.coordinatorMs >= Math.max(...durations));
   assert.ok(record.coordinatorMs < durations[0] + durations[1]);
   assert.equal(record.fullRunMs, record.coordinatorMs);
 });
 
-test("when a fast verify check finishes while another is gated, a separate timings reader sees both states on the same run", async t => {
+test("when a fast verify check finishes while another is gated, a separate timings reader sees both states on the same run", async (t) => {
   // Arrange
   const fixture = await timingFixture(t);
   const { cwd, env, provider, installChecks, run } = fixture;
@@ -387,13 +428,18 @@ test("when a fast verify check finishes while another is gated, a separate timin
       timeoutMs: slowTimeoutMs,
     },
   ]);
-  await writeFile(join(provider, "fast.mjs"), `
+  await writeFile(
+    join(provider, "fast.mjs"),
+    `
 process.stdout.write(JSON.stringify({
   status: "PASS",
   summary: "Fast check passed.",
 }));
-`);
-  await writeFile(join(provider, "gated.mjs"), `
+`,
+  );
+  await writeFile(
+    join(provider, "gated.mjs"),
+    `
 import { once } from "node:events";
 import { createConnection } from "node:net";
 
@@ -403,7 +449,8 @@ process.stdout.write(JSON.stringify({
   status: "PASS",
   summary: "Gated check passed.",
 }));
-`);
+`,
+  );
 
   // Act
   const timeout = AbortSignal.timeout(20_000);
@@ -418,7 +465,7 @@ process.stdout.write(JSON.stringify({
     stdio: ["ignore", "pipe", "inherit"],
   });
   let stdout = "";
-  child.stdout.setEncoding("utf8").on("data", chunk => {
+  child.stdout.setEncoding("utf8").on("data", (chunk) => {
     stdout += chunk;
   });
   const completion = once(child, "close", {
@@ -439,8 +486,8 @@ process.stdout.write(JSON.stringify({
     assert.equal(activeRun.coordinatorMs, null);
     assert.equal(activeRun.fullRunMs, null);
     assert.equal(activeRun.checks.length, 2);
-    const fast = activeRun.checks.find(check => check.id === fastId);
-    const slow = activeRun.checks.find(check => check.id === slowId);
+    const fast = activeRun.checks.find((check) => check.id === fastId);
+    const slow = activeRun.checks.find((check) => check.id === slowId);
     assert.equal(fast.status, "PASS");
     assert.ok(Number.isSafeInteger(fast.startedAt));
     assert.ok(fast.startedAt >= activeRun.startedAt);
@@ -475,8 +522,11 @@ process.stdout.write(JSON.stringify({
     assert.equal(finishedRun.id, activeRun.id);
     assert.equal(finishedRun.startedAt, activeRun.startedAt);
     assert.equal(finishedRun.checks.length, 2);
-    assert.deepEqual(finishedRun.checks.find(check => check.id === fastId), fast);
-    const finishedSlow = finishedRun.checks.find(check => check.id === slowId);
+    assert.deepEqual(
+      finishedRun.checks.find((check) => check.id === fastId),
+      fast,
+    );
+    const finishedSlow = finishedRun.checks.find((check) => check.id === slowId);
     assert.deepEqual(finishedSlow, {
       ...slow,
       status: "PASS",
@@ -491,23 +541,28 @@ process.stdout.write(JSON.stringify({
   }
 });
 
-test("when a check exhausts its execution budget, timings records an observed timeout without changing the verdict", async t => {
+test("when a check exhausts its execution budget, timings records an observed timeout without changing the verdict", async (t) => {
   // Arrange
   const { provider, installChecks, run } = await timingFixture(t);
   const id = "publisher:timeout";
   const timeoutMs = 500;
-  await installChecks([{
-    id,
-    label: "Timeout check",
-    description: "Cannot finish before the verifier's budget expires.",
-    entry: "./timeout.mjs",
-    timeoutMs,
-  }]);
-  await writeFile(join(provider, "timeout.mjs"), `
+  await installChecks([
+    {
+      id,
+      label: "Timeout check",
+      description: "Cannot finish before the verifier's budget expires.",
+      entry: "./timeout.mjs",
+      timeoutMs,
+    },
+  ]);
+  await writeFile(
+    join(provider, "timeout.mjs"),
+    `
 import { setTimeout as delay } from "node:timers/promises";
 
 await delay(30_000);
-`);
+`,
+  );
 
   // Act
   const verified = run("verify", id);
@@ -515,11 +570,13 @@ await delay(30_000);
 
   // Assert
   assert.equal(verified.status, 1, verified.stderr);
-  assert.deepEqual(JSON.parse(verified.stdout), [{
-    id,
-    status: "BLOCKED",
-    summary: "Verification timed out",
-  }]);
+  assert.deepEqual(JSON.parse(verified.stdout), [
+    {
+      id,
+      status: "BLOCKED",
+      summary: "Verification timed out",
+    },
+  ]);
   assert.equal(report.status, 0, report.stderr);
   const [record] = JSON.parse(report.stdout);
   assert.equal(record.checks.length, 1);
@@ -535,7 +592,7 @@ await delay(30_000);
   assert.ok(durationMs > 0);
 });
 
-test("when no automatic check is selected and a manual ID is unknown, history shows no invented check runtime", async t => {
+test("when no automatic check is selected and a manual ID is unknown, history shows no invented check runtime", async (t) => {
   // Arrange
   const { run } = await timingFixture(t);
   const unknownId = "publisher:private-selector";
@@ -549,24 +606,31 @@ test("when no automatic check is selected and a manual ID is unknown, history sh
   assert.equal(empty.status, 0, empty.stderr);
   assert.equal(empty.stdout, "");
   assert.equal(unknown.status, 1, unknown.stderr);
-  assert.deepEqual(JSON.parse(unknown.stdout), [{
-    id: unknownId,
-    status: "BLOCKED",
-    summary: "Verification check is not installed",
-  }]);
+  assert.deepEqual(JSON.parse(unknown.stdout), [
+    {
+      id: unknownId,
+      status: "BLOCKED",
+      summary: "Verification check is not installed",
+    },
+  ]);
   assert.equal(report.status, 0, report.stderr);
   const runs = JSON.parse(report.stdout);
-  assert.deepEqual(runs.map(run => run.command), ["verify", "automatic"]);
+  assert.deepEqual(
+    runs.map((run) => run.command),
+    ["verify", "automatic"],
+  );
   const [blocked, unselected] = runs;
-  assert.deepEqual(blocked.checks, [{
-    id: "unidentified",
-    status: "BLOCKED",
-    durationMs: null,
-  }]);
+  assert.deepEqual(blocked.checks, [
+    {
+      id: "unidentified",
+      status: "BLOCKED",
+      durationMs: null,
+    },
+  ]);
   assert.deepEqual(unselected.checks, []);
 });
 
-test("when the installed launcher receives SIGTERM, history reports observed cancellation without a verdict", async t => {
+test("when the installed launcher receives SIGTERM, history reports observed cancellation without a verdict", async (t) => {
   // Arrange
   const fixture = await timingFixture(t);
 
@@ -593,7 +657,7 @@ test("when the installed launcher receives SIGTERM, history reports observed can
   assert.doesNotMatch(text.stdout, /Coordinator finish not observed/);
 });
 
-test("when SIGKILL leaves no cancellation witness, history keeps the finish unknown", async t => {
+test("when SIGKILL leaves no cancellation witness, history keeps the finish unknown", async (t) => {
   // Arrange
   const fixture = await timingFixture(t);
 
@@ -627,7 +691,7 @@ test("when SIGKILL leaves no cancellation witness, history keeps the finish unkn
   assert.deepEqual(later, record);
 });
 
-test("when cancellation is immediate, history preserves zero elapsed milliseconds", async t => {
+test("when cancellation is immediate, history preserves zero elapsed milliseconds", async (t) => {
   // Arrange
   const { cwd, useTimingStore } = await timingFixture(t);
   useTimingStore();
@@ -651,7 +715,7 @@ test("when cancellation is immediate, history preserves zero elapsed millisecond
   assert.equal(record.fullRunMs, null);
 });
 
-test("when cancellation metadata is incomplete or contradictory, history rejects the observation", async t => {
+test("when cancellation metadata is incomplete or contradictory, history rejects the observation", async (t) => {
   // Arrange
   const { cwd, useTimingStore } = await timingFixture(t);
   useTimingStore();
@@ -695,14 +759,18 @@ test("when cancellation metadata is incomplete or contradictory, history rejects
 
   // Act and Assert
   for (const observation of invalidObservations) {
-    await assert.rejects(saveTimingRun(cwd, {
-      ...startedRun,
-      ...observation,
-    }), /Invalid verifier timing cancellation/, JSON.stringify(observation));
+    await assert.rejects(
+      saveTimingRun(cwd, {
+        ...startedRun,
+        ...observation,
+      }),
+      /Invalid verifier timing cancellation/,
+      JSON.stringify(observation),
+    );
   }
 });
 
-test("when more than ten runs exist, the CLI defaults to the ten newest in the current checkout", async t => {
+test("when more than ten runs exist, the CLI defaults to the ten newest in the current checkout", async (t) => {
   // Arrange
   const { cwd, agentDirectory, run, useTimingStore } = await timingFixture(t);
   useTimingStore();
@@ -735,12 +803,18 @@ test("when more than ten runs exist, the CLI defaults to the ten newest in the c
 
   // Assert
   assert.equal(report.status, 0, report.stderr);
-  assert.deepEqual(JSON.parse(report.stdout).map(record => record.id), ids.slice(1).reverse());
+  assert.deepEqual(
+    JSON.parse(report.stdout).map((record) => record.id),
+    ids.slice(1).reverse(),
+  );
   assert.equal(limited.status, 0, limited.stderr);
-  assert.deepEqual(JSON.parse(limited.stdout).map(record => record.id), [ids.at(-1)]);
+  assert.deepEqual(
+    JSON.parse(limited.stdout).map((record) => record.id),
+    [ids.at(-1)],
+  );
 });
 
-test("when a semantic check is pending, only its matching terminal assessment completes the run", async t => {
+test("when a semantic check is pending, only its matching terminal assessment completes the run", async (t) => {
   // Arrange
   const { cwd, useTimingStore } = await timingFixture(t);
   useTimingStore();
@@ -752,12 +826,14 @@ test("when a semantic check is pending, only its matching terminal assessment co
     startedAt,
     coordinatorMs: 20,
     generation: null,
-    checks: [{
-      id: "publisher:semantic",
-      status: "PENDING",
-      durationMs: 15,
-      requestId,
-    }],
+    checks: [
+      {
+        id: "publisher:semantic",
+        status: "PENDING",
+        durationMs: 15,
+        requestId,
+      },
+    ],
   });
 
   // Act
@@ -784,7 +860,7 @@ test("when a semantic check is pending, only its matching terminal assessment co
   assert.equal(finished.checks[0].finalStatus, "FAIL");
 });
 
-test("automatic CLI and advisor widget show a current repair, then withdraw it before a gated sibling returns", async t => {
+test("when source changes during a gated sibling check, the CLI withdraws the provisional repair", async (t) => {
   // Arrange
   const { cwd, agentDirectory, env, provider, installChecks, run } = await timingFixture(t);
   const timeout = AbortSignal.timeout(10_000);
@@ -818,7 +894,9 @@ test("automatic CLI and advisor widget show a current repair, then withdraw it b
       pathTriggers: ["sibling.js"],
     },
   ]);
-  await writeFile(join(provider, "repair.mjs"), `
+  await writeFile(
+    join(provider, "repair.mjs"),
+    `
 process.stdout.write(JSON.stringify({
   status: "FAIL",
   summary: "\\u001b[31mRemove the duplicated assignment.\\u001b[0m\\nPRIVATE-SUMMARY-DETAIL",
@@ -826,64 +904,41 @@ process.stdout.write(JSON.stringify({
   nextCheck: "Keep only the first assignment.\\nPRIVATE-REPAIR-DETAIL",
 }));
 process.exitCode = 1;
-`);
-  await writeFile(join(provider, "gated.mjs"), `
+`,
+  );
+  await writeFile(
+    join(provider, "gated.mjs"),
+    `
 import { once } from "node:events";
 import { createConnection } from "node:net";
 
 const gate = createConnection(${JSON.stringify(socketPath)});
 await once(gate, "end");
 process.stdout.write(JSON.stringify({ status: "PASS", summary: "Sibling passed." }));
-`);
+`,
+  );
 
-  const handlers = new Map();
-  registerAdvisorCheckWidget({
-    on(event, handler) {
-      handlers.set(event, handler);
+  const verified =
+    /Provisional finding · publisher:repair · source\.js:7:3 · Remove the duplicated assignment\. · Next: Keep only the first assignment\./;
+  const child = spawn(
+    process.execPath,
+    [cliPath, "automatic", source, "sibling.js", "--progress", "--reporter", "json"],
+    {
+      cwd,
+      env,
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
     },
-  });
-  const widgetUpdates = new EventEmitter();
-  const widgetLines = new Map();
-  const rendered = [];
-  const ctx = {
-    agent: { name: "advisor" },
-    hasUI: true,
-    mode: "tui",
-    agentDir: agentDirectory,
-    ui: {
-      setWidget(key, lines) {
-        widgetLines.set(key, lines?.[0]);
-        rendered.push([key, lines?.[0]]);
-        widgetUpdates.emit("line", lines?.[0]);
-      },
-    },
-  };
-  const call = {
-    toolName: "bash",
-    toolCallId,
-    input: { command: "omp-verifier automatic source.js sibling.js --progress" },
-  };
-  await handlers.get("tool_call")(call, ctx);
-  t.after(() => handlers.get("session_shutdown")());
-
-  const verified = /Provisional finding · publisher:repair · source\.js:7:3 · Remove the duplicated assignment\. · Next: Keep only the first assignment\./;
-  const earlyWidget = on(widgetUpdates, "line", { signal: timeout });
-  t.after(() => earlyWidget.return());
-  const child = spawn(process.execPath, [cliPath, "automatic", source, "sibling.js", "--progress", "--reporter", "json"], {
-    cwd,
-    env,
-    detached: true,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  );
   t.after(() => killProcessGroup(child.pid));
   const finished = once(child, "close", { signal: timeout });
   const cliUpdates = new EventEmitter();
   let stdout = "";
   let stderr = "";
-  child.stdout.setEncoding("utf8").on("data", chunk => {
+  child.stdout.setEncoding("utf8").on("data", (chunk) => {
     stdout += chunk;
   });
-  child.stderr.setEncoding("utf8").on("data", chunk => {
+  child.stderr.setEncoding("utf8").on("data", (chunk) => {
     stderr += chunk;
     cliUpdates.emit("output", stderr);
   });
@@ -893,9 +948,6 @@ process.stdout.write(JSON.stringify({ status: "PASS", summary: "Sibling passed."
   // Act: wait for actual progress and peer entry, without releasing the sibling.
   const [gate] = await connected;
   t.after(() => gate.destroy());
-  for await (const [line] of earlyWidget) {
-    if (verified.test(line ?? "")) break;
-  }
   for await (const [output] of cliObservations) {
     if (verified.test(output)) break;
   }
@@ -911,31 +963,25 @@ process.stdout.write(JSON.stringify({ status: "PASS", summary: "Sibling passed."
   assert.doesNotMatch(stderr, /PRIVATE-/);
   const timingDirectory = join(agentDirectory, "verifier", "timings", "runs");
   const privateFiles = await readdir(timingDirectory);
-  const companions = privateFiles.filter(name => name.endsWith(".progress"));
+  const companions = privateFiles.filter((name) => name.endsWith(".progress"));
   assert.equal(companions.length, 1);
   const privateFinding = join(timingDirectory, companions[0]);
   assert.equal((await stat(privateFinding)).mode & 0o077, 0);
   assert.doesNotMatch(await readFile(privateFinding, "utf8"), /PRIVATE-/);
-  for (const name of privateFiles.filter(entry => entry.endsWith(".json"))) {
+  for (const name of privateFiles.filter((entry) => entry.endsWith(".json"))) {
     assert.doesNotMatch(await readFile(join(timingDirectory, name), "utf8"), privateText);
   }
 
   await writeFile(join(cwd, "unrelated.js"), "does not belong to either scope");
   // Allow the local metadata observer to run before checking for an unwanted withdrawal.
   await delay(500, undefined, { signal: timeout });
-  assert.match([...widgetLines.values()][0], verified);
   assert.doesNotMatch(stderr, /withdrawn/);
 
   // Act: edit the observed file while its sibling is still pending.
-  const withdrawalWidgets = on(widgetUpdates, "line", { signal: timeout });
   const withdrawalCLI = on(cliUpdates, "output", { signal: timeout });
-  t.after(() => withdrawalWidgets.return());
   t.after(() => withdrawalCLI.return());
   for (const revision of ["second revision", "third revision", "fourth revision"]) {
     await writeFile(join(cwd, source), revision);
-  }
-  for await (const [line] of withdrawalWidgets) {
-    if (line?.startsWith("Check publisher:gated started")) break;
   }
   for await (const [output] of withdrawalCLI) {
     if (output.includes("Provisional finding withdrawn: selected inputs changed.")) break;
@@ -943,22 +989,21 @@ process.stdout.write(JSON.stringify({ status: "PASS", summary: "Sibling passed."
 
   assert.equal(child.exitCode, null);
   assert.equal(stdout, "");
-  assert.equal(rendered.filter(([, line]) => verified.test(line ?? "")).length, 1);
-  assert.equal(new Set(rendered.map(([key]) => key)).size, 1);
   assert.equal(stderr.match(/Provisional finding · publisher:repair/g)?.length, 1);
   gate.end();
   const [, signal] = await finished;
   assert.equal(signal, null);
-  await handlers.get("tool_result")(call, ctx);
-  assert.deepEqual([...widgetLines.values()], [undefined]);
 
   const results = JSON.parse(stdout);
-  assert.equal(results.find(result => result.id === "publisher:repair")?.status, "SUPERSEDED");
-  assert.equal(results.find(result => result.id === "publisher:gated")?.status, "PASS");
+  assert.equal(results.find((result) => result.id === "publisher:repair")?.status, "SUPERSEDED");
+  assert.equal(results.find((result) => result.id === "publisher:gated")?.status, "PASS");
   assert.doesNotMatch(stdout, privateText);
-  assert.ok((await readdir(timingDirectory)).every(name => !name.endsWith(".progress")));
+  assert.ok((await readdir(timingDirectory)).every((name) => !name.endsWith(".progress")));
   const finalTimings = run("timings", "--reporter", "json");
   assert.equal(finalTimings.status, 0, finalTimings.stderr);
-  assert.equal(JSON.parse(finalTimings.stdout)[0].checks.find(check => check.id === "publisher:repair")?.status, "FAIL");
+  assert.equal(
+    JSON.parse(finalTimings.stdout)[0].checks.find((check) => check.id === "publisher:repair")?.status,
+    "FAIL",
+  );
   assert.doesNotMatch(finalTimings.stdout, privateText);
 });
