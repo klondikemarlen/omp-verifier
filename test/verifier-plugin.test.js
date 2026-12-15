@@ -56,7 +56,10 @@ assert.equal(retainedStatus.message.attribution, "user");
 assert.equal(retainedStatus.options.triggerTurn, false);
 assert.match(retainedStatus.message.content, /^Verifier status\nProfile mode: command-only\n/);
 assert.match(retainedStatus.message.content, /Details: \/verifier status --details/);
-assert.match(retainedStatus.message.content, /Automatic checks: Off\. Run \/verifier run on demand\./);
+assert.match(
+  retainedStatus.message.content,
+  /Automatic checks: Off\nOn-demand tier: balanced\nRun on demand: \/verifier run/,
+);
 assert.doesNotMatch(
   retainedStatus.message.content,
   /Loaded plugin:|Generation ID:|Generation digest:|WATCHDOG|Advisor guidance:/,

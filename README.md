@@ -75,7 +75,7 @@ The preview is display-only: it runs no checks, sends no advisor messages, recor
 /verifier closeout review <handoff-id>
 ```
 
-`/verifier` and `/verifier status` show the shared profile mode and manual tier, and whether the current context can run automatic checks. Status does not say that any check ran or passed.
+`/verifier` and `/verifier status` show whether Automatic's fixed Budget checks apply here and the separate default tier for `/verifier run`. Status does not say that any check ran or passed. OMP's LSP formatting and diagnostics are separate: a language server can rewrite a file during `write` or `edit`, while Verifier checks the project's existing formatter and linter without rewriting changed files, including changes made through Bash.
 
 Use `/verifier status --details` for the loaded version and runtime generation. The loaded plugin and selected coordinator can have different versions. Type the start of a maintenance command (`timings`, `generation`, or `closeout`) to complete it.
 

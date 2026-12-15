@@ -4,13 +4,10 @@ import packageManifest from "../package.json" with { type: "json" };
 
 export function formatVerifierStatus(status, { automaticChecks, details = false }) {
   const { mode, modeError, generation, legacyCheckoutMode, manualTier } = status;
-  const lines = [
-    `Profile mode: ${mode ?? "Unavailable"}`,
-    `Manual tier: ${manualTier ?? "Unavailable (set it with /verifier tier)"}`,
-  ];
+  const lines = [`Profile mode: ${mode ?? "Unavailable"}`];
 
   if (automaticChecks === "enabled") {
-    lines.push("Automatic checks here: Formatting and lint after edits (no model)");
+    lines.push("Automatic checks here: Budget (formatting and lint; no model)");
   } else if (automaticChecks === "unsupported-session") {
     lines.push("Automatic checks here: Not supported in this type of OMP session.");
   } else if (automaticChecks === "no-checkout") {
@@ -18,9 +15,13 @@ export function formatVerifierStatus(status, { automaticChecks, details = false 
   } else if (automaticChecks === "unresolved") {
     lines.push("Automatic checks here: Could not resolve the current checkout.");
   } else {
-    lines.push("Automatic checks: Off. Run /verifier run on demand.");
+    lines.push("Automatic checks: Off");
   }
-  lines.push("Model review: On demand only");
+  lines.push(
+    `On-demand tier: ${manualTier ?? "Unavailable (set it with /verifier tier)"}`,
+    "Run on demand: /verifier run",
+    "Model review: On demand only",
+  );
 
   if (modeError) {
     lines.push("Saved mode unreadable. Use /verifier mode command-only.");
