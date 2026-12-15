@@ -15,12 +15,7 @@ const LARGE_HISTORICAL_SOURCE = [
   `//${"x".repeat(21)}`,
 ].join("\n");
 
-const PAGED_SOURCE_PATHS = [
-  "src/context-a.js",
-  "src/context-b.js",
-  "src/context-c.js",
-  "src/context-d.js",
-];
+const PAGED_SOURCE_PATHS = ["src/context-a.js", "src/context-b.js", "src/context-c.js", "src/context-d.js"];
 
 function reviewPageDetails(output) {
   const requestPath = output.match(/^Request path: (.+)$/m)?.[1];
@@ -56,14 +51,17 @@ function evaluateAssessment(fixture, requestPath, assessment, reporter) {
   );
 }
 
-async function preparationFixture(t, {
-  checkIds = ["publisher:alignment"],
-  includeBlockedCheck = false,
-  pagedReview = false,
-  policySource = POLICY_SOURCE,
-  changedPolicySource,
-  deletedSource = "export const obsolete = true;\n",
-} = {}) {
+async function preparationFixture(
+  t,
+  {
+    checkIds = ["publisher:alignment"],
+    includeBlockedCheck = false,
+    pagedReview = false,
+    policySource = POLICY_SOURCE,
+    changedPolicySource,
+    deletedSource = "export const obsolete = true;\n",
+  } = {},
+) {
   let pagedSourcePaths = [];
   if (pagedReview) {
     pagedSourcePaths = PAGED_SOURCE_PATHS;
@@ -92,14 +90,17 @@ async function preparationFixture(t, {
   const verifications = [];
   for (const id of checkIds) {
     const contract = `./${id.split(":")[1]}.json`;
-    await writeFile(join(provider, contract), JSON.stringify({
-      version: 1,
-      standardId: id,
-      source: "./standard.md",
-      gold: "The positive function rejects non-positive inputs.",
-      requiredContext: ["changed-code"],
-      rubric: [{ id: "validation", question: "Does positive enforce its input invariant?" }],
-    }));
+    await writeFile(
+      join(provider, contract),
+      JSON.stringify({
+        version: 1,
+        standardId: id,
+        source: "./standard.md",
+        gold: "The positive function rejects non-positive inputs.",
+        requiredContext: ["changed-code"],
+        rubric: [{ id: "validation", question: "Does positive enforce its input invariant?" }],
+      }),
+    );
     verifications.push({
       id,
       label: "Positive Validation",
@@ -110,13 +111,16 @@ async function preparationFixture(t, {
     });
   }
   if (includeBlockedCheck) {
-    await writeFile(join(provider, "blocked.mjs"), `
+    await writeFile(
+      join(provider, "blocked.mjs"),
+      `
 process.stdout.write(JSON.stringify({
   status: "BLOCKED",
   summary: "A required comparison base is unavailable.",
 }));
 process.exitCode = 1;
-`);
+`,
+    );
     verifications.push({
       id: "publisher:baseline",
       label: "Baseline",
@@ -125,14 +129,21 @@ process.exitCode = 1;
       pathTriggers: ["src/*.js"],
     });
   }
-  await writeFile(join(provider, "package.json"), JSON.stringify({
-    name: "publisher",
-    version: "1.0.0",
-    omp: { extensions: ["./index.js"], verifications },
-  }));
+  await writeFile(
+    join(provider, "package.json"),
+    JSON.stringify({
+      name: "publisher",
+      version: "1.0.0",
+      omp: { extensions: ["./index.js"], verifications },
+    }),
+  );
   execFileSync("git", ["init", "--quiet"], { cwd: root });
   execFileSync("git", ["add", "."], { cwd: root });
-  execFileSync("git", ["-c", "user.name=Verifier Tests", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", "baseline"], { cwd: root });
+  execFileSync(
+    "git",
+    ["-c", "user.name=Verifier Tests", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", "baseline"],
+    { cwd: root },
+  );
   if (changedPolicySource !== undefined) {
     await writeFile(join(root, "src", "policy.js"), changedPolicySource);
   }
@@ -144,24 +155,27 @@ process.exitCode = 1;
   return {
     root,
     provider,
-    run: (args, envOverrides) => spawnSync(process.execPath, [CLI, ...args], {
-      cwd: root,
-      encoding: "utf8",
-      env: { ...env, ...envOverrides },
-    }),
-    runInput: (args, input) => spawnSync(process.execPath, [CLI, ...args], {
-      cwd: root,
-      encoding: "utf8",
-      input,
-      env,
-    }),
-    runCommand: (command, input) => spawnSync(command, {
-      shell: true,
-      cwd: root,
-      encoding: "utf8",
-      input,
-      env,
-    }),
+    run: (args, envOverrides) =>
+      spawnSync(process.execPath, [CLI, ...args], {
+        cwd: root,
+        encoding: "utf8",
+        env: { ...env, ...envOverrides },
+      }),
+    runInput: (args, input) =>
+      spawnSync(process.execPath, [CLI, ...args], {
+        cwd: root,
+        encoding: "utf8",
+        input,
+        env,
+      }),
+    runCommand: (command, input) =>
+      spawnSync(command, {
+        shell: true,
+        cwd: root,
+        encoding: "utf8",
+        input,
+        env,
+      }),
     pagedSourcePaths,
   };
 }
@@ -170,24 +184,34 @@ async function githubTipFixture(t, initialPrompt = "Review the published tip.") 
   const { root, provider, run, runInput } = await preparationFixture(t, {
     changedPolicySource: POLICY_SOURCE.replace("value <= 0", "value < 1"),
   });
-  const git = (...args) => execFileSync("git", [
-    "-c", "user.name=Verifier Tests", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args,
-  ], { cwd: root, encoding: "utf8" }).trim();
+  const git = (...args) =>
+    execFileSync(
+      "git",
+      ["-c", "user.name=Verifier Tests", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args],
+      { cwd: root, encoding: "utf8" },
+    ).trim();
   const base = git("rev-parse", "HEAD");
   git("switch", "--quiet", "--create", "topic");
   git("branch", "-f", "main", base);
   git("commit", "--quiet", "-am", "Change validation");
   git("remote", "add", "origin", "https://github.com/example/project.git");
-  await writeFile(join(root, ".omp-verifier.json"), JSON.stringify({
-    requirements: [{ id: "publisher:alignment", path: "src/*.js" }],
-  }));
+  await writeFile(
+    join(root, ".omp-verifier.json"),
+    JSON.stringify({
+      requirements: [{ id: "publisher:alignment", path: "src/*.js" }],
+    }),
+  );
   const head = git("rev-parse", "HEAD");
   const tools = join(root, "tools");
   await mkdir(tools);
-  await writeFile(join(tools, "gh"), `#!/bin/sh
+  await writeFile(
+    join(tools, "gh"),
+    `#!/bin/sh
 if [ "$*" != "api --hostname github.com $VERIFIER_FIXTURE_PR_PATH" ]; then exit 1; fi
 printf '%s\\n' "$VERIFIER_FIXTURE_PR_RESPONSE"
-`, { mode: 0o700 });
+`,
+    { mode: 0o700 },
+  );
   const sessionId = randomUUID();
   function requestIntent(prompt) {
     return createRequestIntent({ sessionId, prompt });
@@ -196,9 +220,17 @@ printf '%s\\n' "$VERIFIER_FIXTURE_PR_RESPONSE"
   t.after(() => rm(dirname(intent.path), { recursive: true, force: true }));
 
   function automatic({
-    ref = base, targetBranch = "main", number = 42, observedTarget = targetBranch,
-    bindTarget = true, finalReview = false, generation, fresh = false,
-    request = intent.handle, reporter = "json", paths = [],
+    ref = base,
+    targetBranch = "main",
+    number = 42,
+    observedTarget = targetBranch,
+    bindTarget = true,
+    finalReview = false,
+    generation,
+    fresh = false,
+    request = intent.handle,
+    reporter = "json",
+    paths = [],
   } = {}) {
     const url = `https://github.com/example/project/pull/${number}`;
     const args = ["automatic", "--base", ref, "--request", request, "--github-pr", url, "--reporter", reporter];
@@ -211,7 +243,9 @@ printf '%s\\n' "$VERIFIER_FIXTURE_PR_RESPONSE"
       OMP_VERIFIER_GENERATION: generation && JSON.stringify(generation),
       VERIFIER_FIXTURE_PR_PATH: `repos/example/project/pulls/${number}`,
       VERIFIER_FIXTURE_PR_RESPONSE: JSON.stringify({
-        number, html_url: url, state: "open",
+        number,
+        html_url: url,
+        state: "open",
         base: { ref: observedTarget, sha: base, repo: { full_name: "example/project" } },
         head: { sha: head, repo: { full_name: "example/project" } },
       }),
@@ -228,7 +262,7 @@ function preparedTip(result) {
   return check.reviewRequest;
 }
 
-test("when a ref and SHA identify the same confirmed GitHub tip, preserves the current request", async t => {
+test("when a ref and SHA identify the same confirmed GitHub tip, preserves the current request", async (t) => {
   // Arrange
   const { automatic, git, run } = await githubTipFixture(t);
   const first = preparedTip(automatic({ ref: "main" }));
@@ -244,7 +278,7 @@ test("when a ref and SHA identify the same confirmed GitHub tip, preserves the c
   assert.equal(JSON.parse(resumed.stdout)[0].reviewRequest.requestId, first.requestId);
 });
 
-test("transcript paths do not displace a pending review of the same confirmed tip", async t => {
+test("transcript paths do not displace a pending review of the same confirmed tip", async (t) => {
   const { automatic, run } = await githubTipFixture(t);
   const first = preparedTip(automatic());
 
@@ -256,7 +290,7 @@ test("transcript paths do not displace a pending review of the same confirmed ti
   assert.equal(JSON.parse(diagnostics.stdout).currentId, first.requestId);
 });
 
-test("when a confirmed GitHub tip is explicitly reassessed, only a new accepted verdict replaces the retained failure", async t => {
+test("when a confirmed GitHub tip is explicitly reassessed, only a new accepted verdict replaces the retained failure", async (t) => {
   // Arrange: accept a failure under the original interpretation of the handoff.
   const fixture = await githubTipFixture(t, "Review whether the guard accepts all positive numbers.");
   const initial = preparedTip(fixture.automatic());
@@ -265,14 +299,19 @@ test("when a confirmed GitHub tip is explicitly reassessed, only a new accepted 
   assert.equal(reviewPageDetails(initialPage.stdout).requestId, initial.requestId);
 
   const citation = { path: "src/policy.js", line: 1, quote: POLICY_SOURCE.trim().replace("value <= 0", "value < 1") };
-  const failure = evaluateAssessment(fixture, initial.path, {
-    requestId: initial.requestId,
-    status: "FAIL",
-    summary: "The guard rejects positive fractions.",
-    rationale: "Values between zero and one are positive but the changed guard rejects them.",
-    citations: [citation],
-    findings: [{ path: citation.path, line: citation.line, summary: "Accept positive fractions." }],
-  }, "json");
+  const failure = evaluateAssessment(
+    fixture,
+    initial.path,
+    {
+      requestId: initial.requestId,
+      status: "FAIL",
+      summary: "The guard rejects positive fractions.",
+      rationale: "Values between zero and one are positive but the changed guard rejects them.",
+      citations: [citation],
+      findings: [{ path: citation.path, line: citation.line, summary: "Accept positive fractions." }],
+    },
+    "json",
+  );
   assert.equal(failure.status, 1, failure.stderr);
   const [acceptedFailure] = JSON.parse(failure.stdout);
   assert.equal(acceptedFailure.status, "FAIL", acceptedFailure.evidence);
@@ -290,7 +329,9 @@ test("when a confirmed GitHub tip is explicitly reassessed, only a new accepted 
   assert.match(retainedText.stdout, /^.*retained assessment.*$/im);
 
   // Explicitly prepare a new assessment for the corrected handoff, without changing the tip.
-  const correctedIntent = await fixture.requestIntent("Correction: inputs are integers. Review whether the guard rejects non-positive integers.");
+  const correctedIntent = await fixture.requestIntent(
+    "Correction: inputs are integers. Review whether the guard rejects non-positive integers.",
+  );
   const corrected = preparedTip(fixture.automatic({ request: correctedIntent.handle, fresh: true }));
   assert.notEqual(corrected.requestId, initial.requestId);
   assert.deepEqual(corrected.scope.automatic.tipReviewTarget, initial.scope.automatic.tipReviewTarget);
@@ -313,13 +354,18 @@ test("when a confirmed GitHub tip is explicitly reassessed, only a new accepted 
   const correctedPage = resumeReview(fixture, corrected.path);
   assert.equal(correctedPage.status, 0, correctedPage.stderr);
   assert.equal(reviewPageDetails(correctedPage.stdout).requestId, corrected.requestId);
-  const evaluation = evaluateAssessment(fixture, corrected.path, {
-    requestId: corrected.requestId,
-    status: "PASS",
-    summary: "The guard rejects non-positive integers.",
-    rationale: "For integer values, value < 1 rejects exactly zero and negative inputs.",
-    citations: [citation],
-  }, "json");
+  const evaluation = evaluateAssessment(
+    fixture,
+    corrected.path,
+    {
+      requestId: corrected.requestId,
+      status: "PASS",
+      summary: "The guard rejects non-positive integers.",
+      rationale: "For integer values, value < 1 rejects exactly zero and negative inputs.",
+      citations: [citation],
+    },
+    "json",
+  );
   assert.equal(evaluation.status, 0, evaluation.stderr);
   const [acceptedPass] = JSON.parse(evaluation.stdout);
   assert.equal(acceptedPass.status, "PASS", acceptedPass.evidence);
@@ -349,7 +395,7 @@ for (const [description, change, reason, initialOptions] of [
   ["confirmation is added", { bindTarget: true }, "tip-target-confirmation-added", { bindTarget: false }],
   ["review scope", { finalReview: true }, "fresh-preparation"],
 ]) {
-  test(`when GitHub tip identity differs (${description}), explains renewal without reusing the earlier request`, async t => {
+  test(`when GitHub tip identity differs (${description}), explains renewal without reusing the earlier request`, async (t) => {
     // Arrange
     const { automatic, run } = await githubTipFixture(t);
     const first = preparedTip(automatic(initialOptions));
@@ -371,7 +417,7 @@ for (const [description, change, reason, initialOptions] of [
   });
 }
 
-test("final diagnostics follow a pinned renewal but not a separate preparation at identical revisions", async t => {
+test("final diagnostics follow a pinned renewal but not a separate preparation at identical revisions", async (t) => {
   const { automatic, run } = await githubTipFixture(t);
   const first = preparedTip(automatic({ finalReview: true }));
   const renewed = preparedTip(run(["review", first.path, "--max-context-paths", "31"]));
@@ -387,7 +433,7 @@ test("final diagnostics follow a pinned renewal but not a separate preparation a
   assert.equal(unmatched.settlement, null);
 });
 
-test("when provider guidance changes, a GitHub tip needs a fresh request even on unchanged revisions", async t => {
+test("when provider guidance changes, a GitHub tip needs a fresh request even on unchanged revisions", async (t) => {
   // Arrange
   const { automatic, provider } = await githubTipFixture(t);
   const first = preparedTip(automatic());
@@ -402,23 +448,25 @@ test("when provider guidance changes, a GitHub tip needs a fresh request even on
   assert.equal(repeated.standard.sourceDetails.text, newGuidance);
 });
 
-test("when the verifier generation changes, a GitHub tip needs a fresh request", async t => {
+test("when the verifier generation changes, a GitHub tip needs a fresh request", async (t) => {
   // Arrange
   const { automatic } = await githubTipFixture(t);
   const generation = { id: randomUUID(), digest: "a".repeat(64), packages: [] };
   const first = preparedTip(automatic({ generation }));
 
   // Act
-  const repeated = preparedTip(automatic({
-    ref: "main",
-    generation: { ...generation, id: randomUUID(), digest: "b".repeat(64) },
-  }));
+  const repeated = preparedTip(
+    automatic({
+      ref: "main",
+      generation: { ...generation, id: randomUUID(), digest: "b".repeat(64) },
+    }),
+  );
 
   // Assert
   assert.notEqual(repeated.requestId, first.requestId);
 });
 
-test("when the checkout head moves, an existing GitHub tip request cannot resume it", async t => {
+test("when the checkout head moves, an existing GitHub tip request cannot resume it", async (t) => {
   // Arrange
   const { automatic, git, run } = await githubTipFixture(t);
   const first = preparedTip(automatic());
@@ -434,7 +482,7 @@ test("when the checkout head moves, an existing GitHub tip request cannot resume
   assert.equal(old.reviewRequest, undefined);
 });
 
-test("when the intended target is unconfirmed, blocks the automatic tip without consuming the pending request", async t => {
+test("when the intended target is unconfirmed, blocks the automatic tip without consuming the pending request", async (t) => {
   // Arrange
   const { automatic } = await githubTipFixture(t);
   const first = preparedTip(automatic());
@@ -451,7 +499,7 @@ test("when the intended target is unconfirmed, blocks the automatic tip without 
   assert.equal(repeated.requestId, first.requestId);
 });
 
-test("when automatic receives a larger source cap, it recovers a full authenticated historical deletion", async t => {
+test("when automatic receives a larger source cap, it recovers a full authenticated historical deletion", async (t) => {
   // Arrange
   const changedPolicySource = POLICY_SOURCE.replace("value <= 0", "value < 1");
   const fixture = await preparationFixture(t, {
@@ -460,20 +508,15 @@ test("when automatic receives a larger source cap, it recovers a full authentica
   });
 
   // Act
-  const prepared = fixture.run([
-    "automatic", "src/policy.js", "src/obsolete.js",
-    "--max-source-bytes", "32768",
-  ]);
+  const prepared = fixture.run(["automatic", "src/policy.js", "src/obsolete.js", "--max-source-bytes", "32768"]);
   const result = JSON.parse(prepared.stdout)[0];
   const firstPage = fixture.run(["review", result.reviewRequest.path, "--reporter", "text"]);
   const review = reviewPageDetails(firstPage.stdout);
   const pageReads = [firstPage];
   for (let pageIndex = 1; pageIndex < review.count; pageIndex += 1) {
-    pageReads.push(fixture.run([
-      "review", result.reviewRequest.path,
-      "--reporter", "text",
-      "--page", String(pageIndex),
-    ]));
+    pageReads.push(
+      fixture.run(["review", result.reviewRequest.path, "--reporter", "text", "--page", String(pageIndex)]),
+    );
   }
   const deletedLine = LARGE_HISTORICAL_SOURCE.split("\n")[438];
   const assessment = {
@@ -504,13 +547,16 @@ test("when automatic receives a larger source cap, it recovers a full authentica
   assert.equal(prepared.status, 0, prepared.stderr);
   assert.equal(Buffer.byteLength(LARGE_HISTORICAL_SOURCE), 16229);
   assert.equal(LARGE_HISTORICAL_SOURCE.split("\n").length, 439);
-  assert.ok(pageReads.every(page => page.status === 0), pageReads.map(page => page.stderr).join("\n"));
+  assert.ok(
+    pageReads.every((page) => page.status === 0),
+    pageReads.map((page) => page.stderr).join("\n"),
+  );
   assert.equal(result.status, "PENDING");
   assert.deepEqual(result.reviewRequest.scope.changedPaths, ["src/obsolete.js", "src/policy.js"]);
   assert.equal(result.reviewRequest.scope.maxSourceBytes, 32768);
   assert.equal(result.reviewRequest.context.evidenceBudget.maxSourceBytes, 32768);
-  const changedPolicy = result.reviewRequest.context.changedCode.find(record => record.path === "src/policy.js");
-  const deletion = result.reviewRequest.context.changedCode.find(record => record.path === "src/obsolete.js");
+  const changedPolicy = result.reviewRequest.context.changedCode.find((record) => record.path === "src/policy.js");
+  const deletion = result.reviewRequest.context.changedCode.find((record) => record.path === "src/obsolete.js");
   assert.equal(changedPolicy.content, changedPolicySource);
   assert.equal(deletion.state, "deleted");
   assert.equal(deletion.content, LARGE_HISTORICAL_SOURCE);
@@ -519,7 +565,7 @@ test("when automatic receives a larger source cap, it recovers a full authentica
   assert.match(completed.evidence, /src\/obsolete\.js:439 \(deleted\)/);
 });
 
-test("when manual verify receives a larger source cap, changed historical deletions remain in its review scope", async t => {
+test("when manual verify receives a larger source cap, changed historical deletions remain in its review scope", async (t) => {
   // Arrange
   const fixture = await preparationFixture(t, {
     changedPolicySource: POLICY_SOURCE.replace("value <= 0", "value < 1"),
@@ -527,10 +573,7 @@ test("when manual verify receives a larger source cap, changed historical deleti
   });
 
   // Act
-  const prepared = fixture.run([
-    "verify", "publisher:alignment",
-    "--max-source-bytes", "32768",
-  ]);
+  const prepared = fixture.run(["verify", "publisher:alignment", "--tier", "quality", "--max-source-bytes", "32768"]);
   const result = JSON.parse(prepared.stdout)[0];
 
   // Assert
@@ -538,11 +581,13 @@ test("when manual verify receives a larger source cap, changed historical deleti
   assert.equal(result.status, "PENDING");
   assert.equal(result.reviewRequest.scope.maxSourceBytes, 32768);
   assert.deepEqual(result.reviewRequest.scope.changedPaths, ["src/obsolete.js", "src/policy.js"]);
-  assert.equal(result.reviewRequest.context.changedCode.find(record => record.path === "src/obsolete.js").content,
-    LARGE_HISTORICAL_SOURCE);
+  assert.equal(
+    result.reviewRequest.context.changedCode.find((record) => record.path === "src/obsolete.js").content,
+    LARGE_HISTORICAL_SOURCE,
+  );
 });
 
-test("when worktree automatic receives a larger source cap, it recovers deleted source from the current worktree", async t => {
+test("when worktree automatic receives a larger source cap, it recovers deleted source from the current worktree", async (t) => {
   // Arrange
   const fixture = await preparationFixture(t, {
     changedPolicySource: POLICY_SOURCE.replace("value <= 0", "value < 1"),
@@ -550,10 +595,7 @@ test("when worktree automatic receives a larger source cap, it recovers deleted 
   });
 
   // Act
-  const prepared = fixture.run([
-    "automatic", "--worktree",
-    "--max-source-bytes", "32768",
-  ]);
+  const prepared = fixture.run(["automatic", "--worktree", "--max-source-bytes", "32768"]);
   const result = JSON.parse(prepared.stdout)[0];
 
   // Assert
@@ -561,27 +603,28 @@ test("when worktree automatic receives a larger source cap, it recovers deleted 
   assert.equal(result.status, "PENDING");
   assert.equal(result.reviewRequest.scope.maxSourceBytes, 32768);
   assert.deepEqual(result.reviewRequest.scope.changedPaths, ["src/obsolete.js", "src/policy.js"]);
-  assert.equal(result.reviewRequest.context.changedCode.find(record => record.path === "src/obsolete.js").content,
-    LARGE_HISTORICAL_SOURCE);
+  assert.equal(
+    result.reviewRequest.context.changedCode.find((record) => record.path === "src/obsolete.js").content,
+    LARGE_HISTORICAL_SOURCE,
+  );
 });
 
-test("when a default automatic capture follows an explicit override, bounded chunks replace the one-off whole-source cap", async t => {
+test("when a default automatic capture follows an explicit override, bounded chunks replace the one-off whole-source cap", async (t) => {
   // Arrange
   const changedPolicySource = POLICY_SOURCE.replace("value <= 0", "value < 1");
   const fixture = await preparationFixture(t, {
     changedPolicySource,
     deletedSource: LARGE_HISTORICAL_SOURCE,
   });
-  const admitted = fixture.run([
-    "automatic", "src/policy.js", "src/obsolete.js",
-    "--max-source-bytes", "32768",
-  ]);
+  const admitted = fixture.run(["automatic", "src/policy.js", "src/obsolete.js", "--max-source-bytes", "32768"]);
   const admittedResult = JSON.parse(admitted.stdout)[0];
 
   // Act
   const defaultCapture = fixture.run(["automatic", "src/policy.js", "src/obsolete.js"]);
   const defaultResult = JSON.parse(defaultCapture.stdout)[0];
-  const deletedChunks = defaultResult.reviewRequest.context.changedCode.filter(record => record.path === "src/obsolete.js");
+  const deletedChunks = defaultResult.reviewRequest.context.changedCode.filter(
+    (record) => record.path === "src/obsolete.js",
+  );
   const assessment = {
     requestId: defaultResult.reviewRequest.requestId,
     status: "PASS",
@@ -608,8 +651,8 @@ test("when a default automatic capture follows an explicit override, bounded chu
   assert.equal(defaultCapture.status, 0, defaultCapture.stderr);
   assert.equal(defaultResult.status, "PENDING");
   assert.equal(defaultResult.reviewRequest.scope.maxSourceBytes, 16000);
-  assert.ok(deletedChunks.every(record => record.state === "deleted" && Buffer.byteLength(record.content) <= 16000));
-  assert.equal(deletedChunks.map(record => record.content).join("\n"), LARGE_HISTORICAL_SOURCE);
+  assert.ok(deletedChunks.every((record) => record.state === "deleted" && Buffer.byteLength(record.content) <= 16000));
+  assert.equal(deletedChunks.map((record) => record.content).join("\n"), LARGE_HISTORICAL_SOURCE);
   assert.deepEqual(defaultResult.reviewRequest.context.missingChangedPaths, []);
   assert.deepEqual(defaultResult.reviewRequest.missingContext, []);
   assert.equal(defaultResult.reviewRequest.scope.sourceRecovery.chunkBytes, 16000);
@@ -617,7 +660,7 @@ test("when a default automatic capture follows an explicit override, bounded chu
   assert.equal(completed.status, "PASS");
 });
 
-test("when checks, review or evaluate receives a source cap, CLI rejects the unsupported command before dispatch", async t => {
+test("when checks, review or evaluate receives a source cap, CLI rejects the unsupported command before dispatch", async (t) => {
   // Arrange
   const fixture = await preparationFixture(t);
   const unsupportedCommands = [
@@ -627,7 +670,7 @@ test("when checks, review or evaluate receives a source cap, CLI rejects the uns
   ];
 
   // Act
-  const results = unsupportedCommands.map(args => fixture.run([...args, "--max-source-bytes", "32768"]));
+  const results = unsupportedCommands.map((args) => fixture.run([...args, "--max-source-bytes", "32768"]));
 
   // Assert
   for (const result of results) {
@@ -635,14 +678,13 @@ test("when checks, review or evaluate receives a source cap, CLI rejects the uns
   }
 });
 
-test("when automatic receives a malformed or out-of-range source cap, CLI rejects it before preparation", async t => {
+test("when automatic receives a malformed or out-of-range source cap, CLI rejects it before preparation", async (t) => {
   // Arrange
   const fixture = await preparationFixture(t);
   const invalidCaps = ["15999", "32768.5"];
 
   // Act
-  const results = invalidCaps.map(value =>
-    fixture.run(["automatic", "src/policy.js", "--max-source-bytes", value]));
+  const results = invalidCaps.map((value) => fixture.run(["automatic", "src/policy.js", "--max-source-bytes", value]));
 
   // Assert
   for (const result of results) {
@@ -650,14 +692,18 @@ test("when automatic receives a malformed or out-of-range source cap, CLI reject
   }
 });
 
-test("when preparation returns one pending review, its first text response exposes current code and authenticated deletions", async t => {
+test("when preparation returns one pending review, its first text response exposes current code and authenticated deletions", async (t) => {
   // Arrange
   const fixture = await preparationFixture(t);
 
   // Act
   const prepared = fixture.run([
-    "automatic", "src/policy.js", "src/obsolete.js",
-    "--reporter", "text", "--failures-only",
+    "automatic",
+    "src/policy.js",
+    "src/obsolete.js",
+    "--reporter",
+    "text",
+    "--failures-only",
   ]);
 
   // Assert
@@ -666,14 +712,17 @@ test("when preparation returns one pending review, its first text response expos
   const result = JSON.parse(fragment)[0];
   assert.equal(result.status, "PENDING");
   assert.deepEqual(result.reviewRequest.scope.changedPaths, ["src/obsolete.js", "src/policy.js"]);
-  assert.deepEqual(result.reviewRequest.context.changedCode.find(record => record.path === "src/policy.js").content, {
+  assert.deepEqual(result.reviewRequest.context.changedCode.find((record) => record.path === "src/policy.js").content, {
     1: POLICY_SOURCE.trim(),
     2: "",
   });
-  assert.equal(result.reviewRequest.context.changedCode.find(record => record.path === "src/obsolete.js").state, "deleted");
+  assert.equal(
+    result.reviewRequest.context.changedCode.find((record) => record.path === "src/obsolete.js").state,
+    "deleted",
+  );
 });
 
-test("when preparation returns multiple pending reviews, each handle remains separately inspectable without concatenated pages", async t => {
+test("when preparation returns multiple pending reviews, each handle remains separately inspectable without concatenated pages", async (t) => {
   // Arrange
   const fixture = await preparationFixture(t, {
     checkIds: ["publisher:first", "publisher:second"],
@@ -682,8 +731,13 @@ test("when preparation returns multiple pending reviews, each handle remains sep
 
   // Act
   const prepared = fixture.run([
-    "automatic", "src/policy.js", "src/obsolete.js", ...fixture.pagedSourcePaths,
-    "--reporter", "text", "--failures-only",
+    "automatic",
+    "src/policy.js",
+    "src/obsolete.js",
+    ...fixture.pagedSourcePaths,
+    "--reporter",
+    "text",
+    "--failures-only",
   ]);
 
   // Assert
@@ -693,14 +747,17 @@ test("when preparation returns multiple pending reviews, each handle remains sep
     "PENDING publisher:second",
   ]);
   assert.doesNotMatch(prepared.stdout, /^Page index:/m);
-  const paths = [...prepared.stdout.matchAll(/^ {2}Review request: (.+)$/gm)].map(match => match[1]);
+  const paths = [...prepared.stdout.matchAll(/^ {2}Review request: (.+)$/gm)].map((match) => match[1]);
   assert.equal(paths.length, 2);
-  const inspected = paths.map(path => fixture.run(["review", path]));
-  const results = inspected.map(result => {
+  const inspected = paths.map((path) => fixture.run(["review", path]));
+  const results = inspected.map((result) => {
     assert.equal(result.status, 0, result.stderr);
     return JSON.parse(result.stdout)[0];
   });
-  assert.deepEqual(results.map(result => result.id), ["publisher:first", "publisher:second"]);
+  assert.deepEqual(
+    results.map((result) => result.id),
+    ["publisher:first", "publisher:second"],
+  );
 
   for (const result of results) {
     const { path, requestId } = result.reviewRequest;
@@ -714,12 +771,16 @@ test("when preparation returns multiple pending reviews, each handle remains sep
   }
 });
 
-test("when a final review page supplies evaluation, acceptance and exact retry both complete silently", async t => {
+test("when a final review page supplies evaluation, acceptance and exact retry both complete silently", async (t) => {
   // Arrange
   const fixture = await preparationFixture(t);
   const prepared = fixture.run([
-    "automatic", "src/policy.js", "src/obsolete.js",
-    "--reporter", "text", "--failures-only",
+    "automatic",
+    "src/policy.js",
+    "src/obsolete.js",
+    "--reporter",
+    "text",
+    "--failures-only",
   ]);
   const fragment = prepared.stdout.split("JSON fragment:\n")[1].split("\nNext page index:")[0].replaceAll("\\\n", "");
   const result = JSON.parse(fragment)[0];
@@ -749,7 +810,7 @@ test("when a final review page supplies evaluation, acceptance and exact retry b
   assert.equal(replay.stdout, "");
 });
 
-test("when an independent assessment is blocked, the evaluation returns a deliverable note linked to the recorded evidence", async t => {
+test("when an independent assessment is blocked, the evaluation returns a deliverable note linked to the recorded evidence", async (t) => {
   // Arrange
   const fixture = await preparationFixture(t);
   const prepared = fixture.run(["automatic", "src/policy.js", "--reporter", "text"]);
@@ -783,7 +844,7 @@ test("when an independent assessment is blocked, the evaluation returns a delive
   assert.match(result.evidence, /captured policy alone cannot establish the deployed input/);
 });
 
-test("when pending review and final blocked checks are mixed, failure-only retains both and final BLOCKED wins", async t => {
+test("when pending review and final blocked checks are mixed, failure-only retains both and final BLOCKED wins", async (t) => {
   // Arrange
   const fixture = await preparationFixture(t, {
     includeBlockedCheck: true,
@@ -791,8 +852,12 @@ test("when pending review and final blocked checks are mixed, failure-only retai
 
   // Act
   const result = fixture.run([
-    "automatic", "src/policy.js", "src/obsolete.js",
-    "--reporter", "text", "--failures-only",
+    "automatic",
+    "src/policy.js",
+    "src/obsolete.js",
+    "--reporter",
+    "text",
+    "--failures-only",
   ]);
 
   // Assert
@@ -801,13 +866,15 @@ test("when pending review and final blocked checks are mixed, failure-only retai
   assert.match(result.stdout, /^BLOCKED publisher:baseline$/m);
 });
 
-test("when an invalid retained range is replaced, recovery preserves earlier evidence and complete scope", async t => {
+test("when an invalid retained range is replaced, recovery preserves earlier evidence and complete scope", async (t) => {
   // Arrange
   const source = [
     POLICY_SOURCE.trimEnd(),
     "export const validationRules = [",
-    ...Array.from({ length: 250 }, (_, index) =>
-      `  { id: "rule-${index}", minimum: 0, maximum: 10, domain: "threshold-validation" },`),
+    ...Array.from(
+      { length: 250 },
+      (_, index) => `  { id: "rule-${index}", minimum: 0, maximum: 10, domain: "threshold-validation" },`,
+    ),
     "];",
     "",
   ].join("\n");
@@ -817,21 +884,29 @@ test("when an invalid retained range is replaced, recovery preserves earlier evi
   const standardPath = "plugins/node_modules/publisher/standard.md";
   const fixture = await preparationFixture(t, { policySource: source });
   const prepared = JSON.parse(fixture.run(["automatic", "src/policy.js", "src/obsolete.js"]).stdout)[0];
-  const partial = JSON.parse(fixture.run([
-    "review", prepared.reviewRequest.path, "--context", firstSelector, "--context", standardPath,
-  ]).stdout)[0];
-  const invalid = JSON.parse(fixture.run([
-    "review", partial.reviewRequest.path, "--context", invalidSelector,
-  ]).stdout)[0];
+  const partial = JSON.parse(
+    fixture.run(["review", prepared.reviewRequest.path, "--context", firstSelector, "--context", standardPath]).stdout,
+  )[0];
+  const invalid = JSON.parse(
+    fixture.run(["review", partial.reviewRequest.path, "--context", invalidSelector]).stdout,
+  )[0];
 
   // Act
   const correction = fixture.run([
-    "review", invalid.reviewRequest.path,
-    "--remove-context", invalidSelector, "--context", correctedSelector,
+    "review",
+    invalid.reviewRequest.path,
+    "--remove-context",
+    invalidSelector,
+    "--context",
+    correctedSelector,
   ]);
   const recovered = JSON.parse(correction.stdout)[0];
-  const evaluation = evaluateAssessment(fixture, recovered.reviewRequest.path,
-    assessmentFor(recovered.reviewRequest.requestId), "json");
+  const evaluation = evaluateAssessment(
+    fixture,
+    recovered.reviewRequest.path,
+    assessmentFor(recovered.reviewRequest.requestId),
+    "json",
+  );
   const completed = JSON.parse(evaluation.stdout)[0];
 
   // Assert
@@ -841,16 +916,18 @@ test("when an invalid retained range is replaced, recovery preserves earlier evi
   assert.deepEqual(recovered.reviewRequest.scope.changedPaths, ["src/obsolete.js", "src/policy.js"]);
   assert.deepEqual(recovered.reviewRequest.scope.contextPaths, [firstSelector, standardPath, correctedSelector]);
   assert.deepEqual(recovered.reviewRequest.context.missingChangedPaths, []);
-  const coverage = recovered.reviewRequest.context.changedCodeCoverage.find(record => record.path === "src/policy.js");
+  const coverage = recovered.reviewRequest.context.changedCodeCoverage.find(
+    (record) => record.path === "src/policy.js",
+  );
   assert.equal(coverage.complete, true);
-  const deletion = recovered.reviewRequest.context.changedCode.find(record => record.path === "src/obsolete.js");
+  const deletion = recovered.reviewRequest.context.changedCode.find((record) => record.path === "src/obsolete.js");
   assert.equal(deletion.state, "deleted");
   assert.equal(deletion.content[1], "export const obsolete = true;");
   assert.equal(evaluation.status, 0, evaluation.stderr);
   assert.equal(completed.status, "PASS");
 });
 
-test("when removal names an unretained selector, the current request remains assessable", async t => {
+test("when removal names an unretained selector, the current request remains assessable", async (t) => {
   // Arrange
   const fixture = await preparationFixture(t);
   const prepared = JSON.parse(fixture.run(["automatic", "src/policy.js"]).stdout)[0];
@@ -869,18 +946,21 @@ test("when removal names an unretained selector, the current request remains ass
   assert.equal(JSON.parse(completed.stdout)[0].status, "PASS");
 });
 
-test("when a text review skips pages, evaluation remains pending until every missing page is delivered", async t => {
+test("when a text review skips pages, evaluation remains pending until every missing page is delivered", async (t) => {
   // Arrange
   const fixture = await preparationFixture(t, {
     pagedReview: true,
   });
   const sourcePaths = ["src/policy.js", "src/obsolete.js", ...fixture.pagedSourcePaths];
-  const prepared = fixture.run([
-    "automatic", ...sourcePaths, "--reporter", "text", "--failures-only",
-  ]);
+  const prepared = fixture.run(["automatic", ...sourcePaths, "--reporter", "text", "--failures-only"]);
   const firstPage = reviewPageDetails(prepared.stdout);
   const finalPage = fixture.run([
-    "review", firstPage.requestPath, "--reporter", "text", "--page", String(firstPage.count - 1),
+    "review",
+    firstPage.requestPath,
+    "--reporter",
+    "text",
+    "--page",
+    String(firstPage.count - 1),
   ]);
   const skippedPages = Array.from({ length: firstPage.count - 2 }, (_, index) => index + 1);
   const assessment = assessmentFor(firstPage.requestId);
@@ -913,14 +993,19 @@ test("when a text review skips pages, evaluation remains pending until every mis
   assert.equal(replay.stdout, completed.stdout);
 });
 
-test("when some pages were skipped, resume delivers each unread page before returning the assessment command", async t => {
+test("when some pages were skipped, resume delivers each unread page before returning the assessment command", async (t) => {
   // Arrange
   const fixture = await preparationFixture(t, {
     pagedReview: true,
   });
   const prepared = fixture.run([
-    "automatic", "src/policy.js", "src/obsolete.js", ...fixture.pagedSourcePaths,
-    "--reporter", "text", "--failures-only",
+    "automatic",
+    "src/policy.js",
+    "src/obsolete.js",
+    ...fixture.pagedSourcePaths,
+    "--reporter",
+    "text",
+    "--failures-only",
   ]);
   assert.equal(prepared.status, 0, prepared.stderr);
   const firstPage = reviewPageDetails(prepared.stdout);
@@ -929,9 +1014,7 @@ test("when some pages were skipped, resume delivers each unread page before retu
 
   const { requestPath, requestId, count } = firstPage;
   const lastIndex = count - 1;
-  const lastPage = fixture.run([
-    "review", requestPath, "--reporter", "text", "--page", String(lastIndex),
-  ]);
+  const lastPage = fixture.run(["review", requestPath, "--reporter", "text", "--page", String(lastIndex)]);
   assert.equal(lastPage.status, 0, lastPage.stderr);
   assert.equal(reviewPageDetails(lastPage.stdout).index, lastIndex);
 
@@ -960,15 +1043,13 @@ test("when some pages were skipped, resume delivers each unread page before retu
   assert.equal(JSON.parse(replay.stdout)[0].status, "PASS");
 });
 
-test("when context renewal replaces a fully delivered review, the new request cannot reuse old page receipts", async t => {
+test("when context renewal replaces a fully delivered review, the new request cannot reuse old page receipts", async (t) => {
   // Arrange
   const fixture = await preparationFixture(t, {
     pagedReview: true,
   });
   const sourcePaths = ["src/policy.js", "src/obsolete.js", ...fixture.pagedSourcePaths];
-  const prepared = fixture.run([
-    "automatic", ...sourcePaths, "--reporter", "text", "--failures-only",
-  ]);
+  const prepared = fixture.run(["automatic", ...sourcePaths, "--reporter", "text", "--failures-only"]);
   const original = reviewPageDetails(prepared.stdout);
   for (let index = 1; index < original.count; index += 1) {
     fixture.run(["review", original.requestPath, "--reporter", "text", "--page", String(index)]);
@@ -976,15 +1057,23 @@ test("when context renewal replaces a fully delivered review, the new request ca
 
   // Act
   const contextRenewal = fixture.run([
-    "review", original.requestPath,
-    "--context", "plugins/node_modules/publisher/standard.md",
-    "--reporter", "text",
+    "review",
+    original.requestPath,
+    "--context",
+    "plugins/node_modules/publisher/standard.md",
+    "--reporter",
+    "text",
   ]);
   const renewed = reviewPageDetails(contextRenewal.stdout);
   const staleResume = resumeReview(fixture, original.requestPath);
   const resumedReplacement = reviewPageDetails(staleResume.stdout);
   const lateRead = fixture.run([
-    "review", original.requestPath, "--reporter", "text", "--page", String(original.count - 1),
+    "review",
+    original.requestPath,
+    "--reporter",
+    "text",
+    "--page",
+    String(original.count - 1),
   ]);
   const replacementPage = reviewPageDetails(lateRead.stdout);
   const assessment = evaluateAssessment(fixture, renewed.requestPath, assessmentFor(renewed.requestId), "json");
@@ -1006,8 +1095,10 @@ test("when context renewal replaces a fully delivered review, the new request ca
   assert.equal(assessment.status, 0, assessment.stderr);
   assert.equal(pending.status, "PENDING");
   assert.equal(pending.reviewRequest.requestId, renewed.requestId);
-  assert.deepEqual(pending.reviewProgress.missingPages,
-    Array.from({ length: renewed.count - 1 }, (_, index) => index + 1));
+  assert.deepEqual(
+    pending.reviewProgress.missingPages,
+    Array.from({ length: renewed.count - 1 }, (_, index) => index + 1),
+  );
   assert.equal(currentResume.status, 0, currentResume.stderr);
   assert.equal(resumedCurrent.requestId, renewed.requestId);
   assert.equal(resumedCurrent.index, 1);

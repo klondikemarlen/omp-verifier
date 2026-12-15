@@ -19,38 +19,48 @@ async function fixture(t, { optionalExecutionScope, requiredExecutionScope, addi
   const provider = join(plugins, "node_modules", "publisher");
   await mkdir(project);
   await mkdir(provider, { recursive: true });
-  await writeFile(join(provider, "package.json"), JSON.stringify({
-    name: "publisher",
-    omp: { extensions: ["./index.js"], verifications: [
-      {
-        id: "publisher:optional",
-        label: "Optional",
-        description: "Optional source check",
-        pathTriggers: ["**/*.js"],
-        entry: "./optional.mjs",
-        cost: "low",
-        executionScope: optionalExecutionScope,
+  await writeFile(
+    join(provider, "package.json"),
+    JSON.stringify({
+      name: "publisher",
+      omp: {
+        extensions: ["./index.js"],
+        verifications: [
+          {
+            id: "publisher:optional",
+            label: "Optional",
+            description: "Optional source check",
+            pathTriggers: ["**/*.js"],
+            entry: "./optional.mjs",
+            cost: "low",
+            executionScope: optionalExecutionScope,
+          },
+          {
+            id: "publisher:required",
+            label: "Required",
+            description: "Required source check",
+            entry: "./required.mjs",
+            executionScope: requiredExecutionScope,
+          },
+          ...additionalChecks,
+        ],
       },
-      {
-        id: "publisher:required",
-        label: "Required",
-        description: "Required source check",
-        entry: "./required.mjs",
-        executionScope: requiredExecutionScope,
-      },
-      ...additionalChecks,
-    ] },
-  }));
+    }),
+  );
   for (const name of ["optional", "required"]) {
-    await writeFile(join(provider, `${name}.mjs`), `import { appendFileSync } from 'node:fs';\nappendFileSync('executed.txt', '${name}\\n');\nconsole.log(JSON.stringify({ status: 'FAIL', summary: '${name} violation' }));\n`);
+    await writeFile(
+      join(provider, `${name}.mjs`),
+      `import { appendFileSync } from 'node:fs';\nappendFileSync('executed.txt', '${name}\\n');\nconsole.log(JSON.stringify({ status: 'FAIL', summary: '${name} violation' }));\n`,
+    );
   }
   await writeFile(join(project, "source.js"), "export const value = 1;\n");
   execFileSync("git", ["init", "--quiet"], { cwd: project });
-  const run = (...args) => spawnSync(process.execPath, [CLI, ...args], {
-    cwd: project,
-    env: { ...process.env, PI_CODING_AGENT_DIR: join(root, "agent") },
-    encoding: "utf8",
-  });
+  const run = (...args) =>
+    spawnSync(process.execPath, [CLI, ...args], {
+      cwd: project,
+      env: { ...process.env, PI_CODING_AGENT_DIR: join(root, "agent") },
+      encoding: "utf8",
+    });
   const sessionId = randomUUID();
   const intent = async (prompt, waiver) => {
     let waiverAuthorityId;
@@ -66,10 +76,12 @@ async function fixture(t, { optionalExecutionScope, requiredExecutionScope, addi
       waiver,
       waiverAuthorityId,
     });
-    t.after(() => rm(dirname(result.path), {
-      recursive: true,
-      force: true,
-    }));
+    t.after(() =>
+      rm(dirname(result.path), {
+        recursive: true,
+        force: true,
+      }),
+    );
     return result;
   };
   return {
@@ -82,25 +94,39 @@ async function fixture(t, { optionalExecutionScope, requiredExecutionScope, addi
 }
 
 function commitSources(cwd, message, paths = ["source.js"]) {
-  const git = (...args) => execFileSync("git", [
-    "-c", "user.name=Provider scope fixture",
-    "-c", "user.email=provider-scope@example.invalid",
-    "-c", "commit.gpgsign=false",
-    "-c", "core.hooksPath=/dev/null",
-    ...args,
-  ], { cwd, encoding: "utf8" }).trim();
+  const git = (...args) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Provider scope fixture",
+        "-c",
+        "user.email=provider-scope@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+        ...args,
+      ],
+      { cwd, encoding: "utf8" },
+    ).trim();
   git("add", ...paths);
   git("commit", "--quiet", "-m", message);
   return git("rev-parse", "HEAD");
 }
 
-test("when a quick request selects changed source, optional checks do not run but project requirements do", async t => {
+test("when a quick request selects changed source, optional checks do not run but project requirements do", async (t) => {
   // Arrange
   const f = await fixture(t);
-  await writeFile(join(f.project, ".omp-verifier.json"), JSON.stringify({ requirements: [
-    { id: "publisher:required", path: "**/*.js" },
-    { id: "publisher:missing", path: "**/*.js" },
-  ] }));
+  await writeFile(
+    join(f.project, ".omp-verifier.json"),
+    JSON.stringify({
+      requirements: [
+        { id: "publisher:required", path: "**/*.js" },
+        { id: "publisher:missing", path: "**/*.js" },
+      ],
+    }),
+  );
   const intent = await f.intent("Verifier work level: quick tweak\nRename a local binding.");
 
   // Act
@@ -132,7 +158,7 @@ test("when a quick request selects changed source, optional checks do not run bu
   assert.equal(await readFile(join(f.project, "executed.txt"), "utf8"), "required\n");
 });
 
-test("when a full request omits its scope, only stderr explains how to verify the PR", async t => {
+test("when a full request omits its scope, only stderr explains how to verify the PR", async (t) => {
   // Arrange
   const { run, intent } = await fixture(t);
   const request = await intent("Review the delivery.");
@@ -154,7 +180,7 @@ test("when a full request omits its scope, only stderr explains how to verify th
   }
 });
 
-test("when a quick request has no requirements, skipping optional checks is an empty result rather than PASS", async t => {
+test("when a quick request has no requirements, skipping optional checks is an empty result rather than PASS", async (t) => {
   // Arrange
   const f = await fixture(t);
   const intent = await f.intent("Verifier work level: quick tweak\nRename a local binding.");
@@ -168,7 +194,7 @@ test("when a quick request has no requirements, skipping optional checks is an e
   await assert.rejects(readFile(join(f.project, "executed.txt")), { code: "ENOENT" });
 });
 
-test("when PR verification selects broader executables, neither ordinary nor full execution launches them", async t => {
+test("when PR verification selects broader executables, neither ordinary nor full execution launches them", async (t) => {
   // Arrange
   const { project, run, intent } = await fixture(t, {
     optionalExecutionScope: "changed-files",
@@ -206,13 +232,16 @@ test("when PR verification selects broader executables, neither ordinary nor ful
   }
 
   // A real project suppression takes precedence over the incompatible-scope blocker.
-  await writeFile(policyPath, JSON.stringify({
-    requirements,
-    suppressions: requirements.map(requirement => ({
-      ...requirement,
-      reason: "The retained project policy exempts this migration.",
-    })),
-  }));
+  await writeFile(
+    policyPath,
+    JSON.stringify({
+      requirements,
+      suppressions: requirements.map((requirement) => ({
+        ...requirement,
+        reason: "The retained project policy exempts this migration.",
+      })),
+    }),
+  );
   const suppressed = run(...scope);
   assert.equal(suppressed.status, 0, suppressed.stderr);
   const [exemptOptional, skipped, exemptRequired] = JSON.parse(suppressed.stdout);
@@ -224,15 +253,18 @@ test("when PR verification selects broader executables, neither ordinary nor ful
   await assert.rejects(readFile(join(project, "executed.txt")), { code: "ENOENT" });
 });
 
-test("when a user waives an opaque required PR check, it is waived without execution", async t => {
+test("when a user waives an opaque required PR check, it is waived without execution", async (t) => {
   // Arrange
   const { project, run, intent } = await fixture(t);
   const base = commitSources(project, "Baseline");
   await writeFile(join(project, "source.js"), "export const value = 2;\n");
   commitSources(project, "PR change");
-  await writeFile(join(project, ".omp-verifier.json"), JSON.stringify({
-    requirements: [{ id: "publisher:required", path: "source.js" }],
-  }));
+  await writeFile(
+    join(project, ".omp-verifier.json"),
+    JSON.stringify({
+      requirements: [{ id: "publisher:required", path: "source.js" }],
+    }),
+  );
   const request = await intent("/verifier waive publisher:required", "publisher:required");
 
   // Act
@@ -245,7 +277,7 @@ test("when a user waives an opaque required PR check, it is waived without execu
   await assert.rejects(readFile(join(project, "executed.txt")), { code: "ENOENT" });
 });
 
-test("when host-bound PR review is given draft paths, only committed delivery files can be reviewed", async t => {
+test("when host-bound PR review is given draft paths, only committed delivery files can be reviewed", async (t) => {
   // Arrange
   const { project, provider, run, intent } = await fixture(t, { optionalExecutionScope: "changed-lines" });
   const trackedPath = join(project, "tracked.js");
@@ -255,7 +287,9 @@ test("when host-bound PR review is given draft paths, only committed delivery fi
   const head = commitSources(project, "PR change");
   await writeFile(trackedPath, "export const unsaved = true;\n");
   await writeFile(join(project, "untracked.js"), "export const draft = true;\n");
-  await writeFile(join(provider, "optional.mjs"), `
+  await writeFile(
+    join(provider, "optional.mjs"),
+    `
 const { wholeFilePaths } = JSON.parse(process.env.OMP_VERIFIER_PR_SCOPE);
 const changedPaths = JSON.parse(process.env.OMP_VERIFIER_CHANGED_PATHS);
 console.log(JSON.stringify({
@@ -263,7 +297,8 @@ console.log(JSON.stringify({
   summary: "Inspected selected source paths.",
   evidence: JSON.stringify({ changedPaths, wholeFilePaths }),
 }));
-`);
+`,
+  );
   const request = await intent("Review the committed delivery.");
   const delivery = ["automatic", "--base", base];
   const hostScope = [...delivery, "source.js", "tracked.js", "untracked.js", "--request", request.handle];
@@ -284,34 +319,38 @@ console.log(JSON.stringify({
   assert.equal(cleanup.status, 2);
   assert.match(cleanup.stderr, /explicit manual cleanup/);
 
-
   assert.equal(dirtyDelivery.status, 1, dirtyDelivery.stderr);
   const [overlayBlocker] = JSON.parse(dirtyDelivery.stdout);
   assert.equal(overlayBlocker.status, "BLOCKED");
   assert.match(overlayBlocker.evidence, /working source differs from committed delivery at source\.js/);
 });
 
-test("when routine verification finds a fast violation, it reports the finding without starting a slow optional sibling", async t => {
+test("when routine verification finds a fast violation, it reports the finding without starting a slow optional sibling", async (t) => {
   // Arrange
   const { project, provider, run, intent } = await fixture(t, {
     optionalExecutionScope: "changed-lines",
-    additionalChecks: [{
-      id: "publisher:slow",
-      label: "Slow",
-      description: "An expensive delivery check",
-      cost: "high",
-      recommendedUse: "routine",
-      entry: "./slow.mjs",
-      executionScope: "changed-lines",
-      pathTriggers: ["**/*.js"],
-    }],
+    additionalChecks: [
+      {
+        id: "publisher:slow",
+        label: "Slow",
+        description: "An expensive delivery check",
+        cost: "high",
+        recommendedUse: "routine",
+        entry: "./slow.mjs",
+        executionScope: "changed-lines",
+        pathTriggers: ["**/*.js"],
+      },
+    ],
   });
-  await writeFile(join(provider, "slow.mjs"), `
+  await writeFile(
+    join(provider, "slow.mjs"),
+    `
 import { appendFileSync } from "node:fs";
 appendFileSync("executed.txt", "slow\\n");
 await new Promise(resolve => setTimeout(resolve, 250));
 console.log(JSON.stringify({ status: "PASS", summary: "Completed the slow check." }));
-`);
+`,
+  );
   const base = commitSources(project, "Baseline");
   await writeFile(join(project, "source.js"), "export const value = 2;\n");
   commitSources(project, "PR change");
@@ -320,26 +359,32 @@ console.log(JSON.stringify({ status: "PASS", summary: "Completed the slow check.
 
   // Act
   const tip = run(...scope, "--request", request.handle, "--progress");
-  const manual = run("verify");
+  const manual = run("verify", "--tier", "budget");
 
   // Assert
   assert.equal(tip.status, 1, tip.stderr);
-  assert.deepEqual(JSON.parse(tip.stdout).map(({ id, status }) => [id, status]), [
-    ["publisher:optional", "FAIL"],
-    ["publisher:slow", "SUPPRESSED"],
-  ]);
+  assert.deepEqual(
+    JSON.parse(tip.stdout).map(({ id, status }) => [id, status]),
+    [
+      ["publisher:optional", "FAIL"],
+      ["publisher:slow", "SUPPRESSED"],
+    ],
+  );
   assert.match(tip.stderr, /Check publisher:optional returned FAIL/);
   assert.doesNotMatch(tip.stderr, /Check publisher:slow started/);
   assert.equal(manual.status, 1, manual.stderr);
-  assert.deepEqual(JSON.parse(manual.stdout).map(({ id, status }) => [id, status]), [
-    ["publisher:optional", "FAIL"],
-    ["publisher:required", "SUPPRESSED"],
-    ["publisher:slow", "SUPPRESSED"],
-  ]);
+  assert.deepEqual(
+    JSON.parse(manual.stdout).map(({ id, status }) => [id, status]),
+    [
+      ["publisher:optional", "FAIL"],
+      ["publisher:required", "SUPPRESSED"],
+      ["publisher:slow", "SUPPRESSED"],
+    ],
+  );
   assert.equal(await readFile(join(project, "executed.txt"), "utf8"), "optional\noptional\n");
 
   const extendedSelections = [
-    ["verify", "publisher:slow"],
+    ["verify", "publisher:slow", "--tier", "quality"],
     ["verify", "--tier", "quality"],
     ["automatic", "source.js"],
     scope,
@@ -353,22 +398,35 @@ console.log(JSON.stringify({ status: "PASS", summary: "Completed the slow check.
   }
 });
 
-test("a manual hint in a mixed manifest changes only optional routine selection for that check", async t => {
+test("a manual hint in a mixed manifest changes only optional routine selection for that check", async (t) => {
   const id = "publisher:manual";
   const { project, provider, run, intent } = await fixture(t, {
     optionalExecutionScope: "changed-lines",
-    additionalChecks: [{
-      id, label: "Manual", description: "Intentionally selected check",
-      cost: "low", recommendedUse: "manual", entry: "./manual.mjs",
-      executionScope: "changed-lines", pathTriggers: ["**/*.js"],
-    }],
+    additionalChecks: [
+      {
+        id,
+        label: "Manual",
+        description: "Intentionally selected check",
+        cost: "low",
+        recommendedUse: "manual",
+        entry: "./manual.mjs",
+        executionScope: "changed-lines",
+        pathTriggers: ["**/*.js"],
+      },
+    ],
   });
-  await writeFile(join(provider, "manual.mjs"), `
+  await writeFile(
+    join(provider, "manual.mjs"),
+    `
 console.log(JSON.stringify({ status: "FAIL", summary: "Manual finding", evidence: process.env.OMP_VERIFIER_CHANGED_PATHS }));
-`);
-  await writeFile(join(project, ".omp-verifier.json"), JSON.stringify({
-    requirements: [{ id, path: "required.js" }],
-  }));
+`,
+  );
+  await writeFile(
+    join(project, ".omp-verifier.json"),
+    JSON.stringify({
+      requirements: [{ id, path: "required.js" }],
+    }),
+  );
   const base = commitSources(project, "Baseline", ["source.js", ".omp-verifier.json"]);
   await writeFile(join(project, "source.js"), "export const value = 2;\n");
   await writeFile(join(project, "required.js"), "export const required = true;\n");
@@ -376,54 +434,66 @@ console.log(JSON.stringify({ status: "FAIL", summary: "Manual finding", evidence
   const request = await intent("Review the published tip.");
 
   const catalog = JSON.parse(run("checks").stdout).checks;
-  assert.equal(catalog.find(check => check.id === id).recommendedUse, "manual");
-  assert.equal(catalog.find(check => check.id === "publisher:optional").recommendedUse, undefined);
-  const bare = JSON.parse(run("verify").stdout);
-  assert.equal(bare.find(check => check.id === id).status, "SUPPRESSED");
-  assert.equal(bare.find(check => check.id === "publisher:optional").status, "FAIL");
+  assert.equal(catalog.find((check) => check.id === id).recommendedUse, "manual");
+  assert.equal(catalog.find((check) => check.id === "publisher:optional").recommendedUse, undefined);
 
   const automatic = ["automatic", "--request", request.handle, "--base", base];
   const tip = JSON.parse(run(...automatic).stdout);
-  const [deferred, required] = tip.filter(check => check.id === id);
+  const [deferred, required] = tip.filter((check) => check.id === id);
   assert.equal(deferred.status, "SUPPRESSED");
-  assert.deepEqual(deferred.matches.map(match => match.path), ["source.js"]);
+  assert.deepEqual(
+    deferred.matches.map((match) => match.path),
+    ["source.js"],
+  );
   assert.equal(required.status, "FAIL");
   assert.deepEqual(JSON.parse(required.evidence), ["required.js"]);
-  assert.equal(tip.find(check => check.id === "publisher:optional").status, "FAIL");
+  assert.equal(tip.find((check) => check.id === "publisher:optional").status, "FAIL");
 
   for (const args of [
-    ["verify", id], ["verify", "--tier", "budget"], ["verify", id, "--tier", "balanced"],
-    ["verify", "--tier", "quality"], [...automatic, "--full"], [...automatic, "--final-review"],
+    ["verify", id],
+    ["verify", "--tier", "budget"],
+    ["verify", id, "--tier", "balanced"],
+    ["verify", "--tier", "quality"],
+    [...automatic, "--full"],
+    [...automatic, "--final-review"],
   ]) {
     const results = JSON.parse(run(...args).stdout);
-    assert.equal(results.find(check => check.id === id).status, "FAIL", args.join(" "));
+    assert.equal(results.find((check) => check.id === id).status, "FAIL", args.join(" "));
   }
 });
 
-test("when an expensive check has a required tip path, defers its optional paths without skipping the requirement", async t => {
+test("when an expensive check has a required tip path, defers its optional paths without skipping the requirement", async (t) => {
   // Arrange
   const { project, provider, run, intent } = await fixture(t, {
     optionalExecutionScope: "changed-lines",
-    additionalChecks: [{
-      id: "publisher:expensive",
-      label: "Expensive",
-      description: "An expensive check required for selected paths",
-      cost: "medium",
-      entry: "./expensive.mjs",
-      executionScope: "changed-lines",
-      pathTriggers: ["**/*.js"],
-    }],
+    additionalChecks: [
+      {
+        id: "publisher:expensive",
+        label: "Expensive",
+        description: "An expensive check required for selected paths",
+        cost: "medium",
+        entry: "./expensive.mjs",
+        executionScope: "changed-lines",
+        pathTriggers: ["**/*.js"],
+      },
+    ],
   });
-  await writeFile(join(provider, "expensive.mjs"), `
+  await writeFile(
+    join(provider, "expensive.mjs"),
+    `
 console.log(JSON.stringify({
   status: "FAIL",
   summary: "Found a required violation.",
   evidence: process.env.OMP_VERIFIER_CHANGED_PATHS,
 }));
-`);
-  await writeFile(join(project, ".omp-verifier.json"), JSON.stringify({
-    requirements: [{ id: "publisher:expensive", path: "required.js" }],
-  }));
+`,
+  );
+  await writeFile(
+    join(project, ".omp-verifier.json"),
+    JSON.stringify({
+      requirements: [{ id: "publisher:expensive", path: "required.js" }],
+    }),
+  );
   const base = commitSources(project, "Baseline", ["source.js", ".omp-verifier.json"]);
   await writeFile(join(project, "source.js"), "export const value = 2;\n");
   await writeFile(join(project, "required.js"), "export const required = true;\n");
@@ -437,29 +507,37 @@ console.log(JSON.stringify({
   assert.equal(result.status, 1, result.stderr);
   const [deferred, checked] = JSON.parse(result.stdout).filter(({ id }) => id === "publisher:expensive");
   assert.equal(deferred.status, "SUPPRESSED");
-  assert.deepEqual(deferred.matches.map(({ path }) => path), ["source.js"]);
+  assert.deepEqual(
+    deferred.matches.map(({ path }) => path),
+    ["source.js"],
+  );
   assert.equal(checked.status, "FAIL");
   assert.deepEqual(JSON.parse(checked.evidence), ["required.js"]);
 });
 
-test("when a fast executable ignores SIGTERM, bare verification still times out without accepting its late result", async t => {
+test("when a fast executable ignores SIGTERM, bare verification still times out without accepting its late result", async (t) => {
   // Arrange
   const { project, provider, run } = await fixture(t, {
-    additionalChecks: [{
-      id: "publisher:deadline",
-      label: "Deadline",
-      description: "An executable that does not stop on SIGTERM",
-      cost: "low",
-      entry: "./deadline.mjs",
-      timeoutMs: 500,
-    }],
+    additionalChecks: [
+      {
+        id: "publisher:deadline",
+        label: "Deadline",
+        description: "An executable that does not stop on SIGTERM",
+        cost: "low",
+        entry: "./deadline.mjs",
+        timeoutMs: 500,
+      },
+    ],
   });
-  await writeFile(join(provider, "deadline.mjs"), `
+  await writeFile(
+    join(provider, "deadline.mjs"),
+    `
 import { writeFileSync } from "node:fs";
 process.on("SIGTERM", () => writeFileSync("soft-timeout.txt", "Provider is still running."));
 await new Promise(resolve => setTimeout(resolve, 1500));
 console.log(JSON.stringify({ status: "PASS", summary: "Reported after the deadline." }));
-`);
+`,
+  );
 
   // Act
   const result = run("verify");
@@ -473,7 +551,7 @@ console.log(JSON.stringify({ status: "PASS", summary: "Reported after the deadli
 });
 
 for (const mode of ["escalated", "manual", "default", "rearchitecture"]) {
-  test(`when ${mode} verification follows a quick request, optional source checks remain effective`, async t => {
+  test(`when ${mode} verification follows a quick request, optional source checks remain effective`, async (t) => {
     // Arrange
     const f = await fixture(t);
     let intent = await f.intent("Verifier work level: quick tweak\nRename a serialized field.");
@@ -496,7 +574,7 @@ for (const mode of ["escalated", "manual", "default", "rearchitecture"]) {
   });
 }
 
-test("when a new request supersedes quick intent, its stale handle cannot exempt the new work", async t => {
+test("when a new request supersedes quick intent, its stale handle cannot exempt the new work", async (t) => {
   // Arrange
   const f = await fixture(t);
   const previous = await f.intent("Verifier work level: quick tweak\nRename local value.");
@@ -516,7 +594,7 @@ test("when a new request supersedes quick intent, its stale handle cannot exempt
   assert.equal(await readFile(join(f.project, "executed.txt"), "utf8"), "optional\n");
 });
 
-test("when the active record is missing, even a historical handle cannot hide the blocker", async t => {
+test("when the active record is missing, even a historical handle cannot hide the blocker", async (t) => {
   // Arrange
   const f = await fixture(t);
   const previous = await f.intent("Review the first edit.");
@@ -539,39 +617,50 @@ test("when the active record is missing, even a historical handle cannot hide th
   });
 });
 
-test("when full verification uses a larger lint budget, it reruns lint alongside other selected checks", async t => {
+test("when full verification uses a larger lint budget, it reruns lint alongside other selected checks", async (t) => {
   // Arrange
   const { project, plugins, provider, run, intent } = await fixture(t);
   await symlink(REPOSITORY_ROOT, join(plugins, "node_modules", "omp-verifier"), "dir");
-  await writeFile(join(plugins, "package.json"), JSON.stringify({
-    name: "omp-plugins",
-    dependencies: {
-      publisher: "1.0.0",
-      "omp-verifier": "*",
-    },
-  }));
+  await writeFile(
+    join(plugins, "package.json"),
+    JSON.stringify({
+      name: "omp-plugins",
+      dependencies: {
+        publisher: "1.0.0",
+        "omp-verifier": "*",
+      },
+    }),
+  );
   const request = await intent("Verifier work level: quick tweak\nRename a local binding.");
   const eslint = join(REPOSITORY_ROOT, "node_modules", ".bin", "eslint");
-  await writeFile(join(project, ".omp-verifier.json"), JSON.stringify({
-    lint: {
-      commands: {
-        javascript: {
-          tool: "eslint",
-          command: [process.execPath, "lint-wrapper.mjs", eslint, "--no-fix", "--"],
-          appendPaths: true,
+  await writeFile(
+    join(project, ".omp-verifier.json"),
+    JSON.stringify({
+      lint: {
+        commands: {
+          javascript: {
+            tool: "eslint",
+            command: [process.execPath, "lint-wrapper.mjs", eslint, "--no-fix", "--"],
+            appendPaths: true,
+          },
         },
       },
-    },
-  }));
-  await writeFile(join(project, "eslint.config.mjs"), `
+    }),
+  );
+  await writeFile(
+    join(project, "eslint.config.mjs"),
+    `
 export default [{
   rules: {
     "no-unused-vars": "error",
   },
 }];
-`);
+`,
+  );
   await writeFile(join(project, "unselected.js"), "const unused = true;\n");
-  await writeFile(join(project, "lint-wrapper.mjs"), `
+  await writeFile(
+    join(project, "lint-wrapper.mjs"),
+    `
 import { spawnSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
@@ -585,8 +674,11 @@ if (result.status === 0) {
   appendFileSync("lint-completed.txt", args.at(-1) + "\\n");
 }
 process.exitCode = result.status ?? 2;
-`);
-  await writeFile(join(provider, "optional.mjs"), `
+`,
+  );
+  await writeFile(
+    join(provider, "optional.mjs"),
+    `
 import { appendFileSync } from "node:fs";
 
 appendFileSync("executed.txt", "optional\\n");
@@ -594,7 +686,8 @@ console.log(JSON.stringify({
   status: "PASS",
   summary: "Independent source check completed",
 }));
-`);
+`,
+  );
   const args = ["automatic", "source.js", "--request", request.handle, "--full"];
 
   // Act
@@ -606,8 +699,8 @@ console.log(JSON.stringify({
   assert.equal(constrained.status, 1, constrained.stderr);
   const constrainedChecks = JSON.parse(constrained.stdout);
   assert.equal(constrainedChecks.length, 2);
-  assert.equal(constrainedChecks.find(check => check.id === "publisher:optional")?.status, "PASS");
-  const blockedLint = constrainedChecks.find(check => check.id === "verifier:project-lint");
+  assert.equal(constrainedChecks.find((check) => check.id === "publisher:optional")?.status, "PASS");
+  const blockedLint = constrainedChecks.find((check) => check.id === "verifier:project-lint");
   assert.equal(blockedLint?.status, "BLOCKED");
   assert.match(blockedLint.summary, /Shared project lint budget of 1 ms expired; Never started: javascript \(\.\)/);
   assert.match(blockedLint.nextCheck, /For `automatic --full`, retry the same request and scope.*--lint-budget-ms/);
@@ -627,14 +720,14 @@ console.log(JSON.stringify({
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const checks = JSON.parse(result.stdout);
     assert.equal(checks.length, 2);
-    assert.equal(checks.find(check => check.id === "publisher:optional")?.status, "PASS");
-    assert.equal(checks.find(check => check.id === "verifier:project-lint")?.status, "PASS");
+    assert.equal(checks.find((check) => check.id === "publisher:optional")?.status, "PASS");
+    assert.equal(checks.find((check) => check.id === "verifier:project-lint")?.status, "PASS");
   }
   assert.equal(await readFile(join(project, "lint-completed.txt"), "utf8"), "source.js\nsource.js\n");
   assert.equal(await readFile(join(project, "executed.txt"), "utf8"), "optional\noptional\noptional\n");
 });
 
-test("when the automatic lint budget is out of range or lacks --full, no checks run", async t => {
+test("when the automatic lint budget is out of range or lacks --full, no checks run", async (t) => {
   // Arrange
   const { project, run, intent } = await fixture(t);
   const request = await intent("Review the delivery.");
@@ -656,7 +749,7 @@ test("when the automatic lint budget is out of range or lacks --full, no checks 
   });
 });
 
-test("when the current user waives the whole run, full automatic verification does not dispatch any check", async t => {
+test("when the current user waives the whole run, full automatic verification does not dispatch any check", async (t) => {
   // Arrange
   const { project, run, intent } = await fixture(t);
   const request = await intent("/verifier waive verification", "verification");
@@ -679,7 +772,7 @@ test("when the current user waives the whole run, full automatic verification do
   });
 });
 
-test("when the user waives source verification, a separately requested closeout still runs", async t => {
+test("when the user waives source verification, a separately requested closeout still runs", async (t) => {
   // Arrange
   const { project, run, intent } = await fixture(t);
   const request = await intent("/verifier waive verification", "verification");
@@ -699,17 +792,20 @@ test("when the user waives source verification, a separately requested closeout 
   });
 });
 
-test("when the user waives one automatic check, unwaived project requirements still run", async t => {
+test("when the user waives one automatic check, unwaived project requirements still run", async (t) => {
   // Arrange
   const { project, run, intent } = await fixture(t);
-  await writeFile(join(project, ".omp-verifier.json"), JSON.stringify({
-    requirements: [
-      {
-        id: "publisher:required",
-        path: "**/*.js",
-      },
-    ],
-  }));
+  await writeFile(
+    join(project, ".omp-verifier.json"),
+    JSON.stringify({
+      requirements: [
+        {
+          id: "publisher:required",
+          path: "**/*.js",
+        },
+      ],
+    }),
+  );
   const request = await intent("/verifier waive publisher:optional", "publisher:optional");
 
   // Act
@@ -725,7 +821,7 @@ test("when the user waives one automatic check, unwaived project requirements st
   assert.equal(await readFile(join(project, "executed.txt"), "utf8"), "required\n");
 });
 
-test("when the user waives closeout in a combined run, source checks still run", async t => {
+test("when the user waives closeout in a combined run, source checks still run", async (t) => {
   // Arrange
   const { project, run, intent } = await fixture(t);
   const request = await intent("/verifier waive verifier:resource-closeout", "verifier:resource-closeout");
@@ -743,13 +839,21 @@ test("when the user waives closeout in a combined run, source checks still run",
   assert.equal(await readFile(join(project, "executed.txt"), "utf8"), "optional\n");
 });
 
-test("when the user waives one manually selected check, other requested checks still run", async t => {
+test("when the user waives one manually selected check, other requested checks still run", async (t) => {
   // Arrange
   const { project, run, intent } = await fixture(t);
   const request = await intent("/verifier waive publisher:optional", "publisher:optional");
 
   // Act
-  const result = run("verify", "publisher:optional", "publisher:required", "--request", request.handle);
+  const result = run(
+    "verify",
+    "publisher:optional",
+    "publisher:required",
+    "--tier",
+    "quality",
+    "--request",
+    request.handle,
+  );
 
   // Assert
   assert.equal(result.status, 1, result.stderr);
@@ -761,7 +865,7 @@ test("when the user waives one manually selected check, other requested checks s
   assert.equal(await readFile(join(project, "executed.txt"), "utf8"), "required\n");
 });
 
-test("when another prompt supersedes a one-prompt waiver, its old handle cannot waive the current work", async t => {
+test("when another prompt supersedes a one-prompt waiver, its old handle cannot waive the current work", async (t) => {
   // Arrange
   const { project, run, intent } = await fixture(t);
   const previous = await intent("/verifier waive publisher:optional", "publisher:optional");
@@ -779,7 +883,7 @@ test("when another prompt supersedes a one-prompt waiver, its old handle cannot 
   assert.equal(await readFile(join(project, "executed.txt"), "utf8"), "optional\n");
 });
 
-test("when an agent passes a waiver flag, the CLI rejects the grant instead of dispatching", async t => {
+test("when an agent passes a waiver flag, the CLI rejects the grant instead of dispatching", async (t) => {
   // Arrange
   const { project, run } = await fixture(t);
 

@@ -26,7 +26,7 @@ function killProcessGroup(pid) {
 }
 
 async function waitUntil(predicate, signal) {
-  while (!await predicate()) {
+  while (!(await predicate())) {
     await delay(20, undefined, {
       signal,
     });
@@ -35,10 +35,12 @@ async function waitUntil(predicate, signal) {
 
 async function restartProject(t) {
   const root = await mkdtemp(join(tmpdir(), "omp-verifier-restart-"));
-  t.after(() => rm(root, {
-    recursive: true,
-    force: true,
-  }));
+  t.after(() =>
+    rm(root, {
+      recursive: true,
+      force: true,
+    }),
+  );
   const cwd = join(root, "checkout");
   const plugins = join(root, "plugins");
   const packageDirectory = join(plugins, "node_modules");
@@ -57,12 +59,15 @@ async function restartProject(t) {
     recursive: true,
   });
   await writeFile(invocationLog, "");
-  await writeFile(join(plugins, "package.json"), JSON.stringify({
-    name: "omp-plugins",
-    dependencies: {
-      publisher: "1.0.0",
-    },
-  }));
+  await writeFile(
+    join(plugins, "package.json"),
+    JSON.stringify({
+      name: "omp-plugins",
+      dependencies: {
+        publisher: "1.0.0",
+      },
+    }),
+  );
   const gitOptions = {
     cwd,
     env,
@@ -72,7 +77,21 @@ async function restartProject(t) {
 
   function commitBaseline() {
     execFileSync("git", ["add", "."], gitOptions);
-    execFileSync("git", ["-c", "user.name=Verifier Test", "-c", "user.email=verifier@example.com", "commit", "--allow-empty", "--quiet", "-m", "Initial source"], gitOptions);
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Verifier Test",
+        "-c",
+        "user.email=verifier@example.com",
+        "commit",
+        "--allow-empty",
+        "--quiet",
+        "-m",
+        "Initial source",
+      ],
+      gitOptions,
+    );
   }
 
   // Only the execution controls change between identical invocations, not their environment or project inputs.
@@ -95,15 +114,20 @@ async function recordInvocation(unit, gatedUnit) {
 
   async function installChecks(verifications) {
     await writeFile(join(provider, "index.mjs"), "export {};\n");
-    await writeFile(join(provider, "package.json"), JSON.stringify({
-      name: "publisher",
-      version: "1.0.0",
-      omp: {
-        extensions: ["./index.mjs"],
-        verifications,
-      },
-    }));
-    await writeFile(join(provider, "completed.mjs"), `${recordInvocation}
+    await writeFile(
+      join(provider, "package.json"),
+      JSON.stringify({
+        name: "publisher",
+        version: "1.0.0",
+        omp: {
+          extensions: ["./index.mjs"],
+          verifications,
+        },
+      }),
+    );
+    await writeFile(
+      join(provider, "completed.mjs"),
+      `${recordInvocation}
 await recordInvocation("completed");
 const notes = readFileSync("notes.js", "utf8").trim();
 console.log(JSON.stringify({
@@ -111,15 +135,19 @@ console.log(JSON.stringify({
   summary: "Completed source check",
   evidence: notes,
 }));
-`);
-    await writeFile(join(provider, "interrupted.mjs"), `${recordInvocation}
+`,
+    );
+    await writeFile(
+      join(provider, "interrupted.mjs"),
+      `${recordInvocation}
 await recordInvocation("interrupted", "interrupted");
 console.log(JSON.stringify({
   status: "PASS",
   summary: "Interrupted check completed",
   evidence: "Passed after the external gate opened.",
 }));
-`);
+`,
+    );
   }
 
   async function invocations() {
@@ -153,10 +181,10 @@ console.log(JSON.stringify({
     });
     let stdout = "";
     let stderr = "";
-    child.stdout.setEncoding("utf8").on("data", chunk => {
+    child.stdout.setEncoding("utf8").on("data", (chunk) => {
       stdout += chunk;
     });
-    child.stderr.setEncoding("utf8").on("data", chunk => {
+    child.stderr.setEncoding("utf8").on("data", (chunk) => {
       stderr += chunk;
     });
     const deadline = AbortSignal.timeout(COMMAND_TIMEOUT_MS);
@@ -176,14 +204,16 @@ console.log(JSON.stringify({
 
       // Manual checks can start concurrently. Use the coordinator observation only as a readiness barrier.
       const [run] = runJson(["timings"]);
-      return run?.checks.some(check => check.id === completedCheckId && check.status === "PASS");
+      return run?.checks.some((check) => check.id === completedCheckId && check.status === "PASS");
     }
 
     try {
       await Promise.race([
         waitUntil(readyToCancel, readinessSignal),
         completion.then(([code, signal]) => {
-          assert.fail(`Verification exited before it could be cancelled during ${unit} (${code ?? signal}): ${stderr || stdout}`);
+          assert.fail(
+            `Verification exited before it could be cancelled during ${unit} (${code ?? signal}): ${stderr || stdout}`,
+          );
         }),
       ]);
       assert.ok(child.kill("SIGTERM"));
@@ -227,17 +257,22 @@ function executableCheck(unit) {
 
 async function semanticCheck(provider) {
   await writeFile(join(provider, "standard.md"), "The exported limit is positive.\n");
-  await writeFile(join(provider, "limit.json"), JSON.stringify({
-    version: 1,
-    standardId: "publisher:limit",
-    source: "./standard.md",
-    gold: "The exported limit is positive.",
-    requiredContext: ["changed-code"],
-    rubric: [{
-      id: "positive",
-      question: "Is the exported limit positive?",
-    }],
-  }));
+  await writeFile(
+    join(provider, "limit.json"),
+    JSON.stringify({
+      version: 1,
+      standardId: "publisher:limit",
+      source: "./standard.md",
+      gold: "The exported limit is positive.",
+      requiredContext: ["changed-code"],
+      rubric: [
+        {
+          id: "positive",
+          question: "Is the exported limit positive?",
+        },
+      ],
+    }),
+  );
   return {
     id: "publisher:limit",
     label: "Positive exported limit",
@@ -248,7 +283,7 @@ async function semanticCheck(provider) {
   };
 }
 
-test("when automatic verification is cancelled, the same command resumes completed checks and preserves semantic review", async t => {
+test("when automatic verification is cancelled, the same command resumes completed checks and preserves semantic review", async (t) => {
   // Arrange
   const project = await restartProject(t);
   await writeFile(join(project.cwd, "source.js"), "export const limit = 1;\n");
@@ -263,7 +298,7 @@ test("when automatic verification is cancelled, the same command resumes complet
   const interruption = await project.cancelAt(args, "interrupted");
   assert.deepEqual(await project.invocations(), ["completed", "interrupted"]);
   const [cancelled] = project.runJson(["timings"]);
-  const prepared = cancelled.checks.find(check => check.id === review.id);
+  const prepared = cancelled.checks.find((check) => check.id === review.id);
   assert.equal(prepared.status, "PENDING");
   await project.release();
   const resumed = project.runJson(args);
@@ -273,35 +308,47 @@ test("when automatic verification is cancelled, the same command resumes complet
   assert.equal(interruption.signal, "SIGTERM");
   assert.equal(interruption.stdout, "", "Cancellation must not print a verdict");
   assert.deepEqual(await project.invocations(), ["completed", "interrupted", "interrupted"]);
-  assert.deepEqual(resumed.map(({ id, status }) => [id, status]), [
-    ["publisher:completed", "PASS"],
-    ["publisher:limit", "PENDING"],
-    ["publisher:interrupted", "PASS"],
-  ]);
+  assert.deepEqual(
+    resumed.map(({ id, status }) => [id, status]),
+    [
+      ["publisher:completed", "PASS"],
+      ["publisher:limit", "PENDING"],
+      ["publisher:interrupted", "PASS"],
+    ],
+  );
   const [completed, pending, interrupted] = resumed;
   assert.equal(completed.evidence, "export const note = 'before';");
   assert.equal(interrupted.evidence, "Passed after the external gate opened.");
   assert.equal(pending.reviewRequest.requestId, prepared.requestId);
   assert.deepEqual(pending.reviewRequest.scope.changedPaths, ["source.js"]);
-  assert.equal(pending.reviewRequest.context.changedCode.find(source => source.path === "source.js")?.content, SOURCE);
+  assert.equal(
+    pending.reviewRequest.context.changedCode.find((source) => source.path === "source.js")?.content,
+    SOURCE,
+  );
 
   const [reviewable] = project.runJson(["review", pending.reviewRequest.path]);
   assert.equal(reviewable.status, "PENDING");
   assert.equal(reviewable.reviewRequest.requestId, pending.reviewRequest.requestId);
-  const reviewedSource = reviewable.reviewRequest.context.changedCode.find(source => source.path === "source.js");
+  const reviewedSource = reviewable.reviewRequest.context.changedCode.find((source) => source.path === "source.js");
   assert.equal(reviewedSource?.content[1], SOURCE.trim());
 
   project.runJson(args);
-  assert.deepEqual(await project.invocations(), ["completed", "interrupted", "interrupted", "completed", "interrupted"]);
+  assert.deepEqual(await project.invocations(), [
+    "completed",
+    "interrupted",
+    "interrupted",
+    "completed",
+    "interrupted",
+  ]);
 });
 
-test("when a manual verification is cancelled, an explicit rerun reports both the completed and interrupted checks", async t => {
+test("when a manual verification is cancelled, an explicit rerun reports both the completed and interrupted checks", async (t) => {
   // Arrange
   const project = await restartProject(t);
   await writeFile(join(project.cwd, "notes.js"), "export const note = 'before';\n");
   project.commitBaseline();
   await project.installChecks([executableCheck("completed"), executableCheck("interrupted")]);
-  const args = ["verify", "publisher:completed", "publisher:interrupted"];
+  const args = ["verify", "publisher:completed", "publisher:interrupted", "--tier", "quality"];
 
   // Act
   const interruption = await project.cancelAt(args, "interrupted", "publisher:completed");
@@ -330,7 +377,7 @@ test("when a manual verification is cancelled, an explicit rerun reports both th
   ]);
 });
 
-test("when untracked source bytes change before a restart, automatic verification discards the interrupted run's evidence", async t => {
+test("when untracked source bytes change before a restart, automatic verification discards the interrupted run's evidence", async (t) => {
   // Arrange
   const project = await restartProject(t);
   project.commitBaseline();
@@ -350,18 +397,23 @@ test("when untracked source bytes change before a restart, automatic verificatio
   assert.equal(interruption.signal, "SIGTERM");
   assert.equal(interruption.stdout, "", "Cancellation must not print a verdict");
   assert.deepEqual(await project.invocations(), ["completed", "interrupted", "completed", "interrupted"]);
-  assert.deepEqual(restarted.map(({ id, status }) => [id, status]), [
-    ["publisher:completed", "PASS"],
-    ["publisher:interrupted", "PASS"],
-  ]);
+  assert.deepEqual(
+    restarted.map(({ id, status }) => [id, status]),
+    [
+      ["publisher:completed", "PASS"],
+      ["publisher:interrupted", "PASS"],
+    ],
+  );
   assert.equal(restarted[0].evidence, "export const note = 'second';");
 });
 
-test("when lint is cancelled during a second project group, the same command reports both real lint outcomes", async t => {
+test("when lint is cancelled during a second project group, the same command reports both real lint outcomes", async (t) => {
   // Arrange
   const project = await restartProject(t);
   const wrapper = join(project.root, "lint-wrapper.mjs");
-  await writeFile(wrapper, `${project.recordInvocation}
+  await writeFile(
+    wrapper,
+    `${project.recordInvocation}
 import { spawnSync } from "node:child_process";
 import { basename } from "node:path";
 
@@ -374,28 +426,35 @@ if (result.status === 0) {
   console.log("Verified by ESLint: " + unit + "/" + process.argv.at(-1));
 }
 process.exitCode = result.status ?? 2;
-`);
+`,
+  );
   for (const unit of ["first", "second"]) {
     const owner = join(project.cwd, unit);
     await mkdir(owner);
     await writeFile(join(owner, "source.js"), SOURCE);
-    await writeFile(join(owner, "eslint.config.mjs"), `export default [{
+    await writeFile(
+      join(owner, "eslint.config.mjs"),
+      `export default [{
   rules: {
     "no-unused-vars": "error",
   },
 }];
-`);
-    await writeFile(join(owner, ".omp-verifier.json"), JSON.stringify({
-      lint: {
-        commands: {
-          javascript: {
-            tool: "eslint",
-            command: [process.execPath, wrapper, ESLINT, "--no-fix", "--"],
-            appendPaths: true,
+`,
+    );
+    await writeFile(
+      join(owner, ".omp-verifier.json"),
+      JSON.stringify({
+        lint: {
+          commands: {
+            javascript: {
+              tool: "eslint",
+              command: [process.execPath, wrapper, ESLINT, "--no-fix", "--"],
+              appendPaths: true,
+            },
           },
         },
-      },
-    }));
+      }),
+    );
   }
   project.commitBaseline();
   const args = ["lint", "first/source.js", "second/source.js", "--budget-ms", "30000"];

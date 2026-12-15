@@ -65,14 +65,14 @@ export function registerVerificationCommands(program) {
 
   program
     .command("tier [value]")
-    .description("Show or set the local profile’s manual verification tier (budget, balanced, quality, reset)")
+    .description("Show or set the local profile’s manual verification tier (default: balanced)")
     .action(async (value) => {
       process.stdout.write(`${await manualTierCommand(value === undefined ? [] : [value])}\n`);
     });
 
   const verify = program
     .command("verify [check-id...]")
-    .description("Run named checks, or fast low-cost executable checks by default")
+    .description("Run checks using the manual tier (default: balanced)")
     .addOption(new Option("--tier <tier>", "override the manual verification tier for this run").choices(manualTiers))
     .option("--fresh", freshDescription)
     .option("--max-source-bytes <bytes>", "source capture budget (16000–256000)", parseSourceByteLimit);
@@ -200,20 +200,14 @@ function runRestartableCommand(command, scope, options, execute, progress) {
 
 async function verifyChecks(ids, options) {
   if (options.handoff && !options.model) throw new Error("--handoff requires --model");
-  const selectedTier = options.tier ?? (await readManualTier());
-  if (selectedTier === "budget" && options.model) throw new Error("Budget verification cannot use --model");
-  if (selectedTier === "balanced") {
+  const tier = options.tier ?? (await readManualTier());
+  if (tier === "budget" && options.model) throw new Error("Budget verification cannot use --model");
+  if (tier === "balanced") {
     if (ids.length > 1) throw new Error("Balanced verification accepts at most one named check");
     if (ids.length === 0 && options.model) throw new Error("Balanced verification requires a named check with --model");
   }
 
-  let tier = selectedTier;
-  if (tier === undefined && ids.length === 0 && options.model) {
-    tier = "quality";
-  }
-
-  let maxSourceBytes = options.maxSourceBytes ?? undefined;
-  if (maxSourceBytes === undefined && selectedTier === "quality") maxSourceBytes = 64000;
+  const maxSourceBytes = options.maxSourceBytes ?? (tier === "quality" ? 64_000 : undefined);
 
   let gateId;
   if (ids.length === 1) gateId = ids[0];
