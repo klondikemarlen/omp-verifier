@@ -1,12 +1,12 @@
-import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { atomicJson, readJson, withRuntimeLock } from "#root/bin/omp-verifier-runtime.mjs";
-import { deliveryGit } from "#root/omp-plugin/delivery-git.js";
 
 export const verifierModes = ["command-only", "automatic"];
-const usage = `mode [${verifierModes.join("|")}] (use mode automatic remove to opt this checkout out)`;
+export const projectToolsConsent = "--allow-project-tools";
+const usage = `mode [command-only|automatic ${projectToolsConsent}]`;
+export const legacyModeNotice = "Checkout-only Automatic was retired. Global Automatic has not been enabled.";
 
 export class InvalidVerifierMode extends Error {
   constructor(message, options) {
@@ -14,11 +14,11 @@ export class InvalidVerifierMode extends Error {
   }
 }
 
-function preferencePath(agentDir) {
+function preferencePath(agentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".omp", "agent")) {
   return join(agentDir, "verifier", "preferences", "mode.json");
 }
 
-export async function readVerifierMode(agentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".omp", "agent")) {
+export async function readVerifierMode(agentDir) {
   const path = preferencePath(agentDir);
   let mode;
   try {
@@ -30,73 +30,38 @@ export async function readVerifierMode(agentDir = process.env.PI_CODING_AGENT_DI
 
     throw new InvalidVerifierMode(`Could not read verifier mode at ${path}: ${error.message}.`, { cause: error });
   }
-  if (mode === "advisor" || mode === "command-only") return { mode: "command-only" };
+  if (mode === "automatic" || mode === "command-only") return { mode };
+  if (mode === "advisor") return { mode: "command-only" };
   if (mode?.mode === "automatic" || mode?.mode === "automatic-budget") {
-    const projectRoots = mode.projectRoots ?? [mode.projectRoot];
-    if (
-      Array.isArray(projectRoots) &&
-      projectRoots.length &&
-      projectRoots.every((root) => typeof root === "string" && isAbsolute(root))
-    ) {
-      return { mode: "automatic", projectRoots: [...new Set(projectRoots)].sort() };
-    }
+    return { mode: "command-only", legacyCheckoutMode: true };
   }
 
   throw new InvalidVerifierMode(`Invalid saved verifier mode at ${path}.`);
 }
 
-export async function verifierModeCommand(
-  args,
-  agentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".omp", "agent"),
-  cwd = process.cwd(),
-) {
-  const [mode, operation] = args;
+export async function verifierModeCommand(args, agentDir) {
+  const [mode, consent] = args;
   if (args.length === 0) {
     const configured = await readVerifierMode(agentDir);
+    return configured.legacyCheckoutMode
+      ? `Verifier mode: ${configured.mode}\n${legacyModeNotice}`
+      : `Verifier mode: ${configured.mode}`;
+  }
 
-    return [
-      `Verifier mode: ${configured.mode}`,
-      ...(configured.projectRoots ?? []).map((root) => `Automatic checkout: ${root}`),
-    ].join("\n");
+  if (mode === "automatic" && args.length === 1) {
+    throw new Error(
+      `Automatic runs formatting and lint in all eligible Git checkouts, including project-local linter code.\n` +
+        `To enable it, use mode automatic ${projectToolsConsent}.`,
+    );
   }
   if (
-    !verifierModes.includes(mode) ||
-    (args.length !== 1 && !(args.length === 2 && mode === "automatic" && operation === "remove"))
+    !(mode === "command-only" && args.length === 1) &&
+    !(mode === "automatic" && args.length === 2 && consent === projectToolsConsent)
   ) {
     throw new Error(`Usage: ${usage}`);
   }
 
-  let checkout;
-  if (mode === "automatic") {
-    const root = await deliveryGit(cwd, ["rev-parse", "--show-toplevel"]).catch((cause) => {
-      throw new Error("Select automatic from a Git checkout.", { cause });
-    });
-    checkout = await realpath(root.trimEnd());
-  }
-
   const path = preferencePath(agentDir);
-  return withRuntimeLock(dirname(path), async () => {
-    let preference = mode;
-    const removing = operation === "remove";
-    if (checkout) {
-      const current = await readVerifierMode(agentDir).catch((error) => {
-        if (removing || !(error instanceof InvalidVerifierMode)) throw error;
-        return { mode: "command-only" };
-      });
-      const selected = new Set(current.projectRoots);
-      if (removing && !selected.delete(checkout)) return "This checkout is not selected for automatic verification.";
-      if (!removing) selected.add(checkout);
-
-      preference = selected.size ? { mode, projectRoots: [...selected].sort() } : "command-only";
-    }
-
-    const savedMode = typeof preference === "string" ? preference : preference.mode;
-    await atomicJson(path, preference);
-    const lines = [`Verifier mode: ${savedMode}`];
-    if (checkout) {
-      lines.push(`${removing ? "Removed" : "Selected"} automatic checkout: ${checkout}`);
-    }
-    lines.push("Restart OMP for this mode to take effect.");
-    return lines.join("\n");
-  });
+  await withRuntimeLock(dirname(path), () => atomicJson(path, mode));
+  return `Verifier mode: ${mode}\nApplies across this profile from the next turn.`;
 }

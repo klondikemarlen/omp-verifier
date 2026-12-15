@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { registerAutomaticBudget } from "#root/omp-plugin/automatic-budget.js";
+import { verifierModeCommand } from "#root/omp-plugin/verifier-mode.js";
 import { installProjectEslint, projectFixture } from "./project-lint-fixture.js";
 
 const bad = "export const answer=42;\n";
@@ -22,7 +23,7 @@ async function until(read) {
   assert.fail("Expected automatic verification state was not observed");
 }
 
-async function fixture(t, otherCheckout) {
+async function fixture(t, { automatic = true } = {}) {
   const cwd = await projectFixture(t);
   const file = join(cwd, "answer.js");
   const evidence = join(cwd, "node_modules", "started");
@@ -60,10 +61,11 @@ export default [{ rules: { 'no-undef': 'error' } }];
   const events = new Map();
   const widgets = [];
   const ctx = { cwd, mode: "tui", agent: { kind: "main" }, ui: { setWidget: (_key, lines) => widgets.push(lines) } };
-  registerAutomaticBudget({ on: (event, handler) => events.set(event, handler) }, [
-    cwd,
-    ...(otherCheckout ? [otherCheckout] : []),
-  ]);
+  const agentDir = join(cwd, "node_modules", "verifier-profile");
+  const setMode = (mode) =>
+    verifierModeCommand(mode === "automatic" ? [mode, "--allow-project-tools"] : [mode], agentDir);
+  if (automatic) await setMode("automatic");
+  registerAutomaticBudget({ on: (event, handler) => events.set(event, handler) }, agentDir);
   t.after(() => events.get("session_shutdown")());
 
   return {
@@ -71,6 +73,7 @@ export default [{ rules: { 'no-undef': 'error' } }];
     file,
     gate,
     widgets,
+    setMode,
     begin: (overrides) => events.get("before_agent_start")({ reason: "prompt" }, { ...ctx, ...overrides }),
     end: (event = {}, overrides) => events.get("agent_end")(event, { ...ctx, ...overrides }),
     invocations: async () =>
@@ -156,10 +159,10 @@ test("when lint is slow, admits the next turn, coalesces edits and suppresses th
   assert.equal(await readFile(project.file, "utf8"), good);
 });
 
-test("when an editing turn moves to a second selected checkout, does not publish the first checkout's findings there", async (t) => {
+test("when an editing turn moves to a second checkout, does not publish the first checkout's findings there", async (t) => {
   // Arrange
   const other = await fixture(t);
-  const project = await fixture(t, other.cwd);
+  const project = await fixture(t);
   await writeFile(project.gate, "hold");
   await project.begin();
   await writeFile(project.file, "export const answer = firstCheckoutOnly;\n");
@@ -180,16 +183,12 @@ test("when an editing turn moves to a second selected checkout, does not publish
   assert.equal(await other.invocations(), 1);
 });
 
-test("when another checkout or advisor changes a file, starts no checks", async (t) => {
+test("when a subagent changes a file, starts no checks", async (t) => {
   // Arrange
   const project = await fixture(t);
-  const other = await projectFixture(t);
   const subagent = { agent: { kind: "sub" } };
 
   // Act
-  await project.begin({ cwd: other });
-  await writeFile(join(other, "answer.js"), bad);
-  project.end({}, { cwd: other });
   await project.begin(subagent);
   await writeFile(project.file, bad);
   project.end({}, subagent);
@@ -200,4 +199,44 @@ test("when another checkout or advisor changes a file, starts no checks", async 
   // Assert
   assert.equal(await project.invocations(), 0);
   assert.deepEqual(project.widgets, []);
+});
+
+test("when the profile turns Automatic on and off, the same session switches without restarting", async (t) => {
+  // Arrange
+  const project = await fixture(t, { automatic: false });
+
+  // Act
+  await project.begin();
+  await writeFile(project.file, bad);
+  project.end();
+  await project.setMode("automatic");
+  await project.begin();
+  await writeFile(project.file, "export const answer=43;\n");
+  project.end();
+  await until(() => project.widgets.at(-1)?.some((line) => line.startsWith("FAIL verifier:project-format")));
+  await project.setMode("command-only");
+  await project.begin();
+  await writeFile(project.file, bad);
+  project.end();
+  await project.begin();
+
+  // Assert
+  assert.equal(await project.invocations(), 1);
+  assert.equal(project.widgets.at(-1), undefined);
+});
+
+test("when a Git checkout has no applicable formatter or linter, shows no verdict", async (t) => {
+  // Arrange
+  const project = await fixture(t);
+  const other = await projectFixture(t);
+
+  // Act
+  const session = { cwd: other };
+  await project.begin(session);
+  await writeFile(join(other, "notes.txt"), "No project tools.\n");
+  project.end({}, session);
+  await until(() => project.widgets.length >= 2 && project.widgets.at(-1) === undefined);
+
+  // Assert
+  assert.ok(!project.widgets.some((lines) => lines?.some((line) => /^(PASS|FAIL|BLOCKED)/.test(line))));
 });

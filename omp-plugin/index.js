@@ -1,7 +1,11 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
-import { automaticBudgetCheckout, registerAutomaticBudget } from "#root/omp-plugin/automatic-budget.js";
+import {
+  automaticBudgetCheckout,
+  registerAutomaticBudget,
+  supportsAutomaticChecks,
+} from "#root/omp-plugin/automatic-budget.js";
 import createVerifierCommandUsage from "#root/omp-plugin/create-verifier-command-usage.js";
 import { formatSemanticDiagnostics } from "#root/omp-plugin/format-semantic-diagnostics.js";
 import { collectGlobalVerifierStatus, installGlobalVerifier } from "#root/omp-plugin/global-verifier.js";
@@ -21,7 +25,7 @@ import {
 import { discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";
 import { timeVerificationRun } from "#root/omp-plugin/run-timings.js";
 import { runInstalledVerificationChecks } from "#root/omp-plugin/verifications.js";
-import { InvalidVerifierMode, verifierModeCommand, verifierModes } from "#root/omp-plugin/verifier-mode.js";
+import { projectToolsConsent, verifierModeCommand, verifierModes } from "#root/omp-plugin/verifier-mode.js";
 import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
 
 const STATUS_USAGE = "/verifier status [<request>|--details|--usage]";
@@ -59,6 +63,7 @@ function executeRuntimeCommand(agentDir, cwd, args) {
   const paths = runtimePaths(agentDir);
   return execute("node", [paths.launcher, ...args], {
     cwd,
+    env: { ...process.env, PI_CODING_AGENT_DIR: agentDir },
     timeout: 600_000,
     maxBuffer: 1_000_000,
   });
@@ -234,9 +239,11 @@ async function showDemo(ctx) {
 }
 
 function completeSubcommands(argumentPrefix, commands) {
-  const checkoutOption = argumentPrefix.match(/^mode\s+automatic\s+(\S*)$/);
-  if (checkoutOption) {
-    return "remove".startsWith(checkoutOption[1]) ? [{ value: "mode automatic remove", label: "remove" }] : [];
+  const consentOption = argumentPrefix.match(/^mode\s+automatic\s+(\S*)$/);
+  if (consentOption) {
+    return projectToolsConsent.startsWith(consentOption[1])
+      ? [{ value: `mode automatic ${projectToolsConsent}`, label: projectToolsConsent }]
+      : [];
   }
 
   const preferenceOption = argumentPrefix.match(/^(tier|mode)\s+(\S*)$/);
@@ -268,17 +275,9 @@ export default async function verifierPlugin(pi) {
 
   pi.setLabel("Verifier");
   await registerVerifierStatusReport(pi);
-  let active = { mode: null };
-  try {
-    active = await installGlobalVerifier({ agentDir: pi.pi.getAgentDir() });
-    if (active.mode === "automatic") registerAutomaticBudget(pi, active.projectRoots);
-  } catch (error) {
-    if (!(error instanceof InvalidVerifierMode)) throw error;
-
-    pi.on("session_start", (_event, ctx) => {
-      ctx.ui.notify(`Verifier automatic checks disabled: ${error.message}`, "warning");
-    });
-  }
+  const profileDir = pi.pi.getAgentDir();
+  await installGlobalVerifier({ agentDir: profileDir });
+  registerAutomaticBudget(pi, profileDir);
 
   const commandUsageSyntax = `/verifier [${SUBCOMMANDS.filter((command) => !command.advanced)
     .map((command) => command.name)
@@ -316,19 +315,18 @@ export default async function verifierPlugin(pi) {
         try {
           const status = await collectGlobalVerifierStatus({ agentDir });
           let automaticChecks = "off";
-          if (active.mode === "automatic") {
-            if (ctx.agent?.kind === "sub" || !["tui", "rpc"].includes(ctx.mode)) {
+          if (status.mode === "automatic") {
+            if (!supportsAutomaticChecks(ctx)) {
               automaticChecks = "unsupported-session";
             } else {
               try {
-                const checkout = await automaticBudgetCheckout(cwd, active.projectRoots);
-                automaticChecks = checkout ? "enabled" : "unselected";
+                automaticChecks = (await automaticBudgetCheckout(cwd)) ? "enabled" : "no-checkout";
               } catch {
                 automaticChecks = "unresolved";
               }
             }
           }
-          return showVerifierStatusReport(pi, ctx, formatVerifierStatus(status, { details, active, automaticChecks }));
+          return showVerifierStatusReport(pi, ctx, formatVerifierStatus(status, { details, automaticChecks }));
         } catch (error) {
           return ctx.ui.notify(
             `Verifier setup could not be read.\n${error.message}\nNext: Check access to the profile's Verifier settings and setup, then retry.`,
@@ -347,7 +345,7 @@ export default async function verifierPlugin(pi) {
 
       if (action === "mode") {
         try {
-          return ctx.ui.notify(await verifierModeCommand(rest, agentDir, cwd), "info");
+          return ctx.ui.notify(await verifierModeCommand(rest, agentDir), "info");
         } catch (error) {
           return ctx.ui.notify(error.message, "error");
         }

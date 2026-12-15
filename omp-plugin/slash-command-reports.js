@@ -1,37 +1,31 @@
 import { formatRunTimings, formatVerificationResults } from "#root/omp-plugin/reporters.js";
+import { legacyModeNotice, projectToolsConsent } from "#root/omp-plugin/verifier-mode.js";
 import packageManifest from "../package.json" with { type: "json" };
 
-export function formatVerifierStatus(status, { active, automaticChecks, details = false }) {
-  const { mode, modeError, generation } = status;
-  const activeMode = active.mode;
-  const restartPending =
-    !modeError && (mode !== activeMode || JSON.stringify(status.projectRoots) !== JSON.stringify(active.projectRoots));
-  const lines = [];
+export function formatVerifierStatus(status, { automaticChecks, details = false }) {
+  const { mode, modeError, generation, legacyCheckoutMode, manualTier } = status;
+  const lines = [
+    `Profile mode: ${mode ?? "Unavailable"}`,
+    `Manual tier: ${manualTier ?? "Unavailable (set it with /verifier tier)"}`,
+  ];
 
   if (automaticChecks === "enabled") {
-    lines.push("Automatic checks: Formatting and lint after edits (no model)");
+    lines.push("Automatic checks here: Formatting and lint after edits (no model)");
+  } else if (automaticChecks === "unsupported-session") {
+    lines.push("Automatic checks here: Not supported in this type of OMP session.");
+  } else if (automaticChecks === "no-checkout") {
+    lines.push("Automatic checks here: No usable Git checkout.");
+  } else if (automaticChecks === "unresolved") {
+    lines.push("Automatic checks here: Could not resolve the current checkout.");
   } else {
-    lines.push("Verification here: On demand (/verifier run)");
-    if (automaticChecks === "unselected") {
-      lines.push("Automatic checks: Off here (not in the active checkout selection).");
-      if (!restartPending && !modeError) {
-        lines.push("To enroll a Git checkout: /verifier mode automatic, then restart OMP.");
-      }
-    } else if (automaticChecks === "unsupported-session") {
-      lines.push("Automatic checks: Off in this type of OMP session.");
-    } else if (automaticChecks === "unresolved") {
-      lines.push("Automatic checks: Could not resolve the current checkout.");
-    } else if (activeMode === "command-only") {
-      lines.push("Automatic checks: Off (on-demand profile mode).");
-    }
+    lines.push("Automatic checks: Off. Run /verifier run on demand.");
   }
   lines.push("Model review: On demand only");
 
   if (modeError) {
-    lines.push("Saved mode unreadable. Use /verifier mode command-only, then restart OMP.");
-  } else if (restartPending) {
-    const next = mode === activeMode ? "a changed automatic checkout selection" : mode;
-    lines.push(`Profile change pending: ${next}. Restart OMP to apply.`);
+    lines.push("Saved mode unreadable. Use /verifier mode command-only.");
+  } else if (legacyCheckoutMode) {
+    lines.push(legacyModeNotice, `To opt in globally: /verifier mode automatic ${projectToolsConsent}`);
   }
   if (!generation.value) lines.push("Verification runtime unavailable. See /verifier generation status.");
 
@@ -40,13 +34,7 @@ export function formatVerifierStatus(status, { active, automaticChecks, details 
     return { title: "Verifier status", lines };
   }
 
-  lines.push(
-    `Loaded plugin: ${packageManifest.version}`,
-    `Session mode: ${activeMode ?? "Unavailable"}`,
-    `Saved profile mode: ${mode ?? "Unavailable"}`,
-    ...(active.projectRoots ?? []).map((root) => `Active automatic checkout: ${root}`),
-    ...(status.projectRoots ?? []).map((root) => `Saved automatic checkout: ${root}`),
-  );
+  lines.push(`Loaded plugin: ${packageManifest.version}`);
   if (modeError) {
     lines.push(`Mode error details: ${modeError.message}`);
   }
