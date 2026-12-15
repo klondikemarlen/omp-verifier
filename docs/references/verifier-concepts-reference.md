@@ -2,43 +2,13 @@
 
 ## Product Shape
 
-OMP Verifier uses a second advisor as the model-driven selector/executor of declared checks and evaluator of explicit supplied standards contracts. It is not another general reviewer or a replacement for OMP's default advisor.
-
-```mermaid
-sequenceDiagram
-  participant Main as Primary agent
-  participant Verifier as Verifier advisor
-  participant CLI as Automatic coordinator
-
-  Main-->>Verifier: native scheduled review of completed changed scope
-  Verifier->>CLI: run packaged coordinator
-  CLI-->>Verifier: structured results or semantic request
-  opt supported agentic contract
-    Verifier->>CLI: inspect captured evidence; complete assessment
-    CLI-->>Verifier: validated final result
-  end
-  alt FAIL or BLOCKED
-    Verifier-->>Main: relay failure-only text via blocker transport
-    Main->>Main: remediate
-    opt fresh independently triggered scoped recheck
-      Main-->>Verifier: corrected scope, including deletions
-    end
-  else PASS, SUPPRESSED, or no result
-    Verifier-->>Verifier: stay silent
-  end
-```
-
-The user-level `WATCHDOG.yml` always keeps `default` first. The plugin inserts and owns only its marked `verifier` block immediately after `default`; independent advisors remain untouched.
-
-`default` receives OMP's stock advisor prompt. On setup, `verifier` copies the active runtime generation's `WATCHDOG.md` to `<agent-dir>/verifier/WATCHDOG.md`, substitutes the persistent launcher path, and imports that generated file. The verifier model receives `bash` to select and execute applicable checks. Generic quality, scope, strategy, style, and workflow review remain with `default`; they are not verification results.
+On-demand checks use the same coordinator from OMP and the CLI. Explicit semantic reviews use a one-shot reviewer to assess a supplied standard; the coordinator validates and retains the result. Automatic checks run only formatting and lint after edits in selected checkouts.
 
 ## Lifecycle
 
-- Extension registration awaits guidance and roster reconciliation through OMP's active-profile SDK before native advisors import the generated file. Session starts also reconcile the active context; independent advisors remain untouched.
-- When native OMP schedules a review, the verifier advisor binds transcript changes to their edit-owned Git checkouts and invokes the packaged automatic coordinator once per complete checkout group. It validates each request's root and changed scope before assessment and keeps recovery in that checkout. Unknown ownership stays BLOCKED; same-named files in another worktree do not establish identity. The plugin has no `agent_end` notification runner and does not select review cadence.
-- `/verifier status` keeps a snapshot of the loaded plugin version and global advisor, project roster, and guidance setup in the conversation. `--details` includes roster entries, generation identifiers, and file paths; `/advisor status` reports live activity.
-- `/verifier uninstall` removes only the marked verifier block and unchanged guidance file.
-- The plugin does not create project configuration, local-rules templates, task agents, daemons, or custom agent loops.
+- On startup, the plugin removes only the retired managed advisor roster block and unchanged generated guidance. It preserves independent advisors and does not inject request guidance.
+- `/verifier status` shows what applies in this checkout. `--details` includes version, checkout selections, and generation identity.
+- OMP's plugin manager owns package installation and removal. Restart OMP to pick up a change.
 
 ### Command Usage
 
@@ -76,7 +46,7 @@ omp-verifier handoff release <handoff-file>
 omp-verifier handoff cancel <handoff-file> --reason <explicit-user-reason>
 ```
 
-The primary receives cleanup guidance through `before_agent_start`. Run `prepare` in the clean delivery checkout before removing it, using the actual ancestor base, and preserve the returned `handoffPath` and identity in the transcript. Preparation rejects uncommitted/untracked source; ignored dependencies are not retained. Keep the original checkout if preparation fails.
+Delivery handoff is explicit. Run `prepare` in the clean delivery checkout before removing it, using the actual ancestor base, and preserve the returned `handoffPath` and identity in the transcript. Preparation rejects uncommitted/untracked source; ignored dependencies are not retained. Keep the original checkout if preparation fails.
 
 Preparation pins the delivered tip under a unique Git ref and writes a private handoff record. On initial recovery, the recorded original must be clean, canonical and at the delivered tip. Its ignored environment stays in place. A dirty, moved or foreign original blocks selection; only an absent original permits detached recovery. Once selected, a surviving owned detached checkout remains the review source even if the original path reappears. Recovery validates repository identity, pinned commits, checkout and full changed-path scope.
 
@@ -98,12 +68,12 @@ The declaration contains `version: 1`, a nonempty `taskId`, absolute normalized 
 
 Kind-specific fields:
 
-| Kind | Required identity |
-| --- | --- |
-| `path` | Absolute normalized `path`; contents are hashed, never copied into results. |
-| `git-worktree` | Absolute `path`; both exact Git registration and filesystem presence are checked. |
-| `git-ref` | Exact fully qualified local `ref`. |
-| `git-remote-ref` | Configured `remote` name and exact fully qualified `ref`. |
+| Kind                                                                  | Required identity                                                                      |
+| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `path`                                                                | Absolute normalized `path`; contents are hashed, never copied into results.            |
+| `git-worktree`                                                        | Absolute `path`; both exact Git registration and filesystem presence are checked.      |
+| `git-ref`                                                             | Exact fully qualified local `ref`.                                                     |
+| `git-remote-ref`                                                      | Configured `remote` name and exact fully qualified `ref`.                              |
 | `docker-container`, `docker-volume`, `docker-network`, `docker-image` | Exact `name` (tag for images), Compose `project`, and absolute project `wrapper` path. |
 
 A present Git resource declared absent also requires `delivery`: full `baseCommit`, `tipCommit`, `deliveredCommit`, configured `remote`, and exact remote `targetRef`. The declared tip must match the actual resource. Fresh remote evidence must contain the delivered commit. Ordinary merge ancestry proves delivery; rewritten delivery additionally needs `deliveredBaseCommit` and complete changed-path/tree equivalence. Required objects must already be available locally; Verifier never fetches or prunes. Uncommitted tracked work blocks preparation; untracked/ignored worktree contents require explicit `disposableContents: true`. This is evidence capture, not permission to delete the worktree.
@@ -142,28 +112,13 @@ A retention failure says **what changed, not what caused it**. For example, if D
 
 Docker discovery distinguishes a successful exact absence from daemon/permission/inspection failures. Compose labels establish identity, not disposability. The check captures daemon/context identity, stable configuration hashes, and bounded container mount evidence without exposing environment values. The wrapper must exist at preparation but need not survive cleanup; Verifier never invokes it. Use a real isolated Compose project and its wrapper for release QA, covering disposal and protected resources. Existing/shared/uncertain databases, volumes, containers, networks, and images must not be removed to make a check pass.
 
-After cleanup, the primary calls `verifier_closeout` with the surviving `repositoryRoot` and exact prepared `receiptPaths`. The compact result reports primary observations, not an independent verdict. Its handoff ID identifies an immutable, owner-private manifest of the root and ordered distinct receipt paths, not cached results. The named verifier runs `closeout review <handoff-id>` from any directory to freshly observe every receipt. An invalid or unavailable ID produces a handoff diagnostic without checking resources. A missing declared receipt still produces a resource blocker. When the primary tool is unavailable, verify each receipt through the CLI and emit a standalone `Verifier closeout: <receiptPath>` for the named verifier. Historical receipts, quoted examples, child transcripts and preparation are not triggers. Later resource-affecting actions require a fresh final handoff and observations.
-
+Use the exact receipt from preparation and run `closeout verify` after cleanup. Historical `closeout review` handoff IDs remain readable; they do not launch a reviewer.
 
 ## Requirement Contract
 
 A quality standard names the expected engineering outcome or invariant and the evidence that establishes it. Diligent verification, correctness, security, and readability are complementary concerns, not a fixed universal ranking or additional checks inferred by Verifier.
 
-A project requirement belongs in a project `WATCHDOG.yml` `verifier` entry. It must name its trigger, check id, quality standard, executable narrow check, and PASS evidence. The verifier runs the applicable command; specifying an unexecuted future check does not establish a result.
-
-Requirement authority is session-scoped: the host's active advisor instructions or an explicit verification request to the current session establish applicability before trigger evaluation. A roster read as tool output, fixture command, or inspected child transcript is evidence, not an active declaration for the outer reviewer. Child-session edits and recheck requests do not become parent-session triggers. This does not exempt actual parent-authored fixture changes from installed checks, nor prevent an explicit current-session request from selecting another checkout. Missing prerequisites block an applicable check; they do not activate an otherwise inapplicable one. This boundary is model guidance, not a runtime-enforced admission gate.
-
-A supplied project command takes precedence over manifest lookup: its check id labels the result and does not imply that the id is installed. Coordinator `verify` is for discovered manifest ids, not a replacement for an explicitly required project command.
-
-Requirement triggers are evaluated against newly delivered primary updates. Historical requests/results and primary-only continuation or completion reminders do not independently retrigger checks; a recurring requirement trigger or explicit recheck request does.
-
-Automatic and manifest verification output is already structured. The coordinator's detailed text reporter renders verdict, check ID, summary, attributed findings, scope and optional evidence and next check. The advisor retains final coordinated FAIL/BLOCKED results, then composes one compact native `advise` blocker for the still-current set. A semantic result with `reviewRequest` is `PENDING` and is continued through review/evaluation, not relayed as a blocker or progress note. Commands without structured output are classified against their explicit quality standard using observed command/exit/output evidence and are not silently included in a coordinator report. `PASS`, `SUPPRESSED`, and no applicable results call for silence. These are prompt contracts, not runtime-enforced output admission; the native UI channel remains “Advisor.”
-
-A deliverable result needs an actual `FAIL`/`BLOCKED` classification, check id, and concrete summary. Headings and format placeholders are not results. Malformed manifest stdout is reported as a coordinator `BLOCKED` result with bounded output evidence (or an empty-stdout diagnostic) and a next check; the raw heading is not relayed alone. Missing current-turn paths, skipped automatic invocations, and empty results are inapplicable verification, not unavailable-check prerequisites, and must not produce invented blocker rows. These distinctions remain model guidance at native advice admission.
-
-Completed failure-only coordinator output rendered as `(no output)` is expected for `PASS`, `SUPPRESSED`, and no results. Missing rendered exit metadata alone does not make it unreadable or justify a blocker or rerun. Only an observed execution error, such as an invocation diagnostic, missing executable, or timeout, warrants synthesizing a verifier-execution `BLOCKED` result. Empty stdout from a manifest entry is different: the coordinator validates that entry and emits its own complete `BLOCKED` result.
-
-Review completion is separate from result delivery. A review with no reportable failure ends normally with a private `Complete.` response and no `advise` call only after all applicable requests reach accepted final results. Unread pages or supported context recovery are not complete. A concrete unavailable execution prerequisite instead permits an honest execution BLOCKED handoff; an unconsumed request remains unapproved, not a source verdict or PASS. In the verified OMP 18.11.1 runtime, ordinary advisor final text is not forwarded to the primary. Primary-agent status messages, acknowledgments, and requests to finish are not verifier results; they do not create a reason to send a note. The verifier reserves native delivery for complete blocker results rather than `nit`, `concern`, or unclassified notes. Native blocker delivery is not a completion veto. This remains a prompt contract.
+A project declares required provider checks with bounded paths in `.omp-verifier.json`. The coordinator selects an applicable requirement even when its provider has no matching path trigger. A missing required provider is `BLOCKED`, and a prepared semantic request is `PENDING` until an assessment is accepted. Automatic edit checks do not satisfy these requirements.
 
 ### Findings Reports
 
@@ -175,16 +130,6 @@ For advisor composition, `OMP_VERIFIER_RETAIN_FINDINGS=1` makes the normal comma
 
 Captures and reports are retained locally in the active OMP profile under `verifier/findings-reports`, outside Git checkouts, with owner-only access and content verification on read. These records can contain private paths, source quotations and diagnostic output. Do not publish them or share their contents outside the original scope. Retrieval performs no project or network work. Missing, unsafe, and modified records are unavailable; don't reconstruct them from a screenshot or select another report in their place.
 
-### Advisor Silence: Plugin Policy and QA
-
-The silence/blocker-only policy belongs to this plugin. OMP's ability to deliver a native advisor note does not establish that the note satisfies Verifier's result-only contract. Prompt guidance is not a hard admission gate, and observed behavior for one model and runtime does not establish model-independent enforcement.
-
-The [README's advisor-correction procedure](../../README.md#development-and-release) owns live release QA. Historical findings and version-specific results remain in their issue and PR records, including [Verifier #117](https://github.com/klondikemarlen/omp-verifier/issues/117), [the attribution correction in #119](https://github.com/klondikemarlen/omp-verifier/issues/119), and [PR #122's native QA evidence](https://github.com/klondikemarlen/omp-verifier/pull/122#issuecomment-6151394004); they do not establish a current verdict.
-
-## Verification Capability Direction
-
-Installed OMP plugins opt into verification through package metadata. The package-local coordinator handles discovery, selection, trusted executable checks, and semantic-request validation; the existing verifier model evaluates only explicitly supplied agentic contracts and returns final evidence through native transport. It does not own a second general review lane or configure model routes. Packages are eligible when they expose either `omp.extensions` or `pi.extensions`; declarations live under `omp.verifications`.
-
 ## Manifest Contract
 
 For commit and final PR review, an executable must declare `"executionScope": "changed-lines"`. It promises to check only the ranges delivered in `OMP_VERIFIER_PR_SCOPE` (also when invoking subprocesses), not to check entire files and filter diagnostics afterward. `lineRanges` are head-side lines; `removedLineRanges` are comparison-side lines. Both use inclusive, one-based coordinates. Use `comparisonCommit`, `headCommit` and `renames` to locate the two sources. A file-only or undeclared executable is suppressed if optional and blocked if required. Neither is a pass. These are contracts for trusted providers, not an operating-system sandbox. A direct manual file-scoped audit still accepts `"changed-files"`.
@@ -195,13 +140,15 @@ An installed plugin package may declare:
 {
   "omp": {
     "extensions": ["./omp-plugin/index.js"],
-    "verifications": [{
-      "id": "publisher:check-id",
-      "label": "Human label",
-      "description": "What the check proves",
-      "entry": "./verifications/check-id.mjs",
-      "timeoutMs": 30000
-    }]
+    "verifications": [
+      {
+        "id": "publisher:check-id",
+        "label": "Human label",
+        "description": "What the check proves",
+        "entry": "./verifications/check-id.mjs",
+        "timeoutMs": 30000
+      }
+    ]
   }
 }
 ```
@@ -245,15 +192,7 @@ Optional matches marked viewed by the authenticated GitHub account are skipped, 
 
 For a GitHub final review, pass both `--github-pr <url>` and `--target-branch <name>` to identify the PR. After a changelog-only fixup, assertion-focus and fixture/API checks can present the previous accepted assessment as supporting evidence when the material inputs still match. The new request needs its own assessment. Use `review <request> --reporter json` for the full packet, or `automatic --fresh` with the same final scope to start without prior evidence.
 
-Verifier owns a small request contract on OMP's supported `before_agent_start` hook. The host supplies the dequeued, transformed prompt and session identity; the plugin parses only its exact first line: `Verifier work level: quick tweak`, `Verifier work level: normal`, or `Verifier work level: rearchitecture`. No declaration means normal. An invalid or ambiguous declaration cannot grant quick eligibility. A new prompt replaces the prior session request; revival is not a new user declaration. This is plugin-owned state, not a native work-level setting or a model/router change.
-
-The `verifier-work-intent` message carries the active handle and work level. Pass that handle with the actual PR base and changed paths. The coordinator validates the current record against the session's private pointer. The pointer remembers the last 64 replaced request IDs, not their prompts or exemptions. A recognized historical handle returns `SUPERSEDED`: no checks ran, and there is no verdict or blocker to relay. Unknown handles and missing or invalid current intent remain `BLOCKED`. Do not retry a historical invocation against a newer turn. This protects against accidental replay, not malicious processes running as the same OS user.
-
-Quick intent omits optional manifest path triggers but preserves applicable `.omp-verifier.json` requirements, including missing-provider diagnostics and existing explicit bounded suppressions. Explicit project commands and manual `verify` are unchanged. Safety eligibility remains advisor judgment over the actual request and edit: a local binding rename may qualify, while serialized/public fields, authorization, initialization order, persistence, concurrency, and control-flow changes do not. `automatic --request <handle> --full` selects all applicable checks without proof reuse for escalation, explicit rechecks, full initial-delivery review, and release gates. The prefix cannot authorize merge, publication, or omission of mandatory checks.
-
-For normal intent, automatic semantic preparation can return the exact previously accepted PASS, FAIL, or BLOCKED, or preserve an equivalent PENDING request with its actual page receipts, only when the selected check/provider, owning checkout, complete changed-path scope, delivery identity, capture policy, and all captured source/guidance/context evidence remain current. Previously recovered caller and external context remain part of that validation. Invalid or missing prior proof prepares fresh PENDING work under the existing complete-review protocol. Reuse preserves request identity without treating delivered pages as assessment, and does not clear another check's failures. Repeated deterministic checks are not cached; rearchitecture and manual/explicit full checks do not reuse semantic results. No subset result approves a larger scope.
-
-OMP 18.19.0 exposes the hook but truncates generic custom-message content in advisor history. The handle and normalized level therefore occupy the compact beginning of a displayed message; hidden custom messages are not suitable transport. Supported-hook availability, current handle visibility, selection, and native safety escalation must be exercised in a fresh process. This feature does not fix native completion gating, literal result transport, or within-review context exhaustion.
+The coordinator can still validate retained request-intent handles from older generations. The current extension does not create handles from prompts. Run explicitly scoped checks without `--request` for new work. Reuse requires current checkout, scope, provider, and captured evidence; a retained result cannot approve different source or clear another check's failure.
 
 ### Interrupted Verification
 
@@ -289,7 +228,7 @@ Compare records for one prompt in one PID. For example, in a controlled OMP 19.2
 
 `automatic --progress` writes observed check transitions to stderr, including when Bash captures output without a PTY. Without the flag, progress is enabled only if stdout and stderr are both terminals. Elapsed times are measured at transitions, not updated by a heartbeat. Progress never changes reporter stdout or exit status.
 
-During an interactive advisor Bash call, the editor widget shows progress for that invocation. It can show current executable advice while a sibling check is still running, without inserting another message into the conversation. An opaque correlation key distinguishes overlapping calls. Timing history does not store the finding text. A missing display does not stop verification; interim advice is not a final verdict.
+For an explicit CLI review, use `automatic --progress` to see check activity and provisional findings. It can show current executable advice while a sibling check is still running, without inserting another message into the conversation. An opaque correlation key distinguishes overlapping calls. Timing history does not store the finding text. A missing display does not stop verification; interim advice is not a final verdict.
 
 Use the run ID to distinguish overlapping invocations in the same checkout. Each executed check records `startedAt` and, where enforced, `timeoutMs`. `STARTED` means its start was observed but its return was not. Time since that observation is not proof that the child is alive, stalled, or past an enforced deadline. Wait for the original invocation if you have its live job handle; without terminal output or a confirmed job, the outcome is unknown. An observed executable timeout is `BLOCKED` with `timedOut: true`. Semantic `PENDING` means preparation returned: use the review request and its diagnostics to resume, not a process timeout.
 
@@ -337,13 +276,13 @@ The coordinator exposes these observations, but native OMP/UI integration must c
 
 `verifier:project-lint` separates discovery from execution. Its maintained catalog targets five language families evidenced in the maintainer's projects, not every available linter:
 
-| Family | Supported tools | Existing project signals |
-| --- | --- | --- |
-| JavaScript/TypeScript | ESLint, Oxlint | ESLint configuration or `package.json` `eslintConfig`; `.oxlintrc.json` or `oxlint.config.ts`; existing simple lint scripts |
-| Ruby | RuboCop | `.rubocop.yml` or a Gemfile declaring RuboCop |
-| Go | golangci-lint | `.golangci.yml` or `.golangci.yaml`, owned by the Go module/project |
-| Python | Ruff, Pyflakes | Ruff configuration (`ruff.toml`, `.ruff.toml`, or a `pyproject.toml` Ruff section); an explicit Pyflakes binding or simple `pyflakes`/`pyflakes3` package script |
-| Shell | ShellCheck | Shell source plus an installed ShellCheck; optional `.shellcheckrc` |
+| Family                | Supported tools | Existing project signals                                                                                                                                         |
+| --------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| JavaScript/TypeScript | ESLint, Oxlint  | ESLint configuration or `package.json` `eslintConfig`; `.oxlintrc.json` or `oxlint.config.ts`; existing simple lint scripts                                      |
+| Ruby                  | RuboCop         | `.rubocop.yml` or a Gemfile declaring RuboCop                                                                                                                    |
+| Go                    | golangci-lint   | `.golangci.yml` or `.golangci.yaml`, owned by the Go module/project                                                                                              |
+| Python                | Ruff, Pyflakes  | Ruff configuration (`ruff.toml`, `.ruff.toml`, or a `pyproject.toml` Ruff section); an explicit Pyflakes binding or simple `pyflakes`/`pyflakes3` package script |
+| Shell                 | ShellCheck      | Shell source plus an installed ShellCheck; optional `.shellcheckrc`                                                                                              |
 
 For an open PR, `automatic --request <handle> --base <actual-PR-base>` checks committed hunks in the published tip’s first-parent diff. `--final-review` selects the cumulative PR diff instead. Neither mode runs the file-based project linter. Keep the actual PR target for stacked branches; do not pass `HEAD^` as a substitute PR base. A missing comparison, dirty selected file or failed Git inspection blocks review. Direct non-host CLI calls with explicit draft paths remain manual file-scoped audits; they do not certify a published head.
 
@@ -463,10 +402,12 @@ An entry may instead declare `mode: "agentic"` and a package-relative JSON `cont
   "source": "./docs/standard.md#boundary",
   "gold": "Each changed boundary owns a meaningful invariant or independently changing responsibility.",
   "requiredContext": ["changed-code", "callers", "siblings", "project-guidance"],
-  "rubric": [{
-    "id": "boundary-ownership",
-    "question": "Which current source demonstrates the boundary's meaningful ownership?"
-  }]
+  "rubric": [
+    {
+      "id": "boundary-ownership",
+      "question": "Which current source demonstrates the boundary's meaningful ownership?"
+    }
+  ]
 }
 ```
 
@@ -594,12 +535,9 @@ For a batch, inspect every page, then submit the usual assessment JSON plus inte
 
 After all checkpoints, assess the whole original scope and cross-batch interactions explicitly. The final assessment omits `batchIndex`, includes `coveredBatches` with every exact batch index, and explains integration in its rationale. Final PASS/FAIL require every checkpoint; PASS is prohibited when any batch is FAIL/BLOCKED. A genuine unavailable prerequisite can terminate honestly as BLOCKED. For source reinspection, `review <current-request-file> --batch N --reporter text [--page N]` selects any saved batch without resetting progress; `--batch` is review-only and requires a nonnegative safe integer. Final citations can refer to captured source from any batch, using original paths, line numbers, and exact quotes, not ledger summaries.
 
-When the verifier's history is too large to finish safely, `resume-checkpoint <current-request-file>` starts a fresh native OMP session in the owning checkout. The configured named verifier receives the current handle, not the old conversation. This requires at least one accepted batch checkpoint. For delivery-backed requests, `--pull-request <url> --target-branch <branch>` identifies the intended GitHub PR or GitLab MR; the host must confirm the open target and exact revisions. The coordinator checks eligibility again before returning the result. An unavailable host, exit without assessment, changed evidence or superseded request cannot become a current PASS.
+After an accepted checkpoint, `assess <current-request-file> --model <provider/model>` starts a fresh one-shot reviewer in the owning checkout. It can reopen original pages and assess the entire scope. For delivery-backed requests, include `--pull-request <url> --target-branch <branch>` to confirm the open target and exact revisions. While the reviewer owns the request, another reviewer cannot settle it. An exit without an accepted verdict does not approve the request.
 
-While that command owns the request, an assessment from the originating session returns `PENDING` without consuming the checkpoint. The fresh reviewer can assess the request; ordinary assessment becomes available again when the command releases it.
-
-This is an explicit handoff, not automatic detection of provider overflow. Starting a fresh session incurs model usage. There is no background job, automatic retry or model fallback in the coordinator. A reviewer can also resume manually with `review <current-request-file> --resume --reporter text`. In either path do not repeat `--continue`: it discards the accepted checkpoints. A fresh reviewer can reopen original source pages; completed delivery receipts alone are not evidence that it has inspected them.
-
+`review <current-request-file> --resume --reporter text` reads saved progress without launching a reviewer. Do not repeat `--continue` to resume: it discards accepted checkpoints.
 
 ### Transient Source Handoff
 
@@ -617,19 +555,7 @@ This handoff uses the existing private per-project, per-check request slot, not 
 
 ## Completion Boundary
 
-This integration provides evidence-backed correction through the existing advisor path; it does not implement an atomic completion gate. A user request starts an agent run, which may contain multiple model/tool cycles. Final yield is the attempted return of control to the user, not every tool-call boundary.
-
-Native OMP 18.12.6 supports synchronous final review through a roster entry with `reviewMode: agent-end`, `reviewInterval: 1`, and `syncBacklog: strict`. The first two controls schedule a review of the accumulated run at final yield; `strict` waits for that scheduled review without the numeric policy's 30-second timeout. These are OMP-owned configuration controls, not defaults selected by this plugin. Strict-final-review-only configuration is a useful reduced capability, not a current-PASS completion gate.
-
-The [native catch-up contract](https://github.com/can1357/oh-my-pi/blob/v18.12.6/docs/advisor-watchdog.md#catch-up-with-advisorsyncbacklog) releases strict waiters on abort, failure, quota pause, session transition, or disposal. Waiting for a review therefore does not certify approval: a missing or failed assessment cannot establish PASS.
-
-OMP 18.12.6 deliberately [captures advisor-triggered repair continuations without scheduling another review](https://github.com/can1357/oh-my-pi/blob/v18.12.6/packages/coding-agent/src/session/session-advisors.ts#L580-L710) to prevent advisor→primary→advisor cascades. A fresh independently triggered run, such as an explicit scoped recheck request, is needed to schedule the next assessment. Waiting alone cannot turn that repair into a verified PASS. Recheck the actual corrected scope, including deleted source; do not substitute unrelated working-tree paths or reuse an earlier result.
-
-[Verifier #150](https://github.com/klondikemarlen/omp-verifier/issues/150) and [OMP #14597](https://github.com/can1357/oh-my-pi/issues/14597) track the missing native policy: opt-in reassessment at repaired completion attempts, a current clean outcome before settlement, and explicit handling of unavailable reviews while preserving cancellation. The [18.12.6 roster schema](https://github.com/can1357/oh-my-pi/blob/v18.12.6/packages/coding-agent/src/advisor/config.ts#L67-L78) exposes cadence and catch-up controls, not that completion policy. Verification contracts and results remain package-owned; selecting and reconciling supported advisor policy belongs to the OMP configuration owner.
-
-An extension-owned integration is a different route. OMP exposes a [`session_stop` decision](https://github.com/can1357/oh-my-pi/blob/v18.11.1/packages/coding-agent/src/session/agent-session.ts#L5148-L5184) whose explicit `decision: "block"` is exempt from the ordinary continuation cap. [OMP #15422](https://github.com/can1357/oh-my-pi/issues/15422) requests extension-observable advisor completion/outcomes; it is not the sole prerequisite for an OMP-owned advisor policy. Verifier registers no stop veto, transcript polling, or second model runtime.
-
-Native blocker delivery followed by primary correction and a fresh PASS proves the exercised correction cycle, not that every unverified primary completion is prevented. Advisor scheduling, model availability, and settlement remain OMP-owned.
+A semantic review is complete only with the coordinator's accepted terminal result for the current request. A prepared packet, worker's final message, or an earlier verdict for different revisions does not satisfy this boundary. Automatic formatting and lint do not gate turn completion or trigger a model-driven repair loop.
 
 ## Discovery and Execution Inputs
 
@@ -661,14 +587,14 @@ An entry writes one JSON object to stdout with a required `status` (`PASS`, `FAI
 
 Each result has an `id`, `status`, and `summary`, plus optional `evidence` and `nextCheck`; automatic selected or suppressed results include `matches` carrying changed `path` and matched `trigger`. Completed semantic results also carry `standard` (ID/source/quality standard, with the version-1 `gold` field) and `evaluation` (mode/request ID). Every supported semantic result with `reviewRequest` has status `PENDING`, whether assessment is ready or awaits recoverable context.
 
-| Outcome | Meaning and Verifier behavior |
-| --- | --- |
-| `PENDING` | A supported semantic result carries `reviewRequest`; assessment remains outstanding, including while required context is being recovered. Continue the review; this is neither FAIL nor BLOCKED. |
-| `PASS` | The executable reported its quality standard met, or a current semantic assessment was admitted against validated evidence. This is not independent proof of overall code quality. |
-| `FAIL` | The declared check reported a violation. The verifier relays the text reporter's actual failing result through native `blocker` transport. |
-| `BLOCKED` | The final result has no `reviewRequest` field; this result shape does not mean private request files or cached state were physically deleted. The check could not establish PASS/FAIL or discovery/execution/result validation failed. The verifier relays the text reporter's available result, without inventing evidence or remediation. |
-| `SUPPRESSED` | Verifier matched a valid bounded suppression and did not run the check for that path. This is not a PASS; automatic guidance stays silent. |
-| No result | No automatic check applied (or there were no changed paths). This is not a PASS; automatic guidance stays silent. |
+| Outcome      | Meaning and Verifier behavior                                                                                                                                                                                                                                                                                                               |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PENDING`    | A supported semantic result carries `reviewRequest`; assessment remains outstanding, including while required context is being recovered. Continue the review; this is neither FAIL nor BLOCKED.                                                                                                                                            |
+| `PASS`       | The executable reported its quality standard met, or a current semantic assessment was admitted against validated evidence. This is not independent proof of overall code quality.                                                                                                                                                          |
+| `FAIL`       | The declared check reported a violation. The verifier relays the text reporter's actual failing result through native `blocker` transport.                                                                                                                                                                                                  |
+| `BLOCKED`    | The final result has no `reviewRequest` field; this result shape does not mean private request files or cached state were physically deleted. The check could not establish PASS/FAIL or discovery/execution/result validation failed. The verifier relays the text reporter's available result, without inventing evidence or remediation. |
+| `SUPPRESSED` | Verifier matched a valid bounded suppression and did not run the check for that path. This is not a PASS; automatic guidance stays silent.                                                                                                                                                                                                  |
+| No result    | No automatic check applied (or there were no changed paths). This is not a PASS; automatic guidance stays silent.                                                                                                                                                                                                                           |
 
 Automatic and manual CLI execution defaults to a JSON result array; `--reporter json` is explicit, and `--reporter text` renders readable results. `--failures-only` retains `PENDING` and `SUPERSEDED` lifecycle results alongside final `FAIL`/`BLOCKED`; successful results are filtered. Text omits selection metadata, preserves existing multiline structure, wraps long prose at word boundaries, and shares its formatter with slash commands. Any final `FAIL`/`BLOCKED` exits `1`; otherwise successful execution exits `0`, including PENDING preparation, review retrieval, and missing-page recovery. Invocation errors exit `2`. Exit `0` is transport/execution success, not a quality verdict: consumers must inspect each result status and complete all PENDING assessments. Discovery defaults to a JSON inventory and exits `1` for discovery blocks, otherwise `0`. Failed retrieval still returns final BLOCKED/exit `1`. `evaluate` uses the normal result reporters.
 
@@ -704,28 +630,21 @@ This is an intended-behavior example, not additional observed release evidence. 
 
 ## Implementation and Proof Map
 
-| Contract | Implementation source | Focused evidence |
-| --- | --- | --- |
-| Advisor command registration, completion, human-readable command output, and pre-import/session setup | [`omp-plugin/index.js`](../../omp-plugin/index.js#L33) | [`test/verifier-plugin.test.js`](../../test/verifier-plugin.test.js#L20) covers completion, handlers, and setup. |
-| Marked global roster block and generated guidance lifecycle | [`omp-plugin/global-verifier.js`](../../omp-plugin/global-verifier.js#L149) | [`test/verifier-plugin.test.js`](../../test/verifier-plugin.test.js#L300) covers setup, preserving independent advisors, status, cleanup, and customized guidance. |
-| Registry/fallback discovery, manifest validation, execution and result normalization, path triggers, and suppressions | [`omp-plugin/verifications.js`](../../omp-plugin/verifications.js#L161) | [`test/verifier-plugin.test.js`](../../test/verifier-plugin.test.js#L27) exercises declared-registry discovery, malformed/duplicate/unsafe manifests and results, path selection, suppressions, and slash-command output. |
-| Packaged coordinator discovery, named execution, automatic arguments, JSON output, and process exit status | [`bin/omp-verifier.js`](../../bin/omp-verifier.js) | [`test/verifications-runtime.test.js`](../../test/verifications-runtime.test.js) exercises empty output, current-turn versus stale paths, and Node execution; [`test/verification-cli.test.js`](../../test/verification-cli.test.js) covers selected-check isolation and unavailable named checks. |
-| Human-readable status, evidence, next check, and inventory reporting | [`omp-plugin/reporters.js`](../../omp-plugin/reporters.js) | [`test/reporters.test.js`](../../test/reporters.test.js) and [`test/reporter-cli.test.js`](../../test/reporter-cli.test.js) cover multiline evidence, mixed-result filtering, JSON metadata, successful silence, unavailable checks, and invalid reporter selection. |
-| Current-turn model input, check-result-only output, and first-session generated command | [`WATCHDOG.md`](../../WATCHDOG.md) | [`test/advisor-correction.test.js`](../../test/advisor-correction.test.js) registers the extension before any session-start event, then executes current generated guidance through a real shell under a shell-sensitive path and observes readable FAIL then silent PASS. Live QA must additionally inspect first-import guidance identity and named-advisor execution/delivery; source-text assertions cannot prove this policy. |
-| Supplied semantic contract/source validation and current evidence capture | [`omp-plugin/semantic-contracts.js`](../../omp-plugin/semantic-contracts.js), [`omp-plugin/semantic-context.js`](../../omp-plugin/semantic-context.js) | [`test/semantic-evaluations.test.js`](../../test/semantic-evaluations.test.js) covers unavailable guidance/context, README and source changes, exact citations, and deleted untracked source. |
-| Private request identity, freshness, consumption, overlap, and required-provider handling | [`omp-plugin/semantic-evaluations.js`](../../omp-plugin/semantic-evaluations.js), [`omp-plugin/verifications.js`](../../omp-plugin/verifications.js) | The semantic regression suite covers tampering, replay, supersession, overlapping requests, missing providers, and bounded exceptions. Native QA separately proves actual model judgment and primary correction. |
-
-These tests prove only the cases they exercise. The advisor-correction test does not run a live OMP advisor, prove model resolution, or observe primary-agent remediation. The release smoke in the [README](../../README.md#development-and-release) requires those live observations before claiming correction behavior; `/advisor status` is the runtime-state authority. A settled RPC response alone does not establish that a named advisor completed its review; inspect its completed transcript and delivered primary result.
+| Contract                                                                                                              | Implementation source                                                                                                                                  | Focused evidence                                                                                                                                                                                                                                                                                   |
+| --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Command registration, completion, and reporting                                                                       | [`omp-plugin/index.js`](../../omp-plugin/index.js)                                                                                                     | [`test/verifier-plugin.test.js`](../../test/verifier-plugin.test.js) covers completion and command handlers.                                                                                                                                                                                       |
+| Retired advisor migration                                                                                             | [`omp-plugin/managed-verifier-setup.js`](../../omp-plugin/managed-verifier-setup.js)                                                                   | [`test/verifier-mode.test.js`](../../test/verifier-mode.test.js) covers cleanup and preserving independent advisors and custom guidance.                                                                                                                                                           |
+| Registry/fallback discovery, manifest validation, execution and result normalization, path triggers, and suppressions | [`omp-plugin/verifications.js`](../../omp-plugin/verifications.js#L161)                                                                                | [`test/verifier-plugin.test.js`](../../test/verifier-plugin.test.js#L27) exercises declared-registry discovery, malformed/duplicate/unsafe manifests and results, path selection, suppressions, and slash-command output.                                                                          |
+| Packaged coordinator discovery, named execution, automatic arguments, JSON output, and process exit status            | [`bin/omp-verifier.js`](../../bin/omp-verifier.js)                                                                                                     | [`test/verifications-runtime.test.js`](../../test/verifications-runtime.test.js) exercises empty output, current-turn versus stale paths, and Node execution; [`test/verification-cli.test.js`](../../test/verification-cli.test.js) covers selected-check isolation and unavailable named checks. |
+| Human-readable status, evidence, next check, and inventory reporting                                                  | [`omp-plugin/reporters.js`](../../omp-plugin/reporters.js)                                                                                             | [`test/reporters.test.js`](../../test/reporters.test.js) and [`test/reporter-cli.test.js`](../../test/reporter-cli.test.js) cover multiline evidence, mixed-result filtering, JSON metadata, successful silence, unavailable checks, and invalid reporter selection.                               |
+| Supplied semantic contract/source validation and current evidence capture                                             | [`omp-plugin/semantic-contracts.js`](../../omp-plugin/semantic-contracts.js), [`omp-plugin/semantic-context.js`](../../omp-plugin/semantic-context.js) | [`test/semantic-evaluations.test.js`](../../test/semantic-evaluations.test.js) covers unavailable guidance/context, README and source changes, exact citations, and deleted untracked source.                                                                                                      |
+| Private request identity, freshness, consumption, overlap, and required-provider handling                             | [`omp-plugin/semantic-evaluations.js`](../../omp-plugin/semantic-evaluations.js), [`omp-plugin/verifications.js`](../../omp-plugin/verifications.js)   | The semantic regression suite covers tampering, replay, supersession, overlapping requests, missing providers, and bounded exceptions. Native QA separately proves actual model judgment and primary correction.                                                                                   |
 
 The implementation is the authority for current behavior, tests are evidence for their explicit scenarios, and project docs describe intended contracts. A passing test suite is not proof of uncovered behavior.
 
 ### Native QA Evidence Attribution
 
-The [README release procedure](../../README.md#development-and-release) owns native QA execution. Evidence belongs to one current scenario: selected paths, check and request identity, final coordinator result, completed named review, delivered blocker, primary remediation, and fresh corrected-scope result. An earlier private final, unrelated result, or settled primary RPC prompt cannot substitute for current named-review completion.
-
-Loading, review completion, and host settlement are separate boundaries. A status-only probe can establish plugin registration and model resolution without exercising provider availability or semantic assessment. An unattended completion gate additionally requires one user request to drive failure, blocker delivery, repair, and fresh current PASS before settlement; a follow-up work prompt or unrelated continuation trigger does not prove that gate. Its dependency and reproduction record belong in [#150](https://github.com/klondikemarlen/omp-verifier/issues/150).
-
-Transcript inspection supplies QA evidence, not a supported extension-completion API. [OMP #15422](https://github.com/can1357/oh-my-pi/issues/15422) owns the requested per-review outcome handoff. The shared [Real Async Runtime Barriers in Integration Tests](https://github.com/klondikemarlen/marlens-skills-rules-and-tools/blob/main/docs/references/engineering-techniques-reference.md#real-async-runtime-barriers-in-integration-tests) owns the general synchronization technique.
+The [release procedure](../../README.md#development-and-release) distinguishes plugin loading and completion from actual check evidence. Tie fresh-process evidence to the selected checkout, changed paths, check, and accepted request result.
 
 ## Learner Promotion Path
 
@@ -752,4 +671,4 @@ Deterministic checks belong in manifests when a rule has a bounded, reproducible
 
 Release ownership runs issue → issue-named branch → linked draft PR → complete self-review → focused QA and `npm run release:check` → resolved feedback and required checks → merge commit → synchronized `main` → remote reinstall → fresh-process installed behavior.
 
-Advisor-correction claims additionally require a resolved verifier model in `/advisor status`, a packed or remotely installed failing-check scenario, observed verifier blocker delivery, primary-agent remediation, and a clean follow-up coordinator result. `PASS`, `SUPPRESSED`, and no results must remain silent; incomplete remediation must be checked across `advisor.immuneTurns`.
+Verify lifecycle changes with the native plugin install and uninstall commands in an isolated profile, then exercise installed behavior and real-key completion in a fresh process.

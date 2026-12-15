@@ -48,4 +48,4 @@ After all commits:
 6. Run `npm run reinstall`.
 7. Start a new OMP process; verify the installed version, `/verifier` completion, and changed behavior.
 
-An advisor-correction claim additionally requires a resolved verifier model in `/advisor status` and an observed automatic failure → blocker → primary remediation → clean follow-up cycle. Existing OMP processes do not reload extension modules after reinstall.
+Existing OMP processes do not reload extension modules after reinstall. Verify the changed behavior in a fresh process; successful startup is not evidence that a check ran.

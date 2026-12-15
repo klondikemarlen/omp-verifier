@@ -155,6 +155,16 @@ async function readCounts(path, countKeys) {
   }
 
   const snapshot = JSON.parse(contents);
+  for (const key of ["uninstall", "waive"]) {
+    if (
+      snapshot?.counts &&
+      !countKeys.includes(key) &&
+      Number.isSafeInteger(snapshot.counts[key]) &&
+      snapshot.counts[key] >= 0
+    ) {
+      delete snapshot.counts[key];
+    }
+  }
   for (const key of BACKFILLED_COUNT_KEYS) {
     if (countKeys.includes(key) && snapshot?.counts && !Object.hasOwn(snapshot.counts, key)) {
       snapshot.counts[key] = 0;

@@ -295,24 +295,6 @@ async function historicalReview(target) {
   };
 }
 
-export async function readCheckpointHandoffTarget({ cwd, requestPath }) {
-  const target = await loadRequestForOperation({
-    cwd,
-    requestPath,
-  });
-  const { stored, currentState } = await readStoredRequest(target.cacheDirectory, target.checkId, target.requestId);
-  if (!stored.payload.continuation || !Object.keys(currentState.batchAssessments ?? {}).length) {
-    throw new Error("A fresh reviewer handoff requires an accepted batch checkpoint on the current continuation");
-  }
-
-  return {
-    requestId: target.requestId,
-    requestPath: target.absoluteRequestPath,
-    repositoryRoot: target.repositoryRoot,
-    delivery: stored.payload.scope.automatic?.delivery,
-  };
-}
-
 function samePinnedDelivery(previous, next) {
   return (
     previous?.reviewScope !== undefined &&
@@ -1332,17 +1314,6 @@ function oneShotOwnerHash(owner) {
   return createHash("sha256").update(owner).digest("hex");
 }
 
-function isLiveAssessmentOwner(assessment) {
-  if (!assessment) return false;
-
-  try {
-    return process.kill(assessment.ownerPid, 0);
-  } catch (error) {
-    if (error.code === "ESRCH") return false;
-    throw error;
-  }
-}
-
 export function oneShotAssessmentOwner(owner) {
   return { ownerHash: oneShotOwnerHash(owner), ownerPid: process.pid };
 }
@@ -1386,21 +1357,8 @@ export async function completeSemanticEvaluation({ cwd, requestPath, assessment,
         }
 
         const currentPath = storedRequestPath(target.cacheDirectory, target.checkId, state.requestId);
-        let checkpointReviewer = false;
-        if (
-          process.env.OMP_VERIFIER_FRESH_REVIEWER === target.absoluteRequestPath &&
-          currentPath === target.absoluteRequestPath &&
-          !isLiveAssessmentOwner(state.oneShotAssessment)
-        ) {
-          const { stored } = await readStoredRequest(target.cacheDirectory, target.checkId, target.requestId, {
-            observedState: state,
-          });
-          checkpointReviewer = Boolean(stored.payload.continuation);
-        }
-        if (!checkpointReviewer) {
-          assessmentLease = await tryClaimRequestLease(currentPath);
-          if (!assessmentLease) return assessmentBusy(target.checkId);
-        }
+        assessmentLease = await tryClaimRequestLease(currentPath);
+        if (!assessmentLease) return assessmentBusy(target.checkId);
       }
       const { result: reconciled, stored, currentState } = await reconcileRequest(target, { exact: Boolean(owner) });
       if (reconciled) return reconciled;

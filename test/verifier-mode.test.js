@@ -10,7 +10,6 @@ import { promisify } from "node:util";
 import { collectGlobalVerifierStatus, installGlobalVerifier } from "#root/omp-plugin/global-verifier.js";
 import verifierPlugin from "#root/omp-plugin/index.js";
 import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
-import { formatVerifierStatus } from "#root/omp-plugin/slash-command-reports.js";
 import { verifierModeCommand } from "#root/omp-plugin/verifier-mode.js";
 
 const execute = promisify(execFile);
@@ -40,70 +39,90 @@ async function runCli({ agentDir, cwd }, script, ...args) {
   });
 }
 
-test("command-only saved before installation keeps the manual runtime and Budget tier without creating advisor files", async (context) => {
+async function loadVerifierCommand(agentDir) {
+  let command;
+  await verifierPlugin({
+    pi: { getAgentDir: () => agentDir },
+    setLabel() {},
+    on() {},
+    registerMessageRenderer() {},
+    registerCommand(_name, registered) {
+      command = registered;
+    },
+  });
+  return command;
+}
+
+async function verifierStatus(command, cwd, args = "status") {
+  let notice;
+  await command.handler(args, {
+    cwd,
+    mode: "tui",
+    hasUI: false,
+    ui: {
+      notify: (message) => {
+        notice = message;
+      },
+    },
+  });
+  return notice;
+}
+
+test("a clean profile defaults to on-demand verification and keeps Budget without generating advisor files", async (context) => {
   const local = await profile(context);
-  assert.equal((await runCli(local, cli, "mode")).stdout, "Verifier mode: advisor\n");
   await runCli(local, cli, "tier", "budget");
 
-  const { stdout } = await runCli(local, cli, "mode", "command-only");
-  assert.match(stdout, /Verifier mode: command-only/);
-  assert.match(stdout, /Restart OMP/);
-  await assert.rejects(runCli(local, cli, "mode", "automatic-budget"), { code: 2, stderr: /Usage: mode/ });
-  await assert.rejects(readFile(local.launcher), { code: "ENOENT" });
+  const command = await loadVerifierCommand(local.agentDir);
 
-  await installGlobalVerifier(local);
-
+  assert.match(await verifierStatus(command, local.cwd), /Model review: On demand only/);
   assert.equal((await runCli(local, local.launcher, "mode")).stdout, "Verifier mode: command-only\n");
   assert.equal((await runCli(local, local.launcher, "tier")).stdout, "Manual verification tier: budget\n");
   const checks = JSON.parse((await runCli(local, local.launcher, "checks")).stdout);
   assert.ok(checks.checks.some((check) => check.id === "verifier:project-lint"));
+  await assert.rejects(runCli(local, local.launcher, "mode", "advisor"), {
+    code: 2,
+    stderr: /Usage: mode \[command-only\|automatic\]/,
+  });
+  await assert.rejects(runCli(local, local.launcher, "mode", "automatic-budget"), { code: 2, stderr: /Usage: mode/ });
+  await assert.rejects(readFile(join(local.preferences, "mode.json")), { code: "ENOENT" });
   await assert.rejects(readFile(local.roster), { code: "ENOENT" });
   await assert.rejects(readFile(local.guidance), { code: "ENOENT" });
-
-  await runCli(local, local.launcher, "mode", "advisor");
-  await assert.rejects(readFile(local.roster), { code: "ENOENT" });
-  await installGlobalVerifier(local);
-  assert.match(
-    await readFile(local.roster, "utf8"),
-    /advisors:\n {2}- name: default\n\n# omp-verifier: advisor begin\n {2}- name: verifier/,
-  );
-  assert.match(await readFile(local.guidance, "utf8"), /omp-verifier\.mjs/);
 });
 
-test("command-only immediately removes only the marked advisor and unchanged guidance, including on repeated setup", async (context) => {
+test("loading a legacy advisor profile removes only the marked roster block and byte-exact guidance", async (context) => {
   const local = await profile(context);
-  await installGlobalVerifier(local);
   const before =
     "# omp-verifier: generated\ninstructions: |\n  Preserve my custom setup.\n\n\nadvisors:\n  - name: default\n";
-  const managed = "# omp-verifier: advisor begin\n  - name: verifier\n# omp-verifier: advisor end\n";
+  const managed = "# omp-verifier: advisor begin\r\n  - name: verifier\r\n# omp-verifier: advisor end\r\n";
   const after = "\n  - name: learner\n\n\n  - name: verifier\n    instructions: Independently managed\n\n";
   const projectRoster = "advisors:\n  - name: verifier\n";
+  const template = await readFile(new URL("../WATCHDOG.md", import.meta.url), "utf8");
+  const generated = template.replaceAll("{{OMP_VERIFIER_CLI}}", () => `'${local.launcher}'`);
+  await mkdir(local.preferences, { recursive: true, mode: 0o700 });
+  await writeFile(join(local.preferences, "mode.json"), JSON.stringify("advisor"));
   await writeFile(local.roster, before + managed + after);
+  await writeFile(local.guidance, generated);
   await writeFile(join(local.cwd, "WATCHDOG.yml"), projectRoster);
 
-  const result = await verifierModeCommand(["command-only"], local.agentDir);
+  const command = await loadVerifierCommand(local.agentDir);
 
-  assert.match(result, /Removed the managed verifier advisor/);
   assert.equal(await readFile(local.roster, "utf8"), before + after);
   await assert.rejects(readFile(local.guidance), { code: "ENOENT" });
   assert.equal(await readFile(join(local.cwd, "WATCHDOG.yml"), "utf8"), projectRoster);
+  assert.equal((await runCli(local, local.launcher, "mode")).stdout, "Verifier mode: command-only\n");
+  const status = await verifierStatus(command, local.cwd, "status --details");
+  assert.match(status, /Session mode: command-only/);
+  assert.match(status, /Configured mode: command-only/);
+  assert.doesNotMatch(status, /WATCHDOG|Global advisors:|Project advisors:|Advisor guidance:/);
 
-  await writeFile(local.guidance, "User-authored guidance\n");
+  const customized = `${generated}\n`;
+  await writeFile(local.guidance, customized);
   await installGlobalVerifier(local);
   assert.equal(await readFile(local.roster, "utf8"), before + after);
-  assert.equal(await readFile(local.guidance, "utf8"), "User-authored guidance\n");
-
-  const status = await collectGlobalVerifierStatus(local.cwd, local);
-  const { lines } = formatVerifierStatus(status, { active: { mode: "advisor" }, details: true });
-  assert.ok(lines.includes("Configured mode: command-only"));
-  assert.ok(lines.includes("Session mode: advisor"));
-  assert.ok(lines.includes("Saved for the next OMP session: command-only. Restart to apply."));
-  assert.ok(lines.includes("Global advisors: default, learner, verifier"));
-  assert.ok(lines.includes("Project advisors: verifier"));
-  assert.ok(!lines.some((line) => line.includes("incomplete")));
+  assert.equal(await readFile(local.guidance, "utf8"), customized);
 });
 
-test("when automatic verification is selected, binds one checkout and leaves the advisor off until manual rollback", async (context) => {
+test("when automatic verification is selected, binds one checkout until rollback to on-demand verification", async (context) => {
   // Arrange
   const local = await profile(context);
   await assert.rejects(runCli(local, cli, "mode", "automatic"), { code: 2, stderr: /from a Git checkout/ });
@@ -113,12 +132,12 @@ test("when automatic verification is selected, binds one checkout and leaves the
   // Act
   await runCli(local, cli, "mode", "automatic");
   const configured = await installGlobalVerifier(local);
-  const status = await collectGlobalVerifierStatus(local.cwd, local);
+  const status = await collectGlobalVerifierStatus(local);
 
   // Assert
   assert.deepEqual(configured.projectRoots, [local.cwd]);
   assert.deepEqual(status.projectRoots, [local.cwd]);
-  assert.doesNotMatch(await readFile(local.roster, "utf8"), /name: verifier/);
+  await assert.rejects(readFile(local.roster), { code: "ENOENT" });
   await assert.rejects(readFile(local.guidance), { code: "ENOENT" });
   await runCli(local, local.launcher, "mode", "command-only");
   assert.equal((await runCli(local, local.launcher, "mode")).stdout, "Verifier mode: command-only\n");
@@ -140,40 +159,17 @@ test("when automatic verification adds a checkout to the legacy selection, keeps
   );
   await writeFile(local.roster, "advisors:\n  - name: learner\n");
 
-  let command;
-  let notice;
-  await verifierPlugin({
-    pi: { getAgentDir: () => local.agentDir },
-    setLabel() {},
-    on() {},
-    registerMessageRenderer() {},
-    registerCommand(_name, registered) {
-      command = registered;
-    },
-  });
-  const statusAt = async (cwd, args = "status") => {
-    await command.handler(args, {
-      cwd,
-      mode: "tui",
-      hasUI: false,
-      ui: {
-        notify: (message) => {
-          notice = message;
-        },
-      },
-    });
-    return notice;
-  };
+  const command = await loadVerifierCommand(local.agentDir);
 
   // Act
-  const inside = await statusAt(nested);
-  const outside = await statusAt(other);
+  const inside = await verifierStatus(command, nested);
+  const outside = await verifierStatus(command, other);
   const modeOptions = command.getArgumentCompletions("mode aut");
   const removeOption = command.getArgumentCompletions("mode automatic rem");
   await verifierModeCommand(["automatic"], local.agentDir, other);
-  const pending = await statusAt(local.cwd);
-  const pendingOutside = await statusAt(other);
-  const details = await statusAt(local.cwd, "status --details");
+  const pending = await verifierStatus(command, local.cwd);
+  const pendingOutside = await verifierStatus(command, other);
+  const details = await verifierStatus(command, local.cwd, "status --details");
   const saved = await runCli(local, cli, "mode");
   const removed = await runCli({ ...local, cwd: other }, cli, "mode", "automatic", "remove");
   const remaining = await runCli(local, cli, "mode");
@@ -182,8 +178,7 @@ test("when automatic verification adds a checkout to the legacy selection, keeps
 
   // Assert
   assert.match(inside, /Automatic checks: Formatting and lint after edits \(no model\)/);
-  assert.match(inside, /Model review: Off for the managed Verifier advisor/);
-  assert.match(inside, /Other advisors: See \/advisor status/);
+  assert.match(inside, /Model review: On demand only/);
   assert.doesNotMatch(inside, /Loaded plugin:|Advisor guidance:|WATCHDOG/);
   assert.ok(!inside.includes(local.cwd));
   assert.match(outside, /Verification here: On demand/);
@@ -234,7 +229,7 @@ test("invalid saved mode fails closed, does not destroy manual runtime, and is r
   await writeFile(preference, "{invalid");
 
   await assert.rejects(installGlobalVerifier(local), /Invalid saved verifier mode/);
-  assert.doesNotMatch(await readFile(local.roster, "utf8"), /name: verifier/);
+  await assert.rejects(readFile(local.roster), { code: "ENOENT" });
   await assert.rejects(readFile(local.guidance), { code: "ENOENT" });
   const checks = JSON.parse((await runCli(local, local.launcher, "checks")).stdout);
   assert.ok(checks.checks.some((check) => check.id === "verifier:project-lint"));
@@ -242,6 +237,6 @@ test("invalid saved mode fails closed, does not destroy manual runtime, and is r
   await writeFile(preference, JSON.stringify("unexpected"));
   await assert.rejects(runCli(local, local.launcher, "mode"), { code: 2, stderr: /Invalid saved verifier mode/ });
   await verifierModeCommand(["command-only"], local.agentDir);
-  const status = await collectGlobalVerifierStatus(local.cwd, local);
+  const status = await collectGlobalVerifierStatus(local);
   assert.equal(status.mode, "command-only");
 });

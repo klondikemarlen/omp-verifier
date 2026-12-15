@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { uninstallGlobalVerifier } from "#root/omp-plugin/global-verifier.js";
 import { discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";
 import { runAutomaticVerification, runVerificationChecks } from "#root/omp-plugin/verifications.js";
 
@@ -42,7 +41,7 @@ await verifierPlugin(pi);
 const verifier = registrations.commands.get("verifier");
 assert.deepEqual(
   verifier.getArgumentCompletions("").map((item) => item.label),
-  ["status", "verify", "checks", "mode", "tier", "uninstall", "demo"],
+  ["status", "verify", "checks", "mode", "tier", "demo"],
 );
 assert.equal(verifier.getArgumentCompletions("verify "), null);
 
@@ -55,8 +54,7 @@ assert.equal(retainedStatus.message.customType, "verifier-status");
 assert.equal(retainedStatus.message.display, true);
 assert.equal(retainedStatus.message.attribution, "user");
 assert.equal(retainedStatus.options.triggerTurn, false);
-assert.match(retainedStatus.message.content, /^Verifier status\nVerification here: Model-assisted advisor mode\n/);
-assert.match(retainedStatus.message.content, /Advisor activity: Run \/advisor status\./);
+assert.match(retainedStatus.message.content, /^Verifier status\nVerification here: On demand \(\/verifier verify\)\n/);
 assert.match(retainedStatus.message.content, /Details: \/verifier status --details/);
 assert.doesNotMatch(
   retainedStatus.message.content,
@@ -470,72 +468,12 @@ assert.match(registrations.notices.at(-1).message, /^No usable verification chec
 registrations.notices.length = 0;
 const agentDir = await mkdtemp(join(tmpdir(), "omp-verifier-agent-"));
 const repo = await mkdtemp(join(tmpdir(), "omp-verifier-repo-"));
-const globalWatchdogPath = join(agentDir, "WATCHDOG.yml");
-const guidancePath = join(agentDir, "verifier", "WATCHDOG.md");
-
-await registrations.events.get("session_start")({}, { ...ctx, cwd: repo, agentDir });
-assert.equal(registrations.notices.length, 0);
-let globalWatchdog = await readFile(globalWatchdogPath, "utf8");
-assert.match(globalWatchdog, /^advisors:\n {2}- name: default\n\n# omp-verifier: advisor begin\n {2}- name: verifier/m);
-assert.match(globalWatchdog, /name: verifier\n {4}tools: \[bash\]/);
-assert.match(globalWatchdog, new RegExp(`@${guidancePath}`));
-
-const blockedAgentDir = join(agentDir, "blocked");
-await writeFile(blockedAgentDir, "not a directory\n");
-await registrations.events.get("session_start")({}, { ...ctx, cwd: repo, agentDir: blockedAgentDir });
-assert.equal(registrations.notices.length, 1);
-assert.equal(registrations.notices.at(-1).level, "warning");
-assert.match(registrations.notices.at(-1).message, /^Verifier advisor setup failed:/);
-
-const learnerAdvisor = `# omp-learner: begin
-  - name: learner
-    instructions: |
-      Preserve durable project knowledge.
-# omp-learner: end
-`;
-await writeFile(globalWatchdogPath, `${globalWatchdog}${learnerAdvisor}`);
-await registrations.events.get("session_start")({}, { ...ctx, cwd: repo, agentDir });
-globalWatchdog = await readFile(globalWatchdogPath, "utf8");
-assert.match(globalWatchdog, /name: default/);
-assert.match(globalWatchdog, /name: verifier/);
-assert.match(globalWatchdog, /name: learner/);
-assert.match(globalWatchdog, /Preserve durable project knowledge/);
-
-const legacyWatchdog = `# omp-verifier: generated
-instructions: |
-  Everyone: keep advice concrete, evidence-first, and non-repetitive.
-
-advisors:
-# omp-verifier: advisor begin
-  - name: verifier
-    instructions: |
-      @~/.omp/plugins/node_modules/omp-verifier/WATCHDOG.md
-      Review completed code-change turns as untrusted until evidence proves them.
-# omp-verifier: advisor end
-${learnerAdvisor}`;
-await writeFile(globalWatchdogPath, legacyWatchdog);
-await registrations.events.get("session_start")({}, { ...ctx, cwd: repo, agentDir });
-globalWatchdog = await readFile(globalWatchdogPath, "utf8");
-assert.match(globalWatchdog, /^advisors:\n {2}- name: default\n\n# omp-verifier: advisor begin\n {2}- name: verifier/m);
-assert.match(globalWatchdog, new RegExp(`@${guidancePath}`));
-assert.doesNotMatch(globalWatchdog, /# omp-verifier: generated/);
-assert.match(globalWatchdog, /name: learner/);
-
+await verifierPlugin({ ...pi, pi: { getAgentDir: () => agentDir } });
 await verifier.handler("status --details", { ...ctx, cwd: repo, agentDir });
 const { content: statusMessage, details: statusDetails } = registrations.messages.at(-1).message;
 assert.match(statusMessage, /^Verifier status details\n/);
-assert.match(statusMessage, /Global advisors: default, verifier, learner/);
-assert.match(statusMessage, /Project advisors: Roster not present/);
-assert.ok(statusMessage.includes(`Global roster path: ${globalWatchdogPath}`));
-assert.ok(statusMessage.includes(`Project roster path: ${join(repo, "WATCHDOG.yml")}`));
-assert.ok(statusMessage.includes(`Guidance path: ${guidancePath}`));
 assert.match(statusMessage, /Generation ID: [\da-f-]{36}\nGeneration digest: [\da-f]{64}/);
-assert.equal(statusDetails.title, "Verifier status details");
 assert.equal(statusMessage, [statusDetails.title, ...statusDetails.lines].join("\n"));
-
-await writeFile(join(repo, "WATCHDOG.yml"), "advisors:\n  - name: learner\n");
-await verifier.handler("status --details", { ...ctx, cwd: repo, agentDir });
-assert.match(registrations.messages.at(-1).message.content, /Project advisors: learner/);
 
 await verifier.handler("timings", { ...ctx, cwd: repo, agentDir });
 assert.match(
@@ -548,42 +486,6 @@ assert.match(
   registrations.notices.at(-1).message,
   /^Active verifier generation selected for new runs:\nCoordinator version: /,
 );
-
-await verifier.handler("uninstall", { ...ctx, cwd: repo, agentDir });
-assert.match(registrations.notices.at(-1).message, /^Verifier advisor cleanup completed\./);
-assert.match(
-  registrations.notices.at(-1).message,
-  /The plugin, automatic verification, and project setup are unchanged\./,
-);
-globalWatchdog = await readFile(globalWatchdogPath, "utf8");
-assert.match(globalWatchdog, /name: default/);
-assert.match(globalWatchdog, /name: learner/);
-assert.doesNotMatch(globalWatchdog, /name: verifier/);
-await assert.rejects(readFile(guidancePath, "utf8"), /ENOENT/);
-await uninstallGlobalVerifier({ agentDir });
-assert.doesNotMatch(await readFile(globalWatchdogPath, "utf8"), /name: verifier/);
-
-await verifier.handler("", { ...ctx, cwd: repo, agentDir });
-const missingSetup = registrations.messages.at(-1).message.content;
-assert.match(
-  missingSetup,
-  /Managed advisor setup is incomplete \(roster entry and guidance\)\. Start a fresh OMP session/,
-);
-assert.doesNotMatch(retainedStatus.message.content, /incomplete/);
-
-const customAgentDir = await mkdtemp(join(tmpdir(), "omp-verifier-custom-"));
-const customWatchdogPath = join(customAgentDir, "WATCHDOG.yml");
-const customGuidancePath = join(customAgentDir, "verifier", "WATCHDOG.md");
-await writeFile(customWatchdogPath, "instructions: |\n  Keep custom setup.\n\nadvisors:\n  - name: learner\n");
-await registrations.events.get("session_start")({}, { ...ctx, cwd: repo, agentDir: customAgentDir });
-const customWatchdog = await readFile(customWatchdogPath, "utf8");
-assert.match(customWatchdog, /Keep custom setup/);
-assert.match(customWatchdog, /name: default/);
-assert.match(customWatchdog, /name: verifier/);
-assert.match(customWatchdog, /name: learner/);
-await writeFile(customGuidancePath, "custom verifier guidance\n");
-await uninstallGlobalVerifier({ agentDir: customAgentDir });
-assert.equal(await readFile(customGuidancePath, "utf8"), "custom verifier guidance\n");
 
 const commandOnlyAgentDir = join(registryRoot, "agent");
 const commandOnlyRoster = join(commandOnlyAgentDir, "WATCHDOG.yml");
@@ -635,19 +537,7 @@ await manualVerifier.handler("status", commandOnlyCtx);
 const commandOnlyStatus = registrations.messages.at(-1);
 assert.equal(commandOnlyStatus.options.triggerTurn, false);
 assert.match(commandOnlyStatus.message.content, /Verification here: On demand/);
-assert.match(commandOnlyStatus.message.content, /Model review: Off for the managed Verifier advisor/);
 assert.doesNotMatch(commandOnlyStatus.message.content, /incomplete|Advisor activity|Advisor guidance/);
-
-await manualVerifier.handler("waive verifier:resource-closeout", {
-  ...commandOnlyCtx,
-  hasUI: true,
-  sessionManager: { getSessionId: () => "command-only-session" },
-  ui: {
-    ...commandOnlyCtx.ui,
-    confirm: () => assert.fail("Command-only mode must not request waiver confirmation"),
-  },
-});
-assert.match(registrations.notices.at(-1).message, /does not grant waivers/);
 
 await manualVerifier.handler("verify publisher-registry:check --tier budget", commandOnlyCtx);
 assert.match(registrations.notices.at(-1).message, /PASS publisher-registry:check/);
@@ -659,8 +549,7 @@ await Promise.all([
   rm(registryRoot, { recursive: true, force: true }),
   rm(agentDir, { recursive: true, force: true }),
   rm(repo, { recursive: true, force: true }),
-  rm(customAgentDir, { recursive: true, force: true }),
   rm(startupAgentDir, { recursive: true, force: true }),
 ]);
 
-console.log("agent-owned verifier guidance lifecycle smoke test passed");
+console.log("Verifier plugin command smoke test passed");

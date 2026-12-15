@@ -1,74 +1,37 @@
 # OMP Verifier
 
-Run verification on demand with `/verifier verify`, or use a dedicated `verifier` advisor for background review.
+Run verification on demand with `/verifier verify` or `omp-verifier verify`. Opt individual checkouts into automatic formatting and lint without calling a model.
 
 ## Documentation
 
 - [Documentation Map](docs/index.md) — product, release, and reference-guide routing.
-- [Verifier Concepts Reference](docs/references/verifier-concepts-reference.md) — advisor lifecycle and verification contracts.
+- [Verifier Concepts Reference](docs/references/verifier-concepts-reference.md) — runtime lifecycle and verification contracts.
 
 ## Scope
 
-In advisor mode (the default for profiles without a saved mode), the plugin:
+Verification contracts come from installed providers and project configuration. Semantic review is explicit and assesses the supplied standard against current evidence. Verifier does not install a background advisor or change model settings. Silence is not proof a check ran; a missing prerequisite is `BLOCKED`, not approval.
 
-1. Preserves or restores the stock `default` advisor entry.
-2. Adds a marked `verifier` advisor entry immediately after it.
-3. Syncs verifier-only evidence guidance into the active agent directory.
-4. Shows or removes its marked advisor block with `/verifier`.
-5. Exposes deterministic checks and explicit agentic standards contracts to commands and the existing verifier advisor.
-
-The model selects applicable checks and evaluates supported supplied rubrics; its feedback is verification results, not general advice. The stock advisor retains generic code review. Verifier does not configure advisor models, task agents, GitHub workflows, browser checks, or generic code review. The generated verifier advisor receives only `bash`, which it uses to run the packaged coordinator or a project's explicit narrow check. Verification contracts are package-owned, not inferred from arbitrary prose, tools, or maintainer test filenames.
-
-Verifier checks code adherence, not whether a human correction has been recorded. Learner owns that coverage decision; the policy owner maintains the tracked rule and its supplied verification contract. See [ownership boundaries](docs/references/verifier-concepts-reference.md#ownership-boundaries) for the distinction and a correction/recheck example.
-
-For routine development, use current check results to guide repairs and request a fresh scoped recheck after fixing a reported problem. Silence alone is not proof that a check ran. Verifier is an advisory development aid, not a fail-closed completion gate: [automatic repair reassessment](https://github.com/klondikemarlen/omp-verifier/issues/150), [literal evidence relay](https://github.com/klondikemarlen/omp-verifier/issues/171), and [context exhaustion during long reviews](https://github.com/klondikemarlen/omp-verifier/issues/206) remain known native-advisor limitations. Missing prerequisites remain BLOCKED, not approval.
-
-### Waive a Verifier gate
-
-To continue without a Verifier closeout receipt, enter `/verifier waive verifier:resource-closeout`, confirm the waiver, then submit the prompt requesting cleanup. By default the waiver applies to that prompt only. For repeated work in the same live session, explicitly append `--session`.
-
-Use an installed check ID to waive only that check, or `verification` to waive the whole verification run. A waiver records **waived by user**. It neither erases earlier findings nor satisfies CI, branch protections, or filesystem permissions.
-
-## Install
+## Install and uninstall
 
 ```bash
 omp plugin install github:klondikemarlen/omp-verifier
 ```
 
-Runtime generation handover requires Linux `flock` and storage for the installed verification providers and their dependency closure. See [runtime generations](docs/references/verifier-concepts-reference.md#runtime-generations) for activation, retention, and migration boundaries.
-
-**For commands without background review**, set the profile preferences before starting a new OMP session. Run the installed package’s `verifier` CLI, or use `node bin/omp-verifier.js` in a checkout of this release:
-
-```sh
-verifier mode command-only
-verifier tier budget
+```bash
+omp plugin uninstall omp-verifier
 ```
 
-In a fresh OMP session, use `/verifier verify` when you want results. Budget runs executable checks without a semantic reviewer. Ordinary edits do not start Verifier, and the plugin does not add verification instructions to the primary prompt. Mode controls activation; tier controls explicitly requested checks. `/verifier mode` and `/verifier tier` show the saved choices. To opt back into background review, select `/verifier mode advisor` and start a new OMP process. Existing processes retain their loaded extensions. Independently configured project advisors are not removed.
+Runtime generation handover requires Linux `flock` and storage for the installed verification providers and their dependency closure. See [runtime generations](docs/references/verifier-concepts-reference.md#runtime-generations) for activation, retention, and migration boundaries.
+
+Start a fresh OMP process after installing or uninstalling. Upgrade from a version that installed the background advisor before uninstalling: on startup, Verifier removes its marked roster block and unchanged generated guidance. Independent advisors, custom guidance, and verification history are not removed.
+
+**On-demand verification** is the default. Run `/verifier verify` when you want results. `/verifier tier budget` selects executable checks without a model; the saved tier applies only to explicitly requested checks.
 
 **For automatic checks**, run `/verifier mode automatic` in each Git checkout you want to opt in and start a fresh OMP session. Adding a checkout keeps the others selected; unselected checkouts stay manual. Run `/verifier mode automatic remove` in a checkout to opt it out, or `/verifier mode command-only` to opt out everywhere, then restart OMP. The CLI accepts the same mode arguments. Checkouts saved under the former `automatic-budget` mode carry over.
 
 After a turn changes files in a selected checkout, formatting and lint run without a reviewer, regardless of the saved manual tier. Each has a 30-second outer deadline, and a newer change supersedes an older result. Failures and blockers appear in one editor widget; passing results stay quiet. Neither project-required reviews nor semantic checks are satisfied.
 
-In advisor mode, the user-level roster is reconciled to this shape while preserving other advisors:
-
-```yaml
-advisors:
-  - name: default
-
-  # omp-verifier: advisor begin
-  - name: verifier
-    tools: [bash]
-    instructions: |
-      @/home/<user>/.omp/agent/verifier/WATCHDOG.md
-  # omp-verifier: advisor end
-```
-
-The plugin copies its active generation's guidance to `<agent-dir>/verifier/WATCHDOG.md` on setup. It substitutes the shell-quoted persistent launcher at `<agent-dir>/verifier/omp-verifier.mjs`, outside the replaceable plugin package. The roster imports that generated file. Extension registration awaits reconciliation before the first advisor import; session start also reconciles the active profile. Put custom requirements in project `WATCHDOG.yml`, not this generated file.
-
-The empty `default` entry uses OMP's stock advisor behavior. The verifier prompt specializes its model as a check selector/executor, not a reviewer. It stays silent for `PASS`, `SUPPRESSED`, or no results. For `FAIL` and `BLOCKED`, it sends a result-first [findings note](#read-the-results-behind-an-advisor-note) through the existing native `advise` channel with severity `blocker`. OMP labels that channel “Advisor.” Result-only output and silence are prompt contracts, not runtime-enforced admission.
-
-## Read the results behind an advisor note
+## Read retained findings
 
 A Verifier findings note groups the completed check results by PR or MR and affected location. The native Advisor's note/blocker count is separate from the Verifier's count of checks and attributed findings. Each judgment stays linked to its check; a provider that emits only prose is shown as a check-level result, not as a guessed measurement or source location.
 
@@ -80,35 +43,13 @@ node "<agent-dir>/verifier/omp-verifier.mjs" report show <report-id> --reporter 
 node "<agent-dir>/verifier/omp-verifier.mjs" report show <report-id> --evidence 1
 ```
 
-`--evidence` writes one check's literal retained evidence, with no added whitespace. Its one-based check number is shown in the text detail view. Retrieval reads the same OMP profile's owner-only report, does not run any check or require the original checkout, and does not certify current code. If the report is missing or has changed, retrieval fails rather than falling back to a recent check. The existing Ctrl+O path for older lint-only notes remains available where OMP supports it; a compact findings note links to the exact report regardless of that setting.
+`--evidence` writes one check's literal retained evidence, with no added whitespace. Its one-based check number is shown in the text detail view. Retrieval reads the same OMP profile's owner-only report, does not run any check or require the original checkout, and does not certify current code. If the report is missing or has changed, retrieval fails rather than falling back to a recent check. A historical compact findings note can still link to its exact retained report.
 
 ## Preview verifier findings
 
 Run `/verifier demo` in an interactive OMP terminal to preview sample `FAIL` and `BLOCKED` findings. Press **Tab** to switch samples and **Escape** or **Enter** to close the preview and return to the editor. The preview illustrates finding content, not the exact appearance of a live advisor note.
 
 The preview is display-only: it runs no checks, sends no advisor messages, records no verdicts, and changes no verification state. Every card is labeled as a sample, not a finding about your project. Normal `/verifier verify` remains a plain manual-result notification. Internal request coordination stays hidden, and automatic advisor silence is not proof of success.
-
-## Request-sized work
-
-Start a request with `Verifier work level: quick tweak`, `Verifier work level: normal`, or `Verifier work level: rearchitecture` on its first line. The choice applies only to that request; the next request defaults to normal. Request-level coordination stays out of the chat while remaining available to the native advisor. Quoted declarations elsewhere in a prompt do not select a mode.
-
-An eligible mechanical quick tweak omits optional automatic checks, not mandatory project requirements or explicitly requested verification. Public/serialized-field changes, authorization changes, and other behavioral changes require normal verification even with a quick prefix. Initial delivery and release gates remain effective. Normal follow-ups can reuse exact, freshness-validated semantic results; changed evidence requires fresh assessment. Skipping is not PASS, and current failures are not cleared. See [request intent and proof reuse](docs/references/verifier-concepts-reference.md#request-intent-and-proof-reuse) for the contract and host limitations.
-
-## Project-specific verifier requirements
-
-Add a project `WATCHDOG.yml` entry named `verifier` when a repository needs a requirement beyond the default advisor:
-
-```yaml
-advisors:
-  - name: verifier
-    tools: [bash]
-    instructions: |
-      @/home/<user>/.omp/agent/verifier/WATCHDOG.md
-
-      - Check id project:database-migrations. When a database migration changes, run `npm run db:verify`; the quality standard is current migration status, evidenced by exit 0 and the command's status output.
-```
-
-Each requirement names its trigger, check id, quality standard, executable narrow check, and PASS evidence. The verifier must execute the applicable check; merely proposing a future check does not establish verification. It ignores placeholders and generic guidance. Commands without structured output are classified from the observed exit/output and the explicit quality standard using the same result shape.
 
 ## Commands
 
@@ -120,10 +61,9 @@ Each requirement names its trigger, check id, quality standard, executable narro
 /verifier verify
 /verifier verify <check-id...>
 /verifier checks
-/verifier mode [command-only|automatic|advisor]
+/verifier mode [command-only|automatic]
 /verifier mode automatic remove
 /verifier tier [budget|balanced|quality|reset]
-/verifier uninstall
 /verifier timings [<run-id|full-head-sha>]
 /verifier demo
 /verifier generation
@@ -134,12 +74,11 @@ Each requirement names its trigger, check id, quality standard, executable narro
 /verifier closeout prepare <declaration.json>
 /verifier closeout verify <receipt.json>
 /verifier closeout review <handoff-id>
-/verifier waive <verification|namespace:name> [--session]
 ```
 
-`/verifier` and `/verifier status` show what applies in the current session and checkout: on-demand checks, automatic formatting and lint, or model-assisted advisor mode. A saved change that needs a restart is shown separately. Status does not say that any check passed or that an advisor is running; use `/advisor status` for advisor activity.
+`/verifier` and `/verifier status` show whether automatic formatting and lint apply in this checkout. A saved mode change that needs a restart is shown separately. Status does not say that any check ran or passed.
 
-Use `/verifier status --details` for the loaded version, active and saved checkout paths, advisor names, and the runtime generation. The loaded plugin and selected coordinator can have different versions. Type the start of a maintenance command (`timings`, `generation`, or `closeout`) to complete it. `/verifier uninstall` removes only Verifier-managed advisor setup; it does not uninstall the package or turn off automatic verification.
+Use `/verifier status --details` for the loaded version, active and saved checkout paths, and the runtime generation. The loaded plugin and selected coordinator can have different versions. Type the start of a maintenance command (`timings`, `generation`, or `closeout`) to complete it.
 
 Use `/verifier status --usage` to see how often each menu option was invoked across projects in your current OMP profile. The report separates bare `/verifier` from explicit `status` and shows when observation began. See [command usage](docs/references/verifier-concepts-reference.md#command-usage) for what counts and what stays private.
 
@@ -147,25 +86,15 @@ Use `/verifier status --usage` to see how often each menu option was invoked acr
 
 Verifier includes `verifier:project-lint`, a bounded catalog for JavaScript/TypeScript (ESLint or Oxlint), Ruby (RuboCop), Go (golangci-lint), Python (Ruff or explicitly selected Pyflakes), and Shell (ShellCheck). It discovers existing project tooling before running it; missing or unsupported tooling is `BLOCKED`, actual lint violations are `FAIL`, and successful applicable commands are `PASS`. It never installs tools or creates lint configuration. See [project lint discovery and wrappers](docs/references/verifier-concepts-reference.md#project-lint-catalog) for supported signals, scope, and wrapper declarations.
 
-For lint-only notes, enable OMP’s `extensionRenderers.transcriptPresenters` setting (off by default in OMP 19.2.1) to use Ctrl+O. It switches between the compact lint verdict and the original card with its retained evidence, without rerunning lint or recovering discarded output. Combined findings notes do not depend on transcript presenters.
+For an open PR or MR, use the owning checkout and the actual target branch as the base. Pass `--pull-request` and `--target-branch` when dispatching a semantic reviewer to bind it to the open delivery target and exact revisions. The proposed diff is the review target, not every file in the checkout. A check on a local working tree is not approval of the published head. Post-merge CI is independent.
 
-For an open PR or MR, use the actual target branch as the base. See [review scope and proof reuse](docs/references/verifier-concepts-reference.md#request-intent-and-proof-reuse) for the comparison used by the coordinator. A check on a local working tree is not approval of the published head.
-
-Required PR verification belongs **before merge**. Immediately before starting or resuming automatic review, the advisor checks the hosting service for an open PR or MR with the expected base and head. If it has merged or closed, the advisor skips the old request; that is not a PASS. You can explicitly request a retrospective check on the pinned revisions. Post-merge CI is independent.
-
-The proposed diff is the review target, not every file in the checkout. Status, exit, and post-merge housekeeping do not start a source review.
-
-Automatic selection reconciles later reversals before invocation. When a candidate was restored or its delivery completed, a targeted comparison against the evidenced run/delivery base establishes whether it still belongs. A `HEAD`-only comparison must not discard committed changes or authenticated deletions. Compaction replay and historical diagnostics are not fresh edit triggers. Obsolete-scope failures remain historical evidence rather than current blockers; a different scope's PASS does not rewrite them. These are advisor selection/reporting instructions, not a runtime freshness gate; direct CLI callers remain responsible for the explicit paths they supply.
-
-Changed paths retain their edit-owned checkout: the advisor resolves transcript tool paths and working directories before invoking the coordinator, groups changes by Git root, and runs each complete group from its owning checkout. The session's startup directory or a same-named file in another worktree is not source identity. Recovery stays in the validated request root; an incorrect initial root requires a fresh complete-group request, not context from a neighboring checkout. Unresolved checkout ownership is BLOCKED rather than guessed.
-
-Before removing a clean committed delivery worktree whose final review is still outstanding, prepare a [delivery handoff](docs/references/verifier-concepts-reference.md#delivery-handoff): `omp-verifier handoff prepare --base <actual-delivery-base>`. Preserve its returned path in the transcript. The verifier can recover that exact source into a private detached checkout and run fresh checks after normal cleanup. Recovery is not approval; missing execution prerequisites still produce BLOCKED. Uncommitted work must remain in its original checkout.
+Before removing a clean committed delivery worktree whose final review is still outstanding, prepare a [delivery handoff](docs/references/verifier-concepts-reference.md#delivery-handoff): `omp-verifier handoff prepare --base <actual-delivery-base>`. Preserve its returned path. The verifier can recover that exact source into a private detached checkout and run fresh checks after normal cleanup. Recovery is not approval; missing execution prerequisites still produce BLOCKED. Uncommitted work must remain in its original checkout.
 
 Routine cleanup does not require a Verifier receipt. Use the project's normal safety checks for ownership, unmerged work, unique data, and active consumers. If resource verification is explicitly requested, use the separate [resource closeout check](docs/references/verifier-concepts-reference.md#resource-closeout). Skipping that check is not a PASS or permission to delete.
 
 The installed Verifier package supplies its own lint manifest; additional plugins may supply other checks. In an isolated package directory with no compatible manifests, `/verifier checks` reports that no usable checks were found and `/verifier verify` reports `BLOCKED`. Installed but inapplicable checks return no selected results; that is not a verdict. An applicable requirement whose provider is absent returns `BLOCKED` instead. Advisor setup and cleanup remain independent of the check surface.
 
-A person, agent, or the automatic advisor can run the same checks. Run `verify` to select checks explicitly, `automatic` to select by change scope, or `assess` to finish an existing request without preparing another one. To name the worker explicitly, pass `--model provider/model`. Use `--handoff '…'` to include the accepted task or authorized runtime proof when the standard needs it. The CLI returns the coordinator result, not the worker's final message. Use the default JSON for automation, `--reporter text` for the terminal, or `/verifier verify … --model provider/model` for an OMP notification.
+A person or an agent can run the same checks. Run `verify` to select checks explicitly, `automatic` to select by change scope, or `assess` to finish an existing request without preparing another one. To name the worker explicitly, pass `--model provider/model`. Use `--handoff '…'` to include the accepted task or authorized runtime proof when the standard needs it. The CLI returns the coordinator result, not the worker's final message. Use the default JSON for automation, `--reporter text` for the terminal, or `/verifier verify … --model provider/model` for an OMP notification.
 
 Use `verifier tier budget`, `verifier tier balanced`, or `verifier tier quality` to save a default for manual `verify` commands in the current OMP profile, across projects. `verifier tier` shows the preference; `verifier tier reset` restores the built-in behavior. The same commands are available as `omp-verifier tier` and `/verifier tier`. Changing the preference runs no checks, uses no model tokens, and does not enable Verifier. An explicit `verify --tier` overrides it for one run. Automatic selection and final review do not read it.
 
@@ -212,7 +141,7 @@ Use `review <request-file> --reporter text` to inspect a semantic request. Follo
 
 To see why a semantic review is still pending, use `diagnostics <request-file>`. It reports source-free progress and measured coordinator time without reading pages on the reviewer's behalf or approving the source. The [diagnostics contract](docs/references/verifier-concepts-reference.md#review-diagnostics) explains timing limits and cached terminal status.
 
-Use `automatic --progress` to follow checks while you work. A scoped executable finding can appear before the remaining checks finish. In the interactive advisor UI, look in the updating widget, not for a new chat message per rule. Interim feedback is not release approval. If the checked files change, rerun the check for the new contents; Verifier does not start replacement jobs on every save.
+Use `automatic --progress` to follow checks while you work. A scoped executable finding can appear before the remaining checks finish. Interim feedback is not release approval. If the checked files change, rerun the check for the new contents; Verifier does not start replacement jobs on every save.
 
 A quiet interval does not establish a hang. From the same directory, use `/verifier timings` to list runs or `/verifier timings <run-id>` to [explain a review wait](docs/references/verifier-concepts-reference.md#run-timings).
 
@@ -228,28 +157,19 @@ Private dependencies already available in a local Git checkout can use `--extern
 
 When required evidence exhausts the aggregate capture budget, opt in once with `review <request-file> --continue --reporter text`. This renews the complete obligation into bounded batches. Follow every page and submit cited checkpoints, then one final cross-batch assessment. Use `review <current-request-file> --batch <index> --reporter text [--page <index>]` to reinspect source. Do not repeat `--continue`: it discards saved progress.
 
-If the reviewer is nearing its context limit after an accepted checkpoint, use `resume-checkpoint <current-request-file>` in the owning checkout to hand the remaining review to a fresh native verifier. For an automatic delivery review, also pass `--pull-request <PR-or-MR-URL> --target-branch <branch>`. See [checkpoint recovery, limits and freshness](docs/references/verifier-concepts-reference.md#bounded-semantic-continuation).
+After an accepted checkpoint, use `assess <current-request-file> --model <provider/model>` in the owning checkout to continue with a fresh one-shot reviewer. For an open PR or MR, include `--pull-request <PR-or-MR-URL> --target-branch <branch>`. See [checkpoint recovery, limits and freshness](docs/references/verifier-concepts-reference.md#bounded-semantic-continuation).
 
 For an explicitly authorized one-off larger changed-source capture, start `automatic` or `verify` with `--max-source-bytes`; see the [capture-limit contract](docs/references/verifier-concepts-reference.md#agentic-standards-contract) for supported bounds and request-local behavior.
 
 A longer timeout is not permission to check more source. Keep the same scope when retrying a verification; run independently required release checks through the project’s documented commands.
 
-For a PR targeting `origin/main`, the advisor runs, for example:
+For a cumulative on-demand review of an open PR targeting `main`, fetch the target branch and run from the owning checkout:
 
-```text
-omp-verifier automatic --request <current-handle> --base origin/main --progress --reporter text --failures-only
+```sh
+omp-verifier automatic --base origin/main --final-review \
+  --pull-request <PR-URL> --target-branch main --model <provider/model> \
+  --progress --reporter text
 ```
-
-Its blocker note contains the reporter output, without JSON or a code fence:
-
-```text
-FAIL marlens-rules:test-alignment
-  1 test-alignment violation found.
-  Evidence: api/tests/downloads.test.ts:169: missing ordered Arrange, Act, Assert comments.
-  Next check: Add ordered comments to the test.
-```
-
-Evidence and next-check text come from the check, not a model rewrite. Multiline fields retain line breaks and indentation. Selection metadata remains available through JSON.
 
 **PR verification targets changed files.** `--full` selects all applicable checks, not all files. If a verdict depends on unchanged code, request the relevant lines with `review <request> --supporting-range 'path#Lstart-Lend'`. A reviewer can use the pinned assertion that consumes a changed test case, for example, without auditing the entire test file. Supporting lines are not finding targets. Independent CI and project release checks remain separate.
 
@@ -300,7 +220,7 @@ OMP Verifier 0.10.0 also accepts an explicit semantic contract instead of an exe
 
 The provider supplies the versioned standard/source, quality standard, required context, and rubric. The existing verifier model judges that declared contract against captured changed code, caller/sibling context, and project guidance; it does not substitute file-size metrics or generic review. See the [semantic contract and assessment protocol](docs/references/verifier-concepts-reference.md#agentic-standards-contract) for the schema, evidence limits, and planned versioned field migration. Version 1 still requires the `gold` wire field; visible terminology does not rename installed contracts.
 
-The advisor assesses the complete current scope against the provider's supplied rubric. Recoverable evidence gaps remain pending work; source size or an incomplete excerpt is not a quality verdict. A fresh assessment is required after correction.
+The on-demand reviewer assesses the complete current scope against the provider's supplied rubric. Recoverable evidence gaps remain pending work; source size or an incomplete excerpt is not a quality verdict. A fresh assessment is required after correction.
 
 If every semantic check is reading the same project manual, you can mark it as reference material in the repository-root `.omp-verifier.json`:
 
@@ -337,8 +257,6 @@ Use `.omp-verifier.json` at the Git root or beneath the affected subtree. Its `p
 
 A requirement names a check ID and bounded path. It selects that check for matching current changes even without a manifest trigger; a missing required provider is observable `BLOCKED`. A valid bounded suppression may cover an installed or explicitly required ID, including an absent required provider; its reason remains visible as `SUPPRESSED`, never PASS. Suppressions require a non-empty reason; `expires` is optional, but invalid/expired entries and undeclared unknown IDs are `BLOCKED`. Paths are relative to the configuration file. A missing `.omp-verifier.json` has no effect.
 
-`/verifier uninstall` removes the marked verifier block and unchanged generated guidance. It does not uninstall the package or change project configuration; `default` and independent advisors such as `learner` stay in place.
-
 ## Development and release
 
 Use Node `^20.19.0 || ^22.13.0 || >=24` for development (CI uses Node 22). After `npm ci --ignore-scripts`, run `npm run pre-pr` for fast feedback before opening or updating a PR. It runs this checkout’s two read-only Budget checks: Prettier on proposed files (including uncommitted changes) and full ESLint with zero allowed warnings. It does not install or enable an OMP advisor. Fetch the target branch first; the comparison defaults to `origin/main`. For a stacked PR, for example, use `PRE_PR_BASE=origin/parent-branch npm run pre-pr`. An unavailable base blocks the check.
@@ -359,17 +277,6 @@ Every release uses the same workflow:
 7. Fetch and prune, return to synchronized `main`, and delete only the merged agent-owned branch.
 8. Run `npm run reinstall`, verify the installed version in a fresh OMP process, and exercise `/verifier` completion and the changed behavior.
 
-For advisor-correction releases, use a disposable declared failing check or supplied semantic contract:
+For manual semantic review changes, run the installed coordinator against a pinned scope. Confirm the actual check, request, and accepted verdict; a worker's final message or a `PENDING` request is not a verdict. For automatic-check changes, use a fresh OMP process in an opted-in disposable checkout and observe failure, repair, and quiet no-change behavior. Keep installed-version and Tab completion evidence separate from the check verdict.
 
-1. Record installed OMP, Verifier, and provider versions. Check `/advisor status` for an enabled, resolved `verifier` model; `[no model]` or a current runtime error blocks that model's correction claim. Freeze synthetic inputs and provider artifacts before the live cycle.
-2. Wait for actual RPC readiness or the terminal's initialized editor, not just a version banner or elapsed delay. Answer terminal queries, including cursor-position requests, when using a raw PTY. Confirm successful prompt admission; a primary still processing cannot accept an ordinary new prompt.
-3. Save named-verifier transcript and primary/event baselines for this scenario. Trigger the intended changed paths using the packed or remotely installed coordinator and confirm those paths were actually selected. For committed code, use the provider's supported comparison-base input; a no-applicable-work PASS is not inspected-code evidence.
-4. Correlate the current checks, scope, any semantic request identity, and completed named-advisor review with the primary's `<advisory advisor="verifier" severity="blocker">`. For combined findings, observe the actual primary terminal with expansion off, then copy that exact note's report ID and compare `report show` JSON and literal `--evidence` output with both original coordinator results. Compare the delivered note with the stored `note` field separately; retrieval does not establish exact native relay. Exercise conflicting check evidence, remediation followed by a fresh PASS, and silence when no result is reportable.
-5. Observe actual primary remediation, then request a fresh independently triggered assessment of the corrected scope, including deletions. Require a current evaluated-code PASS, not the old result or a planned check. Before submitting another ordinary RPC prompt, also confirm the primary's previous prompt has settled.
-6. For `PASS`, `SUPPRESSED`, and no results, require the current named review to complete without delivered verifier advice. Preserve earlier completed scenarios when a later continuation fails; retain each error in its actual scenario window. A current error without a completed current result remains FAIL/BLOCKED.
-7. Record any explicitly authorized task-local model override separately from normal-selector coverage; leave default models, provider configuration, credentials, and fallback chains unchanged. Setup/version assertions, startup-only timeouts, and incomplete terminal protocol support are harness failures, not coding-standard verdicts or evidence of a general provider outage.
-8. If remediation remains incomplete, exercise a fresh applicable trigger after `advisor.immuneTurns` and observe repeated failure delivery; waiting alone does not prove a new assessment.
-
-See [Native QA Evidence Attribution](docs/references/verifier-concepts-reference.md#native-qa-evidence-attribution) for completion boundaries and evidence ownership. Keep diagnostics bounded to the plugin outcome; this recipe does not introduce advisor scheduling, model selection, or a permanent QA runner.
-
-Do not claim publish, install, or advisor correction without observed evidence.
+Do not claim publish or install without observed evidence.

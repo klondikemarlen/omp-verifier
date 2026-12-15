@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.67.0 - 2026-12-14
+
+- Retire the background Verifier advisor. Automatic formatting and lint stay model-free; semantic review runs on demand. Use OMP's native plugin install and uninstall commands.
+
 ## 1.66.0 - 2026-12-14
 
 - Use `mode automatic` to run formatting and lint after edits. Existing checkout selections carry over; the manual verification tier is unchanged.

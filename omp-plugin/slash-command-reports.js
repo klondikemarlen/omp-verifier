@@ -2,31 +2,19 @@ import { formatRunTimings, formatVerificationResults } from "#root/omp-plugin/re
 import packageManifest from "../package.json" with { type: "json" };
 
 export function formatVerifierStatus(status, { active, budgetHere, budgetScopeUnavailable, details = false }) {
-  const { mode, modeError, globalNames, projectNames, isGuidanceInstalled, generation } = status;
+  const { mode, modeError, generation } = status;
   const activeMode = active.mode;
-  const hasGlobalVerifier = globalNames?.includes("verifier") === true;
   const lines = [];
 
-  if (activeMode === "advisor") {
-    lines.push("Verification here: Model-assisted advisor mode", "Advisor activity: Run /advisor status.");
-    if (!hasGlobalVerifier || !isGuidanceInstalled) {
-      const missing = [!hasGlobalVerifier && "roster entry", !isGuidanceInstalled && "guidance"].filter(Boolean);
-      lines.push(`Managed advisor setup is incomplete (${missing.join(" and ")}). Start a fresh OMP session.`);
-    }
+  if (budgetHere) {
+    lines.push("Automatic checks: Formatting and lint after edits (no model)");
   } else {
-    if (budgetHere) {
-      lines.push("Automatic checks: Formatting and lint after edits (no model)");
-    } else {
-      lines.push("Verification here: On demand (/verifier verify)");
-      if (activeMode === "automatic" && !budgetScopeUnavailable) {
-        lines.push("Automatic checks do not apply in this session and checkout.");
-      }
-    }
-    lines.push("Model review: Off for the managed Verifier advisor.");
-    if (globalNames?.length || projectNames !== null) {
-      lines.push("Other advisors: See /advisor status.");
+    lines.push("Verification here: On demand (/verifier verify)");
+    if (activeMode === "automatic" && !budgetScopeUnavailable) {
+      lines.push("Automatic checks do not apply in this session and checkout.");
     }
   }
+  lines.push("Model review: On demand only");
 
   if (budgetScopeUnavailable)
     lines.push("Could not resolve the checkout for automatic checks. See /verifier status --details.");
@@ -49,12 +37,6 @@ export function formatVerifierStatus(status, { active, budgetHere, budgetScopeUn
     `Configured mode: ${mode ?? "Unavailable"}`,
     ...(active.projectRoots ?? []).map((root) => `Active automatic checkout: ${root}`),
     ...(status.projectRoots ?? []).map((root) => `Saved automatic checkout: ${root}`),
-    `Advisor guidance: ${isGuidanceInstalled ? "Installed" : "Missing"}`,
-    `Global advisors: ${rosterNames(globalNames)}`,
-    `Global roster path: ${status.globalPath}`,
-    `Project advisors: ${rosterNames(projectNames)}`,
-    `Project roster path: ${status.projectPath}`,
-    `Guidance path: ${status.guidancePath}`,
   );
   if (modeError) {
     lines.push(`Mode error details: ${modeError.message}`);
@@ -141,13 +123,6 @@ export function formatSlashCloseoutReceipt(receipt) {
     "After authorized cleanup or retention, check the receipt:",
     `/verifier closeout verify ${receipt.receiptPath}`,
   ].join("\n");
-}
-
-function rosterNames(names) {
-  if (names === null) {
-    return "Roster not present";
-  }
-  return names.join(", ") || "No advisor names found";
 }
 
 function generationIdentity(generation) {
