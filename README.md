@@ -101,7 +101,7 @@ Use `verifier tier budget`, `verifier tier balanced`, or `verifier tier quality`
 Manual CLI presets (`verify --tier`):
 
 - `budget`: run only provider-labeled `low` executable checks. No semantic preparation or `--model`. Project formatting and lint use the same local changes. On a clean checkout with a GitHub.com remote, Budget uses `gh` to find an open PR at the exact HEAD and selects paths from its merge base. The base must be available locally. An unavailable or ambiguous comparison is `BLOCKED`.
-- `balanced <check-id>`: run one named low- or medium-cost check with the usual evidence allowance.
+- `balanced`: without a check ID, run executable checks with low, medium, or unspecified cost and a deadline of at most two minutes per check. They receive the same local or clean-PR changed paths as Budget. No model is called or semantic review prepared. Name one eligible check to run it directly; a semantic check needs a low or medium cost label and `--model` to finish the review.
 - `quality`: permit every cost class and allow 64,000 source bytes unless `--max-source-bytes` is supplied.
 
 `verifier:project-format` checks files with the checkout's own Prettier 3, declared in its root `package.json`. It uses built-in parsers, static JSON options, and the root `.prettierignore` and `.gitignore`. It does not install a formatter or run a project’s write script. Formatting differences are `FAIL` even when lint passes. No applicable formatter or file is `N/A` in Budget. A missing declared installation, unsupported configuration (including plugins), or exceeded check limit is `BLOCKED`, not a pass. Other formatting tools are not yet supported.

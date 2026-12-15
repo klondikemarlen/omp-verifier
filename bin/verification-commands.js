@@ -202,8 +202,10 @@ async function verifyChecks(ids, options) {
   if (options.handoff && !options.model) throw new Error("--handoff requires --model");
   const selectedTier = options.tier ?? (await readManualTier());
   if (selectedTier === "budget" && options.model) throw new Error("Budget verification cannot use --model");
-  if (selectedTier === "balanced" && ids.length !== 1)
-    throw new Error("Balanced verification requires one named check");
+  if (selectedTier === "balanced") {
+    if (ids.length > 1) throw new Error("Balanced verification accepts at most one named check");
+    if (ids.length === 0 && options.model) throw new Error("Balanced verification requires a named check with --model");
+  }
 
   let tier = selectedTier;
   if (tier === undefined && ids.length === 0 && options.model) {

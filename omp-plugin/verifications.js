@@ -350,14 +350,17 @@ async function runVerificationCheckWithRoot(check, cwd, changedPaths, repository
     "verifier:project-format",
     "omp-plugin/project-format-check.mjs",
   );
-  const useBudgetScope = options.budgetScope && (isProjectLint || isProjectFormat);
+  const useManualScope = options.manualScope && (options.scopeProviderChecks || isProjectLint || isProjectFormat);
   const delivery = automaticScope?.delivery;
   let environment;
   try {
-    if (useBudgetScope) {
-      const workspace = await options.budgetScope();
+    if (useManualScope) {
+      const workspace = await options.manualScope();
       cwd = workspace.repositoryRoot;
       changedPaths = workspace.paths;
+      if (options.scopeProviderChecks && changedPaths.length === 0) {
+        return { id: check.id, status: "N/A", summary: "No changed paths to verify" };
+      }
     }
     environment = verificationEnvironment(
       changedPaths,
@@ -395,7 +398,7 @@ async function runVerificationCheckWithRoot(check, cwd, changedPaths, repository
         lintBudgetMs,
         // Project lint uses SIGTERM to clean up its own linter process group.
         hardTimeout: hardTimeout && !isProjectLint,
-        reportNotApplicable: Boolean(useBudgetScope),
+        reportNotApplicable: Boolean(useManualScope),
       });
       const current = await settleExecutableResult(result, executableScope);
       if (restartKey && current?.status === "PASS") {
@@ -452,6 +455,7 @@ export async function runVerificationChecks(checks, cwd, ids = [], maxSourceByte
   const requestedIds = [...new Set(ids)];
   const selected = requestedIds.length === 0 ? checks : requestedIds.map((id) => byId.get(id)).filter(Boolean);
   const fastOnly = requestedIds.length === 0 && tier === undefined && maxSourceBytes === undefined;
+  const unnamedBalanced = tier === "balanced" && requestedIds.length === 0;
   const unknown = requestedIds
     .filter((id) => !byId.has(id))
     .map((id) => {
@@ -459,8 +463,8 @@ export async function runVerificationChecks(checks, cwd, ids = [], maxSourceByte
 
       return blocked(id, "Verification check is not installed");
     });
-  let budgetScope;
-  async function resolveBudgetScope() {
+  let manualScope;
+  async function resolveManualScope() {
     const workspace = await changedProjectPaths(cwd);
     if (workspace.error) throw new Error(workspace.error);
     if (!workspace.paths.length) workspace.paths = await cleanPullRequestPaths(workspace.repositoryRoot);
@@ -479,10 +483,14 @@ export async function runVerificationChecks(checks, cwd, ids = [], maxSourceByte
       if (!withinManualTier(check, tier)) {
         return { id: check.id, status: "SUPPRESSED", summary: `Not run at the ${tier} manual tier` };
       }
+      if (unnamedBalanced && check.mode === "agentic") {
+        return { id: check.id, status: "SUPPRESSED", summary: "Name the check to run it at the balanced tier" };
+      }
 
       return runVerificationCheckWithRoot(check, cwd, undefined, cwd, maxSourceBytes, {
-        hardTimeout: fastOnly,
-        budgetScope: tier === "budget" ? () => (budgetScope ??= resolveBudgetScope()) : undefined,
+        hardTimeout: fastOnly || unnamedBalanced,
+        manualScope: tier === "budget" || unnamedBalanced ? () => (manualScope ??= resolveManualScope()) : undefined,
+        scopeProviderChecks: unnamedBalanced,
       });
     }),
   );

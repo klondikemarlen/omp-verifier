@@ -12,7 +12,7 @@ import { createRequestIntent, openRequestWaiverAuthority } from "#root/omp-plugi
 const cliPath = fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
 const policySource = "export function positive(value) { if (value <= 0) throw new RangeError(); return value; }\n";
 
-async function createSemanticCliProject(t, { source, cost } = {}) {
+async function createSemanticCliProject(t, { source, cost, executableChecks = [] } = {}) {
   const root = await mkdtemp(join(tmpdir(), "omp-verifier-semantic-cli-"));
   t.after(() =>
     rm(root, {
@@ -59,10 +59,33 @@ async function createSemanticCliProject(t, { source, cost } = {}) {
           contract: "./alignment.json",
           pathTriggers: ["src/*.js"],
         },
+        ...executableChecks.map(({ name, cost, timeoutMs }) => ({
+          id: `publisher:${name}`,
+          label: name,
+          description: "Checks the selected paths",
+          entry: "./paths.mjs",
+          cost,
+          timeoutMs,
+        })),
       ],
     },
   };
   await writeFile(join(provider, "package.json"), JSON.stringify(manifest));
+  if (executableChecks.length) {
+    await writeFile(
+      join(provider, "paths.mjs"),
+      `
+const paths = JSON.parse(process.env.OMP_VERIFIER_CHANGED_PATHS);
+const hasPolicy = paths.includes("src/policy.js");
+process.stdout.write(JSON.stringify({
+  status: hasPolicy ? "FAIL" : "BLOCKED",
+  summary: hasPolicy ? "Policy needs repair" : "Policy source was not selected",
+  evidence: paths.join(", "),
+}));
+process.exitCode = 1;
+`,
+    );
+  }
   const gitOptions = {
     cwd: root,
   };
@@ -128,7 +151,7 @@ test("a saved tier controls manual selection unless overridden for a single run"
   assert.equal(JSON.parse(run(["verify", id, "--tier", "quality"]).stdout)[0].status, "PENDING");
   assert.equal(JSON.parse(run(["verify", id]).stdout)[0].status, "SUPPRESSED");
   assert.equal(run(["tier", "balanced"]).status, 0);
-  assert.match(run(["verify"]).stderr, /one named check/);
+  assert.equal(JSON.parse(run(["verify"]).stdout)[0].status, "SUPPRESSED");
   assert.equal(run(["tier", "quality"]).status, 0);
   assert.equal(JSON.parse(run(["verify", id]).stdout)[0].status, "PENDING");
 });
@@ -227,10 +250,61 @@ test("balanced selection does not promote a legacy numeric cost to a recognized 
   assert.equal(JSON.parse(result.stdout)[0].status, "SUPPRESSED");
 });
 
-test("balanced verification requires a named check", () => {
-  const result = spawnSync(process.execPath, [cliPath, "verify", "--tier", "balanced"], { encoding: "utf8" });
+test("when Balanced has no named check, runs bounded executable providers on changed files without preparing a review", async (t) => {
+  // Arrange
+  const { root, run, cacheDirectory } = await createSemanticCliProject(t, {
+    cost: "low",
+    executableChecks: [
+      { name: "medium", cost: "medium", timeoutMs: 120_000 },
+      { name: "unlabeled" },
+      { name: "expensive", cost: "high" },
+      { name: "slow", cost: "low", timeoutMs: 120_001 },
+    ],
+  });
+  await mkdir(cacheDirectory, { mode: 0o700 });
+  await writeFile(join(root, "src/policy.js"), policySource.replace("<= 0", "< 0"));
+
+  // Act
+  const balanced = run(["verify", "--tier", "balanced"]);
+
+  // Assert
+  assert.equal(balanced.status, 1, balanced.stderr);
+  const results = JSON.parse(balanced.stdout);
+  for (const name of ["medium", "unlabeled"]) {
+    const result = results.find(({ id }) => id === `publisher:${name}`);
+    assert.deepEqual([result.status, result.evidence], ["FAIL", "src/policy.js"]);
+  }
+  for (const name of ["alignment", "expensive"]) {
+    assert.equal(results.find(({ id }) => id === `publisher:${name}`).status, "SUPPRESSED");
+  }
+  const slow = results.find(({ id }) => id === "publisher:slow");
+  assert.equal(slow.status, "BLOCKED");
+  assert.match(slow.evidence, /timeoutMs must be an integer between 1 and 120000/);
+  assert.deepEqual(await readdir(cacheDirectory), []);
+});
+
+test("when a clean local checkout has no change scope, Balanced reports no applicable work", async (t) => {
+  // Arrange
+  const { run } = await createSemanticCliProject(t, { executableChecks: [{ name: "medium", cost: "medium" }] });
+
+  // Act
+  const balanced = run(["verify", "--tier", "balanced"]);
+
+  // Assert
+  assert.equal(balanced.status, 0, balanced.stderr);
+  assert.equal(JSON.parse(balanced.stdout).find(({ id }) => id === "publisher:medium").status, "N/A");
+});
+
+test("when no Balanced check is named, rejects an explicit model", async (t) => {
+  // Arrange
+  const { run } = await createSemanticCliProject(t, { cost: "low" });
+
+  // Act
+  const result = run(["verify", "--tier", "balanced", "--model", "advisor"]);
+
+  // Assert
   assert.equal(result.status, 2);
-  assert.match(result.stderr, /Balanced verification requires one named check/);
+  assert.match(result.stderr, /Balanced verification requires a named check with --model/);
 });
 
 test("budget verification rejects explicit model dispatch", () => {
