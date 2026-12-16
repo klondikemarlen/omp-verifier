@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.72.5 - 2026-12-16
+
+- Report an explicit blocker when final review has no assessable checks, including in failure-only output.
+
 ## 1.72.4 - 2026-12-16
 
 - Match on-demand terminal output to the automatic reporter: check rows, separate evidence, outcome totals, and elapsed time. JSON and semantic review pages are unchanged.

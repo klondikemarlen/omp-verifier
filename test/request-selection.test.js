@@ -253,6 +253,85 @@ test("when PR verification selects broader executables, neither ordinary nor ful
   await assert.rejects(readFile(join(project, "executed.txt")), { code: "ENOENT" });
 });
 
+test("when final review only selects suppressed checks, reports a scope-bound blocker instead of silent success", async (t) => {
+  // Arrange
+  const { project, run, intent } = await fixture(t, { optionalExecutionScope: "changed-files" });
+  const base = commitSources(project, "Baseline");
+  await writeFile(join(project, "source.js"), "export const value = 2;\n");
+  const head = commitSources(project, "Proposed change");
+  const request = await intent("Review the cumulative change.");
+  const args = ["automatic", "--request", request.handle, "--full", "--base", base, "--final-review"];
+
+  // Act
+  const text = run(...args, "--reporter", "text", "--failures-only");
+  const json = run(...args);
+  const tip = run("automatic", "--request", request.handle, "--base", base, "--failures-only", "--reporter", "text");
+
+  // Assert
+  assert.equal(text.status, 1, text.stderr);
+  assert.match(text.stdout, /BLOCKED verifier:final-review\n {2}No assessable checks for this final review/);
+  assert.match(text.stdout, /No cumulative verdict was produced/);
+  assert.match(text.stdout, /explicit waiver process/);
+  assert.equal(json.status, 1, json.stderr);
+  const results = JSON.parse(json.stdout);
+  assert.deepEqual(
+    results.map(({ id, status }) => [id, status]),
+    [
+      ["publisher:optional", "SUPPRESSED"],
+      ["verifier:final-review", "BLOCKED"],
+    ],
+  );
+  assert.deepEqual(
+    [results[1].scope.reviewScope, results[1].scope.baseCommit, results[1].scope.headCommit],
+    ["final", base, head],
+  );
+  assert.equal(tip.status, 0, tip.stderr);
+  assert.equal(tip.stdout, "");
+  await assert.rejects(readFile(join(project, "executed.txt")), { code: "ENOENT" });
+});
+
+test("when no checks match the cumulative diff, reports no verdict for that diff", async (t) => {
+  // Arrange
+  const { project, run } = await fixture(t);
+  const base = commitSources(project, "Baseline");
+  await writeFile(join(project, "Gemfile.lock"), "BUNDLED WITH\n   2.6.9\n");
+  commitSources(project, "Lockfile change", ["Gemfile.lock"]);
+
+  // Act
+  const result = run("automatic", "--base", base, "--final-review", "--failures-only");
+
+  // Assert
+  assert.equal(result.status, 1, result.stderr);
+  const [{ status, evidence, scope }] = JSON.parse(result.stdout);
+  assert.equal(status, "BLOCKED");
+  assert.match(evidence, /No checks matched the captured changes/);
+  assert.deepEqual(scope.changedPaths, ["Gemfile.lock"]);
+});
+
+test("when a required final review check cannot run, preserves the specific blocker without a no-checks result", async (t) => {
+  // Arrange
+  const { project, run } = await fixture(t, { optionalExecutionScope: "changed-files" });
+  const base = commitSources(project, "Baseline");
+  await writeFile(join(project, "source.js"), "export const value = 2;\n");
+  await writeFile(
+    join(project, ".omp-verifier.json"),
+    JSON.stringify({
+      requirements: [{ id: "publisher:optional", path: "source.js" }],
+    }),
+  );
+  commitSources(project, "Proposed change", ["source.js", ".omp-verifier.json"]);
+
+  // Act
+  const result = run("automatic", "--base", base, "--final-review", "--failures-only");
+
+  // Assert
+  assert.equal(result.status, 1, result.stderr);
+  assert.deepEqual(
+    JSON.parse(result.stdout).map(({ id, status }) => [id, status]),
+    [["publisher:optional", "BLOCKED"]],
+  );
+});
+
 test("when a user waives an opaque required PR check, it is waived without execution", async (t) => {
   // Arrange
   const { project, run, intent } = await fixture(t);
