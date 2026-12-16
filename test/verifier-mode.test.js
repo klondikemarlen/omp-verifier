@@ -68,12 +68,15 @@ async function verifierStatus(command, cwd, args = "status", mode = "tui") {
   return notice;
 }
 
-test("a clean profile defaults to on-demand verification and keeps Budget without generating advisor files", async (context) => {
+test("when starting with a clean profile and a saved Budget tier, keeps verification on demand and does not generate advisor files", async (context) => {
+  // Arrange
   const local = await profile(context);
   await runCli(local, cli, "tier", "budget");
 
+  // Act
   const command = await loadVerifierCommand(local.agentDir);
 
+  // Assert
   assert.match(await verifierStatus(command, local.cwd), /Model review: On demand only/);
   assert.equal((await runCli(local, local.launcher, "mode")).stdout, "Verifier mode: command-only\n");
   assert.equal((await runCli(local, local.launcher, "tier")).stdout, "Manual verification tier: budget\n");
@@ -221,15 +224,20 @@ test("when upgrading an enrolled checkout, leaves Automatic off until explicit g
   );
 });
 
-test("invalid saved mode fails closed, does not destroy manual runtime, and is recoverable with an explicit mode", async (context) => {
+test("when the saved mode is invalid, preserves manual verification and accepts an explicit reset to on demand", async (context) => {
+  // Arrange
   const local = await profile(context);
   await installGlobalVerifier(local);
   await mkdir(local.preferences, { recursive: true, mode: 0o700 });
   const preference = join(local.preferences, "mode.json");
   await writeFile(preference, "{invalid");
 
+  // Act
   const command = await loadVerifierCommand(local.agentDir);
-  assert.match(await verifierStatus(command, local.cwd), /Saved mode unreadable/);
+  const unreadableStatus = await verifierStatus(command, local.cwd);
+
+  // Assert
+  assert.match(unreadableStatus, /Saved mode unreadable/);
   await assert.rejects(readFile(local.roster), { code: "ENOENT" });
   await assert.rejects(readFile(local.guidance), { code: "ENOENT" });
   const checks = JSON.parse((await runCli(local, local.launcher, "checks")).stdout);

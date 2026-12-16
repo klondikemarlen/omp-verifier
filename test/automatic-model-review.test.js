@@ -126,8 +126,15 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   });
 
   const widgets = [];
+  const reports = [];
   const events = new Map();
-  registerAutomaticBudget({ on: (name, hook) => events.set(name, hook) }, agentDir);
+  registerAutomaticBudget(
+    {
+      on: (name, hook) => events.set(name, hook),
+      sendMessage: (message) => reports.push(message.content),
+    },
+    agentDir,
+  );
   t.after(() => events.get("session_shutdown")());
   const ctx = {
     cwd,
@@ -140,6 +147,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     cwd,
     file,
     widgets,
+    reports,
     holdHandshake: () => unlink(release),
     waitForHandshake: () => until(() => readFile(waiting, "utf8").catch(() => undefined), widgets),
     releaseHandshake: () => writeFile(release, ""),
@@ -185,15 +193,15 @@ test("when Balanced consents to model review, only the first eligible low-cost c
   const afterBudget = await project.calls();
   await project.setMode("balanced", true);
   await project.edit("Balanced answer");
-  const widget = await until(
-    () => project.widgets.at(-1)?.[0].includes("FAIL") && project.widgets.at(-1).join("\n"),
+  const report = await until(
+    () => project.reports.at(-1)?.startsWith("FAIL") && project.reports.at(-1),
     project.widgets,
   );
 
   // Assert
   assert.equal(afterBudget, "");
   assert.equal(await project.calls(), "prompt received\nExplain the value for publisher:quick.\n");
-  assert.match(widget, /publisher:quick[\s\S]*Balanced answer/);
+  assert.match(report, /publisher:quick[\s\S]*Balanced answer/);
 });
 
 test("when a second edit arrives during model review, cancels the older worker and publishes only current feedback", async (t) => {
@@ -208,14 +216,14 @@ test("when a second edit arrives during model review, cancels the older worker a
 
   // Act
   await project.edit("New answer");
-  const widget = await until(
-    () => project.widgets.at(-1)?.[0].includes("FAIL") && project.widgets.at(-1).join("\n"),
+  const report = await until(
+    () => project.reports.at(-1)?.startsWith("FAIL") && project.reports.at(-1),
     project.widgets,
   );
 
   // Assert
-  assert.match(widget, /New answer/);
-  assert.doesNotMatch(project.widgets.flat().join("\n"), /Old answer/);
+  assert.match(report, /New answer/);
+  assert.doesNotMatch(project.reports.join("\n"), /Old answer/);
   assert.deepEqual((await project.calls()).trim().split("\n"), [
     "prompt received",
     "Explain the value for publisher:quick.",
@@ -235,14 +243,14 @@ test("when OMP rejects the review prompt before invoking the model, reports BLOC
 
   // Act
   await project.edit("Captured answer");
-  const widget = await until(
-    () => project.widgets.at(-1)?.[0].includes("BLOCKED") && project.widgets.at(-1).join("\n"),
+  const report = await until(
+    () => project.reports.at(-1)?.startsWith("BLOCKED") && project.reports.at(-1),
     project.widgets,
   );
 
   // Assert
-  assert.match(widget, /Automatic model review did not complete/);
-  assert.match(widget, /OMP did not settle the automatic review prompt/);
+  assert.match(report, /Automatic model review did not complete/);
+  assert.match(report, /OMP did not settle the automatic review prompt/);
 });
 
 test("when a held worker handshake completes without changes, sends the current evidence and shows its finding", async (t) => {
@@ -257,14 +265,14 @@ test("when a held worker handshake completes without changes, sends the current 
 
   // Act
   await project.releaseHandshake();
-  const widget = await until(
-    () => project.widgets.at(-1)?.[0].startsWith("FAIL") && project.widgets.at(-1).join("\n"),
+  const report = await until(
+    () => project.reports.at(-1)?.startsWith("FAIL") && project.reports.at(-1),
     project.widgets,
   );
 
   // Assert
   assert.equal(await project.calls(), "prompt received\nExplain the value for publisher:quick.\n");
-  assert.match(widget, /publisher:quick[\s\S]*Captured answer/);
+  assert.match(report, /publisher:quick[\s\S]*Captured answer/);
 });
 
 test("when source changes during worker startup, does not send the captured evidence", async (t) => {
@@ -338,12 +346,14 @@ test("when model consent is withdrawn during worker startup, keeps current local
   await project.setMode("balanced");
   await project.releaseHandshake();
   await project.waitForHandshakeCompletion();
-  const widget = await until(
-    () => project.widgets.at(-1)?.[0].startsWith("FAIL") && project.widgets.at(-1).join("\n"),
+  await project.waitForReviewToClear();
+  const report = await until(
+    () => project.reports.at(-1)?.startsWith("FAIL") && project.reports.at(-1),
     project.widgets,
   );
 
   // Assert
-  assert.match(widget, /publisher:file-check[\s\S]*Explain the value locally/);
+  assert.match(report, /publisher:file-check[\s\S]*Explain the value locally/);
+  assert.equal(project.reports.length, 1);
   assert.equal(await project.calls(), "");
 });

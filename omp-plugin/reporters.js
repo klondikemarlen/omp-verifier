@@ -173,7 +173,7 @@ function appendAutomaticPreview(lines, value, lineLimit) {
   if (shortened) lines.push("  … Preview shortened");
 }
 
-export function formatAutomaticEditReport(results, { tier, durationMs, theme }) {
+export function formatAutomaticEditReport(results, { tier, durationMs, theme, expanded = false }) {
   const failed = results.filter(({ status }) => status === "FAIL");
   const blocked = results.filter(({ status }) => status === "BLOCKED");
   const attention = failed.length + blocked.length;
@@ -182,6 +182,11 @@ export function formatAutomaticEditReport(results, { tier, durationMs, theme }) 
   const paint = (color, text) => (theme ? theme.fg(color, text) : text);
   const verdict = failed.length ? paint("error", "FAIL") : paint("warning", "BLOCKED");
   const lines = [`${verdict} Verifier · ${tier === "balanced" ? "Balanced" : "Budget"}`];
+  if (expanded) {
+    lines.push("", stripVTControlCharacters(formatVerificationResults([...failed, ...blocked])));
+    appendCheckTotals(lines, results, durationMs, { theme });
+    return lines;
+  }
   const visibleFailures = failed.slice(0, MAX_AUTOMATIC_SECTIONS - Number(blocked.length > 0));
   const visibleBlockers = blocked.slice(0, MAX_AUTOMATIC_SECTIONS - visibleFailures.length);
   for (const result of [...visibleFailures, ...visibleBlockers]) {

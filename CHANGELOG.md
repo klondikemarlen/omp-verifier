@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.73.1 - 2026-12-16
+
+- Show automatic Verifier findings in the transcript. Use OMP tool-output expansion to see full evidence instead of a truncated editor widget.
+
 ## 1.73.0 - 2026-12-16
 
 - Opt Automatic Balanced into one bounded, low-cost semantic review after edits. Existing profiles remain model-free until explicitly opted in; Quality remains on demand.

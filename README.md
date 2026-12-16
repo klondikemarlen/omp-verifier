@@ -31,7 +31,7 @@ Start a fresh OMP process after installing or uninstalling. Upgrade from a versi
 
 After a turn changes files in a Git checkout, Automatic Budget runs formatting and lint. Add `--tier balanced` to also run applicable bounded file checks. Add `--allow-model-review` after `--tier balanced` to let Verifier send a bounded evidence packet to OMP's configured `smol` model for one applicable low-cost rule. Existing profiles do not start sending evidence on upgrade. A rule marked manual, higher-cost, or without a recognized cost does not start automatically. Quality and required delivery reviews remain on demand. See [Automatic edit feedback](docs/references/verifier-concepts-reference.md#automatic-edit-feedback) for bounds and cancellation.
 
-A newer change supersedes an older result. The editor widget shows progress, failing or blocked checks, short evidence previews, totals, and duration. A run without findings clears the widget. Automatic feedback does not satisfy project-required reviews.
+A newer change supersedes checks still in flight. The editor widget shows progress only. Failures and blockers appear in the transcript with a short preview; use OMP's tool-output expansion (Ctrl+O by default) for the full report. Clean runs add nothing to the transcript. Automatic feedback does not satisfy project-required reviews.
 
 ## Read retained findings
 

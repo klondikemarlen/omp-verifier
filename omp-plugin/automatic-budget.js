@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { runAutomaticModelReview } from "#root/omp-plugin/automatic-model-review.js";
 import { deliveryGit, gitFields } from "#root/omp-plugin/delivery-git.js";
-import { formatAutomaticEditReport } from "#root/omp-plugin/reporters.js";
+import { showAutomaticReport } from "#root/omp-plugin/show-automatic-report.js";
 import { captureVerificationFreshness, revalidateVerificationResult } from "#root/omp-plugin/verification-freshness.js";
 import { readVerifierMode } from "#root/omp-plugin/verifier-mode.js";
 import { runAutomaticEditChecks } from "#root/omp-plugin/verifications.js";
@@ -91,6 +91,13 @@ export function registerAutomaticBudget(pi, agentDir) {
     widgetUi = undefined;
   }
 
+  function publishAutomaticError(error, tier) {
+    showAutomaticReport(pi, [{ id: "verifier:automatic", status: "BLOCKED", summary: error.message }], {
+      tier,
+      durationMs: 0,
+    });
+  }
+
   async function automaticTier() {
     const { automaticTier } = await readVerifierMode(agentDir);
     return automaticTier;
@@ -139,19 +146,14 @@ export function registerAutomaticBudget(pi, agentDir) {
           if (!outdated() && mode.automaticTier === tier && current === observed && revision === head) return mode;
         }
 
-        const report = () =>
-          formatAutomaticEditReport(results, {
-            tier,
-            durationMs: Math.round(performance.now() - started),
-            theme: ui.theme,
-          });
+        const publish = (findings) =>
+          showAutomaticReport(pi, findings, { tier, durationMs: Math.round(performance.now() - started) });
         if (!(await currentMode())) {
           if (!outdated()) clear();
           continue;
         }
-        const deterministic = report();
-        if (deterministic) display(ui, deterministic);
-        else clear();
+        publish(results);
+        clear();
         if (!modelReview || tier !== "balanced") continue;
         const canShareEvidence = async () => (await currentMode())?.modelReview === true;
         const finding = await runAutomaticModelReview({
@@ -162,7 +164,7 @@ export function registerAutomaticBudget(pi, agentDir) {
           resolveModel,
           canShareEvidence,
           onStart: (label) => {
-            if (!outdated()) display(ui, [`RUN Verifier · reviewing ${label}…`, ...(deterministic ?? [])]);
+            if (!outdated()) display(ui, [`RUN Verifier · reviewing ${label}…`]);
           },
         });
         const current = await currentMode();
@@ -170,13 +172,12 @@ export function registerAutomaticBudget(pi, agentDir) {
           if (!outdated()) clear();
           continue;
         }
-        if (finding && current.modelReview) results.push(finding);
-        const combined = report();
-        if (combined) display(ui, combined);
-        else clear();
+        if (finding && current.modelReview) publish([finding]);
+        clear();
       } catch (error) {
         if (!outdated()) {
-          display(ui, [`BLOCKED automatic verification: ${error.message.split("\n")[0]}`]);
+          clear();
+          publishAutomaticError(error, turn?.tier);
         }
       } finally {
         active = undefined;
@@ -222,7 +223,7 @@ export function registerAutomaticBudget(pi, agentDir) {
 
       current.before = await checkoutSnapshot(projectRoot);
     } catch (error) {
-      if (turn === current) display(ctx.ui, [`BLOCKED automatic verification: ${error.message.split("\n")[0]}`]);
+      if (turn === current) publishAutomaticError(error, current.tier);
     }
   });
 
@@ -261,7 +262,7 @@ export function registerAutomaticBudget(pi, agentDir) {
     current.ended = true;
     const task = settle(current)
       .catch((error) => {
-        if (turn === current) display(current.ui, [`BLOCKED automatic verification: ${error.message.split("\n")[0]}`]);
+        if (turn === current) publishAutomaticError(error, current.tier);
       })
       .finally(() => {
         if (observation === task) observation = undefined;

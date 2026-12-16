@@ -65,7 +65,18 @@ export default [{ rules: { 'no-undef': 'error' } }];
   const setMode = (mode, tier = "budget") =>
     verifierModeCommand(mode === "automatic" ? [mode, "--allow-project-tools", "--tier", tier] : [mode], agentDir);
   if (automatic) await setMode("automatic");
-  registerAutomaticBudget({ on: (event, handler) => events.set(event, handler) }, agentDir);
+  const reports = [];
+  const messages = [];
+  registerAutomaticBudget(
+    {
+      on: (event, handler) => events.set(event, handler),
+      sendMessage: (message, options) => {
+        reports.push(message.content.split("\n"));
+        messages.push({ message, options });
+      },
+    },
+    agentDir,
+  );
   t.after(() => events.get("session_shutdown")());
 
   return {
@@ -73,6 +84,8 @@ export default [{ rules: { 'no-undef': 'error' } }];
     file,
     gate,
     widgets,
+    reports,
+    messages,
     agentDir,
     setMode,
     begin: (overrides) => events.get("before_agent_start")({ reason: "prompt" }, { ...ctx, ...overrides }),
@@ -100,7 +113,7 @@ test("when a turn misformats a file, reports only that finding without admitting
   await writeFile(project.file, bad);
   project.end({ willContinue: true });
   project.end();
-  const finding = await until(() => project.widgets.find((lines) => lines?.some((line) => line.startsWith("FAIL"))));
+  const finding = await until(() => project.reports.find((lines) => lines.some((line) => line.startsWith("FAIL"))));
   await project.begin();
   project.end();
   await project.begin();
@@ -121,7 +134,7 @@ test("when lint finds a violation, shows the source location and rule instead of
   await project.begin();
   await writeFile(project.file, "export const answer = unknownValue;\n");
   project.end();
-  const finding = await until(() => project.widgets.find((lines) => lines?.includes("× FAIL Project Lint")));
+  const finding = await until(() => project.reports.find((lines) => lines.includes("× FAIL Project Lint")));
 
   // Assert
   assert.match(finding.join("\n"), /Finding: answer\.js:1:\d+ · no-undef[\s\S]*Message: 'unknownValue' is not defined/);
@@ -154,7 +167,7 @@ test("when lint is slow, admits the next turn, coalesces edits and suppresses th
   );
 
   // Assert
-  assert.equal(project.widgets.filter((lines) => lines?.some((line) => /^FAIL|^BLOCKED/.test(line))).length, 0);
+  assert.deepEqual(project.reports, []);
   assert.equal(await readFile(project.file, "utf8"), good);
 });
 
@@ -174,7 +187,7 @@ test("when an editing turn moves to a second checkout, does not publish the firs
   project.end({}, { cwd: other.cwd });
   await project.begin({ cwd: other.cwd });
   await unlink(project.gate);
-  const finding = await until(() => project.widgets.find((lines) => lines?.includes("× FAIL Project Lint")));
+  const finding = await until(() => project.reports.find((lines) => lines.includes("× FAIL Project Lint")));
 
   // Assert
   assert.match(finding.join("\n"), /secondCheckoutOnly/);
@@ -212,7 +225,7 @@ test("when the profile turns Automatic on and off, the same session switches wit
   await project.begin();
   await writeFile(project.file, "export const answer=43;\n");
   project.end();
-  await until(() => project.widgets.at(-1)?.some((line) => line.startsWith("× FAIL Project Formatting")));
+  await until(() => project.reports.at(-1)?.includes("× FAIL Project Formatting"));
   await project.setMode("command-only");
   await project.begin();
   await writeFile(project.file, bad);
@@ -268,9 +281,9 @@ test("when an open session switches to Automatic Balanced, adds only eligible ch
   await project.begin();
   await writeFile(project.file, bad);
   project.end();
-  const budgetWidget = (
+  const budgetPreview = (
     await until(() => {
-      const lines = project.widgets.at(-1);
+      const lines = project.reports.at(-1);
       return lines?.some((line) => line.startsWith("× FAIL Project Formatting")) ? lines : undefined;
     })
   ).join("\n");
@@ -279,15 +292,20 @@ test("when an open session switches to Automatic Balanced, adds only eligible ch
   await writeFile(project.file, good);
   await writeFile(join(project.cwd, "notes.txt"), "Only JavaScript matches the check.\n");
   project.end();
-  await until(() => project.widgets.at(-1)?.includes("× FAIL Sample file check"));
-  const balancedWidget = project.widgets.at(-1).join("\n");
+  await until(() => project.reports.at(-1)?.includes("× FAIL Sample file check"));
+  const balancedPreview = project.reports.at(-1).join("\n");
+  const { message, options } = project.messages.at(-1);
 
   // Assert
-  assert.doesNotMatch(budgetWidget, /Sample file check/);
-  assert.match(balancedWidget, /FAIL Verifier · Balanced[\s\S]*× FAIL Sample file check[\s\S]*answer\.js/);
-  assert.match(balancedWidget, /x…\n {2}… Preview shortened/);
-  assert.match(balancedWidget, /Checks +1 failed \| 2 passed \(3\)/);
-  assert.doesNotMatch(balancedWidget, /notes\.txt|third detail|more checks need attention/);
+  assert.doesNotMatch(budgetPreview, /Sample file check/);
+  assert.match(balancedPreview, /FAIL Verifier · Balanced[\s\S]*× FAIL Sample file check[\s\S]*answer\.js/);
+  assert.match(balancedPreview, /x…\n {2}… Preview shortened/);
+  assert.match(balancedPreview, /Checks +1 failed \| 2 passed \(3\)/);
+  assert.doesNotMatch(balancedPreview, /notes\.txt|third detail|more checks need attention/);
+  assert.equal(message.display, true);
+  assert.equal(options.triggerTurn, false);
+  assert.match(message.details.expanded, /x{130}[\s\S]*third detail/);
+  assert.ok(project.widgets.every((lines) => !lines || lines.every((line) => line.startsWith("RUN"))));
 });
 
 test("when a Git checkout has no applicable formatter or linter, shows no verdict", async (t) => {
@@ -304,7 +322,7 @@ test("when a Git checkout has no applicable formatter or linter, shows no verdic
   await until(() => project.widgets.length >= 2 && project.widgets.at(-1) === undefined);
 
   // Assert
-  assert.ok(!project.widgets.some((lines) => lines?.some((line) => /^(PASS|FAIL|BLOCKED)/.test(line))));
+  assert.deepEqual(project.reports, []);
 });
 
 test("when a checkout configures Prettier, Automatic Balanced distinguishes missing setup from bad formatting", async (t) => {
@@ -323,7 +341,7 @@ test("when a checkout configures Prettier, Automatic Balanced distinguishes miss
   await writeFile(path, '{"value":0}\n');
   project.end({}, session);
   const missing = await until(() =>
-    project.widgets.at(-1)?.includes("! BLOCKED Project Formatting") ? project.widgets.at(-1) : undefined,
+    project.reports.at(-1)?.includes("! BLOCKED Project Formatting") ? project.reports.at(-1) : undefined,
   );
   await writeFile(join(cwd, "package.json"), '{"devDependencies":{"prettier":"^3.0.0"}}\n');
   await mkdir(join(cwd, "node_modules"));
@@ -332,7 +350,7 @@ test("when a checkout configures Prettier, Automatic Balanced distinguishes miss
   await writeFile(path, unformatted);
   project.end({}, session);
   const mismatch = await until(() =>
-    project.widgets.at(-1)?.some((line) => line === "× FAIL Project Formatting") ? project.widgets.at(-1) : undefined,
+    project.reports.at(-1)?.includes("× FAIL Project Formatting") ? project.reports.at(-1) : undefined,
   );
 
   // Assert
