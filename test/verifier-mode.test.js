@@ -74,14 +74,14 @@ test("a clean profile defaults to on-demand verification and keeps Budget withou
 
   const command = await loadVerifierCommand(local.agentDir);
 
-  assert.match(await verifierStatus(command, local.cwd), /Model review: On demand only/);
+  assert.match(await verifierStatus(command, local.cwd), /Model review: Never starts automatically/);
   assert.equal((await runCli(local, local.launcher, "mode")).stdout, "Verifier mode: command-only\n");
   assert.equal((await runCli(local, local.launcher, "tier")).stdout, "Manual verification tier: budget\n");
   const checks = JSON.parse((await runCli(local, local.launcher, "checks")).stdout);
   assert.ok(checks.checks.some((check) => check.id === "verifier:project-lint"));
   await assert.rejects(runCli(local, local.launcher, "mode", "advisor"), {
     code: 2,
-    stderr: /Usage: mode \[command-only\|automatic --allow-project-tools\]/,
+    stderr: /Usage: mode/,
   });
   await assert.rejects(runCli(local, local.launcher, "mode", "automatic-budget"), { code: 2, stderr: /Usage: mode/ });
   await assert.rejects(readFile(join(local.preferences, "mode.json")), { code: "ENOENT" });
@@ -135,9 +135,14 @@ test("when global Automatic is enabled, already-open sessions share mode and tie
   const before = await verifierStatus(second, other);
   const consent = await verifierStatus(first, local.cwd, "mode automatic");
   const stillOff = await verifierStatus(second, other);
+  await assert.rejects(runCli(local, cli, "mode", "automatic", "--allow-project-tools", "--tier", "quality"), {
+    code: 2,
+    stderr: /Allowed choices are budget, balanced/,
+  });
   await verifierStatus(first, local.cwd, "mode automatic --allow-project-tools");
   await verifierStatus(second, other, "tier budget");
   const inside = await verifierStatus(first, local.cwd);
+  await runCli(local, cli, "mode", "automatic", "--allow-project-tools", "--tier", "balanced");
   const elsewhere = await verifierStatus(second, other);
   const headless = await verifierStatus(first, local.cwd, "status", "print");
   const outsideGit = await verifierStatus(first, local.agentDir);
@@ -145,16 +150,19 @@ test("when global Automatic is enabled, already-open sessions share mode and tie
   const rolledBack = await verifierStatus(second, other);
 
   // Assert
-  assert.match(before, /Profile mode: command-only/);
+  assert.match(before, /After edits: Off/);
   assert.match(consent, /all eligible Git checkouts, including project-local linter code/);
   assert.equal(stillOff, before);
-  assert.match(inside, /Profile mode: automatic\nAutomatic checks here: Budget \(formatting and lint; no model\)/);
-  assert.match(inside, /On-demand tier: budget/);
-  assert.match(inside, /Model review: On demand only/);
-  assert.equal(elsewhere, inside);
-  assert.match(headless, /Profile mode: automatic[\s\S]*Not supported in this type of OMP session/);
-  assert.match(outsideGit, /Profile mode: automatic[\s\S]*No usable Git checkout/);
-  assert.match(rolledBack, /Profile mode: command-only\nAutomatic checks: Off\nOn-demand tier: budget/);
+  assert.match(inside, /After edits: Budget · format and lint\nRun now: \/verifier run · Budget/);
+  assert.match(inside, /Model review: Never starts automatically/);
+  assert.match(elsewhere, /After edits: Balanced · format, lint, and file checks\nRun now: \/verifier run · Budget/);
+  assert.match(headless, /After edits: Off here \(Balanced needs an interactive OMP session\)/);
+  assert.match(outsideGit, /After edits: Off here \(Balanced needs a Git checkout\)/);
+  assert.match(rolledBack, /After edits: Off\nRun now: \/verifier run · Budget/);
+  assert.deepEqual(
+    first.getArgumentCompletions("mode automatic --allow-project-tools --tier ba").map(({ label }) => label),
+    ["balanced"],
+  );
   assert.deepEqual(
     first.getArgumentCompletions("mode automatic --all").map(({ value }) => value),
     ["mode automatic --allow-project-tools"],
@@ -185,13 +193,13 @@ test("when upgrading an enrolled checkout, leaves Automatic off until explicit g
   const enabled = await runCli({ ...local, cwd: local.agentDir }, cli, "mode", "automatic", "--allow-project-tools");
 
   // Assert
-  assert.match(status, /Profile mode: command-only[\s\S]*On-demand tier: quality/);
+  assert.match(status, /After edits: Off\nRun now: \/verifier run · Quality/);
   assert.match(status, /Checkout-only Automatic was retired/);
   assert.equal(unchanged, legacy);
   assert.match(enabled.stdout, /Verifier mode: automatic/);
   assert.match(
     await verifierStatus(command, local.cwd),
-    /Profile mode: automatic\nAutomatic checks here: Budget[^\n]*\nOn-demand tier: quality/,
+    /After edits: Budget · format and lint\nRun now: \/verifier run · Quality/,
   );
 });
 

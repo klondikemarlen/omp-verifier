@@ -3,11 +3,12 @@ import { isAbsolute, relative, resolve } from "node:path";
 const FAST_CHECK_TIMEOUT_MS = 120_000;
 
 export function isFastVerificationCheck(check) {
-  return check.mode !== "agentic" && check.cost === "low"
-    && check.timeoutMs > 0 && check.timeoutMs <= FAST_CHECK_TIMEOUT_MS;
+  return (
+    check.mode !== "agentic" && check.cost === "low" && check.timeoutMs > 0 && check.timeoutMs <= FAST_CHECK_TIMEOUT_MS
+  );
 }
 
-function matchesGlob(path, pattern) {
+export function matchesGlob(path, pattern) {
   let expression = "^";
   for (let index = 0; index < pattern.length; index += 1) {
     const character = pattern[index];
@@ -37,8 +38,9 @@ function matchesProjectRule(rule, repositoryRoot, changedPath) {
 }
 
 function suppressionFor(checkId, repositoryRoot, changedPath, suppressions) {
-  return suppressions.find(suppression => suppression.id === checkId
-    && matchesProjectRule(suppression, repositoryRoot, changedPath));
+  return suppressions.find(
+    (suppression) => suppression.id === checkId && matchesProjectRule(suppression, repositoryRoot, changedPath),
+  );
 }
 
 function suppressedResult(id, match, suppression) {
@@ -74,8 +76,12 @@ function viewedResult(checkId, matches) {
   };
 }
 
-function selectCheckMatches({ check, matches }, { repositoryRoot, suppressions, requiredPathKeys, executionScope, viewedPaths, fastOnly }) {
-  const lacksDeliveryScope = executionScope !== undefined && check.mode !== "agentic" && check.executionScope !== executionScope;
+function selectCheckMatches(
+  { check, matches },
+  { repositoryRoot, suppressions, requiredPathKeys, executionScope, viewedPaths, fastOnly },
+) {
+  const lacksDeliveryScope =
+    executionScope !== undefined && check.mode !== "agentic" && check.executionScope !== executionScope;
   const deferOptional = fastOnly && (check.recommendedUse === "manual" || !isFastVerificationCheck(check));
   const runnableMatches = [];
   const skippedResults = [];
@@ -121,7 +127,10 @@ function selectCheckMatches({ check, matches }, { repositoryRoot, suppressions, 
     skippedResults.push({
       id: check.id,
       status: "SUPPRESSED",
-      summary: check.recommendedUse === "manual" ? "Provider recommends manual selection" : "Optional check deferred by fast tip verification",
+      summary:
+        check.recommendedUse === "manual"
+          ? "Provider recommends manual selection"
+          : "Optional check deferred by fast tip verification",
       matches: deferredMatches,
     });
   }
@@ -132,7 +141,7 @@ function selectCheckMatches({ check, matches }, { repositoryRoot, suppressions, 
     selection.hasRequiredMatch = true;
   }
   if (viewedMatches && check.mode === "agentic" && runnableMatches.length) {
-    selection.viewedPaths = viewedMatches.map(match => match.path);
+    selection.viewedPaths = viewedMatches.map((match) => match.path);
   }
   return selection;
 }
@@ -152,12 +161,12 @@ export function planAutomaticVerification({
   viewedPaths,
   fastOnly = false,
 }) {
-  const checksById = new Map(checks.map(check => [check.id, check]));
-  const declaredRequirementIds = new Set(requirements.map(requirement => requirement.id));
-  const blockedCheckIds = new Set(blockedResults.map(result => result.id));
+  const checksById = new Map(checks.map((check) => [check.id, check]));
+  const declaredRequirementIds = new Set(requirements.map((requirement) => requirement.id));
+  const blockedCheckIds = new Set(blockedResults.map((result) => result.id));
   const results = suppressions
-    .filter(suppression => !checksById.has(suppression.id) && !declaredRequirementIds.has(suppression.id))
-    .map(suppression => ({
+    .filter((suppression) => !checksById.has(suppression.id) && !declaredRequirementIds.has(suppression.id))
+    .map((suppression) => ({
       id: suppression.id,
       status: "BLOCKED",
       summary: "Invalid verification suppression configuration",
@@ -168,14 +177,14 @@ export function planAutomaticVerification({
   const requiredPathKeys = new Set();
   const addSelection = (check, match) => {
     const selected = selectedById.get(check.id) || { check, matches: [] };
-    if (!selected.matches.some(existing => existing.path === match.path)) selected.matches.push(match);
+    if (!selected.matches.some((existing) => existing.path === match.path)) selected.matches.push(match);
     selectedById.set(check.id, selected);
   };
 
   for (const check of checks) {
     if (workLevel === "quick-tweak" || !check.pathTriggers) continue;
     for (const path of changedPaths) {
-      const trigger = check.pathTriggers.find(pattern => matchesGlob(path, pattern));
+      const trigger = check.pathTriggers.find((pattern) => matchesGlob(path, pattern));
       if (trigger) addSelection(check, { path, trigger });
     }
   }
@@ -206,7 +215,7 @@ export function planAutomaticVerification({
   }
 
   for (const [id, matches] of missingProviders) {
-    const matchingPaths = matches.map(match => match.path).join(", ");
+    const matchingPaths = matches.map((match) => match.path).join(", ");
     results.push({
       id,
       status: "BLOCKED",
@@ -223,8 +232,15 @@ export function planAutomaticVerification({
     executionScope = "changed-files";
   }
 
-  const selections = Array.from(selectedById.values(), selection => selectCheckMatches(selection, {
-    repositoryRoot, suppressions, requiredPathKeys, executionScope, viewedPaths, fastOnly,
-  }));
+  const selections = Array.from(selectedById.values(), (selection) =>
+    selectCheckMatches(selection, {
+      repositoryRoot,
+      suppressions,
+      requiredPathKeys,
+      executionScope,
+      viewedPaths,
+      fastOnly,
+    }),
+  );
   return { results, selections };
 }

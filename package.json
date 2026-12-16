@@ -1,7 +1,7 @@
 {
   "name": "omp-verifier",
-  "version": "1.71.1",
-  "description": "Run declared checks on demand or opt into automatic formatting and lint in OMP.",
+  "version": "1.72.0",
+  "description": "Run declared checks on demand or opt into automatic model-free checks in OMP.",
   "type": "module",
   "license": "MIT",
   "homepage": "https://github.com/klondikemarlen/omp-verifier#readme",

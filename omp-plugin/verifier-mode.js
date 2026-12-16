@@ -5,7 +5,8 @@ import { atomicJson, readJson, withRuntimeLock } from "#root/bin/omp-verifier-ru
 
 export const verifierModes = ["command-only", "automatic"];
 export const projectToolsConsent = "--allow-project-tools";
-const usage = `mode [command-only|automatic ${projectToolsConsent}]`;
+export const automaticTiers = ["budget", "balanced"];
+const usage = `mode [command-only|automatic ${projectToolsConsent} [--tier ${automaticTiers.join("|")}]]`;
 export const legacyModeNotice = "Checkout-only Automatic was retired. Global Automatic has not been enabled.";
 
 export class InvalidVerifierMode extends Error {
@@ -30,9 +31,13 @@ export async function readVerifierMode(agentDir) {
 
     throw new InvalidVerifierMode(`Could not read verifier mode at ${path}: ${error.message}.`, { cause: error });
   }
-  if (mode === "automatic" || mode === "command-only") return { mode };
+  if (mode === "command-only") return { mode };
+  if (mode === "automatic") return { mode, automaticTier: "budget" };
+  if (mode?.mode === "automatic" && automaticTiers.includes(mode.automaticTier)) {
+    return { mode: mode.mode, automaticTier: mode.automaticTier };
+  }
   if (mode === "advisor") return { mode: "command-only" };
-  if (mode?.mode === "automatic" || mode?.mode === "automatic-budget") {
+  if (mode?.mode === "automatic-budget" || (mode?.mode === "automatic" && !Object.hasOwn(mode, "automaticTier"))) {
     return { mode: "command-only", legacyCheckoutMode: true };
   }
 
@@ -40,12 +45,16 @@ export async function readVerifierMode(agentDir) {
 }
 
 export async function verifierModeCommand(args, agentDir) {
-  const [mode, consent] = args;
+  const [mode, consent, tierFlag, tier] = args;
   if (args.length === 0) {
     const configured = await readVerifierMode(agentDir);
-    return configured.legacyCheckoutMode
-      ? `Verifier mode: ${configured.mode}\n${legacyModeNotice}`
-      : `Verifier mode: ${configured.mode}`;
+    return [
+      `Verifier mode: ${configured.mode}`,
+      configured.legacyCheckoutMode ? legacyModeNotice : undefined,
+      configured.automaticTier ? `Automatic tier: ${configured.automaticTier}` : undefined,
+    ]
+      .filter(Boolean)
+      .join("\n");
   }
 
   if (mode === "automatic" && args.length === 1) {
@@ -54,14 +63,18 @@ export async function verifierModeCommand(args, agentDir) {
         `To enable it, use mode automatic ${projectToolsConsent}.`,
     );
   }
-  if (
-    !(mode === "command-only" && args.length === 1) &&
-    !(mode === "automatic" && args.length === 2 && consent === projectToolsConsent)
-  ) {
+  const automaticTier = tier ?? "budget";
+  const enablingAutomatic =
+    mode === "automatic" &&
+    consent === projectToolsConsent &&
+    (args.length === 2 || (args.length === 4 && tierFlag === "--tier" && automaticTiers.includes(tier)));
+  if (!enablingAutomatic && !(mode === "command-only" && args.length === 1)) {
     throw new Error(`Usage: ${usage}`);
   }
 
   const path = preferencePath(agentDir);
-  await withRuntimeLock(dirname(path), () => atomicJson(path, mode));
-  return `Verifier mode: ${mode}\nApplies across this profile from the next turn.`;
+  const preference = enablingAutomatic && automaticTier === "balanced" ? { mode, automaticTier } : mode;
+  await withRuntimeLock(dirname(path), () => atomicJson(path, preference));
+  const selection = enablingAutomatic ? `\nAutomatic tier: ${automaticTier}` : "";
+  return `Verifier mode: ${mode}${selection}\nApplies across this profile from the next turn.`;
 }

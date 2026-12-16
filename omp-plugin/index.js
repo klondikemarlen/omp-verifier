@@ -25,7 +25,12 @@ import {
 import { discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";
 import { timeVerificationRun } from "#root/omp-plugin/run-timings.js";
 import { runInstalledVerificationChecks } from "#root/omp-plugin/verifications.js";
-import { projectToolsConsent, verifierModeCommand, verifierModes } from "#root/omp-plugin/verifier-mode.js";
+import {
+  automaticTiers,
+  projectToolsConsent,
+  verifierModeCommand,
+  verifierModes,
+} from "#root/omp-plugin/verifier-mode.js";
 import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
 
 const STATUS_USAGE = "/verifier status [<request>|--details|--usage]";
@@ -239,6 +244,20 @@ async function showDemo(ctx) {
 }
 
 function completeSubcommands(argumentPrefix, commands) {
+  const automaticTier = argumentPrefix.match(/^mode\s+automatic\s+--allow-project-tools\s+--tier\s+(\S*)$/);
+  if (automaticTier) {
+    return automaticTiers
+      .filter((tier) => tier.startsWith(automaticTier[1]))
+      .map((tier) => ({ value: `mode automatic ${projectToolsConsent} --tier ${tier}`, label: tier }));
+  }
+
+  const tierOption = argumentPrefix.match(/^mode\s+automatic\s+--allow-project-tools\s+(\S*)$/);
+  if (tierOption) {
+    return "--tier".startsWith(tierOption[1])
+      ? [{ value: `mode automatic ${projectToolsConsent} --tier `, label: "--tier" }]
+      : [];
+  }
+
   const consentOption = argumentPrefix.match(/^mode\s+automatic\s+(\S*)$/);
   if (consentOption) {
     return projectToolsConsent.startsWith(consentOption[1])

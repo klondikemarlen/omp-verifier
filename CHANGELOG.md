@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.72.0 - 2026-12-15
+
+- Lead Verifier status with what runs after edits and what runs on demand. Automatic Balanced adds bounded file checks to formatting and lint without model review. Existing Automatic profiles stay on Budget until explicitly changed.
+
 ## 1.71.1 - 2026-12-15
 
 - Show Automatic's model-free Budget checks separately from the tier used for on-demand runs.
