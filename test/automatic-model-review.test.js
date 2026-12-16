@@ -98,6 +98,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     }, 10);
   }
   if (type === 'prompt') {
+    fs.appendFileSync(calls, 'prompt received\\n');
     const packet = JSON.parse(message.slice(message.indexOf('\\n') + 1));
     const record = packet.context.changedCode.find(({path}) => path === 'answer.txt');
     const quote = record.content.split('\\n')[0];
@@ -193,7 +194,7 @@ test("when Balanced consents to model review, only the first eligible low-cost c
 
   // Assert
   assert.equal(afterBudget, "");
-  assert.equal(await project.calls(), "Explain the value for publisher:quick.\n");
+  assert.equal(await project.calls(), "prompt received\nExplain the value for publisher:quick.\n");
   assert.match(widget, /publisher:quick[\s\S]*Balanced answer/);
 });
 
@@ -219,8 +220,10 @@ test("when a second edit arrives during model review, cancels the older worker a
   assert.match(widget, /New answer/);
   assert.doesNotMatch(project.widgets.flat().join("\n"), /Old answer/);
   assert.deepEqual((await project.calls()).trim().split("\n"), [
+    "prompt received",
     "Explain the value for publisher:quick.",
     "cancelled",
+    "prompt received",
     "Explain the value for publisher:quick.",
   ]);
 });
@@ -261,7 +264,7 @@ test("when source changes during worker startup, does not send the captured evid
   await project.waitForReviewToClear();
 
   // Assert
-  assert.doesNotMatch(await project.calls(), /Explain the value/);
+  assert.doesNotMatch(await project.calls(), /prompt received/);
 });
 
 test("when HEAD changes during worker startup, does not send the captured evidence", async (t) => {
