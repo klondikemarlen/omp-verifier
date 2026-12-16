@@ -156,6 +156,21 @@ test("a saved tier controls manual selection unless overridden for a single run"
   assert.equal(JSON.parse(run(["verify", id]).stdout)[0].status, "PENDING");
 });
 
+test("when a manual text run prepares one semantic check, opens the evidence page instead of the summary", async (t) => {
+  // Arrange
+  const { run } = await createSemanticCliProject(t);
+
+  // Act
+  const pending = run(["verify", "publisher:alignment", "--tier", "quality", "--reporter", "text"]);
+
+  // Assert
+  assert.equal(pending.status, 0);
+  assert.match(pending.stdout, /^Semantic review page\nReview state: PENDING\n/);
+  assert.match(pending.stdout, /Request ID: [a-f0-9-]+\nPage index: 0 of 1/);
+  assert.match(pending.stdout, /Next command: .* evaluate /);
+  assert.doesNotMatch(pending.stdout, /Verifier · On demand|Check details/);
+});
+
 test("manual cost tiers skip unknown semantic costs until quality is explicitly requested", async (t) => {
   const { run, cacheDirectory } = await createSemanticCliProject(t, { cost: undefined });
   await mkdir(cacheDirectory, { mode: 0o700 });

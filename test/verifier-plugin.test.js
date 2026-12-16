@@ -444,15 +444,16 @@ assert.match(checksMessage, /BLOCKED publisher-duplicate:check/);
 assert.match(checksMessage, /Run checks: \/verifier run/);
 
 await verifier.handler("run", { ...ctx, cwd: verificationCwd, verificationPackageDirectory });
-assert.match(registrations.notices.at(-1).message, /SUPPRESSED publisher-pass:check/);
+assert.match(registrations.notices.at(-1).message, /– SUPPRESSED [^\n]*\(publisher-pass:check\)/);
 
 await verifier.handler(
   "run publisher-pass:check publisher-pi-only:check publisher-fail:check publisher-missing-entry:check publisher-nonzero:check publisher-invalid:check publisher-symlink:check publisher-timeout:check publisher-duplicate:check",
   { ...ctx, cwd: verificationCwd, verificationPackageDirectory },
 );
 const verificationMessage = registrations.notices.at(-1).message;
-assert.match(verificationMessage, /PASS publisher-pass:check/);
-assert.match(verificationMessage, /PASS publisher-pi-only:check/);
+assert.match(verificationMessage, /✓ PASS [^\n]*\(publisher-pass:check\)/);
+assert.match(verificationMessage, /✓ PASS [^\n]*\(publisher-pi-only:check\)/);
+assert.match(verificationMessage, /Checks +1 failed \| 10 blocked \| 2 passed \(13\)/);
 assert.match(verificationMessage, /FAIL publisher-fail:check/);
 assert.match(verificationMessage, /BLOCKED publisher-missing-entry:check/);
 assert.match(verificationMessage, /BLOCKED publisher-nonzero:check/);
@@ -544,7 +545,7 @@ assert.match(commandOnlyStatus.message.content, /After edits: Off/);
 assert.doesNotMatch(commandOnlyStatus.message.content, /incomplete|Advisor activity|Advisor guidance/);
 
 await manualVerifier.handler("run publisher-registry:check --tier budget", commandOnlyCtx);
-assert.match(registrations.notices.at(-1).message, /PASS publisher-registry:check/);
+assert.match(registrations.notices.at(-1).message, /✓ PASS [^\n]*\(publisher-registry:check\)/);
 
 await Promise.all([
   rm(verificationPackageDirectory, { recursive: true, force: true }),

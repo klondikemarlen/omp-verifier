@@ -134,6 +134,8 @@ omp-verifier automatic --closeout <receipt.json> [<changed-path>...]
 
 Use `omp-verifier --help` for the command list and `omp-verifier <command> --help` for its options. Lifecycle groups also provide action help, such as `omp-verifier handoff prepare --help`. Help exits `0` without running checks. Options belong to their command: irrelevant flags, extra arguments, and invalid combinations are rejected before execution.
 
+For an on-demand run, `/verifier run` and `verify --reporter text` list checks first, then actionable details, outcome totals, and elapsed time. A single pending semantic request still opens its evidence page directly.
+
 JSON remains the default reporter; `--reporter json` selects it explicitly. `checks` writes `{ "checks": [...], "blockedResults": [...] }`; discovery never executes entries. `verify`, `automatic`, and `evaluate` write result arrays and support `--reporter text` and `--failures-only`. Failure-only output retains `PENDING` and `SUPERSEDED` results needed for recovery, as well as final `FAIL`/`BLOCKED`; successful results are omitted.
 
 Final `FAIL`/`BLOCKED` results exit `1`. A scoped executable result invalidated by a source change also exits `1`: `SUPERSEDED` means rerun, not a current defect. Invocation errors exit `2`. Otherwise successful execution exits `0`, including semantic preparation, retrieval, and missing-page recovery. Exit `0` alone is not PASS. `evaluate --assessment -` reads literal JSON from stdin. Named verification shares its runner with `/verifier run`; the generated prompt uses the installed CLI's absolute path rather than requiring it on `PATH`.

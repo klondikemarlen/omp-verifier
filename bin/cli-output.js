@@ -1,5 +1,5 @@
 import { composeFindingsReport, retainFindingsResults } from "#root/omp-plugin/findings-report.js";
-import { formatVerificationResults } from "#root/omp-plugin/reporters.js";
+import { formatOnDemandReport, formatVerificationResults } from "#root/omp-plugin/reporters.js";
 import { recordSemanticReviewPage } from "#root/omp-plugin/semantic-evaluations.js";
 import {
   buildSemanticReviewPage,
@@ -13,26 +13,30 @@ export function writeJson(value, { pretty = false } = {}) {
   process.stdout.write(`${output}\n`);
 }
 
-export async function writeResults(results, {
-  reporter = "json",
-  failuresOnly = false,
-  pageIndex = 0,
-  review = false,
-  inlineReviewPage = true,
-} = {}) {
+export async function writeResults(
+  results,
+  {
+    reporter = "json",
+    failuresOnly = false,
+    pageIndex = 0,
+    review = false,
+    inlineReviewPage = true,
+    onDemandReport,
+  } = {},
+) {
   results = await revalidateVerificationResults(results);
   if (process.env.OMP_VERIFIER_GENERATION) {
     const generation = JSON.parse(process.env.OMP_VERIFIER_GENERATION);
-    results = results.map(result => ({
+    results = results.map((result) => ({
       ...result,
       generation,
     }));
   }
 
-  const hasFailures = results.some(result => result.stale || result.status === "FAIL" || result.status === "BLOCKED");
+  const hasFailures = results.some((result) => result.stale || result.status === "FAIL" || result.status === "BLOCKED");
   let reported = results;
   if (failuresOnly) {
-    reported = results.filter(result =>
+    reported = results.filter((result) =>
       ["FAIL", "BLOCKED", "PENDING", "SUPERSEDED", "WAIVED"].includes(result.status),
     );
   }
@@ -50,9 +54,16 @@ export async function writeResults(results, {
       resumed: result.reviewPage !== undefined,
     });
   } else if (reporter === "text") {
-    output = formatVerificationResults(reported);
+    output = onDemandReport
+      ? formatOnDemandReport(reported, {
+          tier: onDemandReport.tier,
+          labels: onDemandReport.labels,
+          durationMs: Math.round(performance.now() - onDemandReport.startedAt),
+          failuresOnly,
+        })
+      : formatVerificationResults(reported);
   } else {
-    const publicResults = reported.map(result => {
+    const publicResults = reported.map((result) => {
       if (!result.freshness) return result;
       const publicResult = { ...result };
       delete publicResult.freshness;
@@ -63,7 +74,7 @@ export async function writeResults(results, {
 
   if (output) {
     await new Promise((resolve, reject) => {
-      process.stdout.write(`${output}\n`, error => {
+      process.stdout.write(`${output}\n`, (error) => {
         if (error) reject(error);
         else resolve();
       });
@@ -87,7 +98,9 @@ async function retainFindingsForAdvice(results, reporter) {
   try {
     captures = await retainFindingsResults(results);
   } catch {
-    process.stderr.write("Verifier findings capture unavailable in this OMP profile; use the original results above.\n");
+    process.stderr.write(
+      "Verifier findings capture unavailable in this OMP profile; use the original results above.\n",
+    );
     return;
   }
 

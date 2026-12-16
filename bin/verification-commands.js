@@ -202,6 +202,7 @@ function runRestartableCommand(command, scope, options, execute, progress) {
 }
 
 async function verifyChecks(ids, options) {
+  const startedAt = performance.now();
   if (options.handoff && !options.model) throw new Error("--handoff requires --model");
   const tier = options.tier ?? (await readManualTier());
   if (tier === "budget" && options.model) throw new Error("Budget verification cannot use --model");
@@ -212,11 +213,13 @@ async function verifyChecks(ids, options) {
 
   const maxSourceBytes = options.maxSourceBytes ?? (tier === "quality" ? 64_000 : undefined);
 
+  const onDemandReport = options.reporter === "text" ? { tier, startedAt, labels: new Map() } : undefined;
+  const reportOptions = onDemandReport ? { ...options, onDemandReport } : options;
   let gateId;
   if (ids.length === 1) gateId = ids[0];
   const { result, waiver } = await resolveVerificationInvocation(options.request, gateId);
   if (result) {
-    await writeResults([result], options);
+    await writeResults([result], reportOptions);
     return;
   }
 
@@ -235,9 +238,10 @@ async function verifyChecks(ids, options) {
       tier,
       maxSourceBytes,
       waiver,
+      reportLabels: onDemandReport?.labels,
     }),
   );
-  await reportSelectedChecks(results, options, waiver);
+  await reportSelectedChecks(results, reportOptions, waiver);
 }
 
 async function lintPaths(paths, options) {
