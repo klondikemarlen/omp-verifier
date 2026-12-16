@@ -11,6 +11,16 @@ const MAX_SOURCE_BYTES = 8 * MAX_FILE_BYTES;
 const MAX_CONTROL_BYTES = 262_144;
 const MAX_EVIDENCE = 3_900;
 
+// Only used when we cannot ask an installed, declared Prettier to resolve config.
+const PRETTIER_CONFIG_NAMES = [
+  ".prettierrc",
+  ...["json", "yaml", "yml", "json5", "toml"].map((extension) => `.prettierrc.${extension}`),
+  ...["js", "cjs", "mjs", "ts", "cts", "mts"].flatMap((extension) => [
+    `.prettierrc.${extension}`,
+    `prettier.config.${extension}`,
+  ]),
+];
+
 export async function checkProjectFormat(root, paths) {
   let source;
   try {
@@ -18,15 +28,36 @@ export async function checkProjectFormat(root, paths) {
     if (sources.length === 0) return notApplicable("No selected regular files to format check");
 
     const manifestPath = join(root, "package.json");
-    if (!(await controlFile(manifestPath))) return notApplicable("No root package.json declares Prettier");
-
-    const manifest = await readJson(manifestPath);
-    const declaresPrettier = [manifest.dependencies, manifest.devDependencies, manifest.optionalDependencies].some(
+    const manifest = (await controlFile(manifestPath)) ? await readJson(manifestPath) : undefined;
+    const declaresPrettier = [manifest?.dependencies, manifest?.devDependencies, manifest?.optionalDependencies].some(
       (dependencies) => dependencies && Object.hasOwn(dependencies, "prettier"),
     );
-    if (!declaresPrettier) return notApplicable("No root package.json declares Prettier");
+    if (!declaresPrettier) {
+      const config = manifest?.prettier ? manifestPath : await findPrettierSetupSignal(root, sources);
+      if (!config) return notApplicable("No checkout configuration or root dependency indicates Prettier");
 
-    const prettier = await loadProjectPrettier(root, manifestPath);
+      return {
+        status: "BLOCKED",
+        summary: "Prettier is configured but not declared as a root dependency",
+        evidence: relative(root, config),
+        nextCheck: "Declare Prettier 3 in the root package.json and install it with the project's package manager.",
+      };
+    }
+
+    const installation = join(root, "node_modules", "prettier");
+    const packageDirectory = await realpath(installation).catch((error) => {
+      if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+      return undefined;
+    });
+    if (!packageDirectory) {
+      return {
+        status: "BLOCKED",
+        summary: "Prettier is declared but not installed",
+        evidence: "Expected a project-local installation at node_modules/prettier.",
+        nextCheck: "Install the checkout's declared dependencies with its package manager, then rerun the check.",
+      };
+    }
+    const prettier = await loadProjectPrettier(root, manifestPath, packageDirectory);
     const ignorePath = [];
     for (const name of [".gitignore", ".prettierignore"]) {
       const path = join(root, name);
@@ -177,15 +208,23 @@ async function readJson(path) {
   }
 }
 
-async function loadProjectPrettier(root, manifestPath) {
-  const installation = join(root, "node_modules", "prettier");
-  let packageDirectory;
-  try {
-    packageDirectory = await realpath(installation);
-  } catch (error) {
-    if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
-    throw new Error("The declared Prettier dependency is not installed at node_modules/prettier", { cause: error });
+async function findPrettierSetupSignal(root, sources) {
+  const checked = new Set();
+  for (const source of sources) {
+    let directory = dirname(source);
+    while (!checked.has(directory)) {
+      checked.add(directory);
+      for (const name of PRETTIER_CONFIG_NAMES) {
+        const path = join(directory, name);
+        if (await fileStatus(path)) return path;
+      }
+      if (directory === root) break;
+      directory = dirname(directory);
+    }
   }
+}
+
+async function loadProjectPrettier(root, manifestPath, packageDirectory) {
   if (packageDirectory === root || !inside(root, packageDirectory)) {
     throw new Error("The declared Prettier dependency resolves outside the checkout");
   }

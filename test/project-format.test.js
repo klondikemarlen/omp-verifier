@@ -179,6 +179,25 @@ test("reports N/A when selected files are ignored by Prettier or have no support
   assert.equal(result.status, "N/A", result.summary);
 });
 
+test("when an applicable nested Prettier config is present without a declaration, points to the setup without loading it", async (t) => {
+  // Arrange
+  const root = await checkoutFixture(t);
+  await mkdir(join(root, "nested"));
+  await writeFile(join(root, "nested", "prettier.config.mjs"), 'throw new Error("Configuration executed");\n');
+  await writeFile(join(root, "nested", "changed.js"), "export const value = 1;\n");
+  await writeFile(join(root, "unrelated.js"), "export const value = 1;\n");
+
+  // Act
+  const nested = await checkProjectFormat(root, ["nested/changed.js"]);
+  const unrelated = await checkProjectFormat(root, ["unrelated.js"]);
+
+  // Assert
+  assert.equal(nested.status, "BLOCKED");
+  assert.equal(nested.evidence, "nested/prettier.config.mjs");
+  assert.match(nested.nextCheck, /Declare Prettier 3/);
+  assert.equal(unrelated.status, "N/A");
+});
+
 test("reports BLOCKED when the checkout declares Prettier but has not installed it", async (t) => {
   // Arrange
   const root = await checkoutFixture(t);
@@ -190,4 +209,5 @@ test("reports BLOCKED when the checkout declares Prettier but has not installed 
 
   // Assert
   assert.equal(result.status, "BLOCKED", result.summary);
+  assert.match(result.nextCheck, /Install the checkout's declared dependencies/);
 });

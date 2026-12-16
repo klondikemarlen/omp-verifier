@@ -293,6 +293,7 @@ test("when an open session switches to Automatic Balanced, adds only eligible ch
 test("when a Git checkout has no applicable formatter or linter, shows no verdict", async (t) => {
   // Arrange
   const project = await fixture(t);
+  await project.setMode("automatic", "balanced");
   const other = await projectFixture(t);
 
   // Act
@@ -304,4 +305,42 @@ test("when a Git checkout has no applicable formatter or linter, shows no verdic
 
   // Assert
   assert.ok(!project.widgets.some((lines) => lines?.some((line) => /^(PASS|FAIL|BLOCKED)/.test(line))));
+});
+
+test("when a checkout configures Prettier, Automatic Balanced distinguishes missing setup from bad formatting", async (t) => {
+  // Arrange
+  const project = await fixture(t);
+  await project.setMode("automatic", "balanced");
+  const cwd = await projectFixture(t);
+  const session = { cwd };
+  const path = join(cwd, "sample.json");
+  const unformatted = '{"value":1}\n';
+  await writeFile(join(cwd, ".prettierrc.yaml"), "tabWidth: 2\n");
+  await writeFile(join(cwd, ".gitignore"), "node_modules/\n");
+
+  // Act
+  await project.begin(session);
+  await writeFile(path, '{"value":0}\n');
+  project.end({}, session);
+  const missing = await until(() =>
+    project.widgets.at(-1)?.some((line) => line === "BLOCKED verifier:project-format")
+      ? project.widgets.at(-1)
+      : undefined,
+  );
+  await writeFile(join(cwd, "package.json"), '{"devDependencies":{"prettier":"^3.0.0"}}\n');
+  await mkdir(join(cwd, "node_modules"));
+  await cp(join(project.cwd, "node_modules", "prettier"), join(cwd, "node_modules", "prettier"), { recursive: true });
+  await project.begin(session);
+  await writeFile(path, unformatted);
+  project.end({}, session);
+  const mismatch = await until(() =>
+    project.widgets.at(-1)?.some((line) => line === "FAIL verifier:project-format")
+      ? project.widgets.at(-1)
+      : undefined,
+  );
+
+  // Assert
+  assert.match(missing.join("\n"), /\.prettierrc\.yaml[\s\S]*Declare Prettier 3 in the root package\.json/);
+  assert.match(mismatch.join("\n"), /sample\.json/);
+  assert.equal(await readFile(path, "utf8"), unformatted);
 });

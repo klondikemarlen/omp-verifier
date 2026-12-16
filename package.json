@@ -1,6 +1,6 @@
 {
   "name": "omp-verifier",
-  "version": "1.72.1",
+  "version": "1.72.2",
   "description": "Run declared checks on demand or opt into automatic model-free checks in OMP.",
   "type": "module",
   "license": "MIT",
