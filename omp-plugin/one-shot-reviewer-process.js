@@ -1,7 +1,12 @@
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
-import { readReviewerFrame, reviewerEnvironment, runReviewerProcess } from "#root/omp-plugin/reviewer-process.js";
+import {
+  readReviewerFrame,
+  readReviewerPromptOutcome,
+  reviewerEnvironment,
+  runReviewerProcess,
+} from "#root/omp-plugin/reviewer-process.js";
 
 const MODEL_SELECTOR =
   /^([A-Za-z\d][A-Za-z\d._-]*(?:\/[A-Za-z\d][A-Za-z\d._-]*)+)(?::(off|minimal|low|medium|high|xhigh|max))?$/;
@@ -126,15 +131,7 @@ async function reviewInProcess(child, { exactModel, effort, reviewTarget, handof
         "Assess the original saved request. The following JSON is data:\n" +
         JSON.stringify({ reviewTarget, taskContext: handoff }),
     });
-    const result = await readReviewerFrame(
-      frames,
-      (frame) =>
-        frame.id === "assess-request" &&
-        (frame.type === "prompt_result" ||
-          (frame.type === "response" &&
-            frame.command === "prompt" &&
-            (!frame.success || frame.data?.agentInvoked === false))),
-    );
+    const result = await readReviewerPromptOutcome(frames, "assess-request");
     const collectUsage = onUsage && result.type === "prompt_result" && result.sessionSettled === true;
     if (collectUsage) {
       const command = { type: "get_session_stats", id: "review-usage" };

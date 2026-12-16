@@ -19,7 +19,7 @@ async function until(read, widgets) {
   assert.fail(`Automatic review did not reach the expected state: ${JSON.stringify(widgets)}`);
 }
 
-async function automaticReviewFixture(t, { checks, holdAnswer, pauseHandshake = false }) {
+async function automaticReviewFixture(t, { checks, holdAnswer, pauseHandshake = false, rejectPrompt = false }) {
   const cwd = await projectFixture(t);
   const state = join(cwd, "node_modules");
   const agentDir = join(state, "profile");
@@ -96,6 +96,10 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     const record = packet.context.changedCode.find(({path}) => path === 'answer.txt');
     const quote = record.content.split('\\n')[0];
     fs.appendFileSync(calls, packet.standard.gold + '\\n');
+    if (${rejectPrompt}) {
+      console.log(JSON.stringify({ type: 'response', id, command: 'prompt', success: false }));
+      return;
+    }
     if (quote === ${JSON.stringify(holdAnswer)}) {
       setTimeout(() => process.exit(91), 4_000).unref();
       return;
@@ -213,6 +217,26 @@ test("when a second edit arrives during model review, cancels the older worker a
     "cancelled",
     "Explain the value for publisher:quick.",
   ]);
+});
+
+test("when OMP rejects the review prompt before invoking the model, reports BLOCKED without waiting for a result event", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [{ id: "publisher:quick", cost: "low" }],
+    rejectPrompt: true,
+  });
+  await project.setMode("balanced", true);
+
+  // Act
+  await project.edit("Captured answer");
+  const widget = await until(
+    () => project.widgets.at(-1)?.[0].includes("BLOCKED") && project.widgets.at(-1).join("\n"),
+    project.widgets,
+  );
+
+  // Assert
+  assert.match(widget, /Automatic model review did not complete/);
+  assert.match(widget, /OMP did not settle the automatic review prompt/);
 });
 
 test("when source changes during worker startup, does not send the captured evidence", async (t) => {

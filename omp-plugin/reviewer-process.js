@@ -142,6 +142,18 @@ export async function readReviewerFrame(frames, matches) {
   }
 }
 
+export function readReviewerPromptOutcome(frames, id) {
+  return readReviewerFrame(
+    frames,
+    (frame) =>
+      frame.id === id &&
+      (frame.type === "prompt_result" ||
+        (frame.type === "response" &&
+          frame.command === "prompt" &&
+          (!frame.success || frame.data?.agentInvoked === false))),
+  );
+}
+
 export function reviewerEnvironment() {
   const env = { ...process.env };
   for (const key of Object.keys(env)) {

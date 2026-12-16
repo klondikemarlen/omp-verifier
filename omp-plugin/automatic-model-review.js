@@ -2,7 +2,12 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
 import { matchesGlob } from "#root/omp-plugin/automatic-selection.js";
-import { readReviewerFrame, reviewerEnvironment, runReviewerProcess } from "#root/omp-plugin/reviewer-process.js";
+import {
+  readReviewerFrame,
+  readReviewerPromptOutcome,
+  reviewerEnvironment,
+  runReviewerProcess,
+} from "#root/omp-plugin/reviewer-process.js";
 import { captureEditReview } from "#root/omp-plugin/semantic-evaluations.js";
 import { discoverAutomaticVerification } from "#root/omp-plugin/verification-catalog.js";
 
@@ -156,11 +161,13 @@ async function requestAssessment({ cwd, model, packet, signal, authorizeEvidence
           return;
         }
         send({ type: "prompt", id: "automatic-review", message: `Assess this evidence:\n${packet}` });
-        const result = await readReviewerFrame(
-          frames,
-          (event) => event.type === "prompt_result" && event.id === "automatic-review",
-        );
-        if (result.status !== "completed" || result.agentInvoked !== true || result.sessionSettled !== true) {
+        const result = await readReviewerPromptOutcome(frames, "automatic-review");
+        if (
+          result.type !== "prompt_result" ||
+          result.status !== "completed" ||
+          result.agentInvoked !== true ||
+          result.sessionSettled !== true
+        ) {
           throw new Error("OMP did not settle the automatic review prompt");
         }
         const { text } = await request("get_last_assistant_text");
