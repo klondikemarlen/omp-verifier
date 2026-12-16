@@ -59,7 +59,7 @@ export async function verifierModeCommand(args, agentDir) {
 
   if (mode === "automatic" && args.length === 1) {
     throw new Error(
-      `Automatic runs formatting and lint in all eligible Git checkouts, including project-local linter code.\n` +
+      `Automatic runs formatting and lint in all eligible Git checkouts, including project-local configs and plugins.\n` +
         `To enable it, use mode automatic ${projectToolsConsent}.`,
     );
   }

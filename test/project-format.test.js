@@ -61,6 +61,97 @@ test("fails on a formatting mismatch without rewriting the file and passes when 
   assert.equal(await readFile(join(root, "unselected.js"), "utf8"), misformatted);
 });
 
+test("when a checkout uses a native Prettier configuration, applies its options to selected files", async (t) => {
+  // Arrange
+  const configurations = {
+    "package.yaml": "prettier:\n  semi: false\n",
+    ".prettierrc": "semi: false\n",
+    ".prettierrc.yaml": "semi: false\n",
+    ".prettierrc.yml": "semi: false\n",
+    ".prettierrc.json5": "{ semi: false, }\n",
+    ".prettierrc.toml": "semi = false\n",
+    "prettier.config.mjs": "export default { semi: false };\n",
+  };
+
+  for (const [name, config] of Object.entries(configurations)) {
+    await t.test(name, async (context) => {
+      const root = await checkoutWithPrettier(context);
+      await writeFile(join(root, name), config);
+      await writeFile(join(root, "matching.js"), "export const value = 1\n");
+      await writeFile(join(root, "mismatch.js"), "export const value = 1;\n");
+
+      // Act
+      const matching = await checkProjectFormat(root, ["matching.js"]);
+      const mismatch = await checkProjectFormat(root, ["mismatch.js"]);
+
+      // Assert
+      assert.equal(matching.status, "PASS", matching.evidence);
+      assert.equal(mismatch.status, "FAIL", mismatch.evidence);
+      assert.equal(await readFile(join(root, "mismatch.js"), "utf8"), "export const value = 1;\n");
+    });
+  }
+});
+
+test("when YAML selects a plugin for an override, checks files supported by that plugin", async (t) => {
+  // Arrange
+  const root = await checkoutWithPrettier(t);
+  await writeFile(
+    join(root, ".prettierrc.yaml"),
+    "overrides:\n  - files: '*.custom'\n    options:\n      plugins: ['./formatter.mjs']\n",
+  );
+  await writeFile(
+    join(root, "formatter.mjs"),
+    `
+    export const languages = [{ name: "Custom", extensions: [".custom"], parsers: ["custom"] }];
+    export const parsers = {
+      custom: { parse: (text) => ({ text }), astFormat: "custom", locStart: () => 0, locEnd: (node) => node.text.length }
+    };
+    export const printers = { custom: { print: (path) => path.node.text.trim() + "\\n" } };
+  `,
+  );
+  await writeFile(join(root, "value.custom"), "  example\n");
+
+  // Act
+  const result = await checkProjectFormat(root, ["value.custom"]);
+
+  // Assert
+  assert.equal(result.status, "FAIL", result.evidence);
+  assert.equal(result.evidence, '"value.custom"');
+  assert.equal(await readFile(join(root, "value.custom"), "utf8"), "  example\n");
+});
+
+test("when a configured Prettier plugin is unavailable, reports a blocker instead of using defaults", async (t) => {
+  // Arrange
+  const root = await checkoutWithPrettier(t);
+  await writeFile(join(root, ".prettierrc.yaml"), "plugins: ['./missing-formatter.mjs']\n");
+  await writeFile(join(root, "value.js"), "export const value = 1;\n");
+
+  // Act
+  const result = await checkProjectFormat(root, ["value.js"]);
+
+  // Assert
+  assert.equal(result.status, "BLOCKED", result.evidence);
+  assert.match(result.evidence, /missing-formatter\.mjs/);
+});
+
+test("when Prettier discovers a config above the checkout, does not load it", async (t) => {
+  // Arrange
+  const parent = await checkoutWithPrettier(t);
+  const root = join(parent, "nested-checkout");
+  await mkdir(root);
+  execFileSync("git", ["init", "--quiet", root]);
+  await declarePrettier(root);
+  await cp(join(parent, "node_modules"), join(root, "node_modules"), { recursive: true });
+  await writeFile(join(parent, "prettier.config.mjs"), 'throw new Error("Parent configuration executed");\n');
+  await writeFile(join(root, "value.js"), "export const value = 1;\n");
+
+  // Act
+  const result = await checkProjectFormat(root, ["value.js"]);
+
+  // Assert
+  assert.equal(result.status, "PASS", result.evidence);
+});
+
 test("reports N/A when the checkout does not declare Prettier", async (t) => {
   // Arrange
   const root = await checkoutFixture(t);
