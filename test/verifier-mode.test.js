@@ -89,6 +89,11 @@ test("a clean profile defaults to on-demand verification and keeps Budget withou
   await assert.rejects(readFile(local.guidance), { code: "ENOENT" });
 });
 
+async function retiredGuidance(launcher) {
+  const template = await readFile(new URL("./fixtures/retired-verifier-watchdog.txt", import.meta.url), "utf8");
+  return template.replaceAll("{{OMP_VERIFIER_CLI}}", () => `'${launcher}'`);
+}
+
 test("when upgrading an advisor profile, removes only the marked roster entry and preserves custom guidance", async (context) => {
   // Arrange
   const local = await profile(context);
@@ -97,7 +102,7 @@ test("when upgrading an advisor profile, removes only the marked roster entry an
   const managed = "# omp-verifier: advisor begin\r\n  - name: verifier\r\n# omp-verifier: advisor end\r\n";
   const after = "\n  - name: learner\n\n\n  - name: verifier\n    instructions: Independently managed\n\n";
   const projectRoster = "advisors:\n  - name: verifier\n";
-  const customized = "Keep this custom review guidance.\n";
+  const customized = `${await retiredGuidance(local.launcher)}\n`;
   await mkdir(local.preferences, { recursive: true, mode: 0o700 });
   await writeFile(join(local.preferences, "mode.json"), JSON.stringify("advisor"));
   await writeFile(local.roster, before + managed + after);
@@ -120,12 +125,8 @@ test("when upgrading an advisor profile, removes only the marked roster entry an
 test("when upgrading exact generated advisor guidance, removes the retired prompt", async (context) => {
   // Arrange
   const local = await profile(context);
-  const retiredPrompt = await readFile(new URL("./fixtures/retired-verifier-watchdog.txt", import.meta.url), "utf8");
   await mkdir(join(local.agentDir, "verifier"), { recursive: true, mode: 0o700 });
-  await writeFile(
-    local.guidance,
-    retiredPrompt.replaceAll("{{OMP_VERIFIER_CLI}}", () => `'${local.launcher}'`),
-  );
+  await writeFile(local.guidance, await retiredGuidance(local.launcher));
 
   // Act
   await loadVerifierCommand(local.agentDir);
