@@ -19,7 +19,7 @@ async function until(read, widgets) {
   assert.fail(`Automatic review did not reach the expected state: ${JSON.stringify(widgets)}`);
 }
 
-async function automaticReviewFixture(t, { checks, respondToPrompt = () => undefined }) {
+async function automaticReviewFixture(t, { checks, respondToPrompt = () => undefined, fileFinding }) {
   const cwd = await projectFixture(t);
   const state = join(cwd, "node_modules");
   const agentDir = join(state, "profile");
@@ -28,6 +28,7 @@ async function automaticReviewFixture(t, { checks, respondToPrompt = () => undef
   const calls = join(state, "calls");
   const waiting = join(state, "worker-waiting");
   const release = join(state, "release-worker");
+  const handshakeCompleted = join(state, "worker-handshake-completed");
   await mkdir(provider, { recursive: true });
   await writeFile(release, "");
   await writeFile(join(cwd, ".gitignore"), "node_modules/\n");
@@ -35,10 +36,7 @@ async function automaticReviewFixture(t, { checks, respondToPrompt = () => undef
   await writeFile(join(provider, "standard.md"), "An answer should document its value.\n");
   for (const { id, entry } of checks) {
     if (entry) {
-      await writeFile(
-        join(provider, entry),
-        `console.log(JSON.stringify({ status: "FAIL", summary: "Explain the value locally." }));\n`,
-      );
+      await writeFile(join(provider, entry), `console.log(${JSON.stringify(JSON.stringify(fileFinding))});\n`);
       continue;
     }
     await writeFile(
@@ -96,6 +94,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     const gate = setInterval(() => {
       if (!fs.existsSync(${JSON.stringify(release)})) return;
       clearInterval(gate);
+      fs.writeFileSync(${JSON.stringify(handshakeCompleted)}, 'ready');
       reply();
     }, 10);
   }
@@ -144,6 +143,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     holdHandshake: () => unlink(release),
     waitForHandshake: () => until(() => readFile(waiting, "utf8").catch(() => undefined), widgets),
     releaseHandshake: () => writeFile(release, ""),
+    waitForHandshakeCompletion: () => until(() => readFile(handshakeCompleted, "utf8").catch(() => undefined), widgets),
     waitForReviewToClear: () => until(() => widgets.at(-1) === undefined, widgets),
     setMode: (tier, model = false) =>
       verifierModeCommand(
@@ -245,6 +245,28 @@ test("when OMP rejects the review prompt before invoking the model, reports BLOC
   assert.match(widget, /OMP did not settle the automatic review prompt/);
 });
 
+test("when a held worker handshake completes without changes, sends the current evidence and shows its finding", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [{ id: "publisher:quick", cost: "low" }],
+  });
+  await project.setMode("balanced", true);
+  await project.holdHandshake();
+  await project.edit("Captured answer");
+  await project.waitForHandshake();
+
+  // Act
+  await project.releaseHandshake();
+  const widget = await until(
+    () => project.widgets.at(-1)?.[0].startsWith("FAIL") && project.widgets.at(-1).join("\n"),
+    project.widgets,
+  );
+
+  // Assert
+  assert.equal(await project.calls(), "prompt received\nExplain the value for publisher:quick.\n");
+  assert.match(widget, /publisher:quick[\s\S]*Captured answer/);
+});
+
 test("when source changes during worker startup, does not send the captured evidence", async (t) => {
   // Arrange
   const project = await automaticReviewFixture(t, {
@@ -258,6 +280,7 @@ test("when source changes during worker startup, does not send the captured evid
   // Act
   await writeFile(project.file, "An external edit\n");
   await project.releaseHandshake();
+  await project.waitForHandshakeCompletion();
   await project.waitForReviewToClear();
 
   // Assert
@@ -290,6 +313,7 @@ test("when HEAD changes during worker startup, does not send the captured eviden
     { cwd: project.cwd },
   );
   await project.releaseHandshake();
+  await project.waitForHandshakeCompletion();
   await project.waitForReviewToClear();
 
   // Assert
@@ -303,6 +327,7 @@ test("when model consent is withdrawn during worker startup, keeps current local
       { id: "publisher:file-check", cost: "low", entry: "./file-check.mjs" },
       { id: "publisher:quick", cost: "low" },
     ],
+    fileFinding: { status: "FAIL", summary: "Explain the value locally." },
   });
   await project.setMode("balanced", true);
   await project.holdHandshake();
@@ -312,6 +337,7 @@ test("when model consent is withdrawn during worker startup, keeps current local
   // Act
   await project.setMode("balanced");
   await project.releaseHandshake();
+  await project.waitForHandshakeCompletion();
   const widget = await until(
     () => project.widgets.at(-1)?.[0].startsWith("FAIL") && project.widgets.at(-1).join("\n"),
     project.widgets,
