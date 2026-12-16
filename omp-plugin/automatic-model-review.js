@@ -23,6 +23,7 @@ export async function runAutomaticModelReview({
   changedPaths,
   packageDirectory,
   resolveModel,
+  canShareEvidence,
   signal,
   onStart,
 }) {
@@ -39,15 +40,15 @@ export async function runAutomaticModelReview({
       .filter((path) => check.pathTriggers?.some((trigger) => matchesGlob(path, trigger)));
     if (paths.length === 0) continue;
     signal.throwIfAborted();
-    const result = await assessEdit({ check, repositoryRoot, paths, resolveModel, signal, onStart });
-    return { ...result, label: check.label };
+    const result = await assessEdit({ check, repositoryRoot, paths, resolveModel, canShareEvidence, signal, onStart });
+    return result && { ...result, label: check.label };
   }
 }
 
-async function assessEdit({ check, repositoryRoot, paths, resolveModel, signal, onStart }) {
+async function assessEdit({ check, repositoryRoot, paths, resolveModel, canShareEvidence, signal, onStart }) {
   const blocked = (summary, nextCheck) => ({ id: check.id, status: "BLOCKED", summary, nextCheck });
   try {
-    const { payload, assess } = await captureEditReview(check, repositoryRoot, paths);
+    const { payload, verifyFreshness, assess } = await captureEditReview(check, repositoryRoot, paths);
     const { requestId, standard, context, missingContext } = payload;
     if (missingContext.length) {
       return blocked("Automatic review needs more evidence", "Run the named check explicitly to supply more context.");
@@ -64,6 +65,7 @@ async function assessEdit({ check, repositoryRoot, paths, resolveModel, signal, 
         "Run the named check explicitly if more evidence is needed.",
       );
     }
+    if (!(await canShareEvidence())) return;
     const model = await resolveModel();
     if (!model || model.provider === "devin") {
       return blocked(
@@ -73,9 +75,20 @@ async function assessEdit({ check, repositoryRoot, paths, resolveModel, signal, 
     }
     signal.throwIfAborted();
     onStart(check.label);
-    const assessment = await requestAssessment({ cwd: repositoryRoot, model, packet, signal });
+    const assessment = await requestAssessment({
+      cwd: repositoryRoot,
+      model,
+      packet,
+      signal,
+      async authorizeEvidence() {
+        await verifyFreshness();
+        const authorized = await canShareEvidence();
+        signal.throwIfAborted();
+        return authorized;
+      },
+    });
     signal.throwIfAborted();
-    return await assess(assessment);
+    return assessment && (await assess(assessment));
   } catch (error) {
     signal.throwIfAborted();
     return {
@@ -85,7 +98,7 @@ async function assessEdit({ check, repositoryRoot, paths, resolveModel, signal, 
   }
 }
 
-async function requestAssessment({ cwd, model, packet, signal }) {
+async function requestAssessment({ cwd, model, packet, signal, authorizeEvidence }) {
   const selector = `${model.provider}/${model.id}`;
   let assessment;
   await runReviewerProcess({
@@ -138,6 +151,10 @@ async function requestAssessment({ cwd, model, packet, signal }) {
         send({ type: "set_event_filter", id: "quiet", events: [] });
         const filter = await readReviewerFrame(frames, (event) => event.type === "response" && event.id === "quiet");
         if (!filter.success) throw new Error("OMP could not isolate the review response");
+        if (!(await authorizeEvidence())) {
+          child.stdin.end();
+          return;
+        }
         send({ type: "prompt", id: "automatic-review", message: `Assess this evidence:\n${packet}` });
         const result = await readReviewerFrame(
           frames,

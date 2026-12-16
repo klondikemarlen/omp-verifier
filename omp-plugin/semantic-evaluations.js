@@ -211,10 +211,12 @@ async function captureRequest({
 // Edit feedback is advisory and must never replace a saved manual or delivery request.
 export async function captureEditReview(check, repositoryRoot, changedPaths) {
   const { payload, stored } = await captureRequest({ check, repositoryRoot, changedPaths, contextPaths: [] });
+  const verifyFreshness = () => validateFreshness({ checkId: check.id, repositoryRoot, stored });
   return {
     payload,
+    verifyFreshness,
     async assess(assessment) {
-      await validateFreshness({ checkId: check.id, repositoryRoot, stored });
+      await verifyFreshness();
       return finalAssessmentResult(payload, normalizeSemanticAssessment(assessment, payload, {}), {});
     },
   };

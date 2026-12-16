@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
@@ -18,13 +19,15 @@ async function until(read, widgets) {
   assert.fail(`Automatic review did not reach the expected state: ${JSON.stringify(widgets)}`);
 }
 
-async function automaticReviewFixture(t, { checks, holdAnswer }) {
+async function automaticReviewFixture(t, { checks, holdAnswer, pauseHandshake = false }) {
   const cwd = await projectFixture(t);
   const state = join(cwd, "node_modules");
   const agentDir = join(state, "profile");
   const provider = join(state, "plugins", "node_modules", "publisher");
   const file = join(cwd, "answer.txt");
   const calls = join(state, "calls");
+  const waiting = join(state, "worker-waiting");
+  const release = join(state, "release-worker");
   await mkdir(provider, { recursive: true });
   await writeFile(join(cwd, ".gitignore"), "node_modules/\n");
   await writeFile(join(provider, "index.js"), "");
@@ -79,7 +82,15 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   const { type, id, message } = JSON.parse(line);
   const reply = data => console.log(JSON.stringify({ type: 'response', id, success: true, data }));
   if (type === 'get_state') reply({ model: { provider: 'fixture', id: 'quick' }, configuredThinkingLevel: 'low', dumpTools: [] });
-  if (type === 'set_event_filter') reply();
+  if (type === 'set_event_filter') {
+    if (!${pauseHandshake}) return reply();
+    fs.writeFileSync(${JSON.stringify(waiting)}, 'ready');
+    const gate = setInterval(() => {
+      if (!fs.existsSync(${JSON.stringify(release)})) return;
+      clearInterval(gate);
+      reply();
+    }, 10);
+  }
   if (type === 'prompt') {
     const packet = JSON.parse(message.slice(message.indexOf('\\n') + 1));
     const record = packet.context.changedCode.find(({path}) => path === 'answer.txt');
@@ -119,7 +130,12 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     ui: { setWidget: (_id, lines) => widgets.push(lines) },
   };
   return {
+    cwd,
+    file,
     widgets,
+    waitForHandshake: () => until(() => readFile(waiting, "utf8").catch(() => undefined), widgets),
+    releaseHandshake: () => writeFile(release, ""),
+    waitForReviewToClear: () => until(() => widgets.at(-1) === undefined, widgets),
     setMode: (tier, model = false) =>
       verifierModeCommand(
         ["automatic", "--allow-project-tools", "--tier", tier, ...(model ? ["--allow-model-review"] : [])],
@@ -197,4 +213,74 @@ test("when a second edit arrives during model review, cancels the older worker a
     "cancelled",
     "Explain the value for publisher:quick.",
   ]);
+});
+
+test("when source changes during worker startup, does not send the captured evidence", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [{ id: "publisher:quick", cost: "low" }],
+    pauseHandshake: true,
+  });
+  await project.setMode("balanced", true);
+  await project.edit("Captured answer");
+  await project.waitForHandshake();
+
+  // Act
+  await writeFile(project.file, "An external edit\n");
+  await project.releaseHandshake();
+  await project.waitForReviewToClear();
+
+  // Assert
+  assert.doesNotMatch(await project.calls(), /Explain the value/);
+});
+
+test("when HEAD changes during worker startup, does not send the captured evidence", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [{ id: "publisher:quick", cost: "low" }],
+    pauseHandshake: true,
+  });
+  await project.setMode("balanced", true);
+  await project.edit("Captured answer");
+  await project.waitForHandshake();
+
+  // Act
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.com",
+      "commit",
+      "--allow-empty",
+      "-qm",
+      "Advance HEAD",
+    ],
+    { cwd: project.cwd },
+  );
+  await project.releaseHandshake();
+  await project.waitForReviewToClear();
+
+  // Assert
+  assert.equal(await project.calls(), "");
+});
+
+test("when model consent is withdrawn during worker startup, does not send the captured evidence", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [{ id: "publisher:quick", cost: "low" }],
+    pauseHandshake: true,
+  });
+  await project.setMode("balanced", true);
+  await project.edit("Captured answer");
+  await project.waitForHandshake();
+
+  // Act
+  await project.setMode("balanced");
+  await project.releaseHandshake();
+  await project.waitForReviewToClear();
+
+  // Assert
+  assert.equal(await project.calls(), "");
 });

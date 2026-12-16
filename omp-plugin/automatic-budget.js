@@ -159,22 +159,23 @@ export function registerAutomaticBudget(pi, agentDir) {
         if (deterministic) display(ui, deterministic);
         else clear();
         if (!modelReview || tier !== "balanced") continue;
+        const canShareEvidence = () => canPublish(true);
         const finding = await runAutomaticModelReview({
           repositoryRoot: projectRoot,
           changedPaths,
           packageDirectory,
           signal: review.signal,
-          resolveModel: async () => ((await canPublish(true)) ? resolveModel() : undefined),
+          resolveModel,
+          canShareEvidence,
           onStart: (label) => {
             if (!outdated()) display(ui, [`RUN Verifier · reviewing ${label}…`, ...(deterministic ?? [])]);
           },
         });
-        if (!(await canPublish(true))) {
+        if (!(await canShareEvidence())) {
           if (!outdated()) clear();
           continue;
         }
-        if (!finding) continue;
-        results.push(finding);
+        if (finding) results.push(finding);
         const combined = report();
         if (combined) display(ui, combined);
         else clear();
