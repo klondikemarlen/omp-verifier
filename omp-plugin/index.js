@@ -11,6 +11,7 @@ import { formatSemanticDiagnostics } from "#root/omp-plugin/format-semantic-diag
 import { collectGlobalVerifierStatus, installGlobalVerifier } from "#root/omp-plugin/global-verifier.js";
 import { manualTierCommand, manualTiers } from "#root/omp-plugin/manual-tier.js";
 import { formatOnDemandReport, formatVerificationResults } from "#root/omp-plugin/reporters.js";
+import { registerAutomaticReport } from "#root/omp-plugin/show-automatic-report.js";
 import {
   registerVerifierStatusReport,
   showVerifierStatusReport,
@@ -310,6 +311,7 @@ export default async function verifierPlugin(pi) {
 
   pi.setLabel("Verifier");
   await registerVerifierStatusReport(pi);
+  await registerAutomaticReport(pi);
   const profileDir = pi.pi.getAgentDir();
   await installGlobalVerifier({ agentDir: profileDir });
   registerAutomaticBudget(pi, profileDir);
