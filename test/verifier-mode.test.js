@@ -151,7 +151,7 @@ test("when global Automatic is enabled, already-open sessions share mode and tie
 
   // Assert
   assert.match(before, /After edits: Off/);
-  assert.match(consent, /all eligible Git checkouts, including project-local linter code/);
+  assert.match(consent, /all eligible Git checkouts, including project-local configs and plugins/);
   assert.equal(stillOff, before);
   assert.match(inside, /After edits: Budget · format and lint\nRun now: \/verifier run · Budget/);
   assert.match(inside, /Model review: Never starts automatically/);
@@ -187,7 +187,7 @@ test("when upgrading an enrolled checkout, leaves Automatic off until explicit g
   const status = await verifierStatus(command, local.cwd);
   await assert.rejects(runCli(local, cli, "mode", "automatic"), {
     code: 2,
-    stderr: /project-local linter code/,
+    stderr: /project-local configs and plugins/,
   });
   const unchanged = await readFile(preference, "utf8");
   const enabled = await runCli({ ...local, cwd: local.agentDir }, cli, "mode", "automatic", "--allow-project-tools");

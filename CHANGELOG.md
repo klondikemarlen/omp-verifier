@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.72.1 - 2026-12-15
+
+- Honor the project's native Prettier configuration, including YAML and configured plugins, in read-only Budget formatting checks.
+
 ## 1.72.0 - 2026-12-15
 
 - Lead Verifier status with what runs after edits and what runs on demand. Automatic Balanced adds bounded file checks to formatting and lint without model review. Existing Automatic profiles stay on Budget until explicitly changed.

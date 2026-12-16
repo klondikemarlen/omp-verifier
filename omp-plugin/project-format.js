@@ -11,22 +11,6 @@ const MAX_SOURCE_BYTES = 8 * MAX_FILE_BYTES;
 const MAX_CONTROL_BYTES = 262_144;
 const MAX_EVIDENCE = 3_900;
 
-// Prettier's search order. Recognize unsupported formats rather than silently applying defaults.
-const CONFIG_NAMES = [
-  "package.json",
-  "package.yaml",
-  ".prettierrc",
-  ".prettierrc.json",
-  ".prettierrc.yml",
-  ".prettierrc.yaml",
-  ".prettierrc.json5",
-  ...["js", "ts", "mjs", "mts", "cjs", "cts"].flatMap((extension) => [
-    `.prettierrc.${extension}`,
-    `prettier.config.${extension}`,
-  ]),
-  ".prettierrc.toml",
-];
-
 export async function checkProjectFormat(root, paths) {
   let source;
   try {
@@ -59,17 +43,23 @@ export async function checkProjectFormat(root, paths) {
       if (ignored) continue;
 
       const directory = dirname(source);
-      const configPath = await findStaticConfig(root, directory, manifest, directoryConfigs);
+      if (!directoryConfigs.has(directory)) {
+        directoryConfigs.set(directory, await findProjectConfig(prettier, root, source));
+      }
       const editorconfig = await findEditorConfig(root, directory, directoryEditorConfigs);
       const config = await prettier.resolveConfig(source, {
-        config: configPath ?? manifestPath,
+        config: directoryConfigs.get(directory) ?? manifestPath,
         editorconfig,
         useCache: false,
       });
-      if (config?.plugins !== undefined && (!Array.isArray(config.plugins) || config.plugins.length > 0)) {
-        throw new Error("Configured Prettier plugins cannot run in the read-only format check");
+      let parser = config?.parser ?? inferredParser;
+      if (!config?.parser && config?.plugins?.length) {
+        ({ inferredParser: parser } = await prettier.getFileInfo(source, {
+          ignorePath,
+          resolveConfig: false,
+          plugins: config.plugins,
+        }));
       }
-      const parser = config?.parser ?? inferredParser;
       if (!parser) continue;
 
       const contents = await readBoundedFile(source, Math.min(MAX_FILE_BYTES, remainingBytes));
@@ -217,39 +207,19 @@ async function loadProjectPrettier(root, manifestPath) {
     !prettier?.version?.startsWith("3.") ||
     typeof prettier.check !== "function" ||
     typeof prettier.getFileInfo !== "function" ||
-    typeof prettier.resolveConfig !== "function"
+    typeof prettier.resolveConfig !== "function" ||
+    typeof prettier.resolveConfigFile !== "function"
   ) {
     throw new Error("The checkout installation does not expose the Prettier 3 API");
   }
   return prettier;
 }
 
-async function findStaticConfig(root, directory, manifest, directoryConfigs) {
-  if (directoryConfigs.has(directory)) return directoryConfigs.get(directory);
-
-  let configPath;
-  for (const name of CONFIG_NAMES) {
-    const path = join(directory, name);
-    if (!(await controlFile(path))) continue;
-
-    let config;
-    if (name === "package.json") {
-      config = (directory === root ? manifest : await readJson(path)).prettier;
-      if (!config) continue;
-    } else if (name === ".prettierrc" || name === ".prettierrc.json") {
-      config = await readJson(path);
-    }
-    if (!config || typeof config !== "object" || Array.isArray(config)) {
-      throw new Error(`Prettier configuration must be a local JSON object: ${path}`);
-    }
-    configPath = path;
-    break;
-  }
-  if (!configPath && directory !== root) {
-    configPath = await findStaticConfig(root, dirname(directory), manifest, directoryConfigs);
-  }
-  directoryConfigs.set(directory, configPath);
-  return configPath;
+async function findProjectConfig(prettier, root, source) {
+  const path = await prettier.resolveConfigFile(source);
+  if (!path || !inside(root, path)) return undefined;
+  if (!(await controlFile(path))) throw new Error(`Prettier configuration disappeared: ${path}`);
+  return path;
 }
 
 async function findEditorConfig(root, directory, directoryEditorConfigs) {
