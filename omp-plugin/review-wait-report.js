@@ -14,7 +14,7 @@ export async function explainReviewWait(cwd, selector) {
 
   const report = { selector, matchedBy: isRunId ? "run" : "head", runs: [], checks: [] };
   const history = await readTimingRuns(cwd, 50);
-  const selectedRun = isRunId ? history.find(run => run.id === selector) : undefined;
+  const selectedRun = isRunId ? history.find((run) => run.id === selector) : undefined;
   if (history.length === 0 || (isRunId && !selectedRun)) {
     return report;
   }
@@ -25,9 +25,8 @@ export async function explainReviewWait(cwd, selector) {
   if (selectedRun) {
     for (const check of selectedRun.checks) {
       const { origin } = await readOrigin(selectedRun, check);
-      if (origin?.headCommit) {
-        selectedHeads.add(origin.headCommit);
-      }
+      const headCommit = origin?.headCommit ?? check.finalReview?.headCommit;
+      if (headCommit) selectedHeads.add(headCommit);
     }
   } else {
     selectedHeads.add(selector);
@@ -41,20 +40,37 @@ export async function explainReviewWait(cwd, selector) {
     let isRelatedRun = isSelectedRun;
     for (const check of run.checks) {
       const { origin, observations } = await readOrigin(run, check);
-      if (!isSelectedRun && !selectedHeads.has(origin?.headCommit)) continue;
+      if (!isSelectedRun && !selectedHeads.has(origin?.headCommit ?? check.finalReview?.headCommit)) continue;
 
       isRelatedRun = true;
       const group = checks.get(check.id) ?? { invocations: [], requests: new Map(), boundaries: new Map() };
       checks.set(check.id, group);
-      const { requestId = null, status, durationMs } = check;
-      group.invocations.push({ runId: run.id, generation: run.generation, requestId, status, durationMs });
+      const { requestId = null, status, durationMs, finalReview } = check;
+      group.invocations.push({
+        runId: run.id,
+        generation: run.generation,
+        requestId,
+        status,
+        durationMs,
+        ...(finalReview ? { finalReview } : {}),
+      });
       if (origin) {
         collectLineage(group, origin, observations);
       } else if (requestId) {
         const unavailable = {
-          requestId, previousRequestId: null, reason: null, generation: run.generation,
-          headCommit: null, baseCommit: null, comparisonCommit: null, reviewScope: null,
-          createdAt: null, captureMs: null, lastOperationAt: null, completedAt: null, status: null,
+          requestId,
+          previousRequestId: null,
+          reason: null,
+          generation: run.generation,
+          headCommit: null,
+          baseCommit: null,
+          comparisonCommit: null,
+          reviewScope: null,
+          createdAt: null,
+          captureMs: null,
+          lastOperationAt: null,
+          completedAt: null,
+          status: null,
         };
         group.requests.set(requestKey(unavailable), describeRequest(unavailable, new Map()));
       }
@@ -98,7 +114,7 @@ function cacheRecordedOrigins(readObservation) {
     const key = `${run.generation}:${checkId}:${requestId}`;
     if (!byHandle.has(key)) {
       const observations = await readObservation({ generation: run.generation, checkId, requestId });
-      const origin = observations.find(entry => entry.requestId === requestId && entry.generation === run.generation);
+      const origin = observations.find((entry) => entry.requestId === requestId && entry.generation === run.generation);
       byHandle.set(key, { origin, observations });
     }
 
@@ -111,7 +127,7 @@ function requestKey({ generation, requestId }) {
 }
 
 function collectLineage(group, origin, observations) {
-  const byId = new Map(observations.map(request => [request.requestId, request]));
+  const byId = new Map(observations.map((request) => [request.requestId, request]));
   const successors = new Map();
   for (const request of observations) {
     if (!request.previousRequestId) continue;
@@ -153,19 +169,30 @@ function collectLineage(group, origin, observations) {
 
     const key = `${requestKey(from)}>${requestKey(to)}`;
     group.boundaries.set(key, {
-      from: requestIdentity(from), to: requestIdentity(to), reason: to.reason, changes,
+      from: requestIdentity(from),
+      to: requestIdentity(to),
+      reason: to.reason,
+      changes,
     });
   }
 }
 
 function scopeChanges(from, to) {
-  const changes = SCOPE_FIELDS.filter(field => from[field] != null && to[field] != null && from[field] !== to[field]);
+  const changes = SCOPE_FIELDS.filter((field) => from[field] != null && to[field] != null && from[field] !== to[field]);
   const { target: before } = from;
   const { target: after } = to;
-  if (before !== undefined && after !== undefined && (before?.url !== after?.url || before?.targetBranch !== after?.targetBranch)) {
+  if (
+    before !== undefined &&
+    after !== undefined &&
+    (before?.url !== after?.url || before?.targetBranch !== after?.targetBranch)
+  ) {
     changes.push("target");
   }
-  if (before === undefined || after === undefined || SCOPE_FIELDS.some(field => from[field] == null || to[field] == null)) {
+  if (
+    before === undefined ||
+    after === undefined ||
+    SCOPE_FIELDS.some((field) => from[field] == null || to[field] == null)
+  ) {
     changes.push("identity-unknown");
   }
   if (changes.length === 0 && to.reason === "delivery-scope-changed") {
@@ -195,8 +222,16 @@ function describeRequest(request, byId) {
   }
 
   return {
-    ...requestIdentity(request), previousRequestId, reason, relationship, status,
-    createdAt, captureMs, lastOperationAt, completedAt, elapsedToAssessmentMs,
+    ...requestIdentity(request),
+    previousRequestId,
+    reason,
+    relationship,
+    status,
+    createdAt,
+    captureMs,
+    lastOperationAt,
+    completedAt,
+    elapsedToAssessmentMs,
   };
 }
 
@@ -209,7 +244,11 @@ function assessmentElapsed(request, byId) {
   let successor = request;
   let predecessor = byId.get(successor.previousRequestId);
   while (predecessor && !visited.has(predecessor.requestId) && scopeChanges(predecessor, successor).length === 0) {
-    if (predecessor.createdAt !== null && predecessor.createdAt <= completedAt && (earliest === null || predecessor.createdAt <= earliest)) {
+    if (
+      predecessor.createdAt !== null &&
+      predecessor.createdAt <= completedAt &&
+      (earliest === null || predecessor.createdAt <= earliest)
+    ) {
       earliest = predecessor.createdAt;
     }
     visited.add(predecessor.requestId);
@@ -232,7 +271,9 @@ export function formatReviewWait(report) {
     if (run.cancellationSignal) {
       timing += `, cancelled after ${formatDuration(run.cancelledAfterMs)} (${run.cancellationSignal})`;
     }
-    lines.push(`  ${run.id} ${run.command} at ${formatTimestamp(run.startedAt)}: ${timing}; generation ${run.generation ?? "unknown"}`);
+    lines.push(
+      `  ${run.id} ${run.command} at ${formatTimestamp(run.startedAt)}: ${timing}; generation ${run.generation ?? "unknown"}`,
+    );
   }
 
   if (report.checks.length === 0) {
@@ -246,7 +287,13 @@ export function formatReviewWait(report) {
       if (invocation.repeated) {
         request += " (same handle reused)";
       }
-      lines.push(`  Run ${invocation.runId}: ${request}; ${invocation.status}, check ${formatDuration(invocation.durationMs)}`);
+      lines.push(
+        `  Run ${invocation.runId}: ${request}; ${invocation.status}, check ${formatDuration(invocation.durationMs)}`,
+      );
+      if (invocation.finalReview) {
+        const { headCommit, baseCommit, comparisonCommit } = invocation.finalReview;
+        lines.push(`    Final review: head ${headCommit}; base ${baseCommit}; comparison ${comparisonCommit}.`);
+      }
     }
     for (const request of check.requests) {
       let relationship = "preparation unknown";
@@ -259,8 +306,12 @@ export function formatReviewWait(report) {
       }
       const reason = request.reason ?? "reason unknown";
       lines.push(`  ${request.requestId}: ${relationship} (${reason}); ${formatIdentity(request)}`);
-      lines.push(`    Capture ${formatDuration(request.captureMs)}; last recorded operation ${formatTimestamp(request.lastOperationAt)}; recorded status ${request.status ?? "unknown"}.`);
-      lines.push(`    Assessment recorded at ${formatTimestamp(request.completedAt)}; elapsed to assessment ${formatDuration(request.elapsedToAssessmentMs)}.`);
+      lines.push(
+        `    Capture ${formatDuration(request.captureMs)}; last recorded operation ${formatTimestamp(request.lastOperationAt)}; recorded status ${request.status ?? "unknown"}.`,
+      );
+      lines.push(
+        `    Assessment recorded at ${formatTimestamp(request.completedAt)}; elapsed to assessment ${formatDuration(request.elapsedToAssessmentMs)}.`,
+      );
     }
     for (const boundary of check.boundaries) {
       lines.push(`  Boundary (${boundary.changes.join(", ")}; ${boundary.reason ?? "reason unknown"}):`);

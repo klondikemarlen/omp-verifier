@@ -1,7 +1,20 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { access, chmod, copyFile, cp, mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import {
+  access,
+  chmod,
+  copyFile,
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -55,7 +68,10 @@ async function deliveryFixture(t) {
   git(primary, "config", "user.name", "Delivery handoff test");
   await writeFile(join(primary, ".gitignore"), "node_modules/\n");
   await writeFile(join(primary, "src/helper.js"), "export function helper(value) { return value; }\n");
-  await writeFile(join(primary, "src/caller.js"), 'import { helper } from "./helper.js";\nexport const result = helper(1);\n');
+  await writeFile(
+    join(primary, "src/caller.js"),
+    'import { helper } from "./helper.js";\nexport const result = helper(1);\n',
+  );
   await writeFile(join(primary, "src/removed.js"), "export const obsolete = true;\n");
   await writeFile(join(primary, "src/old name.js"), "export const renamed = true;\n");
   git(primary, "add", ".");
@@ -93,14 +109,17 @@ function pin(handoff) {
 async function installProvider(fixture, verification) {
   const provider = join(fixture.packageDirectory, "publisher");
   await mkdir(provider);
-  await writeFile(join(provider, "package.json"), JSON.stringify({
-    name: "publisher",
-    version: "1.0.0",
-    omp: {
-      extensions: ["./index.js"],
-      verifications: [verification],
-    },
-  }));
+  await writeFile(
+    join(provider, "package.json"),
+    JSON.stringify({
+      name: "publisher",
+      version: "1.0.0",
+      omp: {
+        extensions: ["./index.js"],
+        verifications: [verification],
+      },
+    }),
+  );
   return provider;
 }
 
@@ -114,28 +133,33 @@ async function installIdentityProvider(fixture) {
     pathTriggers: ["src/helper.js"],
   });
   await writeFile(join(provider, "standard.md"), "The helper must return its input unchanged.\n");
-  await writeFile(join(provider, "contract.json"), JSON.stringify({
-    version: 1,
-    standardId: "publisher:identity",
-    source: "./standard.md",
-    gold: "The helper returns its input unchanged.",
-    requiredContext: ["changed-code"],
-    rubric: [
-      {
-        id: "identity",
-        question: "Does the helper return its input unchanged?",
-      },
-    ],
-  }));
+  await writeFile(
+    join(provider, "contract.json"),
+    JSON.stringify({
+      version: 1,
+      standardId: "publisher:identity",
+      source: "./standard.md",
+      gold: "The helper returns its input unchanged.",
+      requiredContext: ["changed-code"],
+      rubric: [
+        {
+          id: "identity",
+          question: "Does the helper return its input unchanged?",
+        },
+      ],
+    }),
+  );
 }
 
 async function registerDeliveryProviders(fixture, dependencies) {
-  await writeFile(join(fixture.root, "package.json"), JSON.stringify({
-    name: "omp-plugins",
-    dependencies,
-  }));
+  await writeFile(
+    join(fixture.root, "package.json"),
+    JSON.stringify({
+      name: "omp-plugins",
+      dependencies,
+    }),
+  );
 }
-
 
 function invokeCli(fixture, cwd, ...args) {
   const env = {
@@ -171,7 +195,7 @@ function assertCliReleaseBlocked(fixture, handoff) {
   return blocked.evidence;
 }
 
-test("when the source worktree is removed and the primary is dirty, recovery restores the pinned source and complete deletion scope", async t => {
+test("when the source worktree is removed and the primary is dirty, recovery restores the pinned source and complete deletion scope", async (t) => {
   // Arrange
   const fixture = await deliveryFixture(t);
   await mkdir(join(fixture.source, "node_modules"));
@@ -217,7 +241,7 @@ test("when the source worktree is removed and the primary is dirty, recovery res
   assert.equal((await stat(handoff.handoffPath)).mode & 0o777, 0o600);
 });
 
-test("when no bound check has completed, release preserves both prepared and recovered source", async t => {
+test("when no bound check has completed, release preserves both prepared and recovered source", async (t) => {
   // Arrange
   const fixture = await deliveryFixture(t);
   const handoff = await prepare(fixture);
@@ -228,41 +252,43 @@ test("when no bound check has completed, release preserves both prepared and rec
   const recovered = await recoverDeliveryHandoff({
     handoffPath: handoff.handoffPath,
   });
-  await assert.rejects(releaseDeliveryHandoff({
-    handoffPath: handoff.handoffPath,
-  }), /completed handoff check/);
+  await assert.rejects(
+    releaseDeliveryHandoff({
+      handoffPath: handoff.handoffPath,
+    }),
+    /completed handoff check/,
+  );
   assert.equal(git(fixture.primary, "rev-parse", pin(handoff)), fixture.tipCommit);
   assert.equal(git(recovered.checkoutPath, "rev-parse", "HEAD"), fixture.tipCommit);
 });
 
-test("when a new bound check cannot validate its source, earlier release permission is revoked", async t => {
+test("when a new bound check cannot validate its source, earlier release permission is revoked", async (t) => {
   // Arrange
   const fixture = await deliveryFixture(t);
   const handoff = await prepare(fixture);
-  assert.deepEqual(await checkDeliveryHandoff({
-    handoffPath: handoff.handoffPath,
-  }), []);
+  await checkDeliveryHandoff({ handoffPath: handoff.handoffPath });
   const helperPath = join(fixture.source, "src/helper.js");
   await writeFile(helperPath, "changes made after verification\n");
 
   // Act / Assert
-  await assert.rejects(checkDeliveryHandoff({
-    handoffPath: handoff.handoffPath,
-  }), /dirty or untracked/);
+  await assert.rejects(
+    checkDeliveryHandoff({
+      handoffPath: handoff.handoffPath,
+    }),
+    /dirty or untracked/,
+  );
   await writeFile(helperPath, TIP_SOURCE);
   assert.equal(git(fixture.source, "status", "--porcelain"), "");
   assert.match(assertCliReleaseBlocked(fixture, handoff), /completed handoff check/);
 });
 
-test("when a bound deterministic check is running, release preserves the checkout and its environment", async t => {
+test("when a bound deterministic check is running, release preserves the checkout and its environment", async (t) => {
   // Arrange
   const fixture = await deliveryFixture(t);
   await mkdir(join(fixture.source, "node_modules"));
   await writeFile(join(fixture.source, "node_modules/ignored"), "retained runtime prerequisite\n");
   const handoff = await prepare(fixture);
-  assert.deepEqual(await checkDeliveryHandoff({
-    handoffPath: handoff.handoffPath,
-  }), []);
+  await checkDeliveryHandoff({ handoffPath: handoff.handoffPath });
 
   const socketPath = join(fixture.root, "check.sock");
   const server = createServer();
@@ -279,7 +305,9 @@ test("when a bound deterministic check is running, release preserves the checkou
     executionScope: "changed-lines",
     pathTriggers: ["src/*.js"],
   });
-  await writeFile(join(provider, "check.mjs"), `
+  await writeFile(
+    join(provider, "check.mjs"),
+    `
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createConnection } from "node:net";
@@ -300,7 +328,8 @@ process.stdout.write(JSON.stringify({
     cwd: process.cwd(),
   }),
 }));
-`);
+`,
+  );
 
   // Act
   const selected = await recoverDeliveryHandoff({
@@ -312,7 +341,7 @@ process.stdout.write(JSON.stringify({
   });
   const [socket] = await Promise.race([
     connected,
-    checking.then(results => assert.fail(`The check exited before reaching its barrier: ${JSON.stringify(results)}`)),
+    checking.then((results) => assert.fail(`The check exited before reaching its barrier: ${JSON.stringify(results)}`)),
   ]);
   let results;
   try {
@@ -346,13 +375,16 @@ process.stdout.write(JSON.stringify({
     cwd: fixture.source,
   });
   assert.equal(released.status, "RELEASED");
-  assert.equal(await readFile(join(selected.checkoutPath, "node_modules/ignored"), "utf8"), "retained runtime prerequisite\n");
+  assert.equal(
+    await readFile(join(selected.checkoutPath, "node_modules/ignored"), "utf8"),
+    "retained runtime prerequisite\n",
+  );
   assert.equal(await readFile(join(selected.checkoutPath, "src/helper.js"), "utf8"), TIP_SOURCE);
   await assert.rejects(access(handoff.checkoutPath), { code: "ENOENT" });
   assert.equal(git(fixture.primary, "for-each-ref", "--format=%(refname)", pin(handoff)), "");
 });
 
-test("when a semantic assessment is pending, the handoff stays available until a full recheck observes its verdict", async t => {
+test("when a semantic assessment is pending, the handoff stays available until a full recheck observes its verdict", async (t) => {
   // Arrange
   const fixture = await deliveryFixture(t);
   await installIdentityProvider(fixture);
@@ -361,34 +393,28 @@ test("when a semantic assessment is pending, the handoff stays available until a
   const { checkoutPath } = await recoverDeliveryHandoff({
     handoffPath: handoff.handoffPath,
   });
-  const failureAssessment = requestId => JSON.stringify({
-    requestId,
-    status: "FAIL",
-    summary: "The helper changes its input.",
-    rationale: "The delivered helper adds one instead of returning the input unchanged.",
-    citations: [
-      {
-        path: "src/helper.js",
-        line: 1,
-        quote: TIP_SOURCE.trimEnd(),
-      },
-    ],
-    findings: [
-      {
-        path: "src/helper.js",
-        line: 1,
-        summary: "Remove the added one to preserve the input.",
-      },
-    ],
-  });
-  const [ordinaryReview] = JSON.parse(runCli(
-    fixture,
-    checkoutPath,
-    0,
-    "automatic",
-    "--base",
-    fixture.baseCommit,
-  ));
+  const failureAssessment = (requestId) =>
+    JSON.stringify({
+      requestId,
+      status: "FAIL",
+      summary: "The helper changes its input.",
+      rationale: "The delivered helper adds one instead of returning the input unchanged.",
+      citations: [
+        {
+          path: "src/helper.js",
+          line: 1,
+          quote: TIP_SOURCE.trimEnd(),
+        },
+      ],
+      findings: [
+        {
+          path: "src/helper.js",
+          line: 1,
+          summary: "Remove the added one to preserve the input.",
+        },
+      ],
+    });
+  const [ordinaryReview] = JSON.parse(runCli(fixture, checkoutPath, 0, "automatic", "--base", fixture.baseCommit));
   assert.equal(ordinaryReview.status, "PENDING");
   const ordinaryPath = ordinaryReview.reviewRequest.path;
   const ordinaryPages = buildSemanticReviewPage(ordinaryReview).count;
@@ -396,7 +422,9 @@ test("when a semantic assessment is pending, the handoff stays available until a
     runCli(fixture, checkoutPath, 0, "review", ordinaryPath, "--reporter", "text", "--page", String(page));
   }
   const ordinaryAssessment = failureAssessment(ordinaryReview.reviewRequest.requestId);
-  const [ordinaryFailure] = JSON.parse(runCli(fixture, checkoutPath, 1, "evaluate", ordinaryPath, "--assessment", ordinaryAssessment));
+  const [ordinaryFailure] = JSON.parse(
+    runCli(fixture, checkoutPath, 1, "evaluate", ordinaryPath, "--assessment", ordinaryAssessment),
+  );
   assert.equal(ordinaryFailure.status, "FAIL", ordinaryFailure.evidence);
 
   // Act / Assert
@@ -419,7 +447,9 @@ test("when a semantic assessment is pending, the handoff stays available until a
     runCli(fixture, checkoutPath, 0, "review", boundPath, "--reporter", "text", "--page", String(page));
   }
   const boundAssessment = failureAssessment(pending.reviewRequest.requestId);
-  const [assessed] = JSON.parse(runCli(fixture, checkoutPath, 1, "evaluate", boundPath, "--assessment", boundAssessment));
+  const [assessed] = JSON.parse(
+    runCli(fixture, checkoutPath, 1, "evaluate", boundPath, "--assessment", boundAssessment),
+  );
   assert.equal(assessed.status, "FAIL", assessed.evidence);
   assert.match(assertCliReleaseBlocked(fixture, handoff), /pending assessments/);
   const [rechecked] = JSON.parse(runCli(fixture, fixture.root, 1, "handoff", "check", handoff.handoffPath));
@@ -435,7 +465,7 @@ test("when a semantic assessment is pending, the handoff stays available until a
   assert.equal(git(fixture.primary, "for-each-ref", "--format=%(refname)", pin(handoff)), "");
 });
 
-test("when a final handoff includes a file-only linter, more time cannot widen its execution scope", async t => {
+test("when a final handoff includes a file-only linter, more time cannot widen its execution scope", async (t) => {
   // Arrange
   const fixture = await deliveryFixture(t);
   await installIdentityProvider(fixture);
@@ -444,17 +474,19 @@ test("when a final handoff includes a file-only linter, more time cannot widen i
   const handoff = await prepare(fixture);
 
   // Act
-  const results = JSON.parse(runCli(fixture, fixture.root, 0, "handoff", "check", handoff.handoffPath, "--lint-budget-ms", "10000"));
+  const results = JSON.parse(
+    runCli(fixture, fixture.root, 0, "handoff", "check", handoff.handoffPath, "--lint-budget-ms", "10000"),
+  );
 
   // Assert
-  assert.equal(results.find(result => result.id === "verifier:project-lint").status, "SUPPRESSED");
-  const semantic = results.find(result => result.id === "publisher:identity");
+  assert.equal(results.find((result) => result.id === "verifier:project-lint").status, "SUPPRESSED");
+  const semantic = results.find((result) => result.id === "publisher:identity");
   assert.equal(semantic.status, "PENDING");
   assert.equal(semantic.scope.reviewScope, "final");
   assert.match(assertCliReleaseBlocked(fixture, handoff), /pending assessments/);
 });
 
-test("when a handoff lint budget is invalid, the CLI leaves the handoff unchanged", async t => {
+test("when a handoff lint budget is invalid, the CLI leaves the handoff unchanged", async (t) => {
   // Arrange
   const fixture = await deliveryFixture(t);
   const handoff = await prepare(fixture);
@@ -471,17 +503,20 @@ test("when a handoff lint budget is invalid, the CLI leaves the handoff unchange
   assert.equal(await readFile(handoff.handoffPath, "utf8"), preparedRecord);
 });
 
-test("when a deleted path requires a missing provider, the check reports terminal BLOCKED before release", async t => {
+test("when a deleted path requires a missing provider, the check reports terminal BLOCKED before release", async (t) => {
   // Arrange
   const fixture = await deliveryFixture(t);
-  await writeFile(join(fixture.source, ".omp-verifier.json"), JSON.stringify({
-    requirements: [
-      {
-        id: "publisher:deletion-review",
-        path: "src/removed.js",
-      },
-    ],
-  }));
+  await writeFile(
+    join(fixture.source, ".omp-verifier.json"),
+    JSON.stringify({
+      requirements: [
+        {
+          id: "publisher:deletion-review",
+          path: "src/removed.js",
+        },
+      ],
+    }),
+  );
   git(fixture.source, "add", ".omp-verifier.json");
   git(fixture.source, "commit", "--quiet", "-m", "require a check for removed source");
   fixture.tipCommit = git(fixture.source, "rev-parse", "HEAD");
@@ -494,7 +529,8 @@ test("when a deleted path requires a missing provider, the check reports termina
       id: "publisher:deletion-review",
       status: "BLOCKED",
       summary: "Required verification provider is not installed",
-      evidence: "Declared requirement applies to src/removed.js; no installed manifest provides publisher:deletion-review.",
+      evidence:
+        "Declared requirement applies to src/removed.js; no installed manifest provides publisher:deletion-review.",
       matches: [
         {
           path: "src/removed.js",
@@ -509,7 +545,7 @@ test("when a deleted path requires a missing provider, the check reports termina
   assert.equal(git(fixture.primary, "for-each-ref", "--format=%(refname)", pin(handoff)), "");
 });
 
-test("when the original is the primary checkout, recovery accepts its attached delivered tip", async t => {
+test("when the original is the primary checkout, recovery accepts its attached delivered tip", async (t) => {
   // Arrange
   const fixture = await deliveryFixture(t);
   git(fixture.primary, "merge", "--ff-only", "delivery");
@@ -527,7 +563,7 @@ test("when the original is the primary checkout, recovery accepts its attached d
 });
 
 for (const state of ["tracked", "staged", "untracked", "moved tip", "foreign repository"]) {
-  test(`when the retained checkout has ${state}, recovery refuses instead of substituting detached source`, async t => {
+  test(`when the retained checkout has ${state}, recovery refuses instead of substituting detached source`, async (t) => {
     // Arrange
     const fixture = await deliveryFixture(t);
     const handoff = await prepare(fixture);
@@ -546,7 +582,10 @@ for (const state of ["tracked", "staged", "untracked", "moved tip", "foreign rep
     const head = git(fixture.source, "rev-parse", "HEAD");
 
     // Act / Assert
-    await assert.rejects(recoverDeliveryHandoff({ handoffPath: handoff.handoffPath }), /dirty or untracked|changed repository or tip/);
+    await assert.rejects(
+      recoverDeliveryHandoff({ handoffPath: handoff.handoffPath }),
+      /dirty or untracked|changed repository or tip/,
+    );
     assert.equal(git(fixture.source, "status", "--porcelain"), before);
     assert.equal(git(fixture.source, "rev-parse", "HEAD"), head);
     await assert.rejects(access(handoff.checkoutPath), { code: "ENOENT" });
@@ -555,7 +594,7 @@ for (const state of ["tracked", "staged", "untracked", "moved tip", "foreign rep
 }
 
 for (const state of ["tracked", "staged", "untracked"]) {
-  test(`when the source has ${state} changes, preparation refuses without altering the source`, async t => {
+  test(`when the source has ${state} changes, preparation refuses without altering the source`, async (t) => {
     // Arrange
     const fixture = await deliveryFixture(t);
     const path = state === "untracked" ? "src/untracked.js" : "src/helper.js";
@@ -571,7 +610,7 @@ for (const state of ["tracked", "staged", "untracked"]) {
   });
 }
 
-test("when the base is missing or unrelated, preparation refuses to create a pin", async t => {
+test("when the base is missing or unrelated, preparation refuses to create a pin", async (t) => {
   // Arrange
   const fixture = await deliveryFixture(t);
   const unrelated = git(fixture.source, "commit-tree", `${fixture.baseCommit}^{tree}`, "-m", "unrelated root");
@@ -585,25 +624,28 @@ test("when the base is missing or unrelated, preparation refuses to create a pin
 });
 
 for (const state of ["tracked", "untracked"]) {
-  test(`when the recovered checkout has ${state} changes, recovery and release preserve it and refuse`, async t => {
+  test(`when the recovered checkout has ${state} changes, recovery and release preserve it and refuse`, async (t) => {
     // Arrange
     const fixture = await deliveryFixture(t);
     const handoff = await prepare(fixture);
     git(fixture.primary, "worktree", "remove", fixture.source);
     const recovered = await recoverDeliveryHandoff({ handoffPath: handoff.handoffPath });
-    assert.deepEqual(await checkDeliveryHandoff({
-      handoffPath: handoff.handoffPath,
-    }), []);
+    await checkDeliveryHandoff({ handoffPath: handoff.handoffPath });
     const path = state === "tracked" ? "src/helper.js" : "src/untracked.js";
     await writeFile(join(recovered.checkoutPath, path), "private review work\n");
     const before = git(recovered.checkoutPath, "status", "--porcelain");
 
     // Act / Assert
     await assert.rejects(recoverDeliveryHandoff({ handoffPath: handoff.handoffPath }));
-    await assert.rejects(releaseDeliveryHandoff({
-      handoffPath: handoff.handoffPath,
-    }), /dirty or untracked/);
-    await assert.rejects(releaseDeliveryHandoff({ handoffPath: handoff.handoffPath, cancellationReason: "stop review" }));
+    await assert.rejects(
+      releaseDeliveryHandoff({
+        handoffPath: handoff.handoffPath,
+      }),
+      /dirty or untracked/,
+    );
+    await assert.rejects(
+      releaseDeliveryHandoff({ handoffPath: handoff.handoffPath, cancellationReason: "stop review" }),
+    );
     assert.equal(await readFile(join(recovered.checkoutPath, path), "utf8"), "private review work\n");
     assert.equal(git(recovered.checkoutPath, "status", "--porcelain"), before);
     assert.equal(git(fixture.primary, "rev-parse", pin(handoff)), fixture.tipCommit);
@@ -611,13 +653,11 @@ for (const state of ["tracked", "untracked"]) {
   });
 }
 
-test("when the pin is changed, recovery and release refuse without deleting the competing pin", async t => {
+test("when the pin is changed, recovery and release refuse without deleting the competing pin", async (t) => {
   // Arrange
   const fixture = await deliveryFixture(t);
   const handoff = await prepare(fixture);
-  assert.deepEqual(await checkDeliveryHandoff({
-    handoffPath: handoff.handoffPath,
-  }), []);
+  await checkDeliveryHandoff({ handoffPath: handoff.handoffPath });
   git(fixture.primary, "update-ref", pin(handoff), fixture.baseCommit, fixture.tipCommit);
 
   // Act / Assert
@@ -628,13 +668,11 @@ test("when the pin is changed, recovery and release refuse without deleting the 
   await access(handoff.handoffPath);
 });
 
-test("when a record changes its committed path scope, recovery and release reject the tampered identity", async t => {
+test("when a record changes its committed path scope, recovery and release reject the tampered identity", async (t) => {
   // Arrange
   const fixture = await deliveryFixture(t);
   const handoff = await prepare(fixture);
-  assert.deepEqual(await checkDeliveryHandoff({
-    handoffPath: handoff.handoffPath,
-  }), []);
+  await checkDeliveryHandoff({ handoffPath: handoff.handoffPath });
   const record = JSON.parse(await readFile(handoff.handoffPath, "utf8"));
   record.changedPaths = ["src/helper.js"];
   await writeFile(handoff.handoffPath, JSON.stringify(record));
@@ -646,13 +684,11 @@ test("when a record changes its committed path scope, recovery and release rejec
   assert.equal(git(fixture.source, "status", "--porcelain"), "");
 });
 
-test("when a valid record is copied outside its owned location, neither recovery nor release accepts it", async t => {
+test("when a valid record is copied outside its owned location, neither recovery nor release accepts it", async (t) => {
   // Arrange
   const fixture = await deliveryFixture(t);
   const handoff = await prepare(fixture);
-  assert.deepEqual(await checkDeliveryHandoff({
-    handoffPath: handoff.handoffPath,
-  }), []);
+  await checkDeliveryHandoff({ handoffPath: handoff.handoffPath });
   const copiedPath = join(fixture.root, "copied-handoff.json");
   await copyFile(handoff.handoffPath, copiedPath);
 
@@ -664,13 +700,11 @@ test("when a valid record is copied outside its owned location, neither recovery
   assert.equal(git(fixture.primary, "rev-parse", pin(handoff)), fixture.tipCommit);
 });
 
-test("when the shared Git database is replaced at the same path, matching commits cannot authorize recovery or release", async t => {
+test("when the shared Git database is replaced at the same path, matching commits cannot authorize recovery or release", async (t) => {
   // Arrange
   const fixture = await deliveryFixture(t);
   const handoff = await prepare(fixture);
-  assert.deepEqual(await checkDeliveryHandoff({
-    handoffPath: handoff.handoffPath,
-  }), []);
+  await checkDeliveryHandoff({ handoffPath: handoff.handoffPath });
   const originalDatabase = join(fixture.root, "original-git");
   await rename(join(fixture.primary, ".git"), originalDatabase);
   await cp(originalDatabase, join(fixture.primary, ".git"), { recursive: true });
@@ -685,16 +719,16 @@ test("when the shared Git database is replaced at the same path, matching commit
 
 for (const cancellationReason of [undefined, "Maintainer explicitly cancelled the unreviewed delivery"]) {
   const status = cancellationReason ? "CANCELLED" : "RELEASED";
-  test(`when a clean recovery is ${status.toLowerCase()}, only owned resources are removed and a nonverdict receipt remains`, async t => {
+  test(`when a clean recovery is ${status.toLowerCase()}, only owned resources are removed and a nonverdict receipt remains`, async (t) => {
     // Arrange
     const fixture = await deliveryFixture(t);
     const handoff = await prepare(fixture);
     git(fixture.primary, "worktree", "remove", fixture.source);
     const recovered = await recoverDeliveryHandoff({ handoffPath: handoff.handoffPath });
     if (cancellationReason === undefined) {
-      assert.deepEqual(await checkDeliveryHandoff({
-        handoffPath: handoff.handoffPath,
-      }), []);
+      const [result] = await checkDeliveryHandoff({ handoffPath: handoff.handoffPath });
+      assert.equal(result.status, "BLOCKED");
+      assert.equal(result.summary, "No assessable checks for this final review");
     }
 
     git(fixture.primary, "worktree", "add", "--quiet", fixture.source, "delivery");
@@ -719,7 +753,7 @@ for (const cancellationReason of [undefined, "Maintainer explicitly cancelled th
   });
 }
 
-test("when cancellation is requested before recovery, an explicit reason is required and the unreviewed handoff becomes unusable", async t => {
+test("when cancellation is requested before recovery, an explicit reason is required and the unreviewed handoff becomes unusable", async (t) => {
   // Arrange
   const fixture = await deliveryFixture(t);
   const handoff = await prepare(fixture);
@@ -727,24 +761,21 @@ test("when cancellation is requested before recovery, an explicit reason is requ
   // Act / Assert
   await assert.rejects(releaseDeliveryHandoff({ handoffPath: handoff.handoffPath, cancellationReason: "   " }));
   assert.equal(git(fixture.primary, "rev-parse", pin(handoff)), fixture.tipCommit);
-  const cancelled = JSON.parse(runCli(
-    fixture,
-    fixture.root,
-    0,
-    "handoff",
-    "cancel",
-    handoff.handoffPath,
-    "--reason",
-    "delivery abandoned",
-  ));
+  const cancelled = JSON.parse(
+    runCli(fixture, fixture.root, 0, "handoff", "cancel", handoff.handoffPath, "--reason", "delivery abandoned"),
+  );
   assert.equal(cancelled.status, "CANCELLED");
   assert.equal(cancelled.cancellationReason, "delivery abandoned");
-  await assert.rejects(checkDeliveryHandoff({
-    handoffPath: handoff.handoffPath,
-  }));
-  await assert.rejects(releaseDeliveryHandoff({
-    handoffPath: handoff.handoffPath,
-  }));
+  await assert.rejects(
+    checkDeliveryHandoff({
+      handoffPath: handoff.handoffPath,
+    }),
+  );
+  await assert.rejects(
+    releaseDeliveryHandoff({
+      handoffPath: handoff.handoffPath,
+    }),
+  );
   await assert.rejects(recoverDeliveryHandoff({ handoffPath: handoff.handoffPath }));
   assert.equal(git(fixture.source, "rev-parse", "HEAD"), fixture.tipCommit);
   assert.equal(git(fixture.source, "status", "--porcelain"), "");

@@ -759,7 +759,31 @@ export async function runAutomaticVerification({
       results.push(settled);
     }
   }
-  return revalidateVerificationResults(reportWaivedGate(results, waiver));
+  const reported = reportWaivedGate(results, waiver);
+  if (
+    delivery?.reviewScope === "final" &&
+    reported.every(({ status }) => status === "SUPPRESSED" || status === "N/A")
+  ) {
+    const id = "verifier:final-review";
+    const scope = verificationScope(repositoryRoot, changedPaths, delivery, "provider-owned");
+    const result = {
+      ...blocked(id, "No assessable checks for this final review"),
+      scope,
+      evidence: reported.length
+        ? "Every selected check was suppressed or not applicable. No cumulative verdict was produced."
+        : "No checks matched the captured changes. No cumulative verdict was produced.",
+      nextCheck:
+        "If a positive verdict is required, run an applicable cumulative assessment or use the governing policy's explicit waiver process.",
+    };
+    try {
+      result.freshness = await captureVerificationFreshness(scope, { delivery, renames });
+      reported.push(result);
+    } catch (error) {
+      if (error instanceof ObsoleteVerificationSource) reported.push(obsoleteVerificationResult(id));
+      else reported.push({ ...blocked(id, "Could not snapshot final review inputs", error.message), scope });
+    }
+  }
+  return revalidateVerificationResults(reported);
 }
 
 export async function runAutomaticVerificationForPaths({
