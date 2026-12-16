@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.72.2 - 2026-12-16
+
+- Show a setup blocker when a checkout configures Prettier but has not declared or installed it. Checkouts with no Prettier setup still stay quiet.
+
 ## 1.72.1 - 2026-12-15
 
 - Honor the project's native Prettier configuration, including YAML and configured plugins, in read-only Budget formatting checks.
