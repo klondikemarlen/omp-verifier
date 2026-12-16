@@ -1,3 +1,5 @@
+import { stripVTControlCharacters } from "node:util";
+
 import { LINT_EVIDENCE, LINT_VERDICTS } from "#root/omp-plugin/lint-presentation.js";
 import { resumeReviewCommand, shortReviewRequestId } from "#root/omp-plugin/semantic-review-pages.js";
 
@@ -46,7 +48,9 @@ function formatVerificationResult(result) {
     const scope = result.scope;
     lines.push(`  Scope: ${scope.mode}; ${scope.attribution}; checkout ${scope.repositoryRoot}`);
     if (scope.baseRef) {
-      lines.push(`  Base: ${scope.baseRef} (${scope.baseCommit}); merge base ${scope.mergeBaseCommit}; head ${scope.headCommit}`);
+      lines.push(
+        `  Base: ${scope.baseRef} (${scope.baseCommit}); merge base ${scope.mergeBaseCommit}; head ${scope.headCommit}`,
+      );
     }
     if (scope.wholeFilePaths?.length) {
       lines.push(`  Whole-file cleanup: ${indented(scope.wholeFilePaths.join(", "))}`);
@@ -90,6 +94,65 @@ export function formatVerificationResults(results) {
   return results.map(formatVerificationResult).join("\n\n");
 }
 
+const MAX_AUTOMATIC_SECTIONS = 3;
+const MAX_AUTOMATIC_LINE = 120;
+
+function appendAutomaticPreview(lines, value, lineLimit) {
+  if (!value) return;
+
+  const rows = stripVTControlCharacters(value).split(/\r\n?|\n/);
+  let shown = 0;
+  let shortened = false;
+  for (const row of rows) {
+    const text = row.trim();
+    if (!text) continue;
+    if (shown === lineLimit) {
+      shortened = true;
+      break;
+    }
+    const clipped = text.length > MAX_AUTOMATIC_LINE;
+    lines.push(`  ${clipped ? `${text.slice(0, MAX_AUTOMATIC_LINE - 1)}…` : text}`);
+    shown++;
+    shortened ||= clipped;
+  }
+  if (shortened) lines.push("  … Preview shortened");
+}
+
+export function formatAutomaticEditReport(results, { tier, durationMs, theme }) {
+  const failed = results.filter(({ status }) => status === "FAIL");
+  const blocked = results.filter(({ status }) => status === "BLOCKED");
+  const attention = failed.length + blocked.length;
+  if (!attention) return;
+
+  const paint = (color, text) => (theme ? theme.fg(color, text) : text);
+  const verdict = failed.length ? paint("error", "FAIL") : paint("warning", "BLOCKED");
+  const lines = [`${verdict} Verifier · ${tier === "balanced" ? "Balanced" : "Budget"}`];
+  const visibleFailures = failed.slice(0, MAX_AUTOMATIC_SECTIONS - Number(blocked.length > 0));
+  const visibleBlockers = blocked.slice(0, MAX_AUTOMATIC_SECTIONS - visibleFailures.length);
+  for (const result of [...visibleFailures, ...visibleBlockers]) {
+    const indicator = result.status === "FAIL" ? paint("error", "× FAIL") : paint("warning", "! BLOCKED");
+    const label = stripVTControlCharacters(result.label ?? result.id).replace(/[\r\n]+/g, " ");
+    lines.push("", `${indicator} ${label}`);
+    if (result.lintVerdicts) {
+      appendAutomaticPreview(lines, result.lintVerdicts, 4);
+    } else {
+      appendAutomaticPreview(lines, result.summary, 1);
+      appendAutomaticPreview(lines, result.evidence, 2);
+      appendAutomaticPreview(lines, result.nextCheck, 1);
+    }
+  }
+  const hidden = attention - visibleFailures.length - visibleBlockers.length;
+  if (hidden) lines.push("", `${hidden} more ${hidden === 1 ? "check needs" : "checks need"} attention`);
+
+  const passed = results.length - attention;
+  const totals = [];
+  if (failed.length) totals.push(paint("error", `${failed.length} failed`));
+  if (blocked.length) totals.push(paint("warning", `${blocked.length} blocked`));
+  if (passed) totals.push(paint("success", `${passed} passed`));
+  lines.push("", `  Checks  ${totals.join(" | ")} (${results.length})`, `Duration  ${formatDuration(durationMs)}`);
+  return lines;
+}
+
 export function formatVerificationInventory({ checks, blockedResults }) {
   const lines = ["Verifier checks:", `discovered: ${checks.length}`];
 
@@ -120,7 +183,9 @@ export function formatRunTimings(runs, launcher) {
     const started = new Date(run.startedAt).toISOString();
     const lines = [`${started}  ${run.command} (run ${run.id})`];
     if (run.cancellationSignal) {
-      lines.push(`  Cancelled after ${formatDuration(run.cancelledAfterMs)} (${run.cancellationSignal}); full run unknown.`);
+      lines.push(
+        `  Cancelled after ${formatDuration(run.cancelledAfterMs)} (${run.cancellationSignal}); full run unknown.`,
+      );
     } else if (run.coordinatorMs === null) {
       const elapsed = formatDuration(Math.max(0, now - run.startedAt));
       lines.push(`  Coordinator finish not observed; full run unknown. Wall-clock since run start: ${elapsed}.`);
@@ -178,5 +243,5 @@ function formatDuration(ms) {
   if (ms < 60_000) {
     return `${(ms / 1_000).toFixed(2)} s`;
   }
-  return `${Math.floor(ms / 60_000)} min ${Math.floor(ms % 60_000 / 1_000)} s`;
+  return `${Math.floor(ms / 60_000)} min ${Math.floor((ms % 60_000) / 1_000)} s`;
 }

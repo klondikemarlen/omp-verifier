@@ -435,7 +435,7 @@ export async function runAutomaticEditChecks(repositoryRoot, changedPaths, { tie
       const entryPath = fileURLToPath(new URL(check.entry, new URL("../", import.meta.url)));
       const lint = id === "verifier:project-lint";
 
-      return executeVerificationCheck(check, repositoryRoot, environment, automaticCheckTimeoutMs, {
+      return runAutomaticEditCheck(check, repositoryRoot, environment, automaticCheckTimeoutMs, {
         entryPath,
         lintBudgetMs: lint ? 25_000 : undefined,
         hardTimeout: !lint,
@@ -445,7 +445,13 @@ export async function runAutomaticEditChecks(repositoryRoot, changedPaths, { tie
     ...(tier === "balanced" ? [runBalancedEditChecks(repositoryRoot, changedPaths, packageDirectory, signal)] : []),
   ]);
 
-  return results.flat().filter((result) => result?.status === "FAIL" || result?.status === "BLOCKED");
+  return results.flat().filter(Boolean);
+}
+
+async function runAutomaticEditCheck(check, repositoryRoot, environment, timeoutMs, options) {
+  const result = await executeVerificationCheck(check, repositoryRoot, environment, timeoutMs, options);
+  if (result) result.label = check.label;
+  return result;
 }
 
 async function runBalancedEditChecks(repositoryRoot, changedPaths, packageDirectory, signal) {
@@ -469,7 +475,7 @@ async function runBalancedEditChecks(repositoryRoot, changedPaths, packageDirect
     if (matchingPaths.length === 0) continue;
     const environment = verificationEnvironment(matchingPaths);
     runs.push(
-      executeVerificationCheck(check, repositoryRoot, environment, check.timeoutMs, { hardTimeout: true, signal }),
+      runAutomaticEditCheck(check, repositoryRoot, environment, check.timeoutMs, { hardTimeout: true, signal }),
     );
   }
 

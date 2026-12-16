@@ -31,7 +31,7 @@ Start a fresh OMP process after installing or uninstalling. Upgrade from a versi
 
 After a turn changes files in a Git checkout, Automatic Budget runs formatting and lint. Add `--tier balanced` to the enable command to also run installed file checks with matching path triggers and deadlines of at most 30 seconds. Balanced skips checks that require changed lines, are marked high-cost or manual, or use a model. The automatic tier is separate from the default for `/verifier run`; existing Automatic profiles stay on Budget until changed.
 
-A newer change supersedes an older result. Failures and blockers appear in one editor widget; passing checks and changes with no applicable tools stay quiet. Automatic does not satisfy project-required reviews or semantic checks.
+A newer change supersedes an older result. The editor widget shows failing or blocked checks, short evidence previews, totals, and duration. A run without findings clears the widget. Automatic does not satisfy project-required reviews or semantic checks.
 
 ## Read retained findings
 

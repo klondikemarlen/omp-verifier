@@ -106,11 +106,9 @@ test("when a turn misformats a file, reports only that finding without admitting
   await project.begin();
 
   // Assert
-  assert.match(
-    finding.join("\n"),
-    /FAIL verifier:project-format[\s\S]*answer\.js[\s\S]*Automatic checks do not cover required reviews/,
-  );
-  assert.doesNotMatch(finding.join("\n"), /verifier:project-lint|unrelated/);
+  assert.match(finding.join("\n"), /FAIL Verifier · Budget[\s\S]*× FAIL Project Formatting[\s\S]*answer\.js/);
+  assert.match(finding.join("\n"), /Checks +1 failed \| 1 passed \(2\)\nDuration +\d/);
+  assert.doesNotMatch(finding.join("\n"), /Project Lint|unrelated|Automatic checks do not cover/);
   assert.equal(await readFile(project.file, "utf8"), bad);
   assert.equal(await project.invocations(), 1);
 });
@@ -123,7 +121,7 @@ test("when lint finds a violation, shows the source location and rule instead of
   await project.begin();
   await writeFile(project.file, "export const answer = unknownValue;\n");
   project.end();
-  const finding = await until(() => project.widgets.find((lines) => lines?.includes("FAIL verifier:project-lint")));
+  const finding = await until(() => project.widgets.find((lines) => lines?.includes("× FAIL Project Lint")));
 
   // Assert
   assert.match(finding.join("\n"), /Finding: answer\.js:1:\d+ · no-undef[\s\S]*Message: 'unknownValue' is not defined/);
@@ -176,7 +174,7 @@ test("when an editing turn moves to a second checkout, does not publish the firs
   project.end({}, { cwd: other.cwd });
   await project.begin({ cwd: other.cwd });
   await unlink(project.gate);
-  const finding = await until(() => project.widgets.find((lines) => lines?.includes("FAIL verifier:project-lint")));
+  const finding = await until(() => project.widgets.find((lines) => lines?.includes("× FAIL Project Lint")));
 
   // Assert
   assert.match(finding.join("\n"), /secondCheckoutOnly/);
@@ -214,7 +212,7 @@ test("when the profile turns Automatic on and off, the same session switches wit
   await project.begin();
   await writeFile(project.file, "export const answer=43;\n");
   project.end();
-  await until(() => project.widgets.at(-1)?.some((line) => line.startsWith("FAIL verifier:project-format")));
+  await until(() => project.widgets.at(-1)?.some((line) => line.startsWith("× FAIL Project Formatting")));
   await project.setMode("command-only");
   await project.begin();
   await writeFile(project.file, bad);
@@ -244,7 +242,7 @@ test("when an open session switches to Automatic Balanced, adds only eligible ch
       omp: {
         extensions: ["./index.js"],
         verifications: [
-          { ...check, id: "sample:eligible", cost: "medium" },
+          { ...check, id: "sample:eligible", label: "Sample file check", cost: "medium" },
           { ...check, id: "sample:manual", recommendedUse: "manual" },
           { ...check, id: "sample:high-cost", cost: "high" },
           { ...check, id: "sample:slow", timeoutMs: 60_000 },
@@ -261,7 +259,7 @@ test("when an open session switches to Automatic Balanced, adds only eligible ch
     console.log(JSON.stringify({
       status: "FAIL",
       summary: "Sample finding",
-      evidence: JSON.parse(process.env.OMP_VERIFIER_CHANGED_PATHS).join(", "),
+      evidence: [JSON.parse(process.env.OMP_VERIFIER_CHANGED_PATHS).join(", "), "x".repeat(130), "third detail"].join("\\n"),
     }));
   `,
   );
@@ -273,7 +271,7 @@ test("when an open session switches to Automatic Balanced, adds only eligible ch
   const budgetWidget = (
     await until(() => {
       const lines = project.widgets.at(-1);
-      return lines?.some((line) => line.startsWith("FAIL verifier:project-format")) ? lines : undefined;
+      return lines?.some((line) => line.startsWith("× FAIL Project Formatting")) ? lines : undefined;
     })
   ).join("\n");
   await project.setMode("automatic", "balanced");
@@ -281,13 +279,15 @@ test("when an open session switches to Automatic Balanced, adds only eligible ch
   await writeFile(project.file, good);
   await writeFile(join(project.cwd, "notes.txt"), "Only JavaScript matches the check.\n");
   project.end();
-  await until(() => project.widgets.at(-1)?.find((line) => line.startsWith("FAIL sample:eligible")));
+  await until(() => project.widgets.at(-1)?.includes("× FAIL Sample file check"));
   const balancedWidget = project.widgets.at(-1).join("\n");
 
   // Assert
-  assert.doesNotMatch(budgetWidget, /sample:/);
-  assert.match(balancedWidget, /FAIL sample:eligible[\s\S]*answer\.js/);
-  assert.doesNotMatch(balancedWidget, /notes\.txt|sample:(?:manual|high-cost|slow|hunk|unmatched)/);
+  assert.doesNotMatch(budgetWidget, /Sample file check/);
+  assert.match(balancedWidget, /FAIL Verifier · Balanced[\s\S]*× FAIL Sample file check[\s\S]*answer\.js/);
+  assert.match(balancedWidget, /x…\n {2}… Preview shortened/);
+  assert.match(balancedWidget, /Checks +1 failed \| 2 passed \(3\)/);
+  assert.doesNotMatch(balancedWidget, /notes\.txt|third detail|more checks need attention/);
 });
 
 test("when a Git checkout has no applicable formatter or linter, shows no verdict", async (t) => {
@@ -323,9 +323,7 @@ test("when a checkout configures Prettier, Automatic Balanced distinguishes miss
   await writeFile(path, '{"value":0}\n');
   project.end({}, session);
   const missing = await until(() =>
-    project.widgets.at(-1)?.some((line) => line === "BLOCKED verifier:project-format")
-      ? project.widgets.at(-1)
-      : undefined,
+    project.widgets.at(-1)?.includes("! BLOCKED Project Formatting") ? project.widgets.at(-1) : undefined,
   );
   await writeFile(join(cwd, "package.json"), '{"devDependencies":{"prettier":"^3.0.0"}}\n');
   await mkdir(join(cwd, "node_modules"));
@@ -334,9 +332,7 @@ test("when a checkout configures Prettier, Automatic Balanced distinguishes miss
   await writeFile(path, unformatted);
   project.end({}, session);
   const mismatch = await until(() =>
-    project.widgets.at(-1)?.some((line) => line === "FAIL verifier:project-format")
-      ? project.widgets.at(-1)
-      : undefined,
+    project.widgets.at(-1)?.some((line) => line === "× FAIL Project Formatting") ? project.widgets.at(-1) : undefined,
   );
 
   // Assert
