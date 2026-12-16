@@ -5,8 +5,9 @@ import { atomicJson, readJson, withRuntimeLock } from "#root/bin/omp-verifier-ru
 
 export const verifierModes = ["command-only", "automatic"];
 export const projectToolsConsent = "--allow-project-tools";
+export const modelReviewConsent = "--allow-model-review";
 export const automaticTiers = ["budget", "balanced"];
-const usage = `mode [command-only|automatic ${projectToolsConsent} [--tier ${automaticTiers.join("|")}]]`;
+const usage = `mode [command-only|automatic ${projectToolsConsent} [--tier ${automaticTiers.join("|")}] [${modelReviewConsent}]]`;
 export const legacyModeNotice = "Checkout-only Automatic was retired. Global Automatic has not been enabled.";
 
 export class InvalidVerifierMode extends Error {
@@ -34,7 +35,8 @@ export async function readVerifierMode(agentDir) {
   if (mode === "command-only") return { mode };
   if (mode === "automatic") return { mode, automaticTier: "budget" };
   if (mode?.mode === "automatic" && automaticTiers.includes(mode.automaticTier)) {
-    return { mode: mode.mode, automaticTier: mode.automaticTier };
+    const modelReview = mode.automaticTier === "balanced" && mode.modelReview === true;
+    return { mode: mode.mode, automaticTier: mode.automaticTier, ...(modelReview ? { modelReview } : {}) };
   }
   if (mode === "advisor") return { mode: "command-only" };
   if (mode?.mode === "automatic-budget" || (mode?.mode === "automatic" && !Object.hasOwn(mode, "automaticTier"))) {
@@ -45,13 +47,14 @@ export async function readVerifierMode(agentDir) {
 }
 
 export async function verifierModeCommand(args, agentDir) {
-  const [mode, consent, tierFlag, tier] = args;
+  const [mode, consent, tierFlag, tier, reviewConsent] = args;
   if (args.length === 0) {
     const configured = await readVerifierMode(agentDir);
     return [
       `Verifier mode: ${configured.mode}`,
       configured.legacyCheckoutMode ? legacyModeNotice : undefined,
       configured.automaticTier ? `Automatic tier: ${configured.automaticTier}` : undefined,
+      configured.modelReview ? "Automatic model review: enabled" : undefined,
     ]
       .filter(Boolean)
       .join("\n");
@@ -67,14 +70,24 @@ export async function verifierModeCommand(args, agentDir) {
   const enablingAutomatic =
     mode === "automatic" &&
     consent === projectToolsConsent &&
-    (args.length === 2 || (args.length === 4 && tierFlag === "--tier" && automaticTiers.includes(tier)));
+    (args.length === 2 ||
+      (tierFlag === "--tier" &&
+        automaticTiers.includes(tier) &&
+        (args.length === 4 || (args.length === 5 && tier === "balanced" && reviewConsent === modelReviewConsent))));
   if (!enablingAutomatic && !(mode === "command-only" && args.length === 1)) {
     throw new Error(`Usage: ${usage}`);
   }
 
   const path = preferencePath(agentDir);
-  const preference = enablingAutomatic && automaticTier === "balanced" ? { mode, automaticTier } : mode;
+  const modelReview = reviewConsent === modelReviewConsent;
+  const preference =
+    enablingAutomatic && automaticTier === "balanced"
+      ? { mode, automaticTier, ...(modelReview ? { modelReview } : {}) }
+      : mode;
   await withRuntimeLock(dirname(path), () => atomicJson(path, preference));
   const selection = enablingAutomatic ? `\nAutomatic tier: ${automaticTier}` : "";
-  return `Verifier mode: ${mode}${selection}\nApplies across this profile from the next turn.`;
+  const review = modelReview
+    ? "\nAutomatic model review: enabled; eligible source evidence is sent to the OMP smol model."
+    : "";
+  return `Verifier mode: ${mode}${selection}${review}\nApplies across this profile from the next turn.`;
 }

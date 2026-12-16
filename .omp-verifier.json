@@ -1,9 +1,11 @@
 {
-  "requirements": [{
-    "id": "marlens-rules:module-boundary-alignment",
-    "path": "omp-plugin/semantic-*.js"
-  }],
+  "requirements": [
+    {
+      "id": "marlens-rules:module-boundary-alignment",
+      "path": "omp-plugin/semantic-*.js"
+    }
+  ],
   "review": {
-    "referenceGuides": ["README.md", "WATCHDOG.md"]
+    "referenceGuides": ["README.md"]
   }
 }

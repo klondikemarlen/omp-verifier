@@ -29,9 +29,9 @@ Start a fresh OMP process after installing or uninstalling. Upgrade from a versi
 
 **For automatic checks**, run `/verifier mode automatic --allow-project-tools`. This opts your OMP profile into running existing formatter and linter tooling in all Git checkouts used by eligible sessions. Formatters and linters can execute project configuration and plugins. `/verifier mode command-only` turns it off everywhere. Both commands also work in the CLI and take effect on the next turn in already-open sessions running this release. Old checkout-only opt-ins stay on demand until you explicitly enable global Automatic.
 
-After a turn changes files in a Git checkout, Automatic Budget runs formatting and lint. Add `--tier balanced` to the enable command to also run installed file checks with matching path triggers and deadlines of at most 30 seconds. Balanced skips checks that require changed lines, are marked high-cost or manual, or use a model. The automatic tier is separate from the default for `/verifier run`; existing Automatic profiles stay on Budget until changed.
+After a turn changes files in a Git checkout, Automatic Budget runs formatting and lint. Add `--tier balanced` to also run applicable bounded file checks. Add `--allow-model-review` after `--tier balanced` to let Verifier send a bounded evidence packet to OMP's configured `smol` model for one applicable low-cost rule. Existing profiles do not start sending evidence on upgrade. A rule marked manual, higher-cost, or without a recognized cost does not start automatically. Quality and required delivery reviews remain on demand. See [Automatic edit feedback](docs/references/verifier-concepts-reference.md#automatic-edit-feedback) for bounds and cancellation.
 
-A newer change supersedes an older result. The editor widget shows failing or blocked checks, short evidence previews, totals, and duration. A run without findings clears the widget. Automatic does not satisfy project-required reviews or semantic checks.
+A newer change supersedes an older result. The editor widget shows progress, failing or blocked checks, short evidence previews, totals, and duration. A run without findings clears the widget. Automatic feedback does not satisfy project-required reviews.
 
 ## Read retained findings
 
@@ -63,7 +63,7 @@ The preview is display-only: it runs no checks, sends no advisor messages, recor
 /verifier run
 /verifier run <check-id...>
 /verifier checks
-/verifier mode [command-only|automatic --allow-project-tools [--tier budget|balanced]]
+/verifier mode [command-only|automatic --allow-project-tools [--tier budget|balanced] [--allow-model-review]]
 /verifier tier [budget|balanced|quality]
 /verifier timings [<run-id|full-head-sha>]
 /verifier demo

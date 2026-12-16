@@ -1,9 +1,9 @@
 import { formatRunTimings, formatVerificationResults } from "#root/omp-plugin/reporters.js";
-import { legacyModeNotice, projectToolsConsent } from "#root/omp-plugin/verifier-mode.js";
+import { legacyModeNotice, modelReviewConsent, projectToolsConsent } from "#root/omp-plugin/verifier-mode.js";
 import packageManifest from "../package.json" with { type: "json" };
 
 export function formatVerifierStatus(status, { automaticChecks, details = false }) {
-  const { mode, modeError, generation, legacyCheckoutMode, manualTier, automaticTier } = status;
+  const { mode, modeError, generation, legacyCheckoutMode, manualTier, automaticTier, modelReview } = status;
   const lines = [];
   const automaticLabel = automaticTier === "balanced" ? "Balanced" : "Budget";
 
@@ -21,7 +21,16 @@ export function formatVerifierStatus(status, { automaticChecks, details = false 
     lines.push("After edits: Off");
   }
   const manualLabel = manualTier ? manualTier[0].toUpperCase() + manualTier.slice(1) : "tier unavailable";
-  lines.push(`Run now: /verifier run · ${manualLabel}`, "Model review: Never starts automatically");
+  lines.push(`Run now: /verifier run · ${manualLabel}`);
+  if (automaticChecks === "enabled" && automaticTier === "balanced") {
+    lines.push(
+      modelReview
+        ? "Model review: After edits · up to one eligible low-cost check"
+        : `Model review: On demand · enable with ${modelReviewConsent}`,
+    );
+  } else {
+    lines.push("Model review: On demand only");
+  }
 
   if (modeError) {
     lines.push("Saved mode unreadable. Use /verifier mode command-only.");

@@ -22,7 +22,12 @@ import { formatScopedFinding } from "#root/omp-plugin/verification-progress.js";
 import { readTimingHistory } from "#root/omp-plugin/timing-history.js";
 import { defaultPackageDirectory, discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";
 import { withVerificationRestart } from "#root/omp-plugin/verification-restart.js";
-import { automaticTiers, projectToolsConsent, verifierModeCommand } from "#root/omp-plugin/verifier-mode.js";
+import {
+  automaticTiers,
+  modelReviewConsent,
+  projectToolsConsent,
+  verifierModeCommand,
+} from "#root/omp-plugin/verifier-mode.js";
 import { waivedVerificationResult } from "#root/omp-plugin/waived-verification-result.js";
 import {
   runAutomaticVerificationForPaths,
@@ -59,10 +64,12 @@ export function registerVerificationCommands(program) {
     .description("Show or set the shared verifier mode")
     .option(projectToolsConsent, "allow Automatic to run project-local tooling in all eligible Git checkouts")
     .addOption(new Option("--tier <tier>", "select the tier for automatic edits").choices(automaticTiers))
-    .action(async (value, { allowProjectTools, tier }) => {
+    .option(modelReviewConsent, "allow Automatic Balanced to send bounded source evidence to the OMP smol model")
+    .action(async (value, { allowProjectTools, tier, allowModelReview }) => {
       const args = value === undefined ? [] : [value];
       if (allowProjectTools) args.push(projectToolsConsent);
       if (tier !== undefined) args.push("--tier", tier);
+      if (allowModelReview) args.push(modelReviewConsent);
       process.stdout.write(`${await verifierModeCommand(args)}\n`);
     });
 

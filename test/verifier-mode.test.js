@@ -74,7 +74,7 @@ test("a clean profile defaults to on-demand verification and keeps Budget withou
 
   const command = await loadVerifierCommand(local.agentDir);
 
-  assert.match(await verifierStatus(command, local.cwd), /Model review: Never starts automatically/);
+  assert.match(await verifierStatus(command, local.cwd), /Model review: On demand only/);
   assert.equal((await runCli(local, local.launcher, "mode")).stdout, "Verifier mode: command-only\n");
   assert.equal((await runCli(local, local.launcher, "tier")).stdout, "Manual verification tier: budget\n");
   const checks = JSON.parse((await runCli(local, local.launcher, "checks")).stdout);
@@ -89,36 +89,32 @@ test("a clean profile defaults to on-demand verification and keeps Budget withou
   await assert.rejects(readFile(local.guidance), { code: "ENOENT" });
 });
 
-test("loading a legacy advisor profile removes only the marked roster block and byte-exact guidance", async (context) => {
+test("when upgrading an advisor profile, removes only the marked roster entry and preserves custom guidance", async (context) => {
+  // Arrange
   const local = await profile(context);
   const before =
     "# omp-verifier: generated\ninstructions: |\n  Preserve my custom setup.\n\n\nadvisors:\n  - name: default\n";
   const managed = "# omp-verifier: advisor begin\r\n  - name: verifier\r\n# omp-verifier: advisor end\r\n";
   const after = "\n  - name: learner\n\n\n  - name: verifier\n    instructions: Independently managed\n\n";
   const projectRoster = "advisors:\n  - name: verifier\n";
-  const template = await readFile(new URL("../WATCHDOG.md", import.meta.url), "utf8");
-  const generated = template.replaceAll("{{OMP_VERIFIER_CLI}}", () => `'${local.launcher}'`);
+  const customized = "Keep this custom review guidance.\n";
   await mkdir(local.preferences, { recursive: true, mode: 0o700 });
   await writeFile(join(local.preferences, "mode.json"), JSON.stringify("advisor"));
   await writeFile(local.roster, before + managed + after);
-  await writeFile(local.guidance, generated);
+  await writeFile(local.guidance, customized);
   await writeFile(join(local.cwd, "WATCHDOG.yml"), projectRoster);
 
+  // Act
   const command = await loadVerifierCommand(local.agentDir);
-
-  assert.equal(await readFile(local.roster, "utf8"), before + after);
-  await assert.rejects(readFile(local.guidance), { code: "ENOENT" });
-  assert.equal(await readFile(join(local.cwd, "WATCHDOG.yml"), "utf8"), projectRoster);
-  assert.equal((await runCli(local, local.launcher, "mode")).stdout, "Verifier mode: command-only\n");
   const status = await verifierStatus(command, local.cwd, "status --details");
-  assert.match(status, /Profile mode: command-only/);
-  assert.doesNotMatch(status, /WATCHDOG|Global advisors:|Project advisors:|Advisor guidance:/);
 
-  const customized = `${generated}\n`;
-  await writeFile(local.guidance, customized);
-  await installGlobalVerifier(local);
+  // Assert
   assert.equal(await readFile(local.roster, "utf8"), before + after);
   assert.equal(await readFile(local.guidance, "utf8"), customized);
+  assert.equal(await readFile(join(local.cwd, "WATCHDOG.yml"), "utf8"), projectRoster);
+  assert.equal((await runCli(local, local.launcher, "mode")).stdout, "Verifier mode: command-only\n");
+  assert.match(status, /Profile mode: command-only/);
+  assert.doesNotMatch(status, /WATCHDOG|Global advisors:|Project advisors:|Advisor guidance:/);
 });
 
 test("when global Automatic is enabled, already-open sessions share mode and tier across Git checkouts", async (context) => {
@@ -144,6 +140,8 @@ test("when global Automatic is enabled, already-open sessions share mode and tie
   const inside = await verifierStatus(first, local.cwd);
   await runCli(local, cli, "mode", "automatic", "--allow-project-tools", "--tier", "balanced");
   const elsewhere = await verifierStatus(second, other);
+  await runCli(local, cli, "mode", "automatic", "--allow-project-tools", "--tier", "balanced", "--allow-model-review");
+  const optedIn = await verifierStatus(second, other);
   const headless = await verifierStatus(first, local.cwd, "status", "print");
   const outsideGit = await verifierStatus(first, local.agentDir);
   await runCli(local, cli, "mode", "command-only");
@@ -154,8 +152,10 @@ test("when global Automatic is enabled, already-open sessions share mode and tie
   assert.match(consent, /all eligible Git checkouts, including project-local configs and plugins/);
   assert.equal(stillOff, before);
   assert.match(inside, /After edits: Budget · format and lint\nRun now: \/verifier run · Budget/);
-  assert.match(inside, /Model review: Never starts automatically/);
+  assert.match(inside, /Model review: On demand only/);
   assert.match(elsewhere, /After edits: Balanced · format, lint, and file checks\nRun now: \/verifier run · Budget/);
+  assert.match(elsewhere, /Model review: On demand · enable with --allow-model-review/);
+  assert.match(optedIn, /Model review: After edits · up to one eligible low-cost check/);
   assert.match(headless, /After edits: Off here \(Balanced needs an interactive OMP session\)/);
   assert.match(outsideGit, /After edits: Off here \(Balanced needs a Git checkout\)/);
   assert.match(rolledBack, /After edits: Off\nRun now: \/verifier run · Budget/);

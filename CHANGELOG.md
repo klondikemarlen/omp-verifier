@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.73.0 - 2026-12-16
+
+- Opt Automatic Balanced into one bounded, low-cost semantic review after edits. Existing profiles remain model-free until explicitly opted in; Quality remains on demand.
+
 ## 1.72.5 - 2026-12-16
 
 - Report an explicit blocker when final review has no assessable checks, including in failure-only output.

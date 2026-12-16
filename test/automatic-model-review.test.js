@@ -1,0 +1,198 @@
+import assert from "node:assert/strict";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { delimiter, dirname, join } from "node:path";
+import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+
+import { registerAutomaticBudget } from "#root/omp-plugin/automatic-budget.js";
+import { verifierModeCommand } from "#root/omp-plugin/verifier-mode.js";
+import { projectFixture } from "./project-lint-fixture.js";
+
+async function until(read, widgets) {
+  const end = Date.now() + 5_000;
+  while (Date.now() < end) {
+    const value = await read();
+    if (value) return value;
+    await delay(20);
+  }
+  assert.fail(`Automatic review did not reach the expected state: ${JSON.stringify(widgets)}`);
+}
+
+async function automaticReviewFixture(t, { delayFirst = false } = {}) {
+  const cwd = await projectFixture(t);
+  const state = join(cwd, "node_modules");
+  const agentDir = join(state, "profile");
+  const provider = join(state, "plugins", "node_modules", "publisher");
+  const file = join(cwd, "answer.txt");
+  const calls = join(state, "calls");
+  await mkdir(provider, { recursive: true });
+  await writeFile(join(cwd, ".gitignore"), "node_modules/\n");
+  await writeFile(join(provider, "index.js"), "");
+  await writeFile(join(provider, "standard.md"), "An answer should document its value.\n");
+  const checks = [
+    { id: "publisher:expensive", cost: "high" },
+    { id: "publisher:manual", cost: "low", recommendedUse: "manual" },
+    { id: "publisher:unlabeled" },
+    { id: "publisher:quick", cost: "low" },
+    { id: "publisher:second", cost: "low" },
+  ];
+  for (const { id } of checks) {
+    await writeFile(
+      join(provider, `${id.split(":")[1]}.json`),
+      JSON.stringify({
+        version: 1,
+        standardId: id,
+        source: "./standard.md",
+        gold: `Explain the value for ${id}.`,
+        requiredContext: ["changed-code"],
+        rubric: [{ id: "value", question: "Is the value explained?" }],
+      }),
+    );
+  }
+  await writeFile(
+    join(provider, "package.json"),
+    JSON.stringify({
+      name: "publisher",
+      omp: {
+        extensions: ["./index.js"],
+        verifications: checks.map((check) => ({
+          ...check,
+          label: check.id,
+          description: "Assess a documented answer.",
+          mode: "agentic",
+          contract: `./${check.id.split(":")[1]}.json`,
+          pathTriggers: ["**/*.txt"],
+        })),
+      },
+    }),
+  );
+
+  const worker = join(state, "omp");
+  await writeFile(
+    worker,
+    `#!${process.execPath}
+const fs = require('node:fs');
+const readline = require('node:readline');
+const calls = ${JSON.stringify(calls)};
+let assessment;
+let cancelled;
+process.on('SIGTERM', () => {
+  fs.appendFileSync(calls, 'cancelled\\n');
+  cancelled = true;
+  process.exit(0);
+});
+for (const flag of ['--no-tools', '--no-skills', '--no-context-files', '--no-session', '--model=fixture/quick:low']) {
+  if (!process.argv.includes(flag)) process.exit(42);
+}
+readline.createInterface({ input: process.stdin }).on('line', line => {
+  const { type, id, message } = JSON.parse(line);
+  const reply = data => console.log(JSON.stringify({ type: 'response', id, success: true, data }));
+  if (type === 'get_state') reply({ model: { provider: 'fixture', id: 'quick' }, configuredThinkingLevel: 'low', dumpTools: [] });
+  if (type === 'set_event_filter') reply();
+  if (type === 'prompt') {
+    const packet = JSON.parse(message.slice(message.indexOf('\\n') + 1));
+    const first = !fs.existsSync(calls);
+    fs.appendFileSync(calls, packet.standard.gold + '\\n');
+      if (first && ${delayFirst}) {
+        setTimeout(() => process.exit(91), 4_000).unref();
+        return;
+      }
+    const record = packet.context.changedCode.find(({path}) => path === 'answer.txt');
+    const quote = record.content.split('\\n')[0];
+    assessment = {
+      requestId: packet.requestId, status: 'FAIL', summary: quote, rationale: 'The value is unexplained.',
+      citations: [{ path: 'answer.txt', line: 1, quote }],
+      findings: [{ path: 'answer.txt', summary: 'Explain the answer.' }],
+    };
+    if (!cancelled) console.log(JSON.stringify({ type: 'prompt_result', id, status: 'completed', agentInvoked: true, sessionSettled: true }));
+  }
+  if (type === 'get_last_assistant_text') reply({ text: JSON.stringify(assessment) });
+});
+`,
+  );
+  await chmod(worker, 0o700);
+  const originalPath = process.env.PATH;
+  process.env.PATH = `${dirname(worker)}${delimiter}${originalPath}`;
+  t.after(() => {
+    process.env.PATH = originalPath;
+  });
+
+  const widgets = [];
+  const events = new Map();
+  registerAutomaticBudget({ on: (name, hook) => events.set(name, hook) }, agentDir);
+  t.after(() => events.get("session_shutdown")());
+  const ctx = {
+    cwd,
+    mode: "tui",
+    agent: { kind: "main" },
+    models: { resolve: () => ({ provider: "fixture", id: "quick" }) },
+    ui: { setWidget: (_id, lines) => widgets.push(lines) },
+  };
+  return {
+    widgets,
+    setMode: (tier, model = false) =>
+      verifierModeCommand(
+        ["automatic", "--allow-project-tools", "--tier", tier, ...(model ? ["--allow-model-review"] : [])],
+        agentDir,
+      ),
+    async edit(value) {
+      await events.get("before_agent_start")({ reason: "prompt" }, ctx);
+      await writeFile(file, `${value}\n`);
+      events.get("agent_end")({}, ctx);
+    },
+    calls: () =>
+      readFile(calls, "utf8").catch((error) => {
+        if (error.code !== "ENOENT") throw error;
+        return "";
+      }),
+  };
+}
+
+test("when Balanced consents to model review, only the first eligible low-cost check runs after an edit", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t);
+  await project.setMode("budget");
+
+  // Act
+  await project.edit("Budget answer");
+  await until(
+    () => project.widgets.some((lines) => lines?.[0].startsWith("RUN")) && project.widgets.at(-1) === undefined,
+    project.widgets,
+  );
+  const afterBudget = await project.calls();
+  await project.setMode("balanced", true);
+  await project.edit("Balanced answer");
+  const widget = await until(
+    () => project.widgets.at(-1)?.[0].includes("FAIL") && project.widgets.at(-1).join("\n"),
+    project.widgets,
+  );
+
+  // Assert
+  assert.equal(afterBudget, "");
+  assert.equal(await project.calls(), "Explain the value for publisher:quick.\n");
+  assert.match(widget, /publisher:quick[\s\S]*Balanced answer/);
+});
+
+test("when a second edit arrives during model review, cancels the older worker and publishes only current feedback", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { delayFirst: true });
+  await project.setMode("balanced", true);
+  await project.edit("Old answer");
+  await until(() => project.calls(), project.widgets);
+
+  // Act
+  await project.edit("New answer");
+  const widget = await until(
+    () => project.widgets.at(-1)?.[0].includes("FAIL") && project.widgets.at(-1).join("\n"),
+    project.widgets,
+  );
+
+  // Assert
+  assert.match(widget, /New answer/);
+  assert.doesNotMatch(project.widgets.flat().join("\n"), /Old answer/);
+  assert.deepEqual((await project.calls()).trim().split("\n"), [
+    "Explain the value for publisher:quick.",
+    "cancelled",
+    "Explain the value for publisher:quick.",
+  ]);
+});
