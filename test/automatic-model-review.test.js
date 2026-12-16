@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -19,7 +19,7 @@ async function until(read, widgets) {
   assert.fail(`Automatic review did not reach the expected state: ${JSON.stringify(widgets)}`);
 }
 
-async function automaticReviewFixture(t, { checks, holdAnswer, pauseHandshake = false, rejectPrompt = false }) {
+async function automaticReviewFixture(t, { checks, respondToPrompt = () => undefined }) {
   const cwd = await projectFixture(t);
   const state = join(cwd, "node_modules");
   const agentDir = join(state, "profile");
@@ -29,6 +29,7 @@ async function automaticReviewFixture(t, { checks, holdAnswer, pauseHandshake = 
   const waiting = join(state, "worker-waiting");
   const release = join(state, "release-worker");
   await mkdir(provider, { recursive: true });
+  await writeFile(release, "");
   await writeFile(join(cwd, ".gitignore"), "node_modules/\n");
   await writeFile(join(provider, "index.js"), "");
   await writeFile(join(provider, "standard.md"), "An answer should document its value.\n");
@@ -76,6 +77,7 @@ async function automaticReviewFixture(t, { checks, holdAnswer, pauseHandshake = 
 const fs = require('node:fs');
 const readline = require('node:readline');
 const calls = ${JSON.stringify(calls)};
+const respondToPrompt = (${respondToPrompt});
 let assessment;
 process.on('SIGTERM', () => {
   fs.appendFileSync(calls, 'cancelled\\n');
@@ -89,7 +91,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   const reply = data => console.log(JSON.stringify({ type: 'response', id, success: true, data }));
   if (type === 'get_state') reply({ model: { provider: 'fixture', id: 'quick' }, configuredThinkingLevel: 'low', dumpTools: [] });
   if (type === 'set_event_filter') {
-    if (!${pauseHandshake}) return reply();
+    if (fs.existsSync(${JSON.stringify(release)})) return reply();
     fs.writeFileSync(${JSON.stringify(waiting)}, 'ready');
     const gate = setInterval(() => {
       if (!fs.existsSync(${JSON.stringify(release)})) return;
@@ -103,14 +105,9 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     const record = packet.context.changedCode.find(({path}) => path === 'answer.txt');
     const quote = record.content.split('\\n')[0];
     fs.appendFileSync(calls, packet.standard.gold + '\\n');
-    if (${rejectPrompt}) {
-      console.log(JSON.stringify({ type: 'response', id, command: 'prompt', success: false }));
-      return;
-    }
-    if (quote === ${JSON.stringify(holdAnswer)}) {
-      setTimeout(() => process.exit(91), 4_000).unref();
-      return;
-    }
+    const response = respondToPrompt({ id, quote });
+    if (response === null) return;
+    if (response !== undefined) return console.log(JSON.stringify(response));
     assessment = {
       requestId: packet.requestId, status: 'FAIL', summary: quote, rationale: 'The value is unexplained.',
       citations: [{ path: 'answer.txt', line: 1, quote }],
@@ -144,6 +141,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     cwd,
     file,
     widgets,
+    holdHandshake: () => unlink(release),
     waitForHandshake: () => until(() => readFile(waiting, "utf8").catch(() => undefined), widgets),
     releaseHandshake: () => writeFile(release, ""),
     waitForReviewToClear: () => until(() => widgets.at(-1) === undefined, widgets),
@@ -200,13 +198,12 @@ test("when Balanced consents to model review, only the first eligible low-cost c
 
 test("when a second edit arrives during model review, cancels the older worker and publishes only current feedback", async (t) => {
   // Arrange
-  const oldAnswer = "Old answer";
   const project = await automaticReviewFixture(t, {
     checks: [{ id: "publisher:quick", cost: "low" }],
-    holdAnswer: oldAnswer,
+    respondToPrompt: ({ quote }) => (quote === "Old answer" ? null : undefined),
   });
   await project.setMode("balanced", true);
-  await project.edit(oldAnswer);
+  await project.edit("Old answer");
   await until(() => project.calls(), project.widgets);
 
   // Act
@@ -232,7 +229,7 @@ test("when OMP rejects the review prompt before invoking the model, reports BLOC
   // Arrange
   const project = await automaticReviewFixture(t, {
     checks: [{ id: "publisher:quick", cost: "low" }],
-    rejectPrompt: true,
+    respondToPrompt: ({ id }) => ({ type: "response", id, command: "prompt", success: false }),
   });
   await project.setMode("balanced", true);
 
@@ -252,9 +249,9 @@ test("when source changes during worker startup, does not send the captured evid
   // Arrange
   const project = await automaticReviewFixture(t, {
     checks: [{ id: "publisher:quick", cost: "low" }],
-    pauseHandshake: true,
   });
   await project.setMode("balanced", true);
+  await project.holdHandshake();
   await project.edit("Captured answer");
   await project.waitForHandshake();
 
@@ -271,9 +268,9 @@ test("when HEAD changes during worker startup, does not send the captured eviden
   // Arrange
   const project = await automaticReviewFixture(t, {
     checks: [{ id: "publisher:quick", cost: "low" }],
-    pauseHandshake: true,
   });
   await project.setMode("balanced", true);
+  await project.holdHandshake();
   await project.edit("Captured answer");
   await project.waitForHandshake();
 
@@ -306,9 +303,9 @@ test("when model consent is withdrawn during worker startup, keeps current local
       { id: "publisher:file-check", cost: "low", entry: "./file-check.mjs" },
       { id: "publisher:quick", cost: "low" },
     ],
-    pauseHandshake: true,
   });
   await project.setMode("balanced", true);
+  await project.holdHandshake();
   await project.edit("Captured answer");
   await project.waitForHandshake();
 
