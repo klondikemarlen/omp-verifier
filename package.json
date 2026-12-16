@@ -1,7 +1,7 @@
 {
   "name": "omp-verifier",
-  "version": "1.72.5",
-  "description": "Run declared checks on demand or opt into automatic model-free checks in OMP.",
+  "version": "1.73.0",
+  "description": "Run declared checks on demand or opt into bounded automatic verification in OMP.",
   "type": "module",
   "license": "MIT",
   "homepage": "https://github.com/klondikemarlen/omp-verifier#readme",
@@ -31,7 +31,6 @@
     "docs/",
     "LICENSE",
     "README.md",
-    "WATCHDOG.md",
     "bin/",
     "omp-plugin/"
   ],

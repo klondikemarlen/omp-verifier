@@ -27,6 +27,7 @@ import { timeVerificationRun } from "#root/omp-plugin/run-timings.js";
 import { runInstalledVerificationChecks } from "#root/omp-plugin/verifications.js";
 import {
   automaticTiers,
+  modelReviewConsent,
   projectToolsConsent,
   verifierModeCommand,
   verifierModes,
@@ -247,6 +248,18 @@ async function showDemo(ctx) {
 }
 
 function completeSubcommands(argumentPrefix, commands) {
+  const modelConsent = argumentPrefix.match(/^mode\s+automatic\s+--allow-project-tools\s+--tier\s+balanced\s+(\S*)$/);
+  if (modelConsent) {
+    return modelReviewConsent.startsWith(modelConsent[1])
+      ? [
+          {
+            value: `mode automatic ${projectToolsConsent} --tier balanced ${modelReviewConsent}`,
+            label: modelReviewConsent,
+          },
+        ]
+      : [];
+  }
+
   const automaticTier = argumentPrefix.match(/^mode\s+automatic\s+--allow-project-tools\s+--tier\s+(\S*)$/);
   if (automaticTier) {
     return automaticTiers

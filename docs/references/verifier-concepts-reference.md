@@ -2,7 +2,13 @@
 
 ## Product Shape
 
-On-demand checks use the same coordinator from OMP and the CLI. Explicit semantic reviews use a one-shot reviewer to assess a supplied standard; the coordinator validates and retains the result. Automatic mode is shared by the OMP profile and runs model-free checks after edits in eligible Git checkouts: formatting and lint in Budget, plus applicable bounded file checks in Balanced.
+On-demand checks use the same coordinator from OMP and the CLI. Explicit semantic reviews use a one-shot reviewer to assess a supplied standard; the coordinator validates and retains the result. Automatic mode is shared by the OMP profile. Budget is model-free; Balanced adds bounded file checks and, with explicit consent, bounded semantic feedback. Quality remains an explicit review tier.
+
+## Automatic Edit Feedback
+
+Automatic checks watch eligible Git checkouts after editing turns. Budget runs formatting and lint. Balanced also runs applicable bounded deterministic file checks and can start one low-cost model review when the profile owner explicitly permits sending evidence with `--allow-model-review`. The configured lightweight OMP role supplies the model; the worker does not inherit the primary conversation, run tools, or retry. Selection respects declared path triggers and suppressions; unlabeled, higher-cost, and manual rules stay on demand. A checkout with no eligible rule makes no model call.
+
+The worker receives at most 24 KB of evidence and has a 60-second deadline. It cannot request more source. An unknown thinking dialect is blocked before dispatch instead of spending requests probing a model. Missing evidence or a failed worker is a blocker for that optional check, not a source finding. Verifier checks source freshness and profile consent immediately before sending evidence and again before publishing the result. It cancels superseded work and shows progress and findings in the same editor widget. Automatic feedback never becomes approval evidence or replaces a retained on-demand or delivery request. The old background advisor and its packaged prompt were removed; startup retains only the migration for its marked roster entry and unmodified guidance.
 
 ## Lifecycle
 
@@ -176,9 +182,9 @@ The public commands are:
 /verifier run <check-id...>
 ```
 
-Verifier itself declares the project-lint manifest. An isolated package directory without compatible manifests reports no usable checks from `/verifier checks` and `BLOCKED` from `/verifier run`. Installed checks with no applicable work produce no verdict (an empty array in the CLI). Advisor setup and cleanup are independent of check availability.
+Verifier itself declares the project-lint manifest. An isolated package directory without compatible manifests reports no usable checks from `/verifier checks` and `BLOCKED` from `/verifier run`. Installed checks with no applicable work produce no verdict (an empty array in the CLI).
 
-The packaged CLI also exposes `checks` and `verify [<check-id>...]` to the `bash`-only advisor. By default, `checks` returns a JSON object with public check metadata (`id`, `label`, `description`, optional `pathTriggers`) and `blockedResults`; it does not execute entries. `verify` returns the existing result array, shares manual execution with `/verifier run`, and runs only exact requested IDs when supplied. Both commands also support `--reporter text`. The model selects named checks only for explicit applicable requirements, not as a catch-all review substitute.
+The CLI exposes `checks` and `verify [<check-id>...]` for people and automation. By default, `checks` returns a JSON object with public check metadata (`id`, `label`, `description`, optional `pathTriggers`) and `blockedResults`; it does not execute entries. `verify` returns a result array, shares manual execution with `/verifier run`, and runs only exact requested IDs when supplied. Both commands also support `--reporter text`.
 
 ## Request Intent and Proof Reuse
 
@@ -419,7 +425,7 @@ An entry may instead declare `mode: "agentic"` and a package-relative JSON `cont
 2. Prepare matching reviewed runtime and provider releases, migrate all direct consumers and fixtures to the version-2 field, and specify their minimum paired versions and installation order. Require a verified paired upgrade before a new OMP process assesses version-2 contracts; do not publish a one-sided rename that leaves installed required checks BLOCKED. No indefinite dual-name shim is planned.
 3. Verify discovery, review, assessment, JSON/text reporting, stale/replay rejection, suppression, and native FAIL → correction → fresh PASS with the matching released artifacts. Old runtimes must continue to reject unsupported version 2 honestly. Only a separately coordinated release may activate that protocol cutover; current version-1 providers remain usable unchanged.
 
-The protocol uses the same coordinator and named verifier advisor:
+The saved-request protocol uses the coordinator and an explicitly dispatched one-shot reviewer:
 
 1. `automatic` or `verify` normally prepares a fresh request and returns status `PENDING` with `reviewRequest`, both when the review is ready and when recoverable context is still needed. Normal request-intent automatic calls may instead reuse a current accepted result under [Request Intent and Proof Reuse](#request-intent-and-proof-reuse). Successful preparation exits `0`: it supplies review work, not a source verdict or approval. A final `FAIL`/`BLOCKED` result exits `1`. CLI text output with exactly one pending result presents bounded page `0` immediately and records its delivery; mixed results keep separate request handles. JSON remains unchanged for requests not enrolled in text paging.
 2. `review <request-file>` returns current captured evidence, scope, provider source, quality standard, and rubric as a full pretty-printed JSON export. Provider source `text` is an array of original lines, while project-record `content` maps original one-based line numbers to exact source text. Use those keys in citations rather than counting JSON entries. `review ... --reporter text [--page <index>]` exposes bounded JSON fragments for model/human inspection, starting at page `0`. The first bounded text presentation enrolls that request; each valid served page records the request path/ID, canonical text-view fingerprint, index, and count. An enrolled request may be evaluated only after every page has been served. If any index is missing, `evaluate` ignores its draft assessment and remains `PENDING`, returning `reviewProgress.nextPage` (the first missing index) and `missingPages`; the CLI text response presents and records that next page immediately. The advisor must inspect every page before judging the full scope: page calls and metadata are delivery/accounting, not proof of comprehension or evidence of scope. Metadata such as matches, evaluation, or review progress does not change the canonical evidence view used for page accounting. JSON-only/API consumers that have not enrolled retain their existing behavior, but switching to JSON after text enrollment cannot bypass the outstanding pages. Page delivery neither renews nor consumes the request.
@@ -541,7 +547,7 @@ After an accepted checkpoint, `assess <current-request-file> --model <provider/m
 
 ### Transient Source Handoff
 
-A temporary smoke script can be executed and cleaned up before the first model assessment. Set `coordinator` to the installed `bin/omp-verifier.js` path shown in the generated `<agent-dir>/verifier/WATCHDOG.md`; the package's CLI name need not be on the shell's PATH. Before deleting the script, explicitly prepare its source:
+A temporary smoke script can be executed and cleaned up before the first model assessment. Set `coordinator` to the profile's installed `<agent-dir>/verifier/omp-verifier.mjs` launcher; the package's CLI name need not be on the shell's PATH. Before deleting the script, explicitly prepare its source:
 
 ```bash
 node "$coordinator" automatic 'api/.review-smoke.ts' --reporter json

@@ -1,6 +1,6 @@
 # OMP Verifier
 
-Run verification on demand with `/verifier run` or `omp-verifier verify`. Enable automatic checks across your OMP profile without calling a model.
+Run verification on demand with `/verifier run` or `omp-verifier verify`, or enable automatic checks across your OMP profile. Budget uses no model; Balanced can add bounded model feedback.
 
 ## Documentation
 
@@ -9,7 +9,7 @@ Run verification on demand with `/verifier run` or `omp-verifier verify`. Enable
 
 ## Scope
 
-Verification contracts come from installed providers and project configuration. Semantic review is explicit and assesses the supplied standard against current evidence. Verifier does not install a background advisor or change model settings. Silence is not proof a check ran; a missing prerequisite is `BLOCKED`, not approval.
+Verification contracts come from installed providers and project configuration. Model reviews assess a supplied standard against current evidence. Automatic model feedback requires opt-in and does not replace explicit delivery review. Verifier does not install a background advisor or change model settings. Silence is not proof a check ran; a missing prerequisite is `BLOCKED`, not approval.
 
 ## Install and uninstall
 
@@ -29,9 +29,9 @@ Start a fresh OMP process after installing or uninstalling. Upgrade from a versi
 
 **For automatic checks**, run `/verifier mode automatic --allow-project-tools`. This opts your OMP profile into running existing formatter and linter tooling in all Git checkouts used by eligible sessions. Formatters and linters can execute project configuration and plugins. `/verifier mode command-only` turns it off everywhere. Both commands also work in the CLI and take effect on the next turn in already-open sessions running this release. Old checkout-only opt-ins stay on demand until you explicitly enable global Automatic.
 
-After a turn changes files in a Git checkout, Automatic Budget runs formatting and lint. Add `--tier balanced` to the enable command to also run installed file checks with matching path triggers and deadlines of at most 30 seconds. Balanced skips checks that require changed lines, are marked high-cost or manual, or use a model. The automatic tier is separate from the default for `/verifier run`; existing Automatic profiles stay on Budget until changed.
+After a turn changes files in a Git checkout, Automatic Budget runs formatting and lint. Add `--tier balanced` to also run applicable bounded file checks. Add `--allow-model-review` after `--tier balanced` to let Verifier send a bounded evidence packet to OMP's configured `smol` model for one applicable low-cost rule. Existing profiles do not start sending evidence on upgrade. A rule marked manual, higher-cost, or without a recognized cost does not start automatically. Quality and required delivery reviews remain on demand. See [Automatic edit feedback](docs/references/verifier-concepts-reference.md#automatic-edit-feedback) for bounds and cancellation.
 
-A newer change supersedes an older result. The editor widget shows failing or blocked checks, short evidence previews, totals, and duration. A run without findings clears the widget. Automatic does not satisfy project-required reviews or semantic checks.
+A newer change supersedes an older result. The editor widget shows progress, failing or blocked checks, short evidence previews, totals, and duration. A run without findings clears the widget. Automatic feedback does not satisfy project-required reviews.
 
 ## Read retained findings
 
@@ -63,7 +63,7 @@ The preview is display-only: it runs no checks, sends no advisor messages, recor
 /verifier run
 /verifier run <check-id...>
 /verifier checks
-/verifier mode [command-only|automatic --allow-project-tools [--tier budget|balanced]]
+/verifier mode [command-only|automatic --allow-project-tools [--tier budget|balanced] [--allow-model-review]]
 /verifier tier [budget|balanced|quality]
 /verifier timings [<run-id|full-head-sha>]
 /verifier demo
@@ -228,7 +228,7 @@ The on-demand reviewer assesses the complete current scope against the provider'
 If every semantic check is reading the same project manual, you can mark it as reference material in the repository-root `.omp-verifier.json`:
 
 ```json
-{ "review": { "referenceGuides": ["README.md", "WATCHDOG.md"] } }
+{ "review": { "referenceGuides": ["README.md", "CONTRIBUTING.md"] } }
 ```
 
 List exact paths to manuals reviewers should consult as needed, not instructions that govern every change. Reviewers can retrieve material sections with `review --context`; changes to the manual itself remain in scope. Projects without this setting need no migration.

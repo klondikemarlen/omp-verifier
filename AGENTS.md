@@ -4,7 +4,7 @@ This repo ships an OMP plugin that injects verifier guidance and dispatches decl
 
 ## Local workflow
 
-- Keep runtime extension code in `omp-plugin/`, the packaged CLI in `bin/`, and reusable verifier guidance in `WATCHDOG.md`.
+- Keep runtime extension code in `omp-plugin/`, the packaged CLI in `bin/`, and durable verifier guidance in `docs/references/`.
 - Every change is a release: issue with acceptance criteria and learner coverage, issue-named branch, linked draft PR, complete self-review, focused QA, required checks, merge commit, remote reinstall, and fresh-process behavior verification.
 - Run `npm run release:check` before committing and again after any fixup.
 - After merge, fetch and prune, return to synchronized `main`, then reinstall the pushed remote plugin:
@@ -35,8 +35,7 @@ Verifier output must be evidence-first:
 Current scope:
 
 - `/verifier status` reports shared profile settings and whether automatic checks apply here. `--details` includes the active generation.
-- `/verifier checks` and `/verifier run` expose declared checks. Semantic review requires explicit dispatch.
+- `/verifier checks` and `/verifier run` expose declared checks. Saved semantic requests and Quality review require explicit dispatch.
 - The installed `verifier:project-lint` manifest discovers existing lint tools for JavaScript/TypeScript, Ruby, Go, Python, and Shell. It does not provision tools.
-- Automatic mode is profile-wide. Budget runs formatting and lint after edits in eligible Git checkouts; Balanced also runs applicable bounded file checks. Neither runs project-required or semantic reviews.
+- Automatic mode is profile-wide. Budget runs formatting and lint after edits in eligible Git checkouts; Balanced adds applicable bounded file checks and, with explicit evidence-sharing consent, one low-cost model review. Neither satisfies project-required reviews.
 - Startup removes only the retired marked advisor block and unchanged generated guidance. Independent advisors are untouched. OMP owns package install and uninstall.
-- `WATCHDOG.md` remains as a migration template for identifying unchanged legacy guidance, not a customization surface.

@@ -1,6 +1,7 @@
 import { lstat, realpath } from "node:fs/promises";
 import { join } from "node:path";
 
+import { runAutomaticModelReview } from "#root/omp-plugin/automatic-model-review.js";
 import { deliveryGit, gitFields } from "#root/omp-plugin/delivery-git.js";
 import { formatAutomaticEditReport } from "#root/omp-plugin/reporters.js";
 import { captureVerificationFreshness, revalidateVerificationResult } from "#root/omp-plugin/verification-freshness.js";
@@ -100,13 +101,19 @@ export function registerAutomaticBudget(pi, agentDir) {
     for (const [projectRoot, job] of queued) {
       queued.delete(projectRoot);
       active = job;
-      const { paths, ui, head } = job;
+      const { paths, ui, head, review, resolveModel } = job;
+      const outdated = () =>
+        job.discarded ||
+        review.signal.aborted ||
+        shutdown.signal.aborted ||
+        queued.has(projectRoot) ||
+        turn?.projectRoot !== projectRoot;
       try {
         if (paths.size > MAX_PATHS) throw new Error(`Automatic checks are limited to ${MAX_PATHS} changed paths.`);
         const changedPaths = [...paths];
         const scope = { repositoryRoot: projectRoot, changedPaths };
         const freshness = await captureVerificationFreshness(scope);
-        const tier = await automaticTier();
+        const { automaticTier: tier, modelReview } = await readVerifierMode(agentDir);
         if (!tier) {
           if (turn?.projectRoot === projectRoot) clear();
           continue;
@@ -115,35 +122,60 @@ export function registerAutomaticBudget(pi, agentDir) {
 
         if (turn?.projectRoot === projectRoot) display(ui, ["RUN Verifier · checking changed files…"]);
         const started = performance.now();
+        const packageDirectory = runtimePaths(agentDir).packageDirectory;
         const results = await runAutomaticEditChecks(projectRoot, changedPaths, {
           tier,
-          packageDirectory: runtimePaths(agentDir).packageDirectory,
+          packageDirectory,
           signal: shutdown.signal,
         });
-        const durationMs = Math.round(performance.now() - started);
-        if (job.discarded || shutdown.signal.aborted || queued.has(projectRoot) || turn?.projectRoot !== projectRoot)
-          continue;
         const observed = { scope, freshness };
-        const [current, currentRevision] = await Promise.all([
-          revalidateVerificationResult(observed),
-          currentHead(projectRoot),
-        ]);
-        const currentTier = await automaticTier();
-        if (job.discarded || shutdown.signal.aborted || queued.has(projectRoot) || turn?.projectRoot !== projectRoot)
+        async function currentMode() {
+          if (outdated()) return;
+          const [current, revision, mode] = await Promise.all([
+            revalidateVerificationResult(observed),
+            currentHead(projectRoot),
+            readVerifierMode(agentDir),
+          ]);
+          if (!outdated() && mode.automaticTier === tier && current === observed && revision === head) return mode;
+        }
+
+        const report = () =>
+          formatAutomaticEditReport(results, {
+            tier,
+            durationMs: Math.round(performance.now() - started),
+            theme: ui.theme,
+          });
+        if (!(await currentMode())) {
+          if (!outdated()) clear();
           continue;
-        const report =
-          currentTier === tier && current === observed && currentRevision === head
-            ? formatAutomaticEditReport(results, { tier, durationMs, theme: ui.theme })
-            : undefined;
-        if (report) display(ui, report);
+        }
+        const deterministic = report();
+        if (deterministic) display(ui, deterministic);
+        else clear();
+        if (!modelReview || tier !== "balanced") continue;
+        const canShareEvidence = async () => (await currentMode())?.modelReview === true;
+        const finding = await runAutomaticModelReview({
+          repositoryRoot: projectRoot,
+          changedPaths,
+          packageDirectory,
+          signal: review.signal,
+          resolveModel,
+          canShareEvidence,
+          onStart: (label) => {
+            if (!outdated()) display(ui, [`RUN Verifier · reviewing ${label}…`, ...(deterministic ?? [])]);
+          },
+        });
+        const current = await currentMode();
+        if (!current) {
+          if (!outdated()) clear();
+          continue;
+        }
+        if (finding && current.modelReview) results.push(finding);
+        const combined = report();
+        if (combined) display(ui, combined);
         else clear();
       } catch (error) {
-        if (
-          !job.discarded &&
-          !shutdown.signal.aborted &&
-          !queued.has(projectRoot) &&
-          turn?.projectRoot === projectRoot
-        ) {
+        if (!outdated()) {
           display(ui, [`BLOCKED automatic verification: ${error.message.split("\n")[0]}`]);
         }
       } finally {
@@ -157,8 +189,16 @@ export function registerAutomaticBudget(pi, agentDir) {
     if (observation) await observation;
     const previous = turn;
     const sameDirectory = previous?.cwd === ctx.cwd;
-    if (!sameDirectory) clear();
-    const current = { cwd: ctx.cwd, ui: ctx.ui, projectRoot: sameDirectory ? turn.projectRoot : undefined };
+    if (!sameDirectory) {
+      active?.review.abort();
+      clear();
+    }
+    const current = {
+      cwd: ctx.cwd,
+      ui: ctx.ui,
+      projectRoot: sameDirectory ? turn.projectRoot : undefined,
+      resolveModel: () => ctx.models?.resolve("@smol"),
+    };
     turn = current;
     try {
       const tier = await automaticTier();
@@ -202,7 +242,15 @@ export function registerAutomaticBudget(pi, agentDir) {
       if (!job || job.discarded || job.projectRoot !== projectRoot) continue;
       for (const path of job.paths) paths.add(path);
     }
-    queued.set(projectRoot, { projectRoot, paths, ui: current.ui, head: after.head });
+    if (active?.projectRoot === projectRoot) active.review.abort();
+    queued.set(projectRoot, {
+      projectRoot,
+      paths,
+      ui: current.ui,
+      head: after.head,
+      resolveModel: current.resolveModel,
+      review: new AbortController(),
+    });
     void drain();
   }
 
@@ -224,7 +272,10 @@ export function registerAutomaticBudget(pi, agentDir) {
   function reset() {
     turn = undefined;
     queued.clear();
-    if (active) active.discarded = true;
+    if (active) {
+      active.discarded = true;
+      active.review.abort();
+    }
     clear();
   }
 

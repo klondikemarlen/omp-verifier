@@ -56,10 +56,7 @@ assert.equal(retainedStatus.message.attribution, "user");
 assert.equal(retainedStatus.options.triggerTurn, false);
 assert.match(retainedStatus.message.content, /^Verifier status\nAfter edits: Off\n/);
 assert.match(retainedStatus.message.content, /Details: \/verifier status --details/);
-assert.match(
-  retainedStatus.message.content,
-  /Run now: \/verifier run · Balanced\nModel review: Never starts automatically/,
-);
+assert.match(retainedStatus.message.content, /Run now: \/verifier run · Balanced\nModel review: On demand only/);
 assert.doesNotMatch(
   retainedStatus.message.content,
   /Loaded plugin:|Generation ID:|Generation digest:|WATCHDOG|Advisor guidance:/,
