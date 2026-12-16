@@ -94,7 +94,7 @@ export async function publishVerificationFinding(result) {
   if (progress?.findingChanged) {
     dispose = await observeScopedFinding(finding, withdraw);
     if (!dispose) return;
-  } else if (!await isCurrentFinding(finding)) {
+  } else if (!(await isCurrentFinding(finding))) {
     return;
   }
 
@@ -210,7 +210,7 @@ function recordUnexecutedChecks(run, results) {
   // Selection blockers, suppressed matches, and retained handoff findings
   // can be reported without executing a check during this invocation.
   for (const result of results) {
-    if (!run.checks.some(check => check.id === result.id && (check.status === result.status || result.stale))) {
+    if (!run.checks.some((check) => check.id === result.id && (check.status === result.status || result.stale))) {
       // An unmatched manual selector is arbitrary caller input, not an installed check ID.
       const id = run.command === "verify" ? "unidentified" : result.id;
       run.checks.push(checkObservation(id, result, null));
@@ -276,6 +276,10 @@ function checkObservation(id, result, durationMs) {
   };
   if (result?.reviewRequest?.requestId) {
     observation.requestId = result.reviewRequest.requestId;
+  }
+  if (id === "verifier:final-review" && result.scope?.reviewScope === "final") {
+    const { headCommit, baseCommit, comparisonCommit } = result.scope;
+    observation.finalReview = { headCommit, baseCommit, comparisonCommit };
   }
   return observation;
 }

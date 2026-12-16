@@ -266,6 +266,8 @@ test("when final review only selects suppressed checks, reports a scope-bound bl
   const text = run(...args, "--reporter", "text", "--failures-only");
   const json = run(...args);
   const tip = run("automatic", "--request", request.handle, "--base", base, "--failures-only", "--reporter", "text");
+  const retained = run("timings", "--explain", head);
+  const unrelated = run("timings", "--explain", base);
 
   // Assert
   assert.equal(text.status, 1, text.stderr);
@@ -287,6 +289,16 @@ test("when final review only selects suppressed checks, reports a scope-bound bl
   );
   assert.equal(tip.status, 0, tip.stderr);
   assert.equal(tip.stdout, "");
+  assert.equal(retained.status, 0, retained.stderr);
+  const [retainedCheck] = JSON.parse(retained.stdout).checks;
+  assert.equal(retainedCheck.checkId, "verifier:final-review");
+  for (const { status, requestId, finalReview } of retainedCheck.invocations) {
+    assert.equal(status, "BLOCKED");
+    assert.equal(requestId, null);
+    assert.deepEqual(finalReview, { headCommit: head, baseCommit: base, comparisonCommit: base });
+  }
+  assert.equal(retainedCheck.invocations.length, 2);
+  assert.deepEqual(JSON.parse(unrelated.stdout).checks, []);
   await assert.rejects(readFile(join(project, "executed.txt")), { code: "ENOENT" });
 });
 

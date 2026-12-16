@@ -25,6 +25,7 @@ const TERMINAL_STATUSES = new Set(["PASS", "FAIL", "BLOCKED"]);
 const CHECK_STATUSES = new Set([...TERMINAL_STATUSES, "STARTED", "PENDING", "SUPPRESSED", "SUPERSEDED", "N/A"]);
 const CHECK_ID = /^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
+const COMMIT_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 const RULE_ATTEMPT_SECTION = "rule-attempts";
 const RULE_ATTEMPT_DATABASE = "rule-attempts.sqlite";
@@ -71,7 +72,7 @@ function isDuration(value) {
   return value === null || (Number.isFinite(value) && value >= 0);
 }
 
-function projectCheck({ id, status, durationMs, requestId, startedAt, timeoutMs, timedOut }) {
+function projectCheck({ id, status, durationMs, requestId, startedAt, timeoutMs, timedOut, finalReview }) {
   if (!CHECK_STATUSES.has(status) || !isDuration(durationMs)) {
     throw new Error("Invalid verifier timing check");
   }
@@ -84,7 +85,8 @@ function projectCheck({ id, status, durationMs, requestId, startedAt, timeoutMs,
   if (timeoutMs !== undefined && (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || startedAt === undefined)) {
     throw new Error("Invalid verifier check timeout budget");
   }
-  const canReportTimeout = (status === "BLOCKED" || status === "FAIL") && timeoutMs !== undefined && durationMs !== null;
+  const canReportTimeout =
+    (status === "BLOCKED" || status === "FAIL") && timeoutMs !== undefined && durationMs !== null;
   if (timedOut !== undefined && (timedOut !== true || !canReportTimeout)) {
     throw new Error("Invalid verifier check timeout observation");
   }
@@ -111,6 +113,16 @@ function projectCheck({ id, status, durationMs, requestId, startedAt, timeoutMs,
   if (status === "PENDING" && isUuid(requestId)) {
     check.requestId = requestId;
   }
+  if (checkId === "verifier:final-review" && status === "BLOCKED" && finalReview) {
+    const { headCommit, baseCommit, comparisonCommit } = finalReview;
+    if (
+      [headCommit, baseCommit, comparisonCommit].every(
+        (commit) => typeof commit === "string" && COMMIT_PATTERN.test(commit),
+      )
+    ) {
+      check.finalReview = { headCommit, baseCommit, comparisonCommit };
+    }
+  }
   return check;
 }
 
@@ -124,20 +136,30 @@ function projectRun({
   cancelledAfterMs,
   cancellationSignal,
 }) {
-  if (!isUuid(id) || !COMMANDS.has(command) || !isTimestamp(startedAt) || !isDuration(coordinatorMs)
-    || !Array.isArray(checks) || (generation !== null && !isUuid(generation))) {
+  if (
+    !isUuid(id) ||
+    !COMMANDS.has(command) ||
+    !isTimestamp(startedAt) ||
+    !isDuration(coordinatorMs) ||
+    !Array.isArray(checks) ||
+    (generation !== null && !isUuid(generation))
+  ) {
     throw new Error("Invalid verifier timing run");
   }
 
   const hasCancellation = cancelledAfterMs !== undefined || cancellationSignal !== undefined;
-  if (hasCancellation && (coordinatorMs !== null
-    || !Number.isSafeInteger(cancelledAfterMs) || cancelledAfterMs < 0
-    || (cancellationSignal !== "SIGINT" && cancellationSignal !== "SIGTERM"))) {
+  if (
+    hasCancellation &&
+    (coordinatorMs !== null ||
+      !Number.isSafeInteger(cancelledAfterMs) ||
+      cancelledAfterMs < 0 ||
+      (cancellationSignal !== "SIGINT" && cancellationSignal !== "SIGTERM"))
+  ) {
     throw new Error("Invalid verifier timing cancellation");
   }
 
   const projectedChecks = checks.map(projectCheck);
-  if (coordinatorMs !== null && projectedChecks.some(check => check.status === "STARTED")) {
+  if (coordinatorMs !== null && projectedChecks.some((check) => check.status === "STARTED")) {
     throw new Error("A completed verification run cannot contain an unfinished check");
   }
   const run = {
@@ -168,10 +190,17 @@ function projectAssessment({ requestId, status, completedAt }) {
 }
 
 function projectRuleAttempt({ attemptId, requestId, checkId, startedAt, durationMs, status }, tokenUsage) {
-  if (!isUuid(attemptId) || !isUuid(requestId) ||
-    typeof checkId !== "string" || checkId.length > 200 || !CHECK_ID.test(checkId) ||
-    !isTimestamp(startedAt) || durationMs === null || !isDuration(durationMs) ||
-    !RULE_ATTEMPT_STATUSES.includes(status)) {
+  if (
+    !isUuid(attemptId) ||
+    !isUuid(requestId) ||
+    typeof checkId !== "string" ||
+    checkId.length > 200 ||
+    !CHECK_ID.test(checkId) ||
+    !isTimestamp(startedAt) ||
+    durationMs === null ||
+    !isDuration(durationMs) ||
+    !RULE_ATTEMPT_STATUSES.includes(status)
+  ) {
     throw new Error("Invalid verifier rule attempt");
   }
 
@@ -191,7 +220,7 @@ function projectRuleAttemptUsage(usage) {
   if (!usage || typeof usage !== "object") throw new Error("Invalid verifier rule attempt token usage");
 
   const { input, output, cacheRead, cacheWrite } = usage;
-  if (![input, output, cacheRead, cacheWrite].every(count => Number.isSafeInteger(count) && count >= 0)) {
+  if (![input, output, cacheRead, cacheWrite].every((count) => Number.isSafeInteger(count) && count >= 0)) {
     throw new Error("Invalid verifier rule attempt token usage");
   }
   return { input, output, cacheRead, cacheWrite };
@@ -240,10 +269,10 @@ async function requireExternalStorage(directory) {
   }
 }
 
-async function historyDirectory(section, {
-  create = false,
-  agentDirectory = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".omp", "agent"),
-} = {}) {
+async function historyDirectory(
+  section,
+  { create = false, agentDirectory = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".omp", "agent") } = {},
+) {
   const verifierDirectory = resolve(agentDirectory, "verifier");
   const timingDirectory = join(verifierDirectory, "timings");
   const directory = join(timingDirectory, section);
@@ -281,8 +310,8 @@ async function recordNames(directory, pattern, { filesOnly = false } = {}) {
     withFileTypes: true,
   });
   const names = entries
-    .filter(entry => pattern.test(entry.name) && (!filesOnly || entry.isFile()))
-    .map(entry => entry.name);
+    .filter((entry) => pattern.test(entry.name) && (!filesOnly || entry.isFile()))
+    .map((entry) => entry.name);
   return names.sort().reverse();
 }
 
@@ -405,10 +434,15 @@ async function existingHistory(section, pattern) {
 export function createTimingAssessmentReader() {
   let history;
 
-  return requestIds => readAssessments(requestIds, () => {
-    history ??= existingHistory("assessments", ASSESSMENT_NAME);
-    return history;
-  }, { ignoreUnavailable: true });
+  return (requestIds) =>
+    readAssessments(
+      requestIds,
+      () => {
+        history ??= existingHistory("assessments", ASSESSMENT_NAME);
+        return history;
+      },
+      { ignoreUnavailable: true },
+    );
 }
 
 async function readAssessments(
@@ -580,21 +614,25 @@ export async function watchAutomaticTiming(agentDir, toolCallId, onRun, { findin
     }
   }
 
-  const watcher = watch(directory, {
-    persistent: false,
-  }, (event, name) => {
-    // Writers atomically rename a complete snapshot into place. Observe only
-    // published run names, never temporary writes or the rest of the history.
-    if (isDisposed || event !== "rename" || !name || name < latestName) {
-      return;
-    }
+  const watcher = watch(
+    directory,
+    {
+      persistent: false,
+    },
+    (event, name) => {
+      // Writers atomically rename a complete snapshot into place. Observe only
+      // published run names, never temporary writes or the rest of the history.
+      if (isDisposed || event !== "rename" || !name || name < latestName) {
+        return;
+      }
 
-    const match = WORKSPACE_RECORD_NAME.exec(name);
-    if (!match || Number(name.slice(0, TIMESTAMP_WIDTH)) < watchingSince) return;
+      const match = WORKSPACE_RECORD_NAME.exec(name);
+      if (!match || Number(name.slice(0, TIMESTAMP_WIDTH)) < watchingSince) return;
 
-    const [, key] = match;
-    observeRun(name, key).catch(() => {});
-  });
+      const [, key] = match;
+      observeRun(name, key).catch(() => {});
+    },
+  );
 
   function dispose() {
     if (isDisposed) return;
@@ -733,39 +771,62 @@ async function withRuleAttemptDatabase(operation, { create = false } = {}) {
 }
 
 export async function saveRuleAttempt(cwd, record) {
-  const { attemptId, requestId, checkId, startedAt, durationMs, status, usage } = projectRuleAttempt(record, record.usage);
+  const { attemptId, requestId, checkId, startedAt, durationMs, status, usage } = projectRuleAttempt(
+    record,
+    record.usage,
+  );
   const key = await workspaceKey(cwd);
   const now = Date.now();
   const cutoff = now - RULE_ATTEMPT_RETENTION_MS;
   const utcDay = Math.floor(now / DAY_MS);
 
-  await withRuleAttemptDatabase((database, needsSchema) => {
-    const writeAttempt = database.transaction(() => {
-      if (needsSchema) database.exec(RULE_ATTEMPT_SCHEMA);
+  await withRuleAttemptDatabase(
+    (database, needsSchema) => {
+      const writeAttempt = database.transaction(() => {
+        if (needsSchema) database.exec(RULE_ATTEMPT_SCHEMA);
 
-      const { changes } = database.prepare(`
+        const { changes } = database
+          .prepare(
+            `
         INSERT INTO rule_attempt_maintenance (id, last_pruned_day) VALUES (1, ?)
         ON CONFLICT (id) DO UPDATE SET last_pruned_day = excluded.last_pruned_day
         WHERE last_pruned_day < excluded.last_pruned_day
-      `).run(utcDay);
-      if (changes > 0) {
-        database.prepare("DELETE FROM rule_attempts WHERE started_at < ?").run(cutoff);
-      }
+      `,
+          )
+          .run(utcDay);
+        if (changes > 0) {
+          database.prepare("DELETE FROM rule_attempts WHERE started_at < ?").run(cutoff);
+        }
 
-      if (startedAt >= cutoff) {
-        database.prepare(`
+        if (startedAt >= cutoff) {
+          database
+            .prepare(
+              `
           INSERT OR REPLACE INTO rule_attempts (
             workspace_key, started_at, attempt_id, request_id, check_id, duration_ms, status,
             input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(
-          key, startedAt, attemptId, requestId, checkId, durationMs, status,
-          usage?.input ?? null, usage?.output ?? null, usage?.cacheRead ?? null, usage?.cacheWrite ?? null,
-        );
-      }
-    });
-    writeAttempt.immediate();
-  }, { create: true });
+        `,
+            )
+            .run(
+              key,
+              startedAt,
+              attemptId,
+              requestId,
+              checkId,
+              durationMs,
+              status,
+              usage?.input ?? null,
+              usage?.output ?? null,
+              usage?.cacheRead ?? null,
+              usage?.cacheWrite ?? null,
+            );
+        }
+      });
+      writeAttempt.immediate();
+    },
+    { create: true },
+  );
 }
 
 export async function readRuleAttempts(cwd) {
@@ -778,8 +839,10 @@ export async function readRuleAttempts(cwd) {
   }
 
   const cutoff = Date.now() - RULE_ATTEMPT_RETENTION_MS;
-  const attempts = await withRuleAttemptDatabase(database => {
-    const rows = database.prepare(`
+  const attempts = await withRuleAttemptDatabase((database) => {
+    const rows = database
+      .prepare(
+        `
       SELECT
         attempt_id AS attemptId, request_id AS requestId, check_id AS checkId,
         started_at AS startedAt, duration_ms AS durationMs, status,
@@ -788,9 +851,11 @@ export async function readRuleAttempts(cwd) {
       FROM rule_attempts
       WHERE workspace_key = ? AND started_at >= ?
       ORDER BY started_at DESC, attempt_id DESC
-    `).iterate(key, cutoff);
+    `,
+      )
+      .iterate(key, cutoff);
 
-    return Array.from(rows, row => {
+    return Array.from(rows, (row) => {
       const hasUsage = row.input !== null || row.output !== null || row.cacheRead !== null || row.cacheWrite !== null;
       return projectRuleAttempt(row, hasUsage ? row : null);
     });
