@@ -54,11 +54,11 @@ assert.equal(retainedStatus.message.customType, "verifier-status");
 assert.equal(retainedStatus.message.display, true);
 assert.equal(retainedStatus.message.attribution, "user");
 assert.equal(retainedStatus.options.triggerTurn, false);
-assert.match(retainedStatus.message.content, /^Verifier status\nProfile mode: command-only\n/);
+assert.match(retainedStatus.message.content, /^Verifier status\nAfter edits: Off\n/);
 assert.match(retainedStatus.message.content, /Details: \/verifier status --details/);
 assert.match(
   retainedStatus.message.content,
-  /Automatic checks: Off\nOn-demand tier: balanced\nRun on demand: \/verifier run/,
+  /Run now: \/verifier run · Balanced\nModel review: Never starts automatically/,
 );
 assert.doesNotMatch(
   retainedStatus.message.content,
@@ -540,7 +540,7 @@ assert.deepEqual(manualVerifier.getArgumentCompletions("wa"), []);
 await manualVerifier.handler("status", commandOnlyCtx);
 const commandOnlyStatus = registrations.messages.at(-1);
 assert.equal(commandOnlyStatus.options.triggerTurn, false);
-assert.match(commandOnlyStatus.message.content, /Profile mode: command-only/);
+assert.match(commandOnlyStatus.message.content, /After edits: Off/);
 assert.doesNotMatch(commandOnlyStatus.message.content, /incomplete|Advisor activity|Advisor guidance/);
 
 await manualVerifier.handler("run publisher-registry:check --tier budget", commandOnlyCtx);

@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import packageManifest from "../package.json" with { type: "json" };
-import { isFastVerificationCheck } from "#root/omp-plugin/automatic-selection.js";
+import { isFastVerificationCheck, matchesGlob } from "#root/omp-plugin/automatic-selection.js";
 import { prepareSemanticEvaluation } from "#root/omp-plugin/semantic-evaluations.js";
 import {
   availableTipApplicabilityPath,
@@ -421,27 +421,59 @@ export async function runVerificationCheck(check, cwd, changedPaths, maxSourceBy
   return runVerificationCheckWithRoot(check, cwd, changedPaths, cwd, maxSourceBytes);
 }
 
-export async function runAutomaticBudgetChecks(repositoryRoot, changedPaths, signal) {
+const automaticProjectChecks = ["verifier:project-format", "verifier:project-lint"];
+const automaticCheckTimeoutMs = 30_000;
+
+export async function runAutomaticEditChecks(repositoryRoot, changedPaths, { tier, packageDirectory, signal }) {
   if (changedPaths.length === 0) return [];
 
   const environment = verificationEnvironment(changedPaths);
   environment.OMP_VERIFIER_LINT_CHANGED_FILES_ONLY = "1";
-  const results = await Promise.all(
-    ["verifier:project-format", "verifier:project-lint"].map((id) => {
+  const results = await Promise.all([
+    ...automaticProjectChecks.map((id) => {
       const check = packageManifest.omp.verifications.find((entry) => entry.id === id);
       const entryPath = fileURLToPath(new URL(check.entry, new URL("../", import.meta.url)));
       const lint = id === "verifier:project-lint";
 
-      return executeVerificationCheck(check, repositoryRoot, environment, 30_000, {
+      return executeVerificationCheck(check, repositoryRoot, environment, automaticCheckTimeoutMs, {
         entryPath,
         lintBudgetMs: lint ? 25_000 : undefined,
         hardTimeout: !lint,
         signal,
       });
     }),
-  );
+    ...(tier === "balanced" ? [runBalancedEditChecks(repositoryRoot, changedPaths, packageDirectory, signal)] : []),
+  ]);
 
-  return results.filter((result) => result?.status === "FAIL" || result?.status === "BLOCKED");
+  return results.flat().filter((result) => result?.status === "FAIL" || result?.status === "BLOCKED");
+}
+
+async function runBalancedEditChecks(repositoryRoot, changedPaths, packageDirectory, signal) {
+  const { checks } = await discoverVerificationChecks({ packageDirectory });
+  const runs = [];
+  for (const check of checks) {
+    if (
+      automaticProjectChecks.includes(check.id) ||
+      check.mode === "agentic" ||
+      !withinManualTier(check, "balanced") ||
+      check.recommendedUse === "manual" ||
+      check.executionScope === "changed-lines" ||
+      check.timeoutMs > automaticCheckTimeoutMs ||
+      !check.pathTriggers?.length
+    )
+      continue;
+
+    const matchingPaths = changedPaths.filter((path) =>
+      check.pathTriggers.some((trigger) => matchesGlob(path, trigger)),
+    );
+    if (matchingPaths.length === 0) continue;
+    const environment = verificationEnvironment(matchingPaths);
+    runs.push(
+      executeVerificationCheck(check, repositoryRoot, environment, check.timeoutMs, { hardTimeout: true, signal }),
+    );
+  }
+
+  return Promise.all(runs);
 }
 
 function withinManualTier(check, tier) {

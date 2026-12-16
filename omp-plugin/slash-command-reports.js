@@ -3,25 +3,25 @@ import { legacyModeNotice, projectToolsConsent } from "#root/omp-plugin/verifier
 import packageManifest from "../package.json" with { type: "json" };
 
 export function formatVerifierStatus(status, { automaticChecks, details = false }) {
-  const { mode, modeError, generation, legacyCheckoutMode, manualTier } = status;
-  const lines = [`Profile mode: ${mode ?? "Unavailable"}`];
+  const { mode, modeError, generation, legacyCheckoutMode, manualTier, automaticTier } = status;
+  const lines = [];
+  const automaticLabel = automaticTier === "balanced" ? "Balanced" : "Budget";
 
   if (automaticChecks === "enabled") {
-    lines.push("Automatic checks here: Budget (formatting and lint; no model)");
+    lines.push(
+      `After edits: ${automaticLabel} · ${automaticTier === "balanced" ? "format, lint, and file checks" : "format and lint"}`,
+    );
   } else if (automaticChecks === "unsupported-session") {
-    lines.push("Automatic checks here: Not supported in this type of OMP session.");
+    lines.push(`After edits: Off here (${automaticLabel} needs an interactive OMP session)`);
   } else if (automaticChecks === "no-checkout") {
-    lines.push("Automatic checks here: No usable Git checkout.");
+    lines.push(`After edits: Off here (${automaticLabel} needs a Git checkout)`);
   } else if (automaticChecks === "unresolved") {
-    lines.push("Automatic checks here: Could not resolve the current checkout.");
+    lines.push(`After edits: Unavailable here (could not resolve the Git checkout)`);
   } else {
-    lines.push("Automatic checks: Off");
+    lines.push("After edits: Off");
   }
-  lines.push(
-    `On-demand tier: ${manualTier ?? "Unavailable (set it with /verifier tier)"}`,
-    "Run on demand: /verifier run",
-    "Model review: On demand only",
-  );
+  const manualLabel = manualTier ? manualTier[0].toUpperCase() + manualTier.slice(1) : "tier unavailable";
+  lines.push(`Run now: /verifier run · ${manualLabel}`, "Model review: Never starts automatically");
 
   if (modeError) {
     lines.push("Saved mode unreadable. Use /verifier mode command-only.");
@@ -35,7 +35,7 @@ export function formatVerifierStatus(status, { automaticChecks, details = false 
     return { title: "Verifier status", lines };
   }
 
-  lines.push(`Loaded plugin: ${packageManifest.version}`);
+  lines.push(`Profile mode: ${mode ?? "Unavailable"}`, `Loaded plugin: ${packageManifest.version}`);
   if (modeError) {
     lines.push(`Mode error details: ${modeError.message}`);
   }

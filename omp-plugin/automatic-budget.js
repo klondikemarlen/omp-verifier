@@ -5,7 +5,8 @@ import { deliveryGit, gitFields } from "#root/omp-plugin/delivery-git.js";
 import { formatVerificationResults } from "#root/omp-plugin/reporters.js";
 import { captureVerificationFreshness, revalidateVerificationResult } from "#root/omp-plugin/verification-freshness.js";
 import { readVerifierMode } from "#root/omp-plugin/verifier-mode.js";
-import { runAutomaticBudgetChecks } from "#root/omp-plugin/verifications.js";
+import { runAutomaticEditChecks } from "#root/omp-plugin/verifications.js";
+import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
 
 const WIDGET = "verifier:automatic";
 const MAX_PATHS = 256;
@@ -99,9 +100,9 @@ export function registerAutomaticBudget(pi, agentDir) {
     widgetUi = undefined;
   }
 
-  async function automaticEnabled() {
-    const { mode } = await readVerifierMode(agentDir);
-    return mode === "automatic";
+  async function automaticTier() {
+    const { automaticTier } = await readVerifierMode(agentDir);
+    return automaticTier;
   }
 
   async function drain() {
@@ -115,14 +116,19 @@ export function registerAutomaticBudget(pi, agentDir) {
         const changedPaths = [...paths];
         const scope = { repositoryRoot: projectRoot, changedPaths };
         const freshness = await captureVerificationFreshness(scope);
-        if (!(await automaticEnabled())) {
+        const tier = await automaticTier();
+        if (!tier) {
           if (turn?.projectRoot === projectRoot) clear();
           continue;
         }
         if (job.discarded || queued.has(projectRoot) || shutdown.signal.aborted) continue;
 
-        if (turn?.projectRoot === projectRoot) display(ui, ["Automatic checks: checking formatting and lint…"]);
-        const results = await runAutomaticBudgetChecks(projectRoot, changedPaths, shutdown.signal);
+        if (turn?.projectRoot === projectRoot) display(ui, ["Verifier: checking changed files…"]);
+        const results = await runAutomaticEditChecks(projectRoot, changedPaths, {
+          tier,
+          packageDirectory: runtimePaths(agentDir).packageDirectory,
+          signal: shutdown.signal,
+        });
         if (job.discarded || shutdown.signal.aborted || queued.has(projectRoot) || turn?.projectRoot !== projectRoot)
           continue;
         const observed = { scope, freshness };
@@ -130,18 +136,15 @@ export function registerAutomaticBudget(pi, agentDir) {
           revalidateVerificationResult(observed),
           currentHead(projectRoot),
         ]);
-        const enabled = await automaticEnabled();
+        const currentTier = await automaticTier();
         if (job.discarded || shutdown.signal.aborted || queued.has(projectRoot) || turn?.projectRoot !== projectRoot)
           continue;
-        if (!enabled || !results.length || current !== observed || currentRevision !== head) {
+        if (currentTier !== tier || !results.length || current !== observed || currentRevision !== head) {
           clear();
           continue;
         }
 
-        display(ui, [
-          ...findingLines(results),
-          "Formatting and lint only; project requirements and semantic checks were not assessed.",
-        ]);
+        display(ui, [...findingLines(results), "Automatic checks do not cover required reviews or use a model."]);
       } catch (error) {
         if (
           !job.discarded &&
@@ -166,12 +169,16 @@ export function registerAutomaticBudget(pi, agentDir) {
     const current = { cwd: ctx.cwd, ui: ctx.ui, projectRoot: sameDirectory ? turn.projectRoot : undefined };
     turn = current;
     try {
-      if (!(await automaticEnabled())) {
+      const tier = await automaticTier();
+      if (!tier) {
         if (turn === current) reset();
         return;
       }
-      if (event.reason === "revive" && previous?.before && !previous.ended && sameDirectory) {
-        if (turn === current) turn = previous;
+      if (turn !== current) return;
+      current.tier = tier;
+      if (previous?.tier !== tier) clear();
+      if (event.reason === "revive" && previous?.before && !previous.ended && sameDirectory && previous.tier === tier) {
+        turn = previous;
         return;
       }
 
@@ -189,7 +196,7 @@ export function registerAutomaticBudget(pi, agentDir) {
 
   async function settle(current) {
     const { projectRoot } = current;
-    if (!(await automaticEnabled())) {
+    if (!(await automaticTier())) {
       if (turn === current) reset();
       return;
     }

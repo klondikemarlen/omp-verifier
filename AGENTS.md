@@ -37,6 +37,6 @@ Current scope:
 - `/verifier status` reports shared profile settings and whether automatic checks apply here. `--details` includes the active generation.
 - `/verifier checks` and `/verifier run` expose declared checks. Semantic review requires explicit dispatch.
 - The installed `verifier:project-lint` manifest discovers existing lint tools for JavaScript/TypeScript, Ruby, Go, Python, and Shell. It does not provision tools.
-- Automatic mode is profile-wide and runs formatting and lint after a turn changes files in an eligible Git checkout. It does not run project-required or semantic reviews.
+- Automatic mode is profile-wide. Budget runs formatting and lint after edits in eligible Git checkouts; Balanced also runs applicable bounded file checks. Neither runs project-required or semantic reviews.
 - Startup removes only the retired marked advisor block and unchanged generated guidance. Independent advisors are untouched. OMP owns package install and uninstall.
 - `WATCHDOG.md` remains as a migration template for identifying unchanged legacy guidance, not a customization surface.

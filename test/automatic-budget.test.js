@@ -62,8 +62,8 @@ export default [{ rules: { 'no-undef': 'error' } }];
   const widgets = [];
   const ctx = { cwd, mode: "tui", agent: { kind: "main" }, ui: { setWidget: (_key, lines) => widgets.push(lines) } };
   const agentDir = join(cwd, "node_modules", "verifier-profile");
-  const setMode = (mode) =>
-    verifierModeCommand(mode === "automatic" ? [mode, "--allow-project-tools"] : [mode], agentDir);
+  const setMode = (mode, tier = "budget") =>
+    verifierModeCommand(mode === "automatic" ? [mode, "--allow-project-tools", "--tier", tier] : [mode], agentDir);
   if (automatic) await setMode("automatic");
   registerAutomaticBudget({ on: (event, handler) => events.set(event, handler) }, agentDir);
   t.after(() => events.get("session_shutdown")());
@@ -73,6 +73,7 @@ export default [{ rules: { 'no-undef': 'error' } }];
     file,
     gate,
     widgets,
+    agentDir,
     setMode,
     begin: (overrides) => events.get("before_agent_start")({ reason: "prompt" }, { ...ctx, ...overrides }),
     end: (event = {}, overrides) => events.get("agent_end")(event, { ...ctx, ...overrides }),
@@ -107,7 +108,7 @@ test("when a turn misformats a file, reports only that finding without admitting
   // Assert
   assert.match(
     finding.join("\n"),
-    /FAIL verifier:project-format[\s\S]*answer\.js[\s\S]*requirements and semantic checks were not assessed/,
+    /FAIL verifier:project-format[\s\S]*answer\.js[\s\S]*Automatic checks do not cover required reviews/,
   );
   assert.doesNotMatch(finding.join("\n"), /verifier:project-lint|unrelated/);
   assert.equal(await readFile(project.file, "utf8"), bad);
@@ -223,6 +224,70 @@ test("when the profile turns Automatic on and off, the same session switches wit
   // Assert
   assert.equal(await project.invocations(), 1);
   assert.equal(project.widgets.at(-1), undefined);
+});
+
+test("when an open session switches to Automatic Balanced, adds only eligible checks on matching files", async (t) => {
+  // Arrange
+  const project = await fixture(t);
+  const provider = join(dirname(project.agentDir), "plugins", "node_modules", "sample-verifier");
+  await mkdir(provider, { recursive: true });
+  const check = {
+    label: "Sample",
+    description: "Check the changed JavaScript",
+    entry: "./check.mjs",
+    pathTriggers: ["**/*.js"],
+  };
+  await writeFile(
+    join(provider, "package.json"),
+    JSON.stringify({
+      name: "sample-verifier",
+      omp: {
+        extensions: ["./index.js"],
+        verifications: [
+          { ...check, id: "sample:eligible", cost: "medium" },
+          { ...check, id: "sample:manual", recommendedUse: "manual" },
+          { ...check, id: "sample:high-cost", cost: "high" },
+          { ...check, id: "sample:slow", timeoutMs: 60_000 },
+          { ...check, id: "sample:hunk", executionScope: "changed-lines" },
+          { ...check, id: "sample:unmatched", pathTriggers: ["**/*.rb"] },
+        ],
+      },
+    }),
+  );
+  await writeFile(join(provider, "index.js"), "");
+  await writeFile(
+    join(provider, "check.mjs"),
+    `
+    console.log(JSON.stringify({
+      status: "FAIL",
+      summary: "Sample finding",
+      evidence: JSON.parse(process.env.OMP_VERIFIER_CHANGED_PATHS).join(", "),
+    }));
+  `,
+  );
+
+  // Act
+  await project.begin();
+  await writeFile(project.file, bad);
+  project.end();
+  const budgetWidget = (
+    await until(() => {
+      const lines = project.widgets.at(-1);
+      return lines?.some((line) => line.startsWith("FAIL verifier:project-format")) ? lines : undefined;
+    })
+  ).join("\n");
+  await project.setMode("automatic", "balanced");
+  await project.begin();
+  await writeFile(project.file, good);
+  await writeFile(join(project.cwd, "notes.txt"), "Only JavaScript matches the check.\n");
+  project.end();
+  await until(() => project.widgets.at(-1)?.find((line) => line.startsWith("FAIL sample:eligible")));
+  const balancedWidget = project.widgets.at(-1).join("\n");
+
+  // Assert
+  assert.doesNotMatch(budgetWidget, /sample:/);
+  assert.match(balancedWidget, /FAIL sample:eligible[\s\S]*answer\.js/);
+  assert.doesNotMatch(balancedWidget, /notes\.txt|sample:(?:manual|high-cost|slow|hunk|unmatched)/);
 });
 
 test("when a Git checkout has no applicable formatter or linter, shows no verdict", async (t) => {

@@ -22,7 +22,7 @@ import { formatScopedFinding } from "#root/omp-plugin/verification-progress.js";
 import { readTimingHistory } from "#root/omp-plugin/timing-history.js";
 import { defaultPackageDirectory, discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";
 import { withVerificationRestart } from "#root/omp-plugin/verification-restart.js";
-import { projectToolsConsent, verifierModeCommand } from "#root/omp-plugin/verifier-mode.js";
+import { automaticTiers, projectToolsConsent, verifierModeCommand } from "#root/omp-plugin/verifier-mode.js";
 import { waivedVerificationResult } from "#root/omp-plugin/waived-verification-result.js";
 import {
   runAutomaticVerificationForPaths,
@@ -58,9 +58,11 @@ export function registerVerificationCommands(program) {
     .command("mode [value]")
     .description("Show or set the shared verifier mode")
     .option(projectToolsConsent, "allow Automatic to run project-local tooling in all eligible Git checkouts")
-    .action(async (value, { allowProjectTools }) => {
+    .addOption(new Option("--tier <tier>", "select the tier for automatic edits").choices(automaticTiers))
+    .action(async (value, { allowProjectTools, tier }) => {
       const args = value === undefined ? [] : [value];
       if (allowProjectTools) args.push(projectToolsConsent);
+      if (tier !== undefined) args.push("--tier", tier);
       process.stdout.write(`${await verifierModeCommand(args)}\n`);
     });
 
