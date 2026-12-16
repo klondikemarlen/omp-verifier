@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.72.3 - 2026-12-16
+
+- Show compact check rows, evidence previews, totals, and duration for automatic findings. Clean runs still stay quiet.
+
 ## 1.72.2 - 2026-12-16
 
 - Show a setup blocker when a checkout configures Prettier but has not declared or installed it. Checkouts with no Prettier setup still stay quiet.

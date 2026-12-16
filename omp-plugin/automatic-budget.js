@@ -2,7 +2,7 @@ import { lstat, realpath } from "node:fs/promises";
 import { join } from "node:path";
 
 import { deliveryGit, gitFields } from "#root/omp-plugin/delivery-git.js";
-import { formatVerificationResults } from "#root/omp-plugin/reporters.js";
+import { formatAutomaticEditReport } from "#root/omp-plugin/reporters.js";
 import { captureVerificationFreshness, revalidateVerificationResult } from "#root/omp-plugin/verification-freshness.js";
 import { readVerifierMode } from "#root/omp-plugin/verifier-mode.js";
 import { runAutomaticEditChecks } from "#root/omp-plugin/verifications.js";
@@ -54,16 +54,6 @@ async function changedSince(root, before, after) {
   }
 
   return paths;
-}
-
-function findingLines(results) {
-  return results.flatMap((result) => {
-    const report = result.lintVerdicts
-      ? `${result.status} ${result.id}\n${result.lintVerdicts}`
-      : formatVerificationResults([result]);
-
-    return report.split("\n", 6).map((line) => line.slice(0, 240));
-  });
 }
 
 export function supportsAutomaticChecks(ctx) {
@@ -123,12 +113,14 @@ export function registerAutomaticBudget(pi, agentDir) {
         }
         if (job.discarded || queued.has(projectRoot) || shutdown.signal.aborted) continue;
 
-        if (turn?.projectRoot === projectRoot) display(ui, ["Verifier: checking changed files…"]);
+        if (turn?.projectRoot === projectRoot) display(ui, ["RUN Verifier · checking changed files…"]);
+        const started = performance.now();
         const results = await runAutomaticEditChecks(projectRoot, changedPaths, {
           tier,
           packageDirectory: runtimePaths(agentDir).packageDirectory,
           signal: shutdown.signal,
         });
+        const durationMs = Math.round(performance.now() - started);
         if (job.discarded || shutdown.signal.aborted || queued.has(projectRoot) || turn?.projectRoot !== projectRoot)
           continue;
         const observed = { scope, freshness };
@@ -139,12 +131,12 @@ export function registerAutomaticBudget(pi, agentDir) {
         const currentTier = await automaticTier();
         if (job.discarded || shutdown.signal.aborted || queued.has(projectRoot) || turn?.projectRoot !== projectRoot)
           continue;
-        if (currentTier !== tier || !results.length || current !== observed || currentRevision !== head) {
-          clear();
-          continue;
-        }
-
-        display(ui, [...findingLines(results), "Automatic checks do not cover required reviews or use a model."]);
+        const report =
+          currentTier === tier && current === observed && currentRevision === head
+            ? formatAutomaticEditReport(results, { tier, durationMs, theme: ui.theme })
+            : undefined;
+        if (report) display(ui, report);
+        else clear();
       } catch (error) {
         if (
           !job.discarded &&
