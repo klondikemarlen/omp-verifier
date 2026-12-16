@@ -32,7 +32,14 @@ async function automaticReviewFixture(t, { checks, holdAnswer, pauseHandshake = 
   await writeFile(join(cwd, ".gitignore"), "node_modules/\n");
   await writeFile(join(provider, "index.js"), "");
   await writeFile(join(provider, "standard.md"), "An answer should document its value.\n");
-  for (const { id } of checks) {
+  for (const { id, entry } of checks) {
+    if (entry) {
+      await writeFile(
+        join(provider, entry),
+        `console.log(JSON.stringify({ status: "FAIL", summary: "Explain the value locally." }));\n`,
+      );
+      continue;
+    }
     await writeFile(
       join(provider, `${id.split(":")[1]}.json`),
       JSON.stringify({
@@ -55,8 +62,7 @@ async function automaticReviewFixture(t, { checks, holdAnswer, pauseHandshake = 
           ...check,
           label: check.id,
           description: "Assess a documented answer.",
-          mode: "agentic",
-          contract: `./${check.id.split(":")[1]}.json`,
+          ...(check.entry ? {} : { mode: "agentic", contract: `./${check.id.split(":")[1]}.json` }),
           pathTriggers: ["**/*.txt"],
         })),
       },
@@ -290,10 +296,13 @@ test("when HEAD changes during worker startup, does not send the captured eviden
   assert.equal(await project.calls(), "");
 });
 
-test("when model consent is withdrawn during worker startup, does not send the captured evidence", async (t) => {
+test("when model consent is withdrawn during worker startup, keeps current local feedback without sending source", async (t) => {
   // Arrange
   const project = await automaticReviewFixture(t, {
-    checks: [{ id: "publisher:quick", cost: "low" }],
+    checks: [
+      { id: "publisher:file-check", cost: "low", entry: "./file-check.mjs" },
+      { id: "publisher:quick", cost: "low" },
+    ],
     pauseHandshake: true,
   });
   await project.setMode("balanced", true);
@@ -303,8 +312,12 @@ test("when model consent is withdrawn during worker startup, does not send the c
   // Act
   await project.setMode("balanced");
   await project.releaseHandshake();
-  await project.waitForReviewToClear();
+  const widget = await until(
+    () => project.widgets.at(-1)?.[0].startsWith("FAIL") && project.widgets.at(-1).join("\n"),
+    project.widgets,
+  );
 
   // Assert
+  assert.match(widget, /publisher:file-check[\s\S]*Explain the value locally/);
   assert.equal(await project.calls(), "");
 });

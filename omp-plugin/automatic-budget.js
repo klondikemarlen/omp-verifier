@@ -129,20 +129,14 @@ export function registerAutomaticBudget(pi, agentDir) {
           signal: shutdown.signal,
         });
         const observed = { scope, freshness };
-        async function canPublish(requireModel = false) {
-          if (outdated()) return false;
+        async function currentMode() {
+          if (outdated()) return;
           const [current, revision, mode] = await Promise.all([
             revalidateVerificationResult(observed),
             currentHead(projectRoot),
             readVerifierMode(agentDir),
           ]);
-          return (
-            !outdated() &&
-            mode.automaticTier === tier &&
-            current === observed &&
-            revision === head &&
-            (!requireModel || mode.modelReview)
-          );
+          if (!outdated() && mode.automaticTier === tier && current === observed && revision === head) return mode;
         }
 
         const report = () =>
@@ -151,7 +145,7 @@ export function registerAutomaticBudget(pi, agentDir) {
             durationMs: Math.round(performance.now() - started),
             theme: ui.theme,
           });
-        if (!(await canPublish())) {
+        if (!(await currentMode())) {
           if (!outdated()) clear();
           continue;
         }
@@ -159,7 +153,7 @@ export function registerAutomaticBudget(pi, agentDir) {
         if (deterministic) display(ui, deterministic);
         else clear();
         if (!modelReview || tier !== "balanced") continue;
-        const canShareEvidence = () => canPublish(true);
+        const canShareEvidence = async () => (await currentMode())?.modelReview === true;
         const finding = await runAutomaticModelReview({
           repositoryRoot: projectRoot,
           changedPaths,
@@ -171,11 +165,12 @@ export function registerAutomaticBudget(pi, agentDir) {
             if (!outdated()) display(ui, [`RUN Verifier · reviewing ${label}…`, ...(deterministic ?? [])]);
           },
         });
-        if (!(await canShareEvidence())) {
+        const current = await currentMode();
+        if (!current) {
           if (!outdated()) clear();
           continue;
         }
-        if (finding) results.push(finding);
+        if (finding && current.modelReview) results.push(finding);
         const combined = report();
         if (combined) display(ui, combined);
         else clear();
