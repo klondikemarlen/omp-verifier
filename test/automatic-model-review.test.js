@@ -18,7 +18,7 @@ async function until(read, widgets) {
   assert.fail(`Automatic review did not reach the expected state: ${JSON.stringify(widgets)}`);
 }
 
-async function automaticReviewFixture(t, { delayFirst = false } = {}) {
+async function automaticReviewFixture(t, { checks, holdAnswer }) {
   const cwd = await projectFixture(t);
   const state = join(cwd, "node_modules");
   const agentDir = join(state, "profile");
@@ -29,13 +29,6 @@ async function automaticReviewFixture(t, { delayFirst = false } = {}) {
   await writeFile(join(cwd, ".gitignore"), "node_modules/\n");
   await writeFile(join(provider, "index.js"), "");
   await writeFile(join(provider, "standard.md"), "An answer should document its value.\n");
-  const checks = [
-    { id: "publisher:expensive", cost: "high" },
-    { id: "publisher:manual", cost: "low", recommendedUse: "manual" },
-    { id: "publisher:unlabeled" },
-    { id: "publisher:quick", cost: "low" },
-    { id: "publisher:second", cost: "low" },
-  ];
   for (const { id } of checks) {
     await writeFile(
       join(provider, `${id.split(":")[1]}.json`),
@@ -75,10 +68,8 @@ const fs = require('node:fs');
 const readline = require('node:readline');
 const calls = ${JSON.stringify(calls)};
 let assessment;
-let cancelled;
 process.on('SIGTERM', () => {
   fs.appendFileSync(calls, 'cancelled\\n');
-  cancelled = true;
   process.exit(0);
 });
 for (const flag of ['--no-tools', '--no-skills', '--no-context-files', '--no-session', '--model=fixture/quick:low']) {
@@ -91,20 +82,19 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   if (type === 'set_event_filter') reply();
   if (type === 'prompt') {
     const packet = JSON.parse(message.slice(message.indexOf('\\n') + 1));
-    const first = !fs.existsSync(calls);
-    fs.appendFileSync(calls, packet.standard.gold + '\\n');
-      if (first && ${delayFirst}) {
-        setTimeout(() => process.exit(91), 4_000).unref();
-        return;
-      }
     const record = packet.context.changedCode.find(({path}) => path === 'answer.txt');
     const quote = record.content.split('\\n')[0];
+    fs.appendFileSync(calls, packet.standard.gold + '\\n');
+    if (quote === ${JSON.stringify(holdAnswer)}) {
+      setTimeout(() => process.exit(91), 4_000).unref();
+      return;
+    }
     assessment = {
       requestId: packet.requestId, status: 'FAIL', summary: quote, rationale: 'The value is unexplained.',
       citations: [{ path: 'answer.txt', line: 1, quote }],
       findings: [{ path: 'answer.txt', summary: 'Explain the answer.' }],
     };
-    if (!cancelled) console.log(JSON.stringify({ type: 'prompt_result', id, status: 'completed', agentInvoked: true, sessionSettled: true }));
+    console.log(JSON.stringify({ type: 'prompt_result', id, status: 'completed', agentInvoked: true, sessionSettled: true }));
   }
   if (type === 'get_last_assistant_text') reply({ text: JSON.stringify(assessment) });
 });
@@ -150,7 +140,15 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
 
 test("when Balanced consents to model review, only the first eligible low-cost check runs after an edit", async (t) => {
   // Arrange
-  const project = await automaticReviewFixture(t);
+  const project = await automaticReviewFixture(t, {
+    checks: [
+      { id: "publisher:expensive", cost: "high" },
+      { id: "publisher:manual", cost: "low", recommendedUse: "manual" },
+      { id: "publisher:unlabeled" },
+      { id: "publisher:quick", cost: "low" },
+      { id: "publisher:second", cost: "low" },
+    ],
+  });
   await project.setMode("budget");
 
   // Act
@@ -175,9 +173,13 @@ test("when Balanced consents to model review, only the first eligible low-cost c
 
 test("when a second edit arrives during model review, cancels the older worker and publishes only current feedback", async (t) => {
   // Arrange
-  const project = await automaticReviewFixture(t, { delayFirst: true });
+  const oldAnswer = "Old answer";
+  const project = await automaticReviewFixture(t, {
+    checks: [{ id: "publisher:quick", cost: "low" }],
+    holdAnswer: oldAnswer,
+  });
   await project.setMode("balanced", true);
-  await project.edit("Old answer");
+  await project.edit(oldAnswer);
   await until(() => project.calls(), project.widgets);
 
   // Act

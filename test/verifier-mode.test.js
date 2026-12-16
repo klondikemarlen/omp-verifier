@@ -117,6 +117,23 @@ test("when upgrading an advisor profile, removes only the marked roster entry an
   assert.doesNotMatch(status, /WATCHDOG|Global advisors:|Project advisors:|Advisor guidance:/);
 });
 
+test("when upgrading exact generated advisor guidance, removes the retired prompt", async (context) => {
+  // Arrange
+  const local = await profile(context);
+  const retiredPrompt = await readFile(new URL("./fixtures/retired-verifier-watchdog.txt", import.meta.url), "utf8");
+  await mkdir(join(local.agentDir, "verifier"), { recursive: true, mode: 0o700 });
+  await writeFile(
+    local.guidance,
+    retiredPrompt.replaceAll("{{OMP_VERIFIER_CLI}}", () => `'${local.launcher}'`),
+  );
+
+  // Act
+  await loadVerifierCommand(local.agentDir);
+
+  // Assert
+  await assert.rejects(readFile(local.guidance), { code: "ENOENT" });
+});
+
 test("when global Automatic is enabled, already-open sessions share mode and tier across Git checkouts", async (context) => {
   // Arrange
   const local = await profile(context);

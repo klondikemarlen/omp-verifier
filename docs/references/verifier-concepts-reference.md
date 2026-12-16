@@ -182,9 +182,9 @@ The public commands are:
 /verifier run <check-id...>
 ```
 
-Verifier itself declares the project-lint manifest. An isolated package directory without compatible manifests reports no usable checks from `/verifier checks` and `BLOCKED` from `/verifier run`. Installed checks with no applicable work produce no verdict (an empty array in the CLI). Advisor setup and cleanup are independent of check availability.
+Verifier itself declares the project-lint manifest. An isolated package directory without compatible manifests reports no usable checks from `/verifier checks` and `BLOCKED` from `/verifier run`. Installed checks with no applicable work produce no verdict (an empty array in the CLI).
 
-The packaged CLI also exposes `checks` and `verify [<check-id>...]` to the `bash`-only advisor. By default, `checks` returns a JSON object with public check metadata (`id`, `label`, `description`, optional `pathTriggers`) and `blockedResults`; it does not execute entries. `verify` returns the existing result array, shares manual execution with `/verifier run`, and runs only exact requested IDs when supplied. Both commands also support `--reporter text`. The model selects named checks only for explicit applicable requirements, not as a catch-all review substitute.
+The CLI exposes `checks` and `verify [<check-id>...]` for people and automation. By default, `checks` returns a JSON object with public check metadata (`id`, `label`, `description`, optional `pathTriggers`) and `blockedResults`; it does not execute entries. `verify` returns a result array, shares manual execution with `/verifier run`, and runs only exact requested IDs when supplied. Both commands also support `--reporter text`.
 
 ## Request Intent and Proof Reuse
 

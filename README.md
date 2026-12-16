@@ -1,6 +1,6 @@
 # OMP Verifier
 
-Run verification on demand with `/verifier run` or `omp-verifier verify`. Enable automatic checks across your OMP profile without calling a model.
+Run verification on demand with `/verifier run` or `omp-verifier verify`, or enable automatic checks across your OMP profile. Budget uses no model; Balanced can add bounded model feedback.
 
 ## Documentation
 
@@ -9,7 +9,7 @@ Run verification on demand with `/verifier run` or `omp-verifier verify`. Enable
 
 ## Scope
 
-Verification contracts come from installed providers and project configuration. Semantic review is explicit and assesses the supplied standard against current evidence. Verifier does not install a background advisor or change model settings. Silence is not proof a check ran; a missing prerequisite is `BLOCKED`, not approval.
+Verification contracts come from installed providers and project configuration. Model reviews assess a supplied standard against current evidence. Automatic model feedback requires opt-in and does not replace explicit delivery review. Verifier does not install a background advisor or change model settings. Silence is not proof a check ran; a missing prerequisite is `BLOCKED`, not approval.
 
 ## Install and uninstall
 
@@ -228,7 +228,7 @@ The on-demand reviewer assesses the complete current scope against the provider'
 If every semantic check is reading the same project manual, you can mark it as reference material in the repository-root `.omp-verifier.json`:
 
 ```json
-{ "review": { "referenceGuides": ["README.md", "WATCHDOG.md"] } }
+{ "review": { "referenceGuides": ["README.md", "CONTRIBUTING.md"] } }
 ```
 
 List exact paths to manuals reviewers should consult as needed, not instructions that govern every change. Reviewers can retrieve material sections with `review --context`; changes to the manual itself remain in scope. Projects without this setting need no migration.
