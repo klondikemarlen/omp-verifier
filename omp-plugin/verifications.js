@@ -542,8 +542,12 @@ export async function runInstalledVerificationChecks({
   maxSourceBytes,
   waiver,
   tier,
+  reportLabels,
 }) {
   const { checks, blockedResults } = await discoverVerificationChecks({ packageDirectory });
+  if (reportLabels) {
+    for (const { id, label } of checks) reportLabels.set(id, label);
+  }
   const selectedBlocked =
     ids.length === 0 ? blockedResults : blockedResults.filter((result) => ids.includes(result.id));
   const checkResults = await runVerificationChecks(checks, cwd, ids, maxSourceBytes, waiver, tier);

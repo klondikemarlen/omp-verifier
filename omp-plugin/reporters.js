@@ -94,6 +94,61 @@ export function formatVerificationResults(results) {
   return results.map(formatVerificationResult).join("\n\n");
 }
 
+const checkStatuses = new Map([
+  ["FAIL", { icon: "×", total: "failed", color: "error" }],
+  ["BLOCKED", { icon: "!", total: "blocked", color: "warning" }],
+  ["PENDING", { icon: "❯", total: "pending" }],
+  ["SUPERSEDED", { icon: "↻", total: "superseded" }],
+  ["WAIVED", { icon: "–", total: "waived" }],
+  ["SUPPRESSED", { icon: "–", total: "not run" }],
+  ["N/A", { icon: "–", total: "not applicable" }],
+  ["PASS", { icon: "✓", total: "passed", color: "success" }],
+]);
+
+function checkRow(status, label, theme) {
+  const { icon = "?", color } = checkStatuses.get(status) ?? {};
+  const indicator = `${icon} ${status}`;
+  const styled = theme && color ? theme.fg(color, indicator) : indicator;
+  return `${styled} ${stripVTControlCharacters(label).replace(/[\r\n]+/g, " ")}`;
+}
+
+function appendCheckTotals(lines, results, durationMs, { theme, failuresOnly } = {}) {
+  const counts = new Map();
+  for (const { status } of results) counts.set(status, (counts.get(status) ?? 0) + 1);
+
+  const totals = [];
+  for (const [status, { total, color }] of checkStatuses) {
+    const count = counts.get(status);
+    if (!count) continue;
+    const text = `${count} ${total}`;
+    totals.push(theme && color ? theme.fg(color, text) : text);
+    counts.delete(status);
+  }
+  for (const [status, count] of counts) totals.push(`${count} ${status.toLowerCase()}`);
+
+  const caption = failuresOnly ? "   Shown" : "  Checks";
+  lines.push("", `${caption}  ${totals.join(" | ")} (${results.length})`, `Duration  ${formatDuration(durationMs)}`);
+}
+
+export function formatOnDemandReport(results, { tier, labels, durationMs, failuresOnly }) {
+  if (!results.length) return "";
+
+  const heading = tier ? `On demand · ${tier[0].toUpperCase()}${tier.slice(1)}` : "On demand";
+  const lines = [`Verifier · ${heading}`, ""];
+  for (const result of results) {
+    const label = labels.get(result.id);
+    const name = label && label !== result.id ? `${label} (${result.id})` : result.id;
+    const row = checkRow(result.status, name);
+    const summary = result.status === "PASS" ? stripVTControlCharacters(result.summary).split(/\r\n?|\n/, 1)[0] : "";
+    lines.push(summary ? `${row} — ${summary}` : row);
+  }
+
+  const details = results.filter((result) => result.status !== "PASS" || result.evaluation);
+  if (details.length) lines.push("", "Check details", "", formatVerificationResults(details));
+  appendCheckTotals(lines, results, durationMs, { failuresOnly });
+  return lines.join("\n");
+}
+
 const MAX_AUTOMATIC_SECTIONS = 3;
 const MAX_AUTOMATIC_LINE = 120;
 
@@ -130,9 +185,7 @@ export function formatAutomaticEditReport(results, { tier, durationMs, theme }) 
   const visibleFailures = failed.slice(0, MAX_AUTOMATIC_SECTIONS - Number(blocked.length > 0));
   const visibleBlockers = blocked.slice(0, MAX_AUTOMATIC_SECTIONS - visibleFailures.length);
   for (const result of [...visibleFailures, ...visibleBlockers]) {
-    const indicator = result.status === "FAIL" ? paint("error", "× FAIL") : paint("warning", "! BLOCKED");
-    const label = stripVTControlCharacters(result.label ?? result.id).replace(/[\r\n]+/g, " ");
-    lines.push("", `${indicator} ${label}`);
+    lines.push("", checkRow(result.status, result.label ?? result.id, theme));
     if (result.lintVerdicts) {
       appendAutomaticPreview(lines, result.lintVerdicts, 4);
     } else {
@@ -144,12 +197,7 @@ export function formatAutomaticEditReport(results, { tier, durationMs, theme }) 
   const hidden = attention - visibleFailures.length - visibleBlockers.length;
   if (hidden) lines.push("", `${hidden} more ${hidden === 1 ? "check needs" : "checks need"} attention`);
 
-  const passed = results.length - attention;
-  const totals = [];
-  if (failed.length) totals.push(paint("error", `${failed.length} failed`));
-  if (blocked.length) totals.push(paint("warning", `${blocked.length} blocked`));
-  if (passed) totals.push(paint("success", `${passed} passed`));
-  lines.push("", `  Checks  ${totals.join(" | ")} (${results.length})`, `Duration  ${formatDuration(durationMs)}`);
+  appendCheckTotals(lines, results, durationMs, { theme });
   return lines;
 }
 

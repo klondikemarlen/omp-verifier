@@ -10,7 +10,7 @@ import createVerifierCommandUsage from "#root/omp-plugin/create-verifier-command
 import { formatSemanticDiagnostics } from "#root/omp-plugin/format-semantic-diagnostics.js";
 import { collectGlobalVerifierStatus, installGlobalVerifier } from "#root/omp-plugin/global-verifier.js";
 import { manualTierCommand, manualTiers } from "#root/omp-plugin/manual-tier.js";
-import { formatVerificationResults } from "#root/omp-plugin/reporters.js";
+import { formatOnDemandReport, formatVerificationResults } from "#root/omp-plugin/reporters.js";
 import {
   registerVerifierStatusReport,
   showVerifierStatusReport,
@@ -139,14 +139,17 @@ function verificationReport(output, args) {
 }
 
 async function buildVerification(cwd, ids, packageDirectory) {
+  const startedAt = performance.now();
+  const labels = new Map();
   const results = await timeVerificationRun(cwd, "verify", () =>
     runInstalledVerificationChecks({
       cwd,
       ids,
       packageDirectory,
+      reportLabels: labels,
     }),
   );
-  return formatVerificationResults(results);
+  return formatOnDemandReport(results, { labels, durationMs: Math.round(performance.now() - startedAt) });
 }
 
 async function showDemo(ctx) {

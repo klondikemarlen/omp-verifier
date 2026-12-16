@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.72.4 - 2026-12-16
+
+- Match on-demand terminal output to the automatic reporter: check rows, separate evidence, outcome totals, and elapsed time. JSON and semantic review pages are unchanged.
+
 ## 1.72.3 - 2026-12-16
 
 - Show compact check rows, evidence previews, totals, and duration for automatic findings. Clean runs still stay quiet.
