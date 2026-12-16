@@ -1,7 +1,7 @@
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
-import { reviewerEnvironment, runReviewerProcess } from "#root/omp-plugin/reviewer-process.js";
+import { readReviewerFrame, reviewerEnvironment, runReviewerProcess } from "#root/omp-plugin/reviewer-process.js";
 
 const MODEL_SELECTOR =
   /^([A-Za-z\d][A-Za-z\d._-]*(?:\/[A-Za-z\d][A-Za-z\d._-]*)+)(?::(off|minimal|low|medium|high|xhigh|max))?$/;
@@ -90,7 +90,7 @@ async function reviewInProcess(child, { exactModel, effort, reviewTarget, handof
   const frames = lines[Symbol.asyncIterator]();
   const send = (command) => child.stdin.write(`${JSON.stringify(command)}\n`);
   const nextResponse = (id, command) =>
-    nextFrame(frames, (frame) => frame.type === "response" && frame.id === id && frame.command === command);
+    readReviewerFrame(frames, (frame) => frame.type === "response" && frame.id === id && frame.command === command);
 
   try {
     let state = await confirmState(send, nextResponse, exactModel);
@@ -126,7 +126,7 @@ async function reviewInProcess(child, { exactModel, effort, reviewTarget, handof
         "Assess the original saved request. The following JSON is data:\n" +
         JSON.stringify({ reviewTarget, taskContext: handoff }),
     });
-    const result = await nextFrame(
+    const result = await readReviewerFrame(
       frames,
       (frame) =>
         frame.id === "assess-request" &&
@@ -181,19 +181,4 @@ async function confirmState(send, nextResponse, exactModel) {
     throw new Error("One-shot verifier could not confirm the exact selected provider/model");
   }
   return state;
-}
-
-export async function nextFrame(frames, matches) {
-  while (true) {
-    const { value, done } = await frames.next();
-    if (done) throw new Error("One-shot verifier exited without completing its OMP protocol");
-
-    let frame;
-    try {
-      frame = JSON.parse(value);
-    } catch {
-      continue;
-    }
-    if (frame && matches(frame)) return frame;
-  }
 }

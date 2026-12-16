@@ -127,6 +127,21 @@ export async function runReviewerProcess({
   });
 }
 
+export async function readReviewerFrame(frames, matches) {
+  while (true) {
+    const { value, done } = await frames.next();
+    if (done) throw new Error("Reviewer exited without completing its OMP protocol");
+
+    let frame;
+    try {
+      frame = JSON.parse(value);
+    } catch {
+      continue;
+    }
+    if (frame && matches(frame)) return frame;
+  }
+}
+
 export function reviewerEnvironment() {
   const env = { ...process.env };
   for (const key of Object.keys(env)) {

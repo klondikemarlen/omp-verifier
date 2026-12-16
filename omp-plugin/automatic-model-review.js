@@ -2,8 +2,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
 import { matchesGlob } from "#root/omp-plugin/automatic-selection.js";
-import { nextFrame } from "#root/omp-plugin/one-shot-reviewer-process.js";
-import { reviewerEnvironment, runReviewerProcess } from "#root/omp-plugin/reviewer-process.js";
+import { readReviewerFrame, reviewerEnvironment, runReviewerProcess } from "#root/omp-plugin/reviewer-process.js";
 import { captureEditReview } from "#root/omp-plugin/semantic-evaluations.js";
 import { discoverAutomaticVerification } from "#root/omp-plugin/verification-catalog.js";
 
@@ -119,7 +118,7 @@ async function requestAssessment({ cwd, model, packet, signal }) {
       const send = (command) => child.stdin.write(`${JSON.stringify(command)}\n`);
       async function request(type) {
         send({ type, id: type });
-        const frame = await nextFrame(frames, (event) => event.type === "response" && event.id === type);
+        const frame = await readReviewerFrame(frames, (event) => event.type === "response" && event.id === type);
         if (!frame.success) throw new Error(`OMP could not complete ${type}`);
         return frame.data;
       }
@@ -137,10 +136,10 @@ async function requestAssessment({ cwd, model, packet, signal }) {
           throw new Error("The lightweight model needs a configured thinking dialect before it can run without probes");
         }
         send({ type: "set_event_filter", id: "quiet", events: [] });
-        const filter = await nextFrame(frames, (event) => event.type === "response" && event.id === "quiet");
+        const filter = await readReviewerFrame(frames, (event) => event.type === "response" && event.id === "quiet");
         if (!filter.success) throw new Error("OMP could not isolate the review response");
         send({ type: "prompt", id: "automatic-review", message: `Assess this evidence:\n${packet}` });
-        const result = await nextFrame(
+        const result = await readReviewerFrame(
           frames,
           (event) => event.type === "prompt_result" && event.id === "automatic-review",
         );
