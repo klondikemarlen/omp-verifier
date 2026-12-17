@@ -3,7 +3,6 @@ import { InvalidArgumentError, Option } from "commander";
 import { addReportingOptions, parseLintBudget, parseWholeNumber } from "#root/bin/cli-options.js";
 import { writeJson, writeResults } from "#root/bin/cli-output.js";
 import { addAssessmentOptions, reportSelectedChecks } from "#root/bin/one-shot-assessment.js";
-import { addRequestOption, resolveVerificationInvocation } from "#root/bin/request-invocation.js";
 import { formatRunTimings, formatVerificationInventory } from "#root/omp-plugin/reporters.js";
 import { explainReviewWait, formatReviewWait } from "#root/omp-plugin/review-wait-report.js";
 import { isVerificationRuleId } from "#root/omp-plugin/manual-run-arguments.js";
@@ -32,7 +31,6 @@ import {
   verifierTierCommand,
   verifierTiers,
 } from "#root/omp-plugin/verifier-mode.js";
-import { waivedVerificationResult } from "#root/omp-plugin/waived-verification-result.js";
 import {
   runAutomaticVerificationForPaths,
   runCurrentAutomaticVerification,
@@ -95,17 +93,11 @@ export function registerVerificationCommands(program) {
     .addHelpText("after", "\nWithout a target, verify draft changes if present, otherwise the latest commit.");
   addManualVerificationOptions(run).action(runChecks);
 
-  const verify = program
-    .command("verify [check-id...]")
-    .description("Verify draft changes or the latest commit, or explicitly run named checks");
-  addManualVerificationOptions(verify).action(verifyChecks);
-
   const lint = program
     .command("lint <changed-path...>")
     .description("Run existing project lint tooling with an explicit time budget")
     .option("--fresh", freshDescription)
     .requiredOption("--budget-ms <milliseconds>", "execution budget (1–600000)", parseLintBudget);
-  addRequestOption(lint);
   addReportingOptions(lint, {
     failuresOnly: true,
   }).action(lintPaths);
@@ -126,7 +118,7 @@ export function registerVerificationCommands(program) {
     .option("--target-branch <name>", "identify the exact GitHub PR target for tip scope or prior test evidence")
     .option("--final-review", "review cumulative PR hunks instead of just the tip commit; requires --base")
     .option("--whole-file <path...>", "include unchanged lines in these selected PR files for cleanup; requires --base")
-    .option("--full", "select all applicable checks without widening the source scope; requires --request")
+    .option("--full", "select all applicable checks without widening the source scope")
     .option(
       "--lint-budget-ms <milliseconds>",
       "shared project lint budget (1–600000); requires --full",
@@ -135,7 +127,6 @@ export function registerVerificationCommands(program) {
     .option("--closeout <receipt.json>", "also verify declared final resource dispositions")
     .option("--max-source-bytes <bytes>", "source capture budget (16000–256000)", parseSourceByteLimit);
   addAssessmentOptions(automatic);
-  addRequestOption(automatic);
   addReportingOptions(automatic, {
     failuresOnly: true,
   }).action(verifyAutomatic);
@@ -148,7 +139,6 @@ function addManualVerificationOptions(command) {
     .option("--fresh", freshDescription)
     .option("--max-source-bytes <bytes>", "source capture budget (16000–256000)", parseSourceByteLimit);
   addAssessmentOptions(command);
-  addRequestOption(command);
   return addReportingOptions(command, { failuresOnly: true });
 }
 
@@ -216,8 +206,6 @@ async function listChecks(options) {
 function runRestartableCommand(command, scope, options, execute, progress) {
   const cwd = process.cwd();
   const run = () => {
-    if (scope.waiver) return execute();
-
     return withVerificationRestart(
       {
         cwd,
@@ -233,65 +221,31 @@ function runRestartableCommand(command, scope, options, execute, progress) {
   return timeVerificationRun(cwd, command, run, progress);
 }
 
-function runChecks(selectors, options) {
-  // Existing /verifier run invocations can still name one or more checks positionally.
-  if (selectors.length > 0 && selectors.every(isVerificationRuleId)) {
-    if (options.rule !== undefined) throw new Error("Use positional check IDs or --rule, not both");
-    return verifyChecks(selectors, options);
-  }
-
+async function runChecks(selectors, options) {
+  if (selectors.some(isVerificationRuleId)) throw new Error("Use --rule=provider:id instead of a positional check ID");
   if (selectors.length > 1) throw new Error("Run accepts one target: latest, a commit hash, or a quoted file path");
   const [target] = selectors;
   if (target === "") throw new Error("Run target cannot be empty");
   if (target !== undefined && options.worktree) throw new Error("--worktree cannot be combined with a run target");
 
-  const ids = options.rule ? [options.rule] : [];
-  return reportManualVerification(ids, options, { targeted: true, target, allApplicable: true });
-}
-
-function verifyChecks(ids, options) {
-  const targeted = ids.length === 0 && !options.worktree;
-  return reportManualVerification(ids, options, { targeted });
-}
-
-async function reportManualVerification(ids, options, { targeted, target, allApplicable }) {
   const startedAt = performance.now();
   if (options.handoff && !options.model) throw new Error("--handoff requires --model");
   const tier = options.tier ?? (await readVerifierMode()).tier;
   if (tier === "budget" && options.model) throw new Error("Budget verification cannot use --model");
-  if (tier === "balanced") {
-    if (ids.length > 1) throw new Error("Balanced verification accepts at most one named check");
-    if (ids.length === 0 && options.model && !allApplicable) {
-      throw new Error("Balanced verification requires a named check with --model");
-    }
-  }
-
   const maxSourceBytes = options.maxSourceBytes ?? (tier === "quality" ? 64_000 : undefined);
 
   const onDemandReport = options.reporter === "text" ? { tier, startedAt, labels: new Map() } : undefined;
   const reportOptions = onDemandReport ? { ...options, onDemandReport } : options;
-  let gateId;
-  if (ids.length === 1) gateId = ids[0];
-  const { result, waiver } = await resolveVerificationInvocation(options.request, gateId);
-  if (result) {
-    await writeResults([result], reportOptions);
-    return;
-  }
-
   async function execute(cwd, resolvedTarget) {
     const selection = {
-      targeted,
       target: resolvedTarget,
-      ids,
+      rule: options.rule,
       worktreeOnly: options.worktree,
       tier,
-      allApplicable,
       model: options.model,
       maxSourceBytes,
-      waiver,
     };
-    const scope = { ...selection, request: options.request };
-    const results = await runRestartableCommand("verify", scope, options, () =>
+    const results = await runRestartableCommand("run", selection, options, () =>
       runInstalledVerificationChecks({
         cwd,
         ...selection,
@@ -299,21 +253,13 @@ async function reportManualVerification(ids, options, { targeted, target, allApp
         fresh: options.fresh,
       }),
     );
-    await reportSelectedChecks(results, { ...reportOptions, cwd }, waiver);
+    await reportSelectedChecks(results, { ...reportOptions, cwd });
   }
 
-  if (targeted) return withRunTarget(process.cwd(), target, execute);
-
-  return execute(process.cwd());
+  return withRunTarget(process.cwd(), target, execute);
 }
 
 async function lintPaths(paths, options) {
-  const { result } = await resolveVerificationInvocation(options.request, "verifier:project-lint");
-  if (result) {
-    await writeResults([result], options);
-    return;
-  }
-
   const cwd = process.cwd();
   const scope = {
     paths,
@@ -347,7 +293,6 @@ async function lintResults(cwd, paths, budgetMs) {
 async function verifyAutomatic(paths, options) {
   if (options.handoff && !options.model) throw new Error("--handoff requires --model");
   if (options.pullRequest && !options.model) throw new Error("--pull-request requires --model");
-  if (options.full && options.request === undefined) throw new Error("--full requires --request");
   if (options.lintBudgetMs !== undefined && !options.full) {
     throw new Error("--lint-budget-ms requires --full");
   }
@@ -357,38 +302,18 @@ async function verifyAutomatic(paths, options) {
     throw new Error("--whole-file requires --base and exact paths in the PR");
   }
   if (options.finalReview && options.base === undefined) throw new Error("--final-review requires --base");
-  if (options.wholeFile && (options.request || options.finalReview)) {
+  if (options.wholeFile && options.finalReview) {
     throw new Error("--whole-file is for explicit manual cleanup, not a commit or final PR review");
   }
-  if (options.finalReview && paths.length && !options.request) {
+  if (options.finalReview && paths.length) {
     throw new Error("--final-review checks committed PR hunks; omit manual draft paths");
-  }
-
-  let gateId;
-  if (options.closeout !== undefined && !options.worktree && paths.length === 0 && options.base === undefined) {
-    gateId = "verifier:resource-closeout";
-  }
-  const { intent, result, waiver } = await resolveVerificationInvocation(options.request, gateId, {
-    allowWholeRunWaiver: options.closeout === undefined,
-    invalidNextCheck:
-      "Use the active request's host-injected handle and explicit scope. For full PR verification: automatic --request <current-handle> --full --base <actual-PR-base> <changed-path...>.",
-  });
-  if (result) {
-    await writeResults([result], options);
-    return;
   }
 
   let priorReview;
   if (options.finalReview && !options.fresh && options.githubPr && options.targetBranch) {
     priorReview = { pullRequest: options.githubPr, targetBranch: options.targetBranch };
   }
-  let selectedPaths = paths;
-  if (options.base !== undefined && intent) {
-    // Host-supplied paths describe the transcript; they do not authorize a draft audit.
-    selectedPaths = [];
-  } else if (options.wholeFile) {
-    selectedPaths = [...paths, ...options.wholeFile];
-  }
+  const selectedPaths = options.wholeFile ? [...paths, ...options.wholeFile] : paths;
 
   let githubPr;
   if (options.base && !selectedPaths.length && !options.wholeFile && !options.full && !options.finalReview) {
@@ -412,19 +337,17 @@ async function verifyAutomatic(paths, options) {
     priorReview,
     finalReview: options.finalReview,
     wholeFile: options.wholeFile,
-    request: options.request,
     full: options.full,
     lintBudgetMs: options.lintBudgetMs,
     closeout: options.closeout,
     maxSourceBytes: options.maxSourceBytes,
-    waiver,
   };
   const results = await runRestartableCommand(
     "automatic",
     scope,
     options,
     () =>
-      automaticResults(cwd, selectedPaths, options, intent, waiver, {
+      automaticResults(cwd, selectedPaths, options, {
         githubPr,
         tipTargetBranch,
         priorReview,
@@ -432,7 +355,7 @@ async function verifyAutomatic(paths, options) {
       }),
     progress,
   );
-  await reportSelectedChecks(results, options, waiver);
+  await reportSelectedChecks(results, options);
 }
 
 function createAutomaticProgress() {
@@ -518,45 +441,28 @@ function createAutomaticProgress() {
 }
 
 // Path/whole-file selectors on a direct invocation are a manual audit, not published review.
-function deliveryReviewScope(options, intent, paths) {
+function deliveryReviewScope(options, paths) {
   if (options.base === undefined) return;
   if (options.finalReview) return "final";
-  if (intent || (!paths.length && !options.wholeFile)) return "commit";
+  if (!paths.length && !options.wholeFile) return "commit";
 }
 
-async function automaticResults(
-  cwd,
-  paths,
-  options,
-  intent,
-  waiver,
-  { githubPr, tipTargetBranch, priorReview, publishResult },
-) {
-  let selectionReason = intent?.selectionReason ?? "manual-automatic";
-  if (options.finalReview) selectionReason = "full-delivery";
-  else if (intent?.selectionReason === "explicit-work-level") selectionReason = `explicit-${intent.level}`;
-
+async function automaticResults(cwd, paths, options, { githubPr, tipTargetBranch, priorReview, publishResult }) {
   const verification = {
     cwd,
     maxSourceBytes: options.maxSourceBytes,
     lintBudgetMs: options.lintBudgetMs,
     full: options.full,
     fresh: options.fresh,
-    workLevel: options.full || options.finalReview ? "normal" : intent?.level,
-    reuseExisting: !options.fresh && !options.full && !options.finalReview && intent?.level === "normal",
-    selectionReason,
-    waiver,
+    reuseExisting: !options.fresh && !options.full && !options.finalReview,
+    selectionReason: options.finalReview ? "full-delivery" : "manual-automatic",
     publishResult,
   };
   let results = [];
-  if (waiver?.id === "verification" && (options.worktree || paths.length > 0 || options.base !== undefined)) {
-    results.push(waivedVerificationResult(waiver));
-  } else if (options.worktree) {
+  if (options.worktree) {
     results = await runCurrentAutomaticVerification(verification);
   } else if (paths.length > 0 || options.base !== undefined) {
-    const reviewScope = deliveryReviewScope(options, intent, paths);
-    const fastOnly =
-      reviewScope === "commit" && intent?.level === "normal" && !options.full && options.maxSourceBytes === undefined;
+    const reviewScope = deliveryReviewScope(options, paths);
     results = await runAutomaticVerificationForPaths({
       ...verification,
       changedPaths: paths,
@@ -565,27 +471,22 @@ async function automaticResults(
       tipTargetBranch,
       priorReview,
       reviewScope,
-      fastOnly,
       wholeFilePaths: options.wholeFile,
     });
   } else if (options.full && options.closeout === undefined) {
     process.stderr.write(
       "No verification scope supplied; no checks ran and no verdict was produced.\n" +
-        "For a PR, use: automatic --request <current-handle> --full --base <ref> <changed-path...>\n",
+        "For a PR, use: automatic --full --base <ref>\n",
     );
   }
   if (options.closeout !== undefined) {
-    if (waiver?.id === "verifier:resource-closeout") {
-      results.push(waivedVerificationResult(waiver));
-    } else {
-      const closeout = await timeVerificationCheck("verifier:resource-closeout", () =>
-        verifyResourceCloseout({
-          cwd,
-          receiptPath: options.closeout,
-        }),
-      );
-      results.push(closeout);
-    }
+    const closeout = await timeVerificationCheck("verifier:resource-closeout", () =>
+      verifyResourceCloseout({
+        cwd,
+        receiptPath: options.closeout,
+      }),
+    );
+    results.push(closeout);
   }
   return results;
 }

@@ -1,12 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-
-import { createRequestIntent } from "#root/omp-plugin/request-intent.js";
 
 const CLI = join(process.cwd(), "bin/omp-verifier.js");
 const INVOICE_TEST = "tests/invoice.test.ts";
@@ -51,14 +48,17 @@ async function fixture(t) {
     const source = `./${name}.md`;
     const contract = `./${name}.json`;
     await writeFile(join(provider, source), `${question}\n`);
-    await writeFile(join(provider, contract), JSON.stringify({
-      version: 1,
-      standardId: id,
-      source,
-      gold: question,
-      requiredContext: ["changed-code"],
-      rubric: [{ id: name, question }],
-    }));
+    await writeFile(
+      join(provider, contract),
+      JSON.stringify({
+        version: 1,
+        standardId: id,
+        source,
+        gold: question,
+        requiredContext: ["changed-code"],
+        rubric: [{ id: name, question }],
+      }),
+    );
     verifications.push({
       id,
       label: name,
@@ -69,18 +69,33 @@ async function fixture(t) {
       ...(id === BOUNDARY ? { tipApplicability: "./applicability.mjs" } : {}),
     });
   }
-  await writeFile(join(provider, "package.json"), JSON.stringify({
-    name: "invoice-standards",
-    version: "1.0.0",
-    omp: { extensions: ["./index.js"], verifications },
-  }));
+  await writeFile(
+    join(provider, "package.json"),
+    JSON.stringify({
+      name: "invoice-standards",
+      version: "1.0.0",
+      omp: { extensions: ["./index.js"], verifications },
+    }),
+  );
 
-  const git = (...args) => execFileSync("git", [
-    "-c", "user.name=Verifier Tests", "-c", "user.email=verifier@example.invalid",
-    "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args,
-  ], { cwd: root, encoding: "utf8" }).trim();
+  const git = (...args) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Verifier Tests",
+        "-c",
+        "user.email=verifier@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+        ...args,
+      ],
+      { cwd: root, encoding: "utf8" },
+    ).trim();
   const write = (path, source) => writeFile(join(root, path), source);
-  const commit = message => {
+  const commit = (message) => {
     git("add", ".");
     git("commit", "--quiet", "-m", message);
     return git("rev-parse", "HEAD");
@@ -107,12 +122,14 @@ async function fixture(t) {
     assert.equal(assertions?.status, "PENDING", execution.stdout);
     const requestsDirectory = dirname(assertions.reviewRequest.path);
     const requests = await readdir(requestsDirectory);
-    const packets = await Promise.all(requests.map(async path => {
-      const { payload } = JSON.parse(await readFile(join(requestsDirectory, path), "utf8"));
-      return payload.check.id;
-    }));
+    const packets = await Promise.all(
+      requests.map(async (path) => {
+        const { payload } = JSON.parse(await readFile(join(requestsDirectory, path), "utf8"));
+        return payload.check.id;
+      }),
+    );
     const boundary = results.find(({ id }) => id === BOUNDARY);
-    const packetCount = packets.filter(id => id === BOUNDARY).length;
+    const packetCount = packets.filter((id) => id === BOUNDARY).length;
     let pageCount = 0;
     if (boundary?.reviewRequest) {
       const firstPage = run("review", boundary.reviewRequest.path, "--page", "0", "--reporter", "text");
@@ -151,10 +168,10 @@ function assertReview(t, name, review, { boundary, mode }) {
 
 async function predicateCalls(path) {
   const text = (await readFile(path, "utf8")).trim();
-  return text ? text.split("\n").map(line => JSON.parse(line)) : [];
+  return text ? text.split("\n").map((line) => JSON.parse(line)) : [];
 }
 
-test("when fixture and import changes share a path, only the isolated fixture tip skips the boundary packet", async t => {
+test("when fixture and import changes share a path, only the isolated fixture tip skips the boundary packet", async (t) => {
   // Arrange
   const { base, commit, write, review, predicateLog } = await fixture(t);
   await write(INVOICE_TEST, invoiceTest(125));
@@ -162,9 +179,7 @@ test("when fixture and import changes share a path, only the isolated fixture ti
   // Act
   const fixtureTip = await review();
   const fixtureFinal = await review(["automatic", "--base", base, "--final-review"]);
-  const intent = await createRequestIntent({ sessionId: randomUUID(), prompt: "Review this delivery in full." });
-  t.after(() => rm(dirname(intent.path), { recursive: true, force: true }));
-  const fixtureFull = await review(["automatic", "--base", base, "--full", "--request", intent.handle]);
+  const fixtureFull = await review(["automatic", "--base", base, "--full"]);
   const fixtureDraft = await review(["automatic", "--base", base, INVOICE_TEST]);
 
   await write(INVOICE_TEST, invoiceTest(125, TAX_IMPORT));
@@ -187,19 +202,22 @@ test("when fixture and import changes share a path, only the isolated fixture ti
   assertReview(t, "local tip after earlier import", laterTip, { boundary: false, mode: "commit" });
   assertReview(t, "cumulative final retaining the earlier import", cumulativeFinal, { boundary: true, mode: "final" });
 
-  assert.deepEqual((await predicateCalls(predicateLog)).map(({ scope, paths, status }) => ({
-    comparison: scope.comparisonCommit,
-    head: scope.headCommit,
-    paths,
-    status,
-  })), [
-    { comparison: base, head: fixtureHead, paths: [INVOICE_TEST], status: "N/A" },
-    { comparison: fixtureHead, head: importHead, paths: [INVOICE_TEST], status: "BLOCKED" },
-    { comparison: importHead, head: laterHead, paths: [INVOICE_TEST], status: "N/A" },
-  ]);
+  assert.deepEqual(
+    (await predicateCalls(predicateLog)).map(({ scope, paths, status }) => ({
+      comparison: scope.comparisonCommit,
+      head: scope.headCommit,
+      paths,
+      status,
+    })),
+    [
+      { comparison: base, head: fixtureHead, paths: [INVOICE_TEST], status: "N/A" },
+      { comparison: fixtureHead, head: importHead, paths: [INVOICE_TEST], status: "BLOCKED" },
+      { comparison: importHead, head: laterHead, paths: [INVOICE_TEST], status: "N/A" },
+    ],
+  );
 });
 
-test("when the project requires a boundary check, a proven local substitution retains its packet", async t => {
+test("when the project requires a boundary check, a proven local substitution retains its packet", async (t) => {
   // Arrange
   const { commit, write, review, predicateLog } = await fixture(t);
   await write(".omp-verifier.json", JSON.stringify({ requirements: [{ id: BOUNDARY, path: INVOICE_TEST }] }));
@@ -215,7 +233,7 @@ test("when the project requires a boundary check, a proven local substitution re
   assert.deepEqual(await predicateCalls(predicateLog), []);
 });
 
-test("when a helper moves outside the path trigger, a local fixture edit retains boundary review", async t => {
+test("when a helper moves outside the path trigger, a local fixture edit retains boundary review", async (t) => {
   // Arrange
   const { root, base, commit, write, review, predicateLog } = await fixture(t);
   await rename(join(root, "src/tax.js"), join(root, "src/tax-policy.js"));
@@ -230,7 +248,7 @@ test("when a helper moves outside the path trigger, a local fixture edit retains
   assert.deepEqual(await predicateCalls(predicateLog), []);
 });
 
-test("when the fixture expression is ambiguous, the boundary review stays eligible", async t => {
+test("when the fixture expression is ambiguous, the boundary review stays eligible", async (t) => {
   // Arrange
   const { commit, write, review, predicateLog } = await fixture(t);
   const ambiguous = invoiceTest(125).replace("amount: 125", 'amount: Number("125")');
@@ -242,10 +260,13 @@ test("when the fixture expression is ambiguous, the boundary review stays eligib
 
   // Assert
   assertReview(t, "ambiguous fixture expression", result, { boundary: true, mode: "commit" });
-  assert.deepEqual((await predicateCalls(predicateLog)).map(({ status }) => status), ["BLOCKED"]);
+  assert.deepEqual(
+    (await predicateCalls(predicateLog)).map(({ status }) => status),
+    ["BLOCKED"],
+  );
 });
 
-test("when committed text is unavailable, the coordinator keeps boundary review", async t => {
+test("when committed text is unavailable, the coordinator keeps boundary review", async (t) => {
   // Arrange
   const { commit, write, review, predicateLog } = await fixture(t);
   await write(INVOICE_TEST, Buffer.from("non-text fixture\0"));
@@ -261,7 +282,7 @@ test("when committed text is unavailable, the coordinator keeps boundary review"
   assert.deepEqual(await predicateCalls(predicateLog), []);
 });
 
-test("when the predicate does not return a clean successful N/A, the boundary packet is prepared", async t => {
+test("when the predicate does not return a clean successful N/A, the boundary packet is prepared", async (t) => {
   // Arrange
   const { commit, write, review, predicate, predicateLog } = await fixture(t);
   await write(INVOICE_TEST, invoiceTest(125));
@@ -277,15 +298,18 @@ test("when the predicate does not return a clean successful N/A, the boundary pa
   ];
 
   for (const { name, stdout, stderr = "", code = 0 } of responses) {
-    await t.test(name, async t => {
+    await t.test(name, async (t) => {
       await writeFile(predicateLog, "");
-      await writeFile(predicate, `
+      await writeFile(
+        predicate,
+        `
 import { appendFileSync } from "node:fs";
 appendFileSync(new URL("./predicate-calls.jsonl", import.meta.url), "called\\n");
 process.stdout.write(${JSON.stringify(stdout)});
 process.stderr.write(${JSON.stringify(stderr)});
 process.exitCode = ${code};
-`);
+`,
+      );
 
       // Act
       const result = await review();

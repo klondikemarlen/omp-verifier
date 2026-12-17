@@ -7,7 +7,14 @@ import test from "node:test";
 
 import { captureDeliveryScope } from "#root/omp-plugin/delivery-scope.js";
 import { verifyProjectLint } from "#root/omp-plugin/project-lint.js";
-import { bindLint, installProjectEslint, makeTool, projectFixture, projectLintAdapter, writeProjectFile } from "#root/test/project-lint-fixture.js";
+import {
+  bindLint,
+  installProjectEslint,
+  makeTool,
+  projectFixture,
+  projectLintAdapter,
+  writeProjectFile,
+} from "#root/test/project-lint-fixture.js";
 
 async function captureLintDelivery(root, paths) {
   return captureDeliveryScope({ repositoryRoot: root, baseRef: "HEAD", candidatePaths: paths });
@@ -37,7 +44,7 @@ function runPrLint(root, delivery, { changedPaths = delivery.changedPaths, budge
   return result;
 }
 
-test("when a PR changes ESLint source and config, lint narrows a broad script while retaining warning policy", async t => {
+test("when a PR changes ESLint source and config, lint narrows a broad script while retaining warning policy", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   const selectedPath = "- selected file.js";
@@ -47,10 +54,14 @@ test("when a PR changes ESLint source and config, lint narrows a broad script wh
   execFileSync("git", ["-C", root, "add", unrelatedPath]);
   execFileSync("git", ["-C", root, "commit", "--quiet", "-m", "track unrelated invalid source"]);
   await writeProjectFile(root, "package.json", JSON.stringify({ scripts: { lint: "eslint . --max-warnings 0" } }));
-  await writeProjectFile(root, "eslint.config.mjs", `export default [
+  await writeProjectFile(
+    root,
+    "eslint.config.mjs",
+    `export default [
     { ignores: [${JSON.stringify(ignoredPath)}] },
     { files: ["**/*.js", "**/*.mjs"], rules: { "no-unused-vars": "warn" } },
-  ];\n`);
+  ];\n`,
+  );
   await writeProjectFile(root, selectedPath, "export const selected = true;\n");
   await writeProjectFile(root, ignoredPath, "const broken = ;\n");
   await installProjectEslint(root);
@@ -74,7 +85,7 @@ test("when a PR changes ESLint source and config, lint narrows a broad script wh
   await assert.rejects(access(join(root, "invocations.log")));
 });
 
-test("when a PR lint script selects a directory, lint only passes changed files within that directory", async t => {
+test("when a PR lint script selects a directory, lint only passes changed files within that directory", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   const selectedPath = "scripts/selected script.sh";
@@ -83,7 +94,11 @@ test("when a PR lint script selects a directory, lint only passes changed files 
   await writeProjectFile(root, excludedPath, "#!/bin/sh\n");
   await writeProjectFile(root, "tools/shellcheck", `#!/bin/sh\nprintf '%s\\n' "$@" > invocations.log\n`);
   await chmod(join(root, "tools/shellcheck"), 0o755);
-  await writeProjectFile(root, "package.json", JSON.stringify({ scripts: { lint: "shellcheck scripts --exclude SC2034" } }));
+  await writeProjectFile(
+    root,
+    "package.json",
+    JSON.stringify({ scripts: { lint: "shellcheck scripts --exclude SC2034" } }),
+  );
   const delivery = await captureLintDelivery(root, [selectedPath, excludedPath]);
 
   // Act
@@ -91,10 +106,13 @@ test("when a PR lint script selects a directory, lint only passes changed files 
 
   // Assert
   assert.equal(result.status, "PASS");
-  assert.equal(await readFile(join(root, "invocations.log"), "utf8"), "--exclude\nSC2034\n--\nscripts/selected script.sh\n");
+  assert.equal(
+    await readFile(join(root, "invocations.log"), "utf8"),
+    "--exclude\nSC2034\n--\nscripts/selected script.sh\n",
+  );
 });
 
-test("when a PR changes only lint config, lint returns N/A without starting a command", async t => {
+test("when a PR changes only lint config, lint returns N/A without starting a command", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   await writeProjectFile(root, "unrelated.js", "const broken = ;\n");
@@ -119,7 +137,7 @@ for (const [kind, expectedReason] of [
   ["package glob", /Cannot safely narrow lint target/],
   ["native Go", /package-level analysis/],
 ]) {
-  test(`when PR lint cannot narrow a ${kind}, it reports BLOCKED without executing the command`, async t => {
+  test(`when PR lint cannot narrow a ${kind}, it reports BLOCKED without executing the command`, async (t) => {
     // Arrange
     const root = await projectFixture(t);
     const source = kind === "native Go" ? "main.go" : "src/app.js";
@@ -132,7 +150,11 @@ for (const [kind, expectedReason] of [
       await writeProjectFile(root, ".golangci.yml", "version: '2'\n");
       await makeTool(root, "golangci-lint", { marker });
     } else if (kind === "package lifecycle") {
-      await writeProjectFile(root, "package.json", JSON.stringify({ scripts: { lint: "eslint .", prelint: "exit 2" } }));
+      await writeProjectFile(
+        root,
+        "package.json",
+        JSON.stringify({ scripts: { lint: "eslint .", prelint: "exit 2" } }),
+      );
     } else if (kind === "execution wrapper") {
       await writeProjectFile(root, "package.json", JSON.stringify({ scripts: { lint: "eslint src" } }));
       await writeProjectFile(root, ".omp-verifier.json", JSON.stringify({ lint: { executionWrapper: [wrapper] } }));
@@ -154,7 +176,7 @@ for (const [kind, expectedReason] of [
   });
 }
 
-test("when a direct PR lint binding appends selected paths, it preserves each argv and excludes deletions", async t => {
+test("when a direct PR lint binding appends selected paths, it preserves each argv and excludes deletions", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   const selectedPath = "- selected file.sh";
@@ -182,10 +204,16 @@ test("when a direct PR lint binding appends selected paths, it preserves each ar
 for (const [source, bindingArguments, config, env, reason] of [
   ["a ShellCheck external-sources flag", ["-x"], {}, {}, /Lint option -x/],
   ["a ShellCheck file-list flag", ["--files-from=paths.txt"], {}, {}, /Lint option --files-from/],
-  ["a ShellCheck rc file", [], { ".shellcheckrc": "external-sources=true\n" }, {}, /enables ShellCheck external sources/],
+  [
+    "a ShellCheck rc file",
+    [],
+    { ".shellcheckrc": "external-sources=true\n" },
+    {},
+    /enables ShellCheck external sources/,
+  ],
   ["SHELLCHECK_OPTS", [], {}, { SHELLCHECK_OPTS: "--files-from paths.txt" }, /SHELLCHECK_OPTS adds opaque argv/],
 ]) {
-  test(`when ${source} can add PR lint targets, ShellCheck is not started`, async t => {
+  test(`when ${source} can add PR lint targets, ShellCheck is not started`, async (t) => {
     // Arrange
     const root = await projectFixture(t);
     await writeProjectFile(root, "script.sh", "#!/bin/sh\n. ./unrelated.sh\n");
@@ -204,7 +232,7 @@ for (const [source, bindingArguments, config, env, reason] of [
   });
 }
 
-test("when .rubocop supplies implicit targets, PR lint refuses to start RuboCop", async t => {
+test("when .rubocop supplies implicit targets, PR lint refuses to start RuboCop", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   await writeProjectFile(root, "selected.rb", "puts 'selected'\n");
@@ -222,7 +250,7 @@ test("when .rubocop supplies implicit targets, PR lint refuses to start RuboCop"
   await assert.rejects(access(join(root, "invocations.log")));
 });
 
-test("when PR lint times out, retry guidance preserves the original delivery scope", async t => {
+test("when PR lint times out, retry guidance preserves the original delivery scope", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   await writeProjectFile(root, "script.sh", "#!/bin/sh\n");
@@ -236,8 +264,7 @@ test("when PR lint times out, retry guidance preserves the original delivery sco
   // Assert
   assert.equal(result.status, "BLOCKED");
   assert.equal(result.lintBudgetExhaustedMs, 500);
-  assert.match(result.nextCheck, /automatic --full.*same request and scope.*--lint-budget-ms/);
+  assert.match(result.nextCheck, /automatic --full.*same scope.*--lint-budget-ms/);
   assert.match(result.nextCheck, /handoff check/);
   assert.doesNotMatch(result.nextCheck, /lint --budget-ms/);
 });
-

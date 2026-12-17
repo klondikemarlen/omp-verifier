@@ -8,7 +8,7 @@ import test from "node:test";
 
 const cliPath = fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
 
-async function reporterFixture(t) {
+async function reporterFixture(t, { includeBlockedCheck = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), "omp-verifier-reporters-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const packageDirectory = join(root, "plugins", "node_modules", "publisher");
@@ -43,6 +43,18 @@ async function reporterFixture(t) {
             executionScope: "changed-files",
             pathTriggers: ["**/*.test.ts"],
           },
+          ...(includeBlockedCheck
+            ? [
+                {
+                  id: "publisher:blocked",
+                  label: "Unavailable check",
+                  description: "Cannot run without its provider entry",
+                  entry: "./missing.mjs",
+                  executionScope: "changed-files",
+                  pathTriggers: ["**/*.test.ts"],
+                },
+              ]
+            : []),
         ],
       },
     }),
@@ -115,7 +127,7 @@ test("when HEAD is the first commit, checks the files added in that commit", asy
   const head = commitFixtureFiles(root, "initial.test.ts");
 
   // Act
-  const result = run(["verify"]);
+  const result = run(["run"]);
 
   // Assert
   assert.equal(result.status, 1, result.stderr);
@@ -159,12 +171,14 @@ test("when running Quality against a clean worktree, does not run checks against
   commitFixtureFiles(root, "committed.test.ts");
 
   // Act
-  const result = run(["verify", "--worktree", "--tier", "quality"]);
+  const result = run(["run", "--worktree", "--tier", "quality"]);
 
   // Assert
   assert.equal(result.status, 0, result.stderr || result.stdout);
-  const results = JSON.parse(result.stdout);
-  assert.equal(results.find(({ id }) => id === "publisher:alignment")?.status, "N/A");
+  const [finding] = JSON.parse(result.stdout);
+  assert.equal(finding.status, "N/A");
+  assert.equal(finding.scope.headCommit, undefined);
+  assert.deepEqual(finding.scope.changedPaths, []);
 });
 
 test("when the checkout has no commits, does not mistake untracked code for commit evidence", async (t) => {
@@ -322,8 +336,9 @@ test("when JSON reporting is selected, automatic metadata and successful results
 
 test("when a manual run has mixed outcomes, lists checks before evidence and counts each outcome separately", async (t) => {
   // Arrange
-  const { run } = await reporterFixture(t);
-  const args = ["verify", "publisher:pass", "publisher:alignment", "publisher:missing", "--tier", "quality"];
+  const { root, run } = await reporterFixture(t, { includeBlockedCheck: true });
+  await writeFile(join(root, "draft.test.ts"), "export const draft = true;\n");
+  const args = ["run", "draft.test.ts", "--tier", "quality"];
 
   // Act
   const full = run([...args, "--reporter", "text"]);
@@ -335,7 +350,7 @@ test("when a manual run has mixed outcomes, lists checks before evidence and cou
   assert.match(full.stdout, /^Verifier · On demand · Quality/m);
   assert.match(
     full.stdout,
-    /! BLOCKED publisher:missing\n✓ PASS Passing check \(publisher:pass\) — Gold met\.\n× FAIL Alignment \(publisher:alignment\)\n\nCheck details/,
+    /× FAIL Alignment \(publisher:alignment\)\n✓ PASS Passing check \(publisher:pass\) — Gold met\.\n! BLOCKED Unavailable check \(publisher:blocked\)\n\nCheck details/,
   );
   assert.match(
     full.stdout,
@@ -347,19 +362,20 @@ test("when a manual run has mixed outcomes, lists checks before evidence and cou
   assert.deepEqual(
     JSON.parse(json.stdout).map(({ id, status, label }) => [id, status, label]),
     [
-      ["publisher:missing", "BLOCKED", undefined],
-      ["publisher:pass", "PASS", undefined],
       ["publisher:alignment", "FAIL", undefined],
+      ["publisher:pass", "PASS", undefined],
+      ["publisher:blocked", "BLOCKED", undefined],
     ],
   );
 });
 
 test("when the selected check passes, failure-only text is silent", async (t) => {
   // Arrange
-  const { run } = await reporterFixture(t);
+  const { root, run } = await reporterFixture(t);
+  await writeFile(join(root, "draft.test.ts"), "export const draft = true;\n");
 
   // Act
-  const result = run(["verify", "publisher:pass", "--reporter", "text", "--failures-only"]);
+  const result = run(["run", "draft.test.ts", "--rule", "publisher:pass", "--reporter", "text", "--failures-only"]);
 
   // Assert
   assert.equal(result.status, 0);
@@ -380,10 +396,11 @@ test("when no check applies, failure-only text is silent", async (t) => {
 
 test("when a named check is unavailable, text reports BLOCKED instead of success", async (t) => {
   // Arrange
-  const { run } = await reporterFixture(t);
+  const { root, run } = await reporterFixture(t);
+  await writeFile(join(root, "draft.test.ts"), "export const draft = true;\n");
 
   // Act
-  const result = run(["verify", "publisher:missing", "--reporter", "text", "--failures-only"]);
+  const result = run(["run", "draft.test.ts", "--rule", "publisher:missing", "--reporter", "text", "--failures-only"]);
 
   // Assert
   assert.equal(result.status, 1);
@@ -396,7 +413,7 @@ test("when a reporter is misspelled, the CLI rejects it instead of silently usin
   const { run } = await reporterFixture(t);
 
   // Act
-  const result = run(["verify", "--reporter", "typo"]);
+  const result = run(["run", "--reporter", "typo"]);
 
   // Assert
   assert.equal(result.status, 2);

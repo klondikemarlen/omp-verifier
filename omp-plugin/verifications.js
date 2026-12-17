@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import packageManifest from "../package.json" with { type: "json" };
-import { isFastVerificationCheck, matchesGlob } from "#root/omp-plugin/automatic-selection.js";
+import { matchesGlob } from "#root/omp-plugin/automatic-selection.js";
 import { prepareSemanticEvaluation } from "#root/omp-plugin/semantic-evaluations.js";
 import {
   availableTipApplicabilityPath,
@@ -16,7 +16,7 @@ import {
 import { captureDeliveryScope } from "#root/omp-plugin/delivery-scope.js";
 import { selectedFile } from "#root/omp-plugin/run-target.js";
 import { readViewedPaths } from "#root/omp-plugin/github-viewed-paths.js";
-import { cleanPullRequestPaths, confirmFreshReviewerTarget } from "#root/omp-plugin/fresh-reviewer-target.js";
+import { confirmFreshReviewerTarget } from "#root/omp-plugin/fresh-reviewer-target.js";
 import { deliveryFindingEligibility, verificationScope } from "#root/omp-plugin/finding-scope.js";
 import { MAX_FILE_EVIDENCE_BYTES, MAX_INVENTORY_FILE_BYTES } from "#root/omp-plugin/semantic-project-source.js";
 import {
@@ -33,7 +33,6 @@ import {
   revalidateVerificationResults,
 } from "#root/omp-plugin/verification-freshness.js";
 import { currentVerificationRestart } from "#root/omp-plugin/verification-restart.js";
-import { waivedVerificationResult } from "#root/omp-plugin/waived-verification-result.js";
 
 const execFileAsync = promisify(execFile);
 const MAX_OUTPUT_BYTES = 64_000;
@@ -351,18 +350,9 @@ async function runVerificationCheckWithRoot(check, cwd, changedPaths, repository
     "verifier:project-format",
     "omp-plugin/project-format-check.mjs",
   );
-  const useManualScope = options.manualScope && (options.scopeProviderChecks || isProjectLint || isProjectFormat);
   const delivery = automaticScope?.delivery;
   let environment;
   try {
-    if (useManualScope) {
-      const workspace = await options.manualScope();
-      cwd = workspace.repositoryRoot;
-      changedPaths = workspace.paths;
-      if (options.scopeProviderChecks && changedPaths.length === 0) {
-        return { id: check.id, status: "N/A", summary: "No changed paths to verify" };
-      }
-    }
     environment = verificationEnvironment(
       changedPaths,
       delivery,
@@ -400,7 +390,6 @@ async function runVerificationCheckWithRoot(check, cwd, changedPaths, repository
         lintBudgetMs,
         // Project lint uses SIGTERM to clean up its own linter process group.
         hardTimeout: hardTimeout && !isProjectLint,
-        reportNotApplicable: Boolean(useManualScope),
       });
       const current = await settleExecutableResult(result, executableScope);
       if (restartKey && current?.status === "PASS") {
@@ -513,102 +502,6 @@ function withinManualTier(check, tier) {
   return true;
 }
 
-export async function runVerificationChecks(checks, cwd, ids = [], maxSourceBytes, waiver, tier, worktreeOnly = false) {
-  const byId = new Map(checks.map((check) => [check.id, check]));
-  const requestedIds = [...new Set(ids)];
-  const selected = requestedIds.length === 0 ? checks : requestedIds.map((id) => byId.get(id)).filter(Boolean);
-  const fastOnly = requestedIds.length === 0 && tier === undefined && maxSourceBytes === undefined;
-  const unnamedBalanced = tier === "balanced" && requestedIds.length === 0;
-  const unknown = requestedIds
-    .filter((id) => !byId.has(id))
-    .map((id) => {
-      if (id === waiver?.id) return waivedVerificationResult(waiver);
-
-      return blocked(id, "Verification check is not installed");
-    });
-  let manualScope;
-  async function resolveManualScope() {
-    const workspace = await changedProjectPaths(cwd);
-    if (workspace.error) throw new Error(workspace.error);
-    if (!worktreeOnly && !workspace.paths.length)
-      workspace.paths = await cleanPullRequestPaths(workspace.repositoryRoot);
-    return workspace;
-  }
-
-  const results = await Promise.all(
-    selected.map((check) => {
-      if (check.id === waiver?.id) return waivedVerificationResult(waiver);
-      if (fastOnly && check.recommendedUse === "manual") {
-        return { id: check.id, status: "SUPPRESSED", summary: "Provider recommends manual selection" };
-      }
-      if (fastOnly && !isFastVerificationCheck(check)) {
-        return { id: check.id, status: "SUPPRESSED", summary: "Check deferred by fast manual verification" };
-      }
-      if (!withinManualTier(check, tier)) {
-        return { id: check.id, status: "SUPPRESSED", summary: `Not run at the ${tier} manual tier` };
-      }
-      if (unnamedBalanced && check.mode === "agentic") {
-        return { id: check.id, status: "SUPPRESSED", summary: "Name the check to run it at the balanced tier" };
-      }
-
-      return runVerificationCheckWithRoot(check, cwd, undefined, cwd, maxSourceBytes, {
-        hardTimeout: fastOnly || unnamedBalanced,
-        manualScope:
-          worktreeOnly || tier === "budget" || unnamedBalanced
-            ? () => (manualScope ??= resolveManualScope())
-            : undefined,
-        scopeProviderChecks: worktreeOnly || unnamedBalanced,
-      });
-    }),
-  );
-  return [...unknown, ...results.filter(Boolean)];
-}
-
-export async function runInstalledVerificationChecks({
-  cwd,
-  ids = [],
-  packageDirectory,
-  maxSourceBytes,
-  waiver,
-  tier,
-  reportLabels,
-  targeted,
-  target,
-  model,
-  allApplicable,
-  worktreeOnly,
-  fresh,
-}) {
-  if (targeted) {
-    return runTargetChecks({
-      cwd,
-      packageDirectory,
-      maxSourceBytes,
-      waiver,
-      tier,
-      reportLabels,
-      fresh,
-      target,
-      model,
-      rule: ids[0],
-      allApplicable,
-      worktreeOnly,
-    });
-  }
-  const { checks, blockedResults } = await discoverVerificationChecks({ packageDirectory });
-  if (reportLabels) {
-    for (const { id, label } of checks) reportLabels.set(id, label);
-  }
-  const selectedBlocked =
-    ids.length === 0 ? blockedResults : blockedResults.filter((result) => ids.includes(result.id));
-  const checkResults = await runVerificationChecks(checks, cwd, ids, maxSourceBytes, waiver, tier, worktreeOnly);
-  const results = [...selectedBlocked, ...checkResults];
-  if (results.length === 0 && checks.length === 0) {
-    results.push(blocked("verifier", "No verification checks are installed"));
-  }
-  return reportWaivedGate(results, waiver);
-}
-
 async function resolveRunScope(cwd, target, worktreeOnly) {
   if (target === undefined) {
     const workspace = await changedProjectPaths(cwd);
@@ -628,18 +521,16 @@ async function resolveRunScope(cwd, target, worktreeOnly) {
   return { repositoryRoot, changedPaths: delivery.changedPaths, delivery };
 }
 
-async function runTargetChecks({
+export async function runInstalledVerificationChecks({
   cwd,
   packageDirectory,
   maxSourceBytes,
-  waiver,
   tier,
   reportLabels,
   fresh,
   target,
   model,
   rule,
-  allApplicable,
   worktreeOnly,
 }) {
   let source;
@@ -675,7 +566,6 @@ async function runTargetChecks({
         check.mode === "agentic" ? "semantic-findings" : "provider-owned",
       );
       if (!hunkScoped) scope.mode = "changed-files";
-      if (check.id === waiver?.id) return [{ ...waivedVerificationResult(waiver), scope }];
       if (delivery && !hunkScoped && check.executionScope !== "changed-files") {
         const summary = "Provider has not declared changed-file or changed-line execution";
         return [
@@ -683,8 +573,7 @@ async function runTargetChecks({
           { id: check.id, status: hasRequiredMatch ? "BLOCKED" : "SUPPRESSED", summary, scope },
         ];
       }
-      const deferred = tier === "balanced" && check.mode === "agentic" && !rule && !allApplicable;
-      if (!hasRequiredMatch && (!withinManualTier(check, tier) || deferred)) {
+      if (!hasRequiredMatch && !withinManualTier(check, tier)) {
         return [
           ...skippedResults,
           { id: check.id, status: "SUPPRESSED", summary: `Not run at the ${tier} manual tier`, scope },
@@ -740,25 +629,6 @@ async function runTargetChecks({
       scope: verificationScope(repositoryRoot, changedPaths, delivery, "provider-owned"),
     });
   }
-  return reportWaivedGate(reported, waiver);
-}
-
-function reportWaivedGate(results, waiver) {
-  if (!waiver) return results;
-
-  const reported = [];
-  let reportedWaiver = false;
-  for (const result of results) {
-    if (result.id !== waiver.id) {
-      reported.push(result);
-      continue;
-    }
-
-    if (!reportedWaiver) {
-      reported.push(waivedVerificationResult(waiver));
-      reportedWaiver = true;
-    }
-  }
   return reported;
 }
 
@@ -799,13 +669,10 @@ export async function runAutomaticVerification({
   viewedPaths,
   tipReviewTarget,
   priorEvidenceTarget,
-  workLevel = "normal",
   full = false,
-  fastOnly = false,
   reuseExisting = false,
   fresh = false,
   selectionReason = "automatic-normal",
-  waiver,
   publishResult,
 }) {
   if (lintBudgetMs !== undefined) {
@@ -820,11 +687,9 @@ export async function runAutomaticVerification({
     repositoryRoot,
     changedPaths,
     packageDirectory,
-    workLevel,
     isDelivery: Boolean(delivery),
     reviewScope: delivery?.reviewScope,
     viewedPaths,
-    fastOnly,
   });
   const automaticScope = delivery
     ? {
@@ -832,7 +697,6 @@ export async function runAutomaticVerification({
         delivery,
         ...(tipReviewTarget ? { tipReviewTarget } : {}),
         ...(priorEvidenceTarget ? { priorEvidenceTarget } : {}),
-        ...(workLevel === "quick-tweak" ? { workLevel } : {}),
       }
     : undefined;
   const hunkScoped = delivery?.reviewScope !== undefined;
@@ -842,19 +706,11 @@ export async function runAutomaticVerification({
   }
   const sourceRecovery = hunkScoped || maxSourceBytes === undefined ? AUTOMATIC_SOURCE_RECOVERY : undefined;
   const tipApplicabilityPath =
-    !full &&
-    workLevel === "normal" &&
-    delivery?.reviewScope === "commit" &&
-    !results.some((result) => result.status === "BLOCKED")
+    !full && delivery?.reviewScope === "commit" && !results.some((result) => result.status === "BLOCKED")
       ? delivery.singleModifiedTipPath
       : undefined;
 
   for (const { check, matches, skippedResults, viewedPaths: skippedViewedPaths, hasRequiredMatch } of selections) {
-    if (check.id === waiver?.id) {
-      results.push(waivedVerificationResult(waiver));
-      continue;
-    }
-
     results.push(...skippedResults);
     if (matches.length === 0) continue;
     const selectedPaths = matches.map((match) => match.path);
@@ -924,7 +780,6 @@ export async function runAutomaticVerification({
         fresh,
         selectionReason,
         lintBudgetMs: projectLint ? lintBudgetMs : undefined,
-        hardTimeout: fastOnly && !hasRequiredMatch,
       },
     );
     if (!result) continue;
@@ -944,17 +799,13 @@ export async function runAutomaticVerification({
       results.push(settled);
     }
   }
-  const reported = reportWaivedGate(results, waiver);
-  if (
-    delivery?.reviewScope === "final" &&
-    reported.every(({ status }) => status === "SUPPRESSED" || status === "N/A")
-  ) {
+  if (delivery?.reviewScope === "final" && results.every(({ status }) => status === "SUPPRESSED" || status === "N/A")) {
     const id = "verifier:final-review";
     const scope = verificationScope(repositoryRoot, changedPaths, delivery, "provider-owned");
     const result = {
       ...blocked(id, "No assessable checks for this final review"),
       scope,
-      evidence: reported.length
+      evidence: results.length
         ? "Every selected check was suppressed or not applicable. No cumulative verdict was produced."
         : "No checks matched the captured changes. No cumulative verdict was produced.",
       nextCheck:
@@ -962,13 +813,13 @@ export async function runAutomaticVerification({
     };
     try {
       result.freshness = await captureVerificationFreshness(scope, { delivery, renames });
-      reported.push(result);
+      results.push(result);
     } catch (error) {
-      if (error instanceof ObsoleteVerificationSource) reported.push(obsoleteVerificationResult(id));
-      else reported.push({ ...blocked(id, "Could not snapshot final review inputs", error.message), scope });
+      if (error instanceof ObsoleteVerificationSource) results.push(obsoleteVerificationResult(id));
+      else results.push({ ...blocked(id, "Could not snapshot final review inputs", error.message), scope });
     }
   }
-  return revalidateVerificationResults(reported);
+  return revalidateVerificationResults(results);
 }
 
 export async function runAutomaticVerificationForPaths({
@@ -983,19 +834,15 @@ export async function runAutomaticVerificationForPaths({
   packageDirectory,
   maxSourceBytes,
   lintBudgetMs,
-  workLevel,
   full,
-  fastOnly,
   reuseExisting,
   fresh,
   selectionReason,
-  waiver,
   publishResult,
 }) {
   if (reviewScope !== undefined && baseRef === undefined) {
     return [
       automaticSelectionBlocker(
-        waiver,
         "Could not inspect base changes",
         "A delivery review scope requires the actual PR/MR base.",
       ),
@@ -1004,10 +851,10 @@ export async function runAutomaticVerificationForPaths({
 
   const root = await projectRepositoryRoot(cwd);
   if (root.error) {
-    if (baseRef !== undefined) return [automaticSelectionBlocker(waiver, "Could not inspect base changes", root.error)];
+    if (baseRef !== undefined) return [automaticSelectionBlocker("Could not inspect base changes", root.error)];
     const { checks } = await discoverVerificationChecks({ packageDirectory });
     if (!checks.some((check) => check.pathTriggers)) return [];
-    return [automaticSelectionBlocker(waiver, "Could not inspect changed paths", root.error)];
+    return [automaticSelectionBlocker("Could not inspect changed paths", root.error)];
   }
   let delivery;
   if (baseRef !== undefined) {
@@ -1021,11 +868,11 @@ export async function runAutomaticVerificationForPaths({
       });
       changedPaths = delivery.changedPaths;
     } catch (error) {
-      return [automaticSelectionBlocker(waiver, "Could not inspect base changes", error.message)];
+      return [automaticSelectionBlocker("Could not inspect base changes", error.message)];
     }
   }
   let viewedPaths;
-  if (githubPr && delivery?.reviewScope === "commit" && (workLevel === undefined || workLevel === "normal")) {
+  if (githubPr && delivery?.reviewScope === "commit") {
     const paths = await readViewedPaths(root.repositoryRoot, githubPr, delivery);
     if (paths.length) viewedPaths = new Set(paths);
   }
@@ -1039,12 +886,7 @@ export async function runAutomaticVerificationForPaths({
         targetBranch: tipTargetBranch,
       });
     } catch (error) {
-      const id = "verifier:pr-eligibility";
-      const result =
-        waiver?.id === id
-          ? waivedVerificationResult(waiver)
-          : blocked(id, "Could not confirm GitHub tip review", error.message);
-      return [result];
+      return [blocked("verifier:pr-eligibility", "Could not confirm GitHub tip review", error.message)];
     }
 
     // The confirmed target and revisions, not the local ref spelling, identify the review.
@@ -1075,13 +917,10 @@ export async function runAutomaticVerificationForPaths({
     viewedPaths,
     tipReviewTarget,
     priorEvidenceTarget,
-    workLevel,
     full,
-    fastOnly,
     reuseExisting,
     fresh,
     selectionReason,
-    waiver,
     publishResult,
   });
 }
@@ -1091,17 +930,15 @@ export async function runCurrentAutomaticVerification({
   packageDirectory,
   maxSourceBytes,
   lintBudgetMs,
-  workLevel,
   reuseExisting,
   selectionReason,
-  waiver,
   publishResult,
 }) {
   const changeSet = await changedProjectPaths(cwd);
   if (changeSet.error) {
     const { checks } = await discoverVerificationChecks({ packageDirectory });
     if (!checks.some((check) => check.pathTriggers)) return [];
-    return [automaticSelectionBlocker(waiver, "Could not inspect changed paths", changeSet.error)];
+    return [automaticSelectionBlocker("Could not inspect changed paths", changeSet.error)];
   }
   if (changeSet.paths.length === 0) return [];
 
@@ -1113,17 +950,14 @@ export async function runCurrentAutomaticVerification({
     repositoryRoot: changeSet.repositoryRoot,
     maxSourceBytes,
     lintBudgetMs,
-    workLevel,
     reuseExisting,
     selectionReason,
-    waiver,
     publishResult,
   });
 }
 
-function automaticSelectionBlocker(waiver, summary, evidence) {
+function automaticSelectionBlocker(summary, evidence) {
   const id = "verifier:auto-selection";
-  if (waiver?.id === id) return waivedVerificationResult(waiver);
 
   return blocked(id, summary, evidence);
 }

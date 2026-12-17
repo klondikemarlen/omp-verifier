@@ -20,7 +20,8 @@ import { buildSemanticReviewPage } from "#root/omp-plugin/semantic-review-pages.
 const CHECK_ID = "publisher:reuse";
 const SOURCE = "export const helper = 1;\n";
 const CALLER = "export const runtime = 'helper';\n";
-const EXTERNAL_URL = "https://raw.githubusercontent.com/example/contracts/0123456789abcdef0123456789abcdef01234567/contract.md";
+const EXTERNAL_URL =
+  "https://raw.githubusercontent.com/example/contracts/0123456789abcdef0123456789abcdef01234567/contract.md";
 const RECOVERY = { chunkBytes: 16_000, maxSourceBytes: 256_000, modelContext: "unavailable" };
 
 async function fixture(t, { source = SOURCE } = {}) {
@@ -33,33 +34,64 @@ async function fixture(t, { source = SOURCE } = {}) {
   await writeFile(join(root, "src/caller.js"), CALLER);
   await writeFile(join(root, "AGENTS.md"), "Respect module ownership.\n");
   await writeFile(join(packagePath, "standard.md"), "Changed modules own their behavior.\n");
-  await writeFile(join(packagePath, "contract.json"), JSON.stringify({
-    version: 1, standardId: CHECK_ID, source: "./standard.md", gold: "Own meaningful behavior.",
-    requiredContext: ["changed-code"], rubric: [{ id: "ownership", question: "Does the module own its behavior?" }],
-  }));
-  await writeFile(join(packagePath, "package.json"), JSON.stringify({
-    name: "publisher", version: "1.0.0",
-    omp: { extensions: ["./index.js"], verifications: [{
-      id: CHECK_ID, label: "Ownership", description: "Assess ownership.", mode: "agentic", contract: "./contract.json",
-      pathTriggers: ["src/*.js"],
-    }] },
-  }));
+  await writeFile(
+    join(packagePath, "contract.json"),
+    JSON.stringify({
+      version: 1,
+      standardId: CHECK_ID,
+      source: "./standard.md",
+      gold: "Own meaningful behavior.",
+      requiredContext: ["changed-code"],
+      rubric: [{ id: "ownership", question: "Does the module own its behavior?" }],
+    }),
+  );
+  await writeFile(
+    join(packagePath, "package.json"),
+    JSON.stringify({
+      name: "publisher",
+      version: "1.0.0",
+      omp: {
+        extensions: ["./index.js"],
+        verifications: [
+          {
+            id: CHECK_ID,
+            label: "Ownership",
+            description: "Assess ownership.",
+            mode: "agentic",
+            contract: "./contract.json",
+            pathTriggers: ["src/*.js"],
+          },
+        ],
+      },
+    }),
+  );
   const { checks } = await discoverVerificationChecks({ packageDirectory: join(root, "plugins") });
-  return { root, packagePath, options: { cwd: root, check: checks.find(check => check.id === CHECK_ID), changedPaths: ["src/helper.js"] } };
+  return {
+    root,
+    packagePath,
+    options: { cwd: root, check: checks.find((check) => check.id === CHECK_ID), changedPaths: ["src/helper.js"] },
+  };
 }
 
 function assessment(prepared, status = "PASS", citations = [{ path: "src/helper.js", line: 1, quote: SOURCE.trim() }]) {
   return {
-    requestId: prepared.reviewRequest.requestId, status,
-    summary: `${status}: ownership reviewed`, rationale: "Observed the selected module under the supplied standard.",
-    nextCheck: "Retain the owning boundary.", citations,
-    ...(status === "FAIL" ? { findings: [{ path: "src/helper.js", summary: "The helper does not own the required boundary." }] } : {}),
+    requestId: prepared.reviewRequest.requestId,
+    status,
+    summary: `${status}: ownership reviewed`,
+    rationale: "Observed the selected module under the supplied standard.",
+    nextCheck: "Retain the owning boundary.",
+    citations,
+    ...(status === "FAIL"
+      ? { findings: [{ path: "src/helper.js", summary: "The helper does not own the required boundary." }] }
+      : {}),
   };
 }
 
 async function complete(options, prepared, status = "PASS", citations) {
   return completeSemanticEvaluation({
-    cwd: options.cwd, requestPath: prepared.reviewRequest.path, assessment: assessment(prepared, status, citations),
+    cwd: options.cwd,
+    requestPath: prepared.reviewRequest.path,
+    assessment: assessment(prepared, status, citations),
   });
 }
 
@@ -69,7 +101,7 @@ function stateFile(requestPath) {
 }
 
 for (const status of ["PASS", "FAIL", "BLOCKED"]) {
-  test(`when unchanged ${status} proof is explicitly reusable, only the returned verdict is marked reused`, async t => {
+  test(`when unchanged ${status} proof is explicitly reusable, only the returned verdict is marked reused`, async (t) => {
     // Arrange
     const { options } = await fixture(t);
     const prepared = await prepareSemanticEvaluation(options);
@@ -90,15 +122,17 @@ for (const status of ["PASS", "FAIL", "BLOCKED"]) {
 }
 
 for (const change of ["source", "guidance", "inventory", "provider", "contract", "standard"]) {
-  test(`when ${change} changes after acceptance, reuse prepares fresh proof rather than returning PASS`, async t => {
+  test(`when ${change} changes after acceptance, reuse prepares fresh proof rather than returning PASS`, async (t) => {
     // Arrange
     const { root, packagePath, options } = await fixture(t);
     const prepared = await prepareSemanticEvaluation(options);
     const accepted = await complete(options, prepared);
     if (change === "source") await writeFile(join(root, "src/helper.js"), "export const helper = 2;\n");
     else if (change === "guidance") await writeFile(join(root, "AGENTS.md"), "Use an explicit ownership boundary.\n");
-    else if (change === "inventory") await writeFile(join(root, "src/new-caller.js"), "export const consumer = 'helper';\n");
-    else if (change === "standard") await writeFile(join(packagePath, "standard.md"), "Changed modules own tested behavior.\n");
+    else if (change === "inventory")
+      await writeFile(join(root, "src/new-caller.js"), "export const consumer = 'helper';\n");
+    else if (change === "standard")
+      await writeFile(join(packagePath, "standard.md"), "Changed modules own tested behavior.\n");
     else {
       const filePath = join(packagePath, change === "provider" ? "package.json" : "contract.json");
       const document = JSON.parse(await readFile(filePath, "utf8"));
@@ -118,11 +152,21 @@ for (const change of ["source", "guidance", "inventory", "provider", "contract",
   });
 }
 
-for (const change of ["expanded", "narrowed", "automatic", "source limit", "recovery policy", "context selectors", "provider path", "owning root"]) {
-  test(`when the requested ${change} scope differs, accepted proof is not reused`, async t => {
+for (const change of [
+  "expanded",
+  "narrowed",
+  "automatic",
+  "source limit",
+  "recovery policy",
+  "context selectors",
+  "provider path",
+  "owning root",
+]) {
+  test(`when the requested ${change} scope differs, accepted proof is not reused`, async (t) => {
     // Arrange
     const { root, packagePath, options } = await fixture(t);
-    const initialOptions = change === "narrowed" ? { ...options, changedPaths: ["src/helper.js", "src/caller.js"] } : options;
+    const initialOptions =
+      change === "narrowed" ? { ...options, changedPaths: ["src/helper.js", "src/caller.js"] } : options;
     const prepared = await prepareSemanticEvaluation(initialOptions);
     const accepted = await complete(options, prepared);
     let changedOptions = { ...options, reuseExisting: true };
@@ -168,14 +212,17 @@ for (const change of ["expanded", "narrowed", "automatic", "source limit", "reco
 }
 
 for (const reuseExisting of [undefined, false]) {
-  test(`when manual preparation uses reuseExisting=${reuseExisting}, accepted proof is replaced by a fresh request`, async t => {
+  test(`when manual preparation uses reuseExisting=${reuseExisting}, accepted proof is replaced by a fresh request`, async (t) => {
     // Arrange
     const { options } = await fixture(t);
     const prepared = await prepareSemanticEvaluation(options);
     const accepted = await complete(options, prepared);
 
     // Act
-    const fresh = await prepareSemanticEvaluation({ ...options, ...(reuseExisting === undefined ? {} : { reuseExisting }) });
+    const fresh = await prepareSemanticEvaluation({
+      ...options,
+      ...(reuseExisting === undefined ? {} : { reuseExisting }),
+    });
 
     // Assert
     assert.equal(accepted.status, "PASS");
@@ -184,8 +231,15 @@ for (const reuseExisting of [undefined, false]) {
   });
 }
 
-for (const damage of ["request missing", "request tampered", "state missing", "state malformed", "result missing", "result tampered"]) {
-  test(`when prior ${damage}, preparation establishes a fresh request instead of reusable proof`, async t => {
+for (const damage of [
+  "request missing",
+  "request tampered",
+  "state missing",
+  "state malformed",
+  "result missing",
+  "result tampered",
+]) {
+  test(`when prior ${damage}, preparation establishes a fresh request instead of reusable proof`, async (t) => {
     // Arrange
     const { options } = await fixture(t);
     const prepared = await prepareSemanticEvaluation(options);
@@ -212,7 +266,7 @@ for (const damage of ["request missing", "request tampered", "state missing", "s
   });
 }
 
-test("when an unassessed request exists, reuse does not fabricate a final assessment", async t => {
+test("when an unassessed request exists, reuse does not fabricate a final assessment", async (t) => {
   // Arrange
   const { options } = await fixture(t);
   const prepared = await prepareSemanticEvaluation(options);
@@ -228,12 +282,13 @@ test("when an unassessed request exists, reuse does not fabricate a final assess
   assert.equal(fresh.reviewRequest.requestId, prepared.reviewRequest.requestId);
 });
 
-test("when only an enrolled caller changes, accepted proof is not reused", async t => {
+test("when only an enrolled caller changes, accepted proof is not reused", async (t) => {
   // Arrange
   const { root, options } = await fixture(t);
   const prepared = await prepareSemanticEvaluation(options);
   const recovered = await readSemanticEvaluation({
-    cwd: root, requestPath: prepared.reviewRequest.path,
+    cwd: root,
+    requestPath: prepared.reviewRequest.path,
     callerContextPaths: ["src/caller.js#L1-L1"],
   });
   const accepted = await complete(options, recovered, "PASS", [
@@ -251,18 +306,24 @@ test("when only an enrolled caller changes, accepted proof is not reused", async
   assert.notEqual(result.reviewRequest.requestId, recovered.reviewRequest.requestId);
   assert.deepEqual(result.reviewRequest.scope.contextPaths, recovered.reviewRequest.scope.contextPaths);
   assert.deepEqual(result.reviewRequest.scope.callerContextPaths, ["src/caller.js#L1-L1"]);
-  assert.equal(result.reviewRequest.context.targetedContext.find(record => record.path === "src/caller.js").content, "export const runtime = 'other';");
+  assert.equal(
+    result.reviewRequest.context.targetedContext.find((record) => record.path === "src/caller.js").content,
+    "export const runtime = 'other';",
+  );
 });
 
 for (const changedMaterial of [false, true]) {
-  test(`when recovered caller and external material is ${changedMaterial ? "changed" : "unchanged"}, reuse validates the complete enrolled capture`, async t => {
+  test(`when recovered caller and external material is ${changedMaterial ? "changed" : "unchanged"}, reuse validates the complete enrolled capture`, async (t) => {
     // Arrange
     const { root, options } = await fixture(t);
     t.mock.method(globalThis, "fetch", async () => new Response("Authoritative runtime contract.\n"));
     const prepared = await prepareSemanticEvaluation(options);
     const recovered = await readSemanticEvaluation({
-      cwd: root, requestPath: prepared.reviewRequest.path,
-      contextPaths: ["AGENTS.md#L1-L1"], callerContextPaths: ["src/caller.js#L1-L1"], externalContextPaths: [EXTERNAL_URL],
+      cwd: root,
+      requestPath: prepared.reviewRequest.path,
+      contextPaths: ["AGENTS.md#L1-L1"],
+      callerContextPaths: ["src/caller.js#L1-L1"],
+      externalContextPaths: [EXTERNAL_URL],
     });
     const accepted = await complete(options, recovered, "PASS", [
       { path: "src/helper.js", line: 1, quote: SOURCE.trim() },
@@ -273,12 +334,15 @@ for (const changedMaterial of [false, true]) {
       await writeFile(join(root, "src/caller.js"), "export const runtime = 'other';\n");
       await writeFile(join(root, "AGENTS.md"), "Updated ownership guidance.\n");
     } else {
-      t.mock.method(globalThis, "fetch", async () => { throw new Error("immutable snapshot must not refetch during reuse"); });
+      t.mock.method(globalThis, "fetch", async () => {
+        throw new Error("immutable snapshot must not refetch during reuse");
+      });
     }
 
     // Act
     const result = await prepareSemanticEvaluation({
-      ...options, reuseExisting: true,
+      ...options,
+      reuseExisting: true,
       ...(changedMaterial ? { contextPaths: ["src/helper.js#L1-L1"] } : {}),
     });
 
@@ -293,8 +357,14 @@ for (const changedMaterial of [false, true]) {
       assert.deepEqual(result.reviewRequest.scope.contextPaths, ["AGENTS.md#L1-L1", "src/helper.js#L1-L1"]);
       assert.deepEqual(result.reviewRequest.scope.callerContextPaths, ["src/caller.js#L1-L1"]);
       assert.deepEqual(result.reviewRequest.scope.externalContextPaths, [EXTERNAL_URL]);
-      assert.equal(result.reviewRequest.context.targetedContext.find(record => record.path === "src/caller.js").content, "export const runtime = 'other';");
-      assert.equal(result.reviewRequest.context.targetedContext.find(record => record.path === "AGENTS.md").content, "Updated ownership guidance.");
+      assert.equal(
+        result.reviewRequest.context.targetedContext.find((record) => record.path === "src/caller.js").content,
+        "export const runtime = 'other';",
+      );
+      assert.equal(
+        result.reviewRequest.context.targetedContext.find((record) => record.path === "AGENTS.md").content,
+        "Updated ownership guidance.",
+      );
       assert.equal(result.reviewRequest.context.externalContext[0].content, "Authoritative runtime contract.\n");
     } else {
       assert.deepEqual(result, { ...accepted, evaluation: { ...accepted.evaluation, reused: true } });
@@ -302,17 +372,23 @@ for (const changedMaterial of [false, true]) {
   });
 }
 
-test("when whole-source recovery is unchanged, its accepted result is reusable only with the same recovery policy", async t => {
+test("when whole-source recovery is unchanged, its accepted result is reusable only with the same recovery policy", async (t) => {
   // Arrange
   const source = Array.from({ length: 700 }, (_, index) => `export const value${index} = ${index};`).join("\n");
   const { options } = await fixture(t, { source });
   const recoveryOptions = { ...options, sourceRecovery: RECOVERY };
   const prepared = await prepareSemanticEvaluation(recoveryOptions);
-  const accepted = await complete(options, prepared, "PASS", [{ path: "src/helper.js", line: 1, quote: "export const value0 = 0;" }]);
+  const accepted = await complete(options, prepared, "PASS", [
+    { path: "src/helper.js", line: 1, quote: "export const value0 = 0;" },
+  ]);
 
   // Act
   const reused = await prepareSemanticEvaluation({ ...recoveryOptions, reuseExisting: true });
-  const refreshed = await prepareSemanticEvaluation({ ...recoveryOptions, reuseExisting: true, sourceRecovery: { ...RECOVERY, chunkBytes: 8_000 } });
+  const refreshed = await prepareSemanticEvaluation({
+    ...recoveryOptions,
+    reuseExisting: true,
+    sourceRecovery: { ...RECOVERY, chunkBytes: 8_000 },
+  });
 
   // Assert
   assert.equal(accepted.status, "PASS");
@@ -322,7 +398,7 @@ test("when whole-source recovery is unchanged, its accepted result is reusable o
   assert.notEqual(refreshed.reviewRequest.requestId, prepared.reviewRequest.requestId);
 });
 
-test("when the current provider cannot execute capture, invalid prior proof does not mask the BLOCKED failure", async t => {
+test("when the current provider cannot execute capture, invalid prior proof does not mask the BLOCKED failure", async (t) => {
   // Arrange
   const { options } = await fixture(t);
   const prepared = await prepareSemanticEvaluation(options);
@@ -338,7 +414,7 @@ test("when the current provider cannot execute capture, invalid prior proof does
   assert.match(result.evidence, /plugin manifest is unavailable/);
 });
 
-test("when one check needs fresh proof, unrelated check state remains intact", async t => {
+test("when one check needs fresh proof, unrelated check state remains intact", async (t) => {
   // Arrange
   const { options } = await fixture(t);
   const prepared = await prepareSemanticEvaluation(options);
@@ -365,13 +441,13 @@ for (const difference of [
   "eligible lines",
   "whole-file selection",
   "provider directory",
-  "work level",
   "manual scope",
 ]) {
-  test(`when automatic ${difference} changes, reuse depends on selected evidence and delivery base rather than incidental metadata`, async t => {
+  test(`when automatic ${difference} changes, reuse depends on selected evidence and delivery base rather than incidental metadata`, async (t) => {
     // Arrange
     const { root, options } = await fixture(t);
-    const git = (...args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    const git = (...args) =>
+      execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
     git("init", "-q");
     git("add", ".");
     git("-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "commit", "-qm", "baseline");
@@ -379,13 +455,30 @@ for (const difference of [
     await writeFile(join(root, "src/helper.js"), `${SOURCE}export const additional = true;\n`);
     git("add", ".");
     git("-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "commit", "-qm", "delivery");
-    const delivery = await captureDeliveryScope({ repositoryRoot: root, baseRef, candidatePaths: options.changedPaths });
+    const delivery = await captureDeliveryScope({
+      repositoryRoot: root,
+      baseRef,
+      candidatePaths: options.changedPaths,
+    });
     const automaticScope = { packageDirectory: join(root, "plugins"), delivery };
     const prepared = await prepareSemanticEvaluation({ ...options, automaticScope });
     const accepted = await complete(options, prepared);
-    git("-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "commit", "--allow-empty", "-qm", "unrelated delivery metadata");
+    git(
+      "-c",
+      "user.name=QA",
+      "-c",
+      "user.email=qa@example.invalid",
+      "commit",
+      "--allow-empty",
+      "-qm",
+      "unrelated delivery metadata",
+    );
     const nextDelivery = {
-      ...await captureDeliveryScope({ repositoryRoot: root, baseRef, candidatePaths: [...options.changedPaths, "unrelated/notes.txt"] }),
+      ...(await captureDeliveryScope({
+        repositoryRoot: root,
+        baseRef,
+        candidatePaths: [...options.changedPaths, "unrelated/notes.txt"],
+      })),
       changedPaths: [...delivery.changedPaths, "unrelated/notes.txt"],
     };
     const nextScope = { ...automaticScope, delivery: nextDelivery };
@@ -407,8 +500,6 @@ for (const difference of [
       nextDelivery.wholeFilePaths = ["src/helper.js"];
     } else if (difference === "provider directory") {
       nextScope.packageDirectory = join(root, "other-plugins");
-    } else if (difference === "work level") {
-      nextScope.workLevel = "quick-tweak";
     } else if (difference === "manual scope") {
       delete nextOptions.automaticScope;
     }
@@ -432,7 +523,8 @@ for (const difference of [
 
 async function tipFixture(t) {
   const { root, options, packagePath } = await fixture(t, { source: "export const helper = 0;\n" });
-  const git = (...args) => execFileSync("git", ["-C", root, "-c", "core.hooksPath=/dev/null", ...args], { encoding: "utf8" }).trim();
+  const git = (...args) =>
+    execFileSync("git", ["-C", root, "-c", "core.hooksPath=/dev/null", ...args], { encoding: "utf8" }).trim();
   git("init", "--quiet", "--initial-branch=main");
   git("config", "user.name", "Semantic reuse tests");
   git("config", "user.email", "semantic-reuse@example.invalid");
@@ -442,10 +534,15 @@ async function tipFixture(t) {
   git("commit", "--quiet", "-am", "change helper");
 
   const delivery = await captureDeliveryScope({
-    repositoryRoot: root, baseRef: "HEAD^", candidatePaths: options.changedPaths, reviewScope: "commit",
+    repositoryRoot: root,
+    baseRef: "HEAD^",
+    candidatePaths: options.changedPaths,
+    reviewScope: "commit",
   });
   const tipReviewTarget = {
-    url: "https://github.com/example/repo/pull/1", targetBranch: "main", headCommit: delivery.headCommit,
+    url: "https://github.com/example/repo/pull/1",
+    targetBranch: "main",
+    headCommit: delivery.headCommit,
   };
   return {
     ...options,
@@ -453,7 +550,7 @@ async function tipFixture(t) {
   };
 }
 
-test("an explicit fresh tip assessment keeps the previous verdict read-only while the new request is pending", async t => {
+test("when a fresh tip assessment is pending, the prior verdict remains read-only", async (t) => {
   // Arrange
   const options = await tipFixture(t);
   const original = await prepareSemanticEvaluation(options);
@@ -493,15 +590,17 @@ for (const [differentIdentity, targetChanges] of [
   ["different pull request", { url: "https://github.com/example/repo/pull/2" }],
   ["different target branch", { targetBranch: "release" }],
 ]) {
-  test(`a fresh tip assessment neither adopts nor archives a prior ${differentIdentity} as same-tip evidence`, async t => {
+  test(`a fresh tip assessment neither adopts nor archives a prior ${differentIdentity} as same-tip evidence`, async (t) => {
     // Arrange
     const options = await tipFixture(t);
     const prior = await prepareSemanticEvaluation({
       ...options,
-      automaticScope: targetChanges ? {
-        ...options.automaticScope,
-        tipReviewTarget: { ...options.automaticScope.tipReviewTarget, ...targetChanges },
-      } : undefined,
+      automaticScope: targetChanges
+        ? {
+            ...options.automaticScope,
+            tipReviewTarget: { ...options.automaticScope.tipReviewTarget, ...targetChanges },
+          }
+        : undefined,
     });
     const accepted = await complete(options, prior);
 
@@ -518,7 +617,7 @@ for (const [differentIdentity, targetChanges] of [
   });
 }
 
-test("when a pending request is reused, real page receipts survive and an invalid assessment cannot finish review", async t => {
+test("when a pending request is reused, real page receipts survive and an invalid assessment cannot finish review", async (t) => {
   // Arrange
   const { root, options } = await fixture(t, {
     source: SOURCE + "// private-source-marker\n".repeat(2_000),
@@ -565,11 +664,13 @@ test("when a pending request is reused, real page receipts survive and an invali
       page: buildSemanticReviewPage(reused, index),
     });
   }
-  const invalid = await complete(options, reused, "FAIL", [{
-    path: "src/helper.js",
-    line: 1,
-    quote: "not the captured source",
-  }]);
+  const invalid = await complete(options, reused, "FAIL", [
+    {
+      path: "src/helper.js",
+      line: 1,
+      quote: "not the captured source",
+    },
+  ]);
   assert.equal(invalid.status, "BLOCKED");
   const stillPending = await readSemanticDiagnostics({
     cwd: root,
@@ -588,7 +689,7 @@ test("when a pending request is reused, real page receipts survive and an invali
 });
 
 for (const change of ["source", "provider", "scope"]) {
-  test(`when pending ${change} changes, reuse resets identity and page coverage`, async t => {
+  test(`when pending ${change} changes, reuse resets identity and page coverage`, async (t) => {
     // Arrange
     const { root, packagePath, options } = await fixture(t);
     const prepared = await prepareSemanticEvaluation(options);
@@ -630,7 +731,7 @@ for (const change of ["source", "provider", "scope"]) {
 }
 
 for (const readAllPages of [false, true]) {
-  test(`when context is enriched after ${readAllPages ? "all" : "some"} pages, the new evidence requires a fresh read`, async t => {
+  test(`when context is enriched after ${readAllPages ? "all" : "some"} pages, the new evidence requires a fresh read`, async (t) => {
     // Arrange
     const { root, options } = await fixture(t, {
       source: SOURCE + "// dependency-contract\n".repeat(2_000),
@@ -669,7 +770,7 @@ for (const readAllPages of [false, true]) {
   });
 }
 
-test("when review history reaches its retention limit, only the latest eight predecessors remain", async t => {
+test("when review history reaches its retention limit, only the latest eight predecessors remain", async (t) => {
   // Arrange
   const { options } = await fixture(t);
   const initial = await prepareSemanticEvaluation(options);
@@ -691,13 +792,19 @@ test("when review history reaches its retention limit, only the latest eight pre
 
   // Assert
   assert.equal(lineage.current.requestId, requests[10].requestId);
-  assert.deepEqual(lineage.predecessors.map(entry => entry.requestId), requests.slice(2, 10).reverse().map(entry => entry.requestId));
+  assert.deepEqual(
+    lineage.predecessors.map((entry) => entry.requestId),
+    requests
+      .slice(2, 10)
+      .reverse()
+      .map((entry) => entry.requestId),
+  );
   assert.equal(evicted.status, "UNKNOWN");
   assert.deepEqual(lineage.unavailablePredecessor, { requestId: lastEvicted.requestId, reason: "retention-limit" });
-  assert.ok(lineage.predecessors.every(entry => entry.packets[0].uniquePages === 0 && entry.packets[0].pages > 0));
+  assert.ok(lineage.predecessors.every((entry) => entry.packets[0].uniquePages === 0 && entry.packets[0].pages > 0));
 });
 
-test("when a prior capture disappears before renewal, diagnostics report missing cost and an independent review clears the chain", async t => {
+test("when a prior capture disappears before renewal, diagnostics report missing cost and an independent review clears the chain", async (t) => {
   // Arrange
   const { options } = await fixture(t);
   const first = await prepareSemanticEvaluation(options);
@@ -707,17 +814,26 @@ test("when a prior capture disappears before renewal, diagnostics report missing
 
   // Act
   const missing = await readSemanticDiagnostics({ cwd: options.cwd, requestPath: first.reviewRequest.path });
-  const replacementDiagnostics = await readSemanticDiagnostics({ cwd: options.cwd, requestPath: replacement.reviewRequest.path });
+  const replacementDiagnostics = await readSemanticDiagnostics({
+    cwd: options.cwd,
+    requestPath: replacement.reviewRequest.path,
+  });
   const renewed = await readSemanticEvaluation({
     cwd: options.cwd,
     requestPath: replacement.reviewRequest.path,
     contextPaths: ["src/caller.js#L1-L1"],
   });
   const afterRenewal = await readSemanticDiagnostics({ cwd: options.cwd, requestPath: first.reviewRequest.path });
-  const renewedDiagnostics = await readSemanticDiagnostics({ cwd: options.cwd, requestPath: renewed.reviewRequest.path });
+  const renewedDiagnostics = await readSemanticDiagnostics({
+    cwd: options.cwd,
+    requestPath: renewed.reviewRequest.path,
+  });
   const independent = await prepareSemanticEvaluation(options);
   const afterReset = await readSemanticDiagnostics({ cwd: options.cwd, requestPath: renewed.reviewRequest.path });
-  const independentDiagnostics = await readSemanticDiagnostics({ cwd: options.cwd, requestPath: independent.reviewRequest.path });
+  const independentDiagnostics = await readSemanticDiagnostics({
+    cwd: options.cwd,
+    requestPath: independent.reviewRequest.path,
+  });
 
   // Assert
   assert.equal(missing.status, "UNKNOWN");
@@ -734,7 +850,7 @@ test("when a prior capture disappears before renewal, diagnostics report missing
 });
 
 for (const status of ["PASS", "BLOCKED"]) {
-  test(`when diagnostics observe ${status}, they disclose no source and do not mutate or reapprove the request`, async t => {
+  test(`when diagnostics observe ${status}, they disclose no source and do not mutate or reapprove the request`, async (t) => {
     // Arrange
     const { root, options } = await fixture(t);
     const prepared = await prepareSemanticEvaluation({
@@ -757,7 +873,10 @@ for (const status of ["PASS", "BLOCKED"]) {
     assert.equal(diagnostics.freshness, "not-checked");
     assert.equal(diagnostics.selection.reason, "unrecorded");
     assert.equal(await readFile(path, "utf8"), before);
-    assert.doesNotMatch(JSON.stringify(diagnostics), /secret-prompt|src\/helper|export const|Observed the selected|Retain the owning|plugins|sha256/);
+    assert.doesNotMatch(
+      JSON.stringify(diagnostics),
+      /secret-prompt|src\/helper|export const|Observed the selected|Retain the owning|plugins|sha256/,
+    );
     assert.ok(diagnostics.timing.captureMs >= 0);
     assert.ok(diagnostics.timing.coordinatorMs >= 0);
     assert.ok(diagnostics.timing.wallAgeMs >= diagnostics.timing.coordinatorMs);

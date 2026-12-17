@@ -2,15 +2,7 @@ import { verifierTiers } from "#root/omp-plugin/verifier-mode.js";
 
 const RULE_ID = /^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$/;
 const runOptions = ["--rule", "--worktree", "--tier", "--fresh", "--model", "--failures-only", "--help"];
-const optionsWithValue = new Set([
-  "--rule",
-  "--tier",
-  "--model",
-  "--handoff",
-  "--max-source-bytes",
-  "--request",
-  "--reporter",
-]);
+const optionsWithValue = new Set(["--rule", "--tier", "--model", "--handoff", "--max-source-bytes", "--reporter"]);
 
 export function isVerificationRuleId(value) {
   return RULE_ID.test(value);
@@ -65,11 +57,9 @@ export function completeSlashRunArguments(input) {
   if (!targets.length && !completedOptions.has("--worktree") && "latest".startsWith(optionPrefix)) {
     options.push(complete("latest"));
   }
-  const hasLegacyIds = targets.length > 0 && targets.every(isVerificationRuleId);
   for (const option of runOptions) {
     if (!option.startsWith(optionPrefix) || completedOptions.has(option)) continue;
-    if (option === "--worktree" && targets.length && !hasLegacyIds) continue;
-    if (option === "--rule" && hasLegacyIds) continue;
+    if (option === "--worktree" && targets.length) continue;
 
     let value = option;
     if (option === "--rule") value += "=";

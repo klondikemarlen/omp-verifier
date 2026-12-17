@@ -1,13 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-
-import { createRequestIntent, openRequestWaiverAuthority } from "#root/omp-plugin/request-intent.js";
 
 const cliPath = fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
 const activeId = "11111111-1111-4111-8111-111111111111";
@@ -15,10 +12,12 @@ const obsoleteId = "22222222-2222-4222-8222-222222222222";
 
 async function cliFixture(context) {
   const root = await mkdtemp(join(tmpdir(), "omp-verifier-lifecycle-cli-"));
-  context.after(() => rm(root, {
-    recursive: true,
-    force: true,
-  }));
+  context.after(() =>
+    rm(root, {
+      recursive: true,
+      force: true,
+    }),
+  );
   const agentDirectory = join(root, "agent");
   const runtimeRoot = join(agentDirectory, "verifier", "runtime");
   const env = {
@@ -36,28 +35,10 @@ async function cliFixture(context) {
     });
   }
 
-  async function intent(waiver) {
-    const authority = await openRequestWaiverAuthority();
-    context.after(authority.close);
-
-    const result = await createRequestIntent({
-      sessionId: randomUUID(),
-      prompt: `/verifier waive ${waiver}`,
-      waiver,
-      waiverAuthorityId: authority.id,
-    });
-    context.after(() => rm(dirname(result.path), {
-      recursive: true,
-      force: true,
-    }));
-    return result;
-  }
-
   return {
     root,
     runtimeRoot,
     run,
-    intent,
   };
 }
 
@@ -78,7 +59,20 @@ async function seedGeneration(runtimeRoot, id) {
   return generation;
 }
 
-test("when collection arguments are invalid, collectible generations remain untouched", async context => {
+test("when a retired host handle is supplied, verification rejects it before selecting checks", async (context) => {
+  // Arrange
+  const { run } = await cliFixture(context);
+
+  // Act
+  const result = run("automatic", "--request", "old-handle", "--worktree");
+
+  // Assert
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /unknown option '--request'/);
+  assert.equal(result.stdout, "");
+});
+
+test("when collection arguments are invalid, collectible generations remain untouched", async (context) => {
   // Arrange
   const fixture = await cliFixture(context);
   await seedGeneration(fixture.runtimeRoot, activeId);
@@ -101,7 +95,7 @@ test("when collection arguments are invalid, collectible generations remain unto
   }
 });
 
-test("when generation status is requested, default and explicit actions return the active identity", async context => {
+test("when generation status is requested, default and explicit actions return the active identity", async (context) => {
   // Arrange
   const fixture = await cliFixture(context);
   const generation = await seedGeneration(fixture.runtimeRoot, activeId);
@@ -120,7 +114,7 @@ test("when generation status is requested, default and explicit actions return t
   }
 });
 
-test("when handoff inputs are invalid, delivery evidence remains untouched", async context => {
+test("when handoff inputs are invalid, delivery evidence remains untouched", async (context) => {
   // Arrange
   const fixture = await cliFixture(context);
   const handoffPath = join(fixture.root, "handoff.json");
@@ -149,7 +143,7 @@ test("when handoff inputs are invalid, delivery evidence remains untouched", asy
   }
 });
 
-test("when valid handoff invocations lack prerequisites, results remain BLOCKED", async context => {
+test("when valid handoff invocations lack prerequisites, results remain BLOCKED", async (context) => {
   // Arrange
   const fixture = await cliFixture(context);
   const missingPath = join(fixture.root, "missing-handoff.json");
@@ -175,7 +169,7 @@ test("when valid handoff invocations lack prerequisites, results remain BLOCKED"
   }
 });
 
-test("when closeout inputs or prerequisites are missing, invocation errors remain distinct from BLOCKED", async context => {
+test("when closeout inputs or prerequisites are missing, invocation errors remain distinct from BLOCKED", async (context) => {
   // Arrange
   const fixture = await cliFixture(context);
   const missingPath = join(fixture.root, "missing.json");
@@ -203,59 +197,4 @@ test("when closeout inputs or prerequisites are missing, invocation errors remai
     assert.equal(blocked.id, "verifier:resource-closeout");
     assert.equal(blocked.status, "BLOCKED");
   }
-});
-
-test("when the user waives closeout preparation, no declaration or receipt is required", async context => {
-  // Arrange
-  const { root, run, intent } = await cliFixture(context);
-  const path = join(root, "missing.json");
-  const request = await intent("verifier:resource-closeout");
-
-  // Act
-  const result = run("closeout", "prepare", path, "--request", request.handle);
-
-  // Assert
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), [
-    {
-      id: "verifier:resource-closeout",
-      status: "WAIVED",
-      summary: "Verification waived by user; no verdict was produced",
-      evidence: `User authorization in request ${request.requestId}.`,
-    },
-  ]);
-});
-
-test("when a failed closeout verification is waived, failures-only still reports the waiver", async context => {
-  // Arrange
-  const { root, run, intent } = await cliFixture(context);
-  const missingPath = join(root, "missing.json");
-  const request = await intent("verifier:resource-closeout");
-  const historical = run("closeout", "verify", missingPath);
-
-  // Act
-  const result = run("closeout", "verify", missingPath, "--request", request.handle, "--failures-only", "--reporter", "text");
-
-  // Assert
-  assert.equal(historical.status, 1, historical.stderr);
-  assert.equal(JSON.parse(historical.stdout)[0].status, "BLOCKED");
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /^WAIVED verifier:resource-closeout\n\s*Verification waived by user/);
-});
-
-test("when the user waives a handoff check, it does not update or release the handoff evidence", async context => {
-  // Arrange
-  const { root, run, intent } = await cliFixture(context);
-  const handoffPath = join(root, "handoff.json");
-  const evidence = "prior delivery evidence\n";
-  await writeFile(handoffPath, evidence);
-  const request = await intent("verifier:delivery-handoff");
-
-  // Act
-  const result = run("handoff", "check", handoffPath, "--request", request.handle);
-
-  // Assert
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(JSON.parse(result.stdout)[0].status, "WAIVED");
-  assert.equal(await readFile(handoffPath, "utf8"), evidence);
 });

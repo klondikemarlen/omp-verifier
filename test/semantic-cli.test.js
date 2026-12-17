@@ -1,13 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-
-import { createRequestIntent, openRequestWaiverAuthority } from "#root/omp-plugin/request-intent.js";
 
 const cliPath = fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
 const policySource = "export function positive(value) { if (value <= 0) throw new RangeError(); return value; }\n";
@@ -64,6 +61,7 @@ async function createSemanticCliProject(t, { source, cost, executableChecks = []
           label: name,
           description: "Checks the selected paths",
           entry: "./paths.mjs",
+          executionScope: "changed-files",
           cost,
           timeoutMs,
         })),
@@ -145,24 +143,24 @@ async function cacheSnapshot(directory) {
 test("when a run overrides a saved tier, the next run still uses the saved tier", async (t) => {
   // Arrange
   const { run } = await createSemanticCliProject(t);
-  const id = "publisher:alignment";
+  const command = ["run", "src/policy.js", "--rule", "publisher:alignment"];
   assert.equal(run(["tier", "budget"]).status, 0);
 
   // Act
-  const rejected = run(["verify", id, "--model", "advisor"]);
-  const before = run(["verify", id]);
-  const override = run(["verify", id, "--tier", "quality"]);
-  const after = run(["verify", id]);
+  const before = run(command);
+  const override = run([...command, "--tier", "quality"]);
+  const after = run(command);
 
   // Assert
-  assert.equal(rejected.status, 2);
   assert.equal(JSON.parse(before.stdout)[0].status, "SUPPRESSED");
-  assert.equal(JSON.parse(override.stdout)[0].status, "PENDING");
+  const [quality] = JSON.parse(override.stdout);
+  assert.equal(quality.status, "PENDING");
+  assert.equal(quality.reviewRequest.scope.maxSourceBytes, 64_000);
   assert.equal(JSON.parse(after.stdout)[0].status, "SUPPRESSED");
   assert.equal(run(["tier", "balanced"]).status, 0);
-  assert.equal(JSON.parse(run(["verify", "--worktree"]).stdout)[0].status, "SUPPRESSED");
+  assert.equal(JSON.parse(run(command).stdout)[0].status, "SUPPRESSED");
   assert.equal(run(["tier", "quality"]).status, 0);
-  assert.equal(JSON.parse(run(["verify", id]).stdout)[0].status, "PENDING");
+  assert.equal(JSON.parse(run(command).stdout)[0].status, "PENDING");
 });
 
 test("when a manual text run prepares one semantic check, opens the evidence page instead of the summary", async (t) => {
@@ -170,7 +168,16 @@ test("when a manual text run prepares one semantic check, opens the evidence pag
   const { run } = await createSemanticCliProject(t);
 
   // Act
-  const pending = run(["verify", "publisher:alignment", "--tier", "quality", "--reporter", "text"]);
+  const pending = run([
+    "run",
+    "src/policy.js",
+    "--rule",
+    "publisher:alignment",
+    "--tier",
+    "quality",
+    "--reporter",
+    "text",
+  ]);
 
   // Assert
   assert.equal(pending.status, 0);
@@ -185,12 +192,13 @@ test("when a semantic rule has no cost, only Quality prepares a request", async 
   const { run, cacheDirectory } = await createSemanticCliProject(t, { cost: undefined });
   await mkdir(cacheDirectory, { mode: 0o700 });
   const id = "publisher:alignment";
+  const command = ["run", "src/policy.js", "--rule", id];
 
   // Act
-  const budget = run(["verify", id, "--tier", "budget"]);
-  const balanced = run(["verify", id, "--tier", "balanced"]);
+  const budget = run([...command, "--tier", "budget"]);
+  const balanced = run([...command, "--tier", "balanced"]);
   const beforeQuality = await readdir(cacheDirectory);
-  const quality = run(["verify", id, "--tier", "quality"]);
+  const quality = run([...command, "--tier", "quality"]);
 
   // Assert
   assert.equal(JSON.parse(budget.stdout)[0].status, "SUPPRESSED");
@@ -202,69 +210,8 @@ test("when a semantic rule has no cost, only Quality prepares a request", async 
   assert.equal(request.payload.check.id, id);
 });
 
-test("when only a low-cost semantic provider matches, fast defaults defer it without producing a verdict", async (t) => {
-  // Arrange
-  const { root, cacheDirectory, run } = await createSemanticCliProject(t, { cost: "low" });
-  await mkdir(cacheDirectory, { mode: 0o700 });
-  await writeFile(join(root, ".git/info/exclude"), "/tools/\n/agent/\n/private-cache/\n");
-  const tools = join(root, "tools");
-  await mkdir(tools);
-  await writeFile(
-    join(tools, "omp"),
-    '#!/bin/sh\nprintf "Unexpected OMP launch\\n" > unexpected-reviewer.txt\nexit 1\n',
-    { mode: 0o700 },
-  );
-  const base = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
-  await writeFile(join(root, "src/policy.js"), policySource.replace("<= 0", "< 1"));
-  execFileSync(
-    "git",
-    [
-      "-c",
-      "user.name=Verifier Tests",
-      "-c",
-      "user.email=test@example.com",
-      "-c",
-      "commit.gpgsign=false",
-      "-c",
-      "core.hooksPath=/dev/null",
-      "commit",
-      "--quiet",
-      "-am",
-      "Change validation",
-    ],
-    { cwd: root },
-  );
-  const intent = await createRequestIntent({ sessionId: randomUUID(), prompt: "Review the published tip." });
-  t.after(() => rm(dirname(intent.path), { recursive: true, force: true }));
-
-  // Act
-  const manual = run(["verify"]);
-  const tipCommand = ["automatic", "--base", base, "--request", intent.handle];
-  const tip = run(tipCommand);
-  const managedTip = run([...tipCommand, "--model", "advisor"], undefined, {
-    PATH: [tools, process.env.PATH].join(delimiter),
-  });
-
-  // Assert
-  for (const result of [manual, tip, managedTip]) {
-    assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(
-      JSON.parse(result.stdout).map(({ id, status }) => [id, status]),
-      [["publisher:alignment", "SUPPRESSED"]],
-    );
-  }
-  assert.deepEqual(await readdir(cacheDirectory), []);
-  await assert.rejects(readFile(join(root, "unexpected-reviewer.txt")), { code: "ENOENT" });
-
-  const quality = run(["verify", "--tier", "quality"]);
-  assert.equal(quality.status, 0, quality.stderr);
-  const [selected] = JSON.parse(quality.stdout);
-  assert.equal(selected.status, "PENDING");
-  assert.equal(selected.reviewRequest.scope.maxSourceBytes, 64_000);
-});
-
 for (const [selection, args] of [
-  ["quality", ["verify", "publisher:alignment", "--tier", "quality"]],
+  ["quality", ["run", "src/policy.js", "--rule", "publisher:alignment", "--tier", "quality"]],
   ["automatic", ["automatic", "src/policy.js"]],
 ]) {
   test(`when selection is ${selection}, a legacy numeric cost still permits preparation`, async (t) => {
@@ -285,7 +232,7 @@ test("when a rule has a legacy numeric cost, Balanced skips it", async (t) => {
   const { run } = await createSemanticCliProject(t, { cost: 1 });
 
   // Act
-  const result = run(["verify", "publisher:alignment", "--tier", "balanced"]);
+  const result = run(["run", "src/policy.js", "--rule", "publisher:alignment", "--tier", "balanced"]);
 
   // Assert
   assert.equal(JSON.parse(result.stdout)[0].status, "SUPPRESSED");
@@ -304,9 +251,9 @@ test("when a clean file matches a low-cost semantic rule, run prepares evidence 
   assert.deepEqual(review.scope.changedPaths, ["src/policy.js"]);
 });
 
-test("when no tier or check is selected, runs bounded executable providers on changed files without preparing a review", async (t) => {
+test("when a worktree run uses the default tier, it runs bounded checks and prepares matching low-cost review", async (t) => {
   // Arrange
-  const { root, run, cacheDirectory } = await createSemanticCliProject(t, {
+  const { root, run } = await createSemanticCliProject(t, {
     cost: "low",
     executableChecks: [
       { name: "medium", cost: "medium", timeoutMs: 120_000 },
@@ -315,11 +262,10 @@ test("when no tier or check is selected, runs bounded executable providers on ch
       { name: "slow", cost: "low", timeoutMs: 120_001 },
     ],
   });
-  await mkdir(cacheDirectory, { mode: 0o700 });
   await writeFile(join(root, "src/policy.js"), policySource.replace("<= 0", "< 0"));
 
   // Act
-  const balanced = run(["verify", "--worktree"]);
+  const balanced = run(["run", "--worktree"]);
 
   // Assert
   assert.equal(balanced.status, 1, balanced.stderr);
@@ -328,13 +274,13 @@ test("when no tier or check is selected, runs bounded executable providers on ch
     const result = results.find(({ id }) => id === `publisher:${name}`);
     assert.deepEqual([result.status, result.evidence], ["FAIL", "src/policy.js"]);
   }
-  for (const name of ["alignment", "expensive"]) {
-    assert.equal(results.find(({ id }) => id === `publisher:${name}`).status, "SUPPRESSED");
-  }
+  const review = results.find(({ id }) => id === "publisher:alignment");
+  assert.equal(review.status, "PENDING");
+  assert.deepEqual(review.reviewRequest.scope.changedPaths, ["src/policy.js"]);
+  assert.equal(results.find(({ id }) => id === "publisher:expensive").status, "SUPPRESSED");
   const slow = results.find(({ id }) => id === "publisher:slow");
   assert.equal(slow.status, "BLOCKED");
   assert.match(slow.evidence, /timeoutMs must be an integer between 1 and 120000/);
-  assert.deepEqual(await readdir(cacheDirectory), []);
 });
 
 test("when a clean local checkout has no change scope, Balanced reports no applicable work", async (t) => {
@@ -342,23 +288,13 @@ test("when a clean local checkout has no change scope, Balanced reports no appli
   const { run } = await createSemanticCliProject(t, { executableChecks: [{ name: "medium", cost: "medium" }] });
 
   // Act
-  const balanced = run(["verify", "--worktree", "--tier", "balanced"]);
+  const balanced = run(["run", "--worktree", "--tier", "balanced"]);
 
   // Assert
   assert.equal(balanced.status, 0, balanced.stderr);
-  assert.equal(JSON.parse(balanced.stdout).find(({ id }) => id === "publisher:medium").status, "N/A");
-});
-
-test("when no Balanced check is named, rejects an explicit model", async (t) => {
-  // Arrange
-  const { run } = await createSemanticCliProject(t, { cost: "low" });
-
-  // Act
-  const result = run(["verify", "--tier", "balanced", "--model", "advisor"]);
-
-  // Assert
-  assert.equal(result.status, 2);
-  assert.match(result.stderr, /Balanced verification requires a named check with --model/);
+  const [result] = JSON.parse(balanced.stdout);
+  assert.equal(result.status, "N/A");
+  assert.deepEqual(result.scope.changedPaths, []);
 });
 
 test("when Budget is selected, explicit model dispatch is rejected", () => {
@@ -814,40 +750,4 @@ test("when diagnostics cannot read a request, private paths and source-bearing e
   assert.equal(text.status, 1);
   assert.equal(text.stderr, "");
   assert.equal(text.stdout, "Diagnostics unavailable — check and verdict unknown\n");
-});
-
-test("when the user waives a pending semantic assessment, review leaves the saved evidence intact", async (t) => {
-  // Arrange
-  const fixture = await semanticCliFixture(t);
-  const before = await cacheSnapshot(fixture.cacheDirectory);
-  const authority = await openRequestWaiverAuthority();
-  t.after(authority.close);
-  const intent = await createRequestIntent({
-    sessionId: randomUUID(),
-    prompt: "/verifier waive publisher:alignment",
-    waiver: "publisher:alignment",
-    waiverAuthorityId: authority.id,
-  });
-  t.after(() =>
-    rm(dirname(intent.path), {
-      recursive: true,
-      force: true,
-    }),
-  );
-
-  // Act
-  const result = fixture.run([
-    "review",
-    fixture.request.path,
-    "--resume",
-    "--reporter",
-    "text",
-    "--request",
-    intent.handle,
-  ]);
-
-  // Assert
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /^WAIVED publisher:alignment\n\s*Verification waived by user/);
-  assert.deepEqual(await cacheSnapshot(fixture.cacheDirectory), before);
 });

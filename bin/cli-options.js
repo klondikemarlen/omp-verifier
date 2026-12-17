@@ -3,12 +3,10 @@ import { InvalidArgumentError, Option } from "commander";
 import { validateProjectLintBudget } from "#root/omp-plugin/verifications.js";
 
 export function addReportingOptions(command, { failuresOnly = false } = {}) {
-  const reporter = new Option("--reporter <format>", "output format")
-    .choices(["json", "text"])
-    .default("json");
+  const reporter = new Option("--reporter <format>", "output format").choices(["json", "text"]).default("json");
   command.addOption(reporter);
   if (failuresOnly) {
-    command.option("--failures-only", "omit successful final results; retain pending reviews and waivers");
+    command.option("--failures-only", "omit successful final results; retain pending reviews");
   }
   return command;
 }

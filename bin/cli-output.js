@@ -37,9 +37,7 @@ export async function writeResults(
   const hasFailures = results.some((result) => result.stale || result.status === "FAIL" || result.status === "BLOCKED");
   let reported = results;
   if (failuresOnly) {
-    reported = results.filter((result) =>
-      ["FAIL", "BLOCKED", "PENDING", "SUPERSEDED", "WAIVED"].includes(result.status),
-    );
+    reported = results.filter((result) => ["FAIL", "BLOCKED", "PENDING", "SUPERSEDED"].includes(result.status));
   }
 
   let output;

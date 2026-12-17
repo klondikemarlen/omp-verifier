@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
-import { deliveryGit, gitFields } from "#root/omp-plugin/delivery-git.js";
+import { deliveryGit } from "#root/omp-plugin/delivery-git.js";
 
 const execute = promisify(execFile);
 const GITHUB_HOST = "github.com";
@@ -17,11 +17,16 @@ export async function confirmFreshReviewerTarget({ cwd, delivery, pullRequest, t
 
   const target = parseReviewUrl(pullRequest);
   if (!target || typeof targetBranch !== "string" || !targetBranch) {
-    throw new Error("delivery review requires an identified HTTPS GitHub PR or GitLab MR URL and the exact target branch");
+    throw new Error(
+      "delivery review requires an identified HTTPS GitHub PR or GitLab MR URL and the exact target branch",
+    );
   }
   const capturedCommits = [delivery.baseCommit, delivery.headCommit];
-  if (typeof delivery.baseRef !== "string" || !delivery.baseRef ||
-      !capturedCommits.every(commit => typeof commit === "string" && COMMIT.test(commit))) {
+  if (
+    typeof delivery.baseRef !== "string" ||
+    !delivery.baseRef ||
+    !capturedCommits.every((commit) => typeof commit === "string" && COMMIT.test(commit))
+  ) {
     throw new Error("delivery review requires captured base and head commits");
   }
 
@@ -41,10 +46,7 @@ export async function confirmFreshReviewerTarget({ cwd, delivery, pullRequest, t
     throw new Error("live PR/MR base commit no longer matches the captured delivery base");
   }
 
-  const [localBase, localHead] = await Promise.all([
-    resolveCommit(cwd, delivery.baseRef),
-    resolveCommit(cwd, "HEAD"),
-  ]);
+  const [localBase, localHead] = await Promise.all([resolveCommit(cwd, delivery.baseRef), resolveCommit(cwd, "HEAD")]);
   if (localBase !== delivery.baseCommit || localHead !== delivery.headCommit) {
     throw new Error("owning checkout base or HEAD no longer matches the captured delivery");
   }
@@ -61,7 +63,7 @@ function projectPath(host, path) {
   if (typeof path !== "string") return null;
 
   const segments = path.split("/");
-  if (segments.length < 2 || !segments.every(segment => PATH_SEGMENT.test(segment))) return null;
+  if (segments.length < 2 || !segments.every((segment) => PATH_SEGMENT.test(segment))) return null;
 
   if (host === GITHUB_HOST) {
     if (segments.length !== 2) return null;
@@ -109,7 +111,8 @@ async function projectsOnHost(cwd, host) {
     const url = (await deliveryGit(cwd, ["remote", "get-url", "--", remote])).replace(/\n$/, "");
     if (url !== url.trim()) continue;
 
-    const match = /^(?:https|ssh):\/\/(?:[a-zA-Z0-9_.-]+@)?([a-zA-Z0-9.-]+)\/(.+)$/.exec(url) ||
+    const match =
+      /^(?:https|ssh):\/\/(?:[a-zA-Z0-9_.-]+@)?([a-zA-Z0-9.-]+)\/(.+)$/.exec(url) ||
       /^(?:[a-zA-Z0-9_.-]+@)?([a-zA-Z0-9.-]+):([^/].*)$/.exec(url);
     if (match?.[1].toLowerCase() !== host) continue;
 
@@ -118,29 +121,6 @@ async function projectsOnHost(cwd, host) {
     if (project) projects.add(project);
   }
   return projects;
-}
-
-export async function cleanPullRequestPaths(cwd) {
-  const projects = await projectsOnHost(cwd, GITHUB_HOST);
-  if (!projects.size) return [];
-
-  const head = await resolveCommit(cwd, "HEAD");
-  const bases = new Set();
-  for (const project of projects) {
-    const pulls = await readHost(cwd, "gh", GITHUB_HOST, `repos/${project}/commits/${head}/pulls?per_page=100`, "pull request scope");
-    if (!Array.isArray(pulls) || pulls.length >= 100) throw new Error("Cannot establish the full set of associated pull requests");
-
-    for (const pull of pulls) {
-      if (pull.state !== "open" || pull.head?.sha !== head) continue;
-      if (!COMMIT.test(pull.base?.sha)) throw new Error("The pull request has no usable base commit");
-      bases.add(pull.base.sha);
-    }
-  }
-  if (!bases.size) return [];
-  if (bases.size !== 1) throw new Error("Multiple open pull requests at HEAD have different bases; run lint with explicit paths");
-
-  const [base] = bases;
-  return gitFields(await deliveryGit(cwd, ["diff", "--name-only", "-z", "--no-renames", "--diff-filter=ACMT", `${base}...${head}`, "--"]));
 }
 
 async function resolveCommit(cwd, ref) {
@@ -176,13 +156,18 @@ async function readHost(cwd, tool, host, endpoint, resource) {
 function requireOpenReview(isOpen, observedBranch, observedHead, targetBranch, headCommit) {
   if (!isOpen) throw new Error("identified PR/MR is no longer open");
   if (observedBranch !== targetBranch) throw new Error("live PR/MR target branch does not match the intended branch");
-  if (observedHead !== headCommit) throw new Error("live PR/MR head commit no longer matches the captured delivery head");
+  if (observedHead !== headCommit)
+    throw new Error("live PR/MR head commit no longer matches the captured delivery head");
 }
 
 async function githubBase(cwd, target, remoteProjects, targetBranch, headCommit) {
   const { host, project, id } = target;
   const pr = await readHost(cwd, "gh", host, `repos/${project}/pulls/${id}`, "pull request");
-  if (pr?.number !== id || !sameReview(pr.html_url, target) || projectPath(host, pr.base?.repo?.full_name) !== project) {
+  if (
+    pr?.number !== id ||
+    !sameReview(pr.html_url, target) ||
+    projectPath(host, pr.base?.repo?.full_name) !== project
+  ) {
     throw new Error("GitHub did not confirm the identified pull request");
   }
   if (!remoteProjects.has(project) && !remoteProjects.has(projectPath(host, pr.head?.repo?.full_name))) {
@@ -195,7 +180,13 @@ async function githubBase(cwd, target, remoteProjects, targetBranch, headCommit)
 
 async function gitlabBase(cwd, target, remoteProjects, targetBranch, headCommit) {
   const { host, project, id } = target;
-  const mr = await readHost(cwd, "glab", host, `projects/${encodeURIComponent(project)}/merge_requests/${id}`, "merge request");
+  const mr = await readHost(
+    cwd,
+    "glab",
+    host,
+    `projects/${encodeURIComponent(project)}/merge_requests/${id}`,
+    "merge request",
+  );
   if (mr?.iid !== id || !sameReview(mr.web_url, target) || !isId(mr.target_project_id)) {
     throw new Error("GitLab did not confirm the identified merge request");
   }
@@ -205,7 +196,13 @@ async function gitlabBase(cwd, target, remoteProjects, targetBranch, headCommit)
     if (!isId(mr.source_project_id)) {
       throw new Error("GitLab did not confirm the merge request source project");
     }
-    const source = await readHost(cwd, "glab", host, `projects/${mr.source_project_id}`, "merge request source project");
+    const source = await readHost(
+      cwd,
+      "glab",
+      host,
+      `projects/${mr.source_project_id}`,
+      "merge request source project",
+    );
     if (source?.id !== mr.source_project_id || !remoteProjects.has(projectPath(host, source.path_with_namespace))) {
       throw new Error("no checkout fetch remote matches the merge request target or source project");
     }

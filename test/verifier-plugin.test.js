@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";
-import { runAutomaticVerification, runVerificationChecks } from "#root/omp-plugin/verifications.js";
+import { runAutomaticVerification, runInstalledVerificationChecks } from "#root/omp-plugin/verifications.js";
 
 import verifierPlugin from "#root/omp-plugin/index.js";
 
@@ -112,6 +112,10 @@ await writeFile(
 );
 
 const verificationCwd = await mkdtemp(join(tmpdir(), "omp-verifier-check-cwd-"));
+execFileSync("git", ["init", "--quiet"], { cwd: verificationCwd });
+const activeTestPath = "tests/active/example.test.js";
+await mkdir(join(verificationCwd, "tests", "active"), { recursive: true });
+await writeFile(join(verificationCwd, activeTestPath), "export const fixture = true;\n");
 const verificationPackageDirectory = await mkdtemp(join(tmpdir(), "omp-verifier-packages-"));
 async function writeVerificationPackage(
   name,
@@ -149,7 +153,7 @@ await writeVerificationPackage(
     {
       id: "publisher-scoped:check",
       label: "Scoped check",
-      description: "A check that records automatic paths",
+      description: "A check that records selected paths",
       entry: "./scoped.mjs",
       executionScope: "changed-files",
       pathTriggers: ["tests/**"],
@@ -187,6 +191,7 @@ await writeFile(
           label: "Pi-only check",
           description: "A pi-only plugin check",
           entry: "./pi-only.mjs",
+          executionScope: "changed-files",
         },
       ],
     },
@@ -231,7 +236,15 @@ await writeVerificationPackage(
 );
 await writeVerificationPackage(
   "publisher-invalid",
-  [{ id: "publisher-invalid:check", label: "Invalid check", description: "Invalid output", entry: "./invalid.mjs" }],
+  [
+    {
+      id: "publisher-invalid:check",
+      label: "Invalid check",
+      description: "Invalid output",
+      entry: "./invalid.mjs",
+      executionScope: "changed-files",
+    },
+  ],
   { "invalid.mjs": 'process.stdout.write("STATUS");\n' },
 );
 await writeVerificationPackage(
@@ -242,6 +255,7 @@ await writeVerificationPackage(
       label: "Timeout check",
       description: "Timed out check",
       entry: "./timeout.mjs",
+      executionScope: "changed-files",
       timeoutMs: 10,
     },
   ],
@@ -260,11 +274,25 @@ await writeVerificationPackage("publisher-invalid-scope", [
   },
 ]);
 await writeVerificationPackage("publisher-missing-entry", [
-  { id: "publisher-missing-entry:check", label: "Missing entry", description: "Missing entry", entry: "./missing.mjs" },
+  {
+    id: "publisher-missing-entry:check",
+    label: "Missing entry",
+    description: "Missing entry",
+    entry: "./missing.mjs",
+    executionScope: "changed-files",
+  },
 ]);
 await writeVerificationPackage(
   "publisher-nonzero",
-  [{ id: "publisher-nonzero:check", label: "Non-zero check", description: "Non-zero result", entry: "./nonzero.mjs" }],
+  [
+    {
+      id: "publisher-nonzero:check",
+      label: "Non-zero check",
+      description: "Non-zero result",
+      entry: "./nonzero.mjs",
+      executionScope: "changed-files",
+    },
+  ],
   { "nonzero.mjs": "process.exitCode = 2;\n" },
 );
 const malformedPackagePath = join(verificationPackageDirectory, "publisher-malformed");
@@ -304,6 +332,7 @@ await writeVerificationPackage(
       label: "Registry check",
       description: "Declared plugin check",
       entry: "./registry.mjs",
+      executionScope: "changed-files",
       cost: "low",
     },
   ],
@@ -352,23 +381,26 @@ const invalidScope = discovered.blockedResults.find((result) => result.id === "p
 assert.equal(invalidScope.status, "BLOCKED");
 assert.match(invalidScope.evidence, /executionScope must be a non-empty string/);
 
-const verificationResults = await runVerificationChecks(discovered.checks, verificationCwd, [
-  "publisher-pass:check",
-  "publisher-pass:check",
-  "publisher-missing:check",
-]);
+const runSelectedRule = (rule) =>
+  runInstalledVerificationChecks({
+    cwd: verificationCwd,
+    packageDirectory: verificationPackageDirectory,
+    target: activeTestPath,
+    rule,
+  });
+const verificationResults = await runSelectedRule("publisher-pass:check");
 assert.deepEqual(
-  verificationResults.map((result) => result.id),
-  ["publisher-missing:check", "publisher-pass:check"],
+  verificationResults.map(({ id, status }) => [id, status]),
+  [["publisher-pass:check", "PASS"]],
 );
-assert.equal(verificationResults.find((result) => result.id === "publisher-pass:check").status, "PASS");
-const manualScopedResults = await runVerificationChecks(discovered.checks, verificationCwd, ["publisher-scoped:check"]);
-assert.equal(manualScopedResults.find((result) => result.id === "publisher-scoped:check").evidence, "manual");
 
-const failureResults = await runVerificationChecks(discovered.checks, verificationCwd, ["publisher-fail:check"]);
-assert.equal(failureResults.find((result) => result.id === "publisher-fail:check").status, "FAIL");
+const [manualScoped] = await runSelectedRule("publisher-scoped:check");
+assert.equal(manualScoped.evidence, JSON.stringify([activeTestPath]));
 
-const malformedResults = await runVerificationChecks(discovered.checks, verificationCwd, ["publisher-invalid:check"]);
+const [failure] = await runSelectedRule("publisher-fail:check");
+assert.equal(failure.status, "FAIL");
+
+const malformedResults = await runSelectedRule("publisher-invalid:check");
 assert.deepEqual(
   malformedResults.map(({ id, status, evidence }) => ({
     id,
@@ -387,7 +419,7 @@ assert.deepEqual(
 const automaticResults = await runAutomaticVerification({
   cwd: verificationCwd,
   repositoryRoot: verificationCwd,
-  changedPaths: ["tests/active/example.test.js"],
+  changedPaths: [activeTestPath],
   packageDirectory: verificationPackageDirectory,
 });
 const automaticPass = automaticResults.find(
@@ -395,7 +427,7 @@ const automaticPass = automaticResults.find(
 );
 assert.deepEqual(automaticPass.matches, [
   {
-    path: "tests/active/example.test.js",
+    path: activeTestPath,
     trigger: "tests/**",
   },
 ]);
@@ -406,7 +438,7 @@ assert.equal(
 assert.equal(automaticResults.find((result) => result.id === "publisher-fail:check").status, "FAIL");
 assert.equal(
   automaticResults.find((result) => result.id === "publisher-scoped:check").evidence,
-  JSON.stringify(["tests/active/example.test.js"]),
+  JSON.stringify([activeTestPath]),
 );
 
 await writeFile(
@@ -437,7 +469,7 @@ await writeFile(join(verificationCwd, ".omp-verifier.json"), '{"suppressions": "
 const invalidSuppressionResults = await runAutomaticVerification({
   cwd: verificationCwd,
   repositoryRoot: verificationCwd,
-  changedPaths: ["tests/active/example.test.js"],
+  changedPaths: [activeTestPath],
   packageDirectory: verificationPackageDirectory,
 });
 
@@ -456,7 +488,7 @@ await writeFile(
 const unknownSuppressionResults = await runAutomaticVerification({
   cwd: verificationCwd,
   repositoryRoot: verificationCwd,
-  changedPaths: ["tests/active/example.test.js"],
+  changedPaths: [activeTestPath],
   packageDirectory: verificationPackageDirectory,
 });
 assert.equal(unknownSuppressionResults.find((result) => result.id === "publisher-missing:check").status, "BLOCKED");
@@ -522,14 +554,38 @@ assert.match(registrations.notices.at(-1).message, /--worktree cannot be combine
 await verifier.handler("run --help", scopedCtx);
 assert.match(registrations.notices.at(-1).message, /^Usage: \/verifier run \[latest\|hash\|file\]/);
 
-await verifier.handler(
-  "run publisher-pass:check publisher-pi-only:check publisher-fail:check publisher-missing-entry:check publisher-nonzero:check publisher-invalid:check publisher-symlink:check publisher-timeout:check publisher-duplicate:check --tier quality",
-  { ...ctx, cwd: verificationCwd, verificationPackageDirectory },
-);
+await test("when slash run receives a positional check ID, it asks for --rule", async () => {
+  // Arrange
+  const input = "run publisher-scoped:check";
+
+  // Act
+  await verifier.handler(input, scopedCtx);
+
+  // Assert
+  const notice = registrations.notices.at(-1);
+  assert.equal(notice.level, "error");
+  assert.match(notice.message, /use --rule=.*instead of a positional check ID/i);
+});
+
+await test("when slash verify is used as a top-level command, it reports supported commands", async () => {
+  // Arrange
+  const input = "verify publisher-scoped:check";
+
+  // Act
+  await verifier.handler(input, scopedCtx);
+
+  // Assert
+  const notice = registrations.notices.at(-1);
+  assert.equal(notice.level, "error");
+  assert.match(notice.message, /^Usage: \/verifier /);
+  assert.match(notice.message, /\brun\b/);
+});
+
+await verifier.handler(`run "${draftFile}" --tier quality`, scopedCtx);
 const verificationMessage = registrations.notices.at(-1).message;
 assert.match(verificationMessage, /✓ PASS [^\n]*\(publisher-pass:check\)/);
 assert.match(verificationMessage, /✓ PASS [^\n]*\(publisher-pi-only:check\)/);
-assert.match(verificationMessage, /Checks +1 failed \| 10 blocked \| 2 passed \(13\)/);
+assert.match(verificationMessage, /Checks +1 failed \| 11 blocked \| 3 passed \(15\)/);
 assert.match(verificationMessage, /FAIL publisher-fail:check/);
 assert.match(verificationMessage, /BLOCKED publisher-missing-entry:check/);
 assert.match(verificationMessage, /BLOCKED publisher-nonzero:check/);
@@ -593,9 +649,6 @@ await verifierPlugin({
   registerCommand(name, command) {
     if (name === "verifier") manualVerifier = command;
   },
-  registerMessageRenderer(name) {
-    if (name === "verifier-work-intent") advisorRegistrations.push(name);
-  },
   registerTool(tool) {
     advisorRegistrations.push(tool.name);
   },
@@ -619,7 +672,10 @@ assert.equal(manualStatus.options.triggerTurn, false);
 assert.match(manualStatus.message.content, /Mode: Manual\nTier: Balanced\nAfter edits: Off/);
 assert.doesNotMatch(manualStatus.message.content, /incomplete|Advisor activity|Advisor guidance/);
 
-await manualVerifier.handler("run publisher-registry:check --tier budget", manualCtx);
+await manualVerifier.handler(`run ${committedFile} --rule publisher-registry:check --tier budget`, {
+  ...manualCtx,
+  cwd: scopedCheckout,
+});
 assert.match(registrations.notices.at(-1).message, /✓ PASS [^\n]*\(publisher-registry:check\)/);
 
 await Promise.all([

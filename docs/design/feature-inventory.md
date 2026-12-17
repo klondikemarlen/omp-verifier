@@ -44,7 +44,7 @@ Verifier supplies the runner and project tools. [MSSRT](https://github.com/klond
 
 ## Results and other features
 
-- **Reports:** PASS, FAIL or BLOCKED with evidence. Pending, skipped and waived aren't passes. Expand automatic findings with Ctrl+O. Use `--reporter text` or `--reporter json` in the CLI.
+- **Reports:** PASS, FAIL or BLOCKED with evidence. Pending and skipped aren't passes. Expand automatic findings with Ctrl+O. Use `--reporter text` or `--reporter json` in the CLI.
 - **History:** Inspect saved findings, timing and recorded token usage. Resume interrupted work or use `--fresh`.
 - **Setup:** `status`, `checks`, `demo` and `status --usage` show configuration, installed rules, sample output and usage counts. OMP owns plugin install and uninstall.
 - **Advanced:** Preserve active reviews across upgrades, hand off a checkout or verify declared resource cleanup.
@@ -53,7 +53,7 @@ The old advisor and daily model cap are gone. [File-by-file repository audits](h
 
 ---
 
-## Full feature spec — Verifier 1.77.0
+## Full feature spec — Verifier 1.78.0
 
 This inventory describes what exists, not what should change. Each bold ID identifies a separate feature decision. When proposing a change, cite the ID and optionally annotate it with **keep**, **change**, **delete**, or **move**. Annotations do not change runtime settings.
 
@@ -73,7 +73,6 @@ Example: `Change A2 — run after commits instead of edits. Delete U5 — I don'
 - **R6 · One file.** `run "src/my file.js"` selects a regular file inside the checkout, even if unchanged. No symlinks. Use `./latest` or `./abcd` to disambiguate filenames.
 - **R7 · All applicable rules.** With no rule named, match installed checks to the target, tier and project policy. This isn't an audit of every file.
 - **R8 · One rule.** `run --rule=verifier:project-format README.md` narrows selection. A missing rule is blocked; a rule that doesn't apply isn't a pass.
-- **R9 · Older named-check interface.** CLI `verify [check-id...]` and positional IDs such as `/verifier run publisher:check` support older callers. These can use the provider's own manual scope. Balanced accepts at most one named check.
 - **R10 · Shared entrypoints.** `verifier` and `omp-verifier` are CLI names. `/verifier run` delegates to the same command. The installed Node launcher works without either name on PATH. Maintenance menus differ.
 
 ### A — Automatic feedback
@@ -96,7 +95,7 @@ Example: `Change A2 — run after commits instead of edits. Delete U5 — I don'
 **Tier decides which checks are eligible.** There are three tiers:
 
 - **T3 · Budget.** Low-cost executable checks. No model calls.
-- **T4 · Balanced.** Adds medium-cost rules and unlabeled executable checks. Unlabeled model rules need Quality. Older `verify` defers optional model checks unless named.
+- **T4 · Balanced.** Adds medium-cost rules and unlabeled executable checks. Unlabeled model rules need Quality.
 - **T5 · Quality.** Allows every cost class. On-demand reviews default to 64,000 bytes of changed source. Selecting Quality alone doesn't launch a model or select a whole PR.
 
 **How the shared tier applies**
@@ -118,7 +117,7 @@ Example: `Change A2 — run after commits instead of edits. Delete U5 — I don'
 - **U8 · Failure filter.** `--failures-only` omits successes but retains failures, blockers, pending and superseded results where supported.
 - **U9 · Progressive CLI output.** `automatic --progress` sends transitions and provisional findings to stderr, including through a pipe. Interactive terminals can show progress by default.
 - **U10 · Verdicts.** PASS means the check succeeded, FAIL means a demonstrated violation, BLOCKED means missing evidence or a failed prerequisite.
-- **U11 · Non-verdict states.** PENDING awaits assessment; SUPERSEDED means obsolete; SUPPRESSED means skipped; WAIVED records authorization; N/A means inapplicable. None is approval.
+- **U11 · Non-verdict states.** PENDING awaits assessment; SUPERSEDED means obsolete; SUPPRESSED means skipped; N/A means inapplicable. None is approval.
 - **U12 · Exit codes.** Invocation errors use 2; final failures, blockers and invalidated executable results use 1. Exit 0 can mean successful preparation or retrieval, not just PASS.
 
 ### P — Project tools
@@ -168,21 +167,19 @@ These are **provider decisions**, not built-in Verifier policies. IDs below omit
 - **S4 · Path triggers.** Project-relative globs decide when a rule applies. Matching a filename doesn't prove the provider limits its findings to that file.
 - **S5 · Execution scope.** `changed-files` receives paths; `changed-lines` receives revision and range information for committed hunks. Unsupported optional commit checks are suppressed, required ones blocked.
 - **S6 · Cost labels.** Providers declare low, medium or high. Unknown costs are treated as unlabeled, not assumed cheap.
-- **S7 · Usage hints.** `recommendedUse: manual` defers optional routine tip selection. `routine` doesn't bypass cost, timeout or scope restrictions.
+- **S7 · Usage hints.** `recommendedUse: manual` defers optional after-edit checks in Balanced. `routine` doesn't bypass cost, timeout or scope restrictions.
 - **S8 · Project requirements.** Require a rule on bounded paths even without a provider trigger. Missing required providers block. Automatic edit feedback doesn't settle requirements.
 - **S9 · Project suppressions.** Skip a named rule for bounded paths with a reason. Keep the skip visible and still check other applicable paths.
 - **S10 · Reference guides.** Designate project manuals for selective consultation without loading every guide into every review.
-- **S11 · Legacy request intent.** `--request` validates retained host intent handles. The current plugin doesn't manufacture new handles from prompts.
-- **S12 · Scoped waivers.** A valid retained authorization may waive an individual gate or permitted whole run. It doesn't create a PASS.
 
 ### D — Delivery review
 
 The CLI command `automatic` selects checks by change scope. It is separate from the profile's after-edit switch.
 
 - **D1 · Explicit path selection.** `automatic <paths...>` or `automatic --worktree` selects applicable rules without a PR.
-- **D2 · Routine tip.** `automatic --base <ref>` considers the latest commit's hunks within the delivery. Favor low-cost executable checks with timeouts up to two minutes.
+- **D2 · Routine tip.** `automatic --base <ref>` considers the latest commit's hunks within the delivery.
 - **D3 · Final review.** `--final-review` compares cumulative changes from the merge base to the head. A tip result cannot replace it.
-- **D4 · Expanded selection.** `--full` requests all applicable rules without changing the comparison. Requires a valid request handle.
+- **D4 · Expanded selection.** `--full` requests all applicable rules without changing the comparison.
 - **D5 · Whole-file exceptions.** `--whole-file` includes unchanged lines in explicitly selected PR files for cleanup. Doesn't admit unrelated files.
 - **D6 · GitHub binding.** Match the open PR, target branch, base and head. `--github-pr` and `--target-branch` identify the intended tip.
 - **D7 · GitLab binding.** `--pull-request` and `--target-branch` also support checking an open GitLab MR for one-shot assessment.

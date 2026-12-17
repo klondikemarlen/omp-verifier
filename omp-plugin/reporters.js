@@ -99,7 +99,6 @@ const checkStatuses = new Map([
   ["BLOCKED", { icon: "!", total: "blocked", color: "warning" }],
   ["PENDING", { icon: "❯", total: "pending" }],
   ["SUPERSEDED", { icon: "↻", total: "superseded" }],
-  ["WAIVED", { icon: "–", total: "waived" }],
   ["SUPPRESSED", { icon: "–", total: "not run" }],
   ["N/A", { icon: "–", total: "not applicable" }],
   ["PASS", { icon: "✓", total: "passed", color: "success" }],

@@ -147,7 +147,7 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
   if (exhaustedBudgetMs !== undefined) {
     summary = lintTimeoutSummary(outcomes, repositoryRoot, exhaustedBudgetMs);
     if (exhaustedBudgetMs < MAX_PROJECT_LINT_BUDGET_MS) {
-      nextCheck = `For \`automatic --full\`, retry the same request and scope from the same checkout (including any base and paths) with a larger \`--lint-budget-ms <milliseconds>\` (maximum ${MAX_PROJECT_LINT_BUDGET_MS} ms). For an applicable handoff, retry \`handoff check <same-handoff-file> --lint-budget-ms <milliseconds>\`.`;
+      nextCheck = `For \`automatic --full\`, retry the same scope from the same checkout (including any base and paths) with a larger \`--lint-budget-ms <milliseconds>\` (maximum ${MAX_PROJECT_LINT_BUDGET_MS} ms). For an applicable handoff, retry \`handoff check <same-handoff-file> --lint-budget-ms <milliseconds>\`.`;
       if (!prScoped)
         nextCheck += " For lint alone, use `lint --budget-ms <milliseconds>` with the same lint-selected paths.";
     } else {

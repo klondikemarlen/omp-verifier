@@ -3,10 +3,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, join } from "node:path";
 import test from "node:test";
-
-import { createRequestIntent } from "#root/omp-plugin/request-intent.js";
 
 const CLI = join(process.cwd(), "bin", "omp-verifier.js");
 const POLICY_SOURCE = "export function positive(value) { if (value <= 0) throw new RangeError(); return value; }\n";
@@ -180,7 +178,7 @@ process.exitCode = 1;
   };
 }
 
-async function githubTipFixture(t, initialPrompt = "Review the published tip.") {
+async function githubTipFixture(t) {
   const { root, provider, run, runInput } = await preparationFixture(t, {
     changedPolicySource: POLICY_SOURCE.replace("value <= 0", "value < 1"),
   });
@@ -212,12 +210,6 @@ printf '%s\\n' "$VERIFIER_FIXTURE_PR_RESPONSE"
 `,
     { mode: 0o700 },
   );
-  const sessionId = randomUUID();
-  function requestIntent(prompt) {
-    return createRequestIntent({ sessionId, prompt });
-  }
-  const intent = await requestIntent(initialPrompt);
-  t.after(() => rm(dirname(intent.path), { recursive: true, force: true }));
 
   function automatic({
     ref = base,
@@ -228,16 +220,13 @@ printf '%s\\n' "$VERIFIER_FIXTURE_PR_RESPONSE"
     finalReview = false,
     generation,
     fresh = false,
-    request = intent.handle,
     reporter = "json",
-    paths = [],
   } = {}) {
     const url = `https://github.com/example/project/pull/${number}`;
-    const args = ["automatic", "--base", ref, "--request", request, "--github-pr", url, "--reporter", reporter];
+    const args = ["automatic", "--base", ref, "--github-pr", url, "--reporter", reporter];
     if (bindTarget) args.push("--target-branch", targetBranch);
     if (finalReview) args.push("--final-review");
     if (fresh) args.push("--fresh");
-    args.push(...paths);
     return run(args, {
       PATH: [tools, process.env.PATH].join(delimiter),
       OMP_VERIFIER_GENERATION: generation && JSON.stringify(generation),
@@ -252,7 +241,7 @@ printf '%s\\n' "$VERIFIER_FIXTURE_PR_RESPONSE"
     });
   }
 
-  return { automatic, git, provider, requestIntent, run, runInput };
+  return { automatic, git, provider, run, runInput };
 }
 
 function preparedTip(result) {
@@ -278,21 +267,9 @@ test("when a ref and SHA identify the same confirmed GitHub tip, preserves the c
   assert.equal(JSON.parse(resumed.stdout)[0].reviewRequest.requestId, first.requestId);
 });
 
-test("transcript paths do not displace a pending review of the same confirmed tip", async (t) => {
-  const { automatic, run } = await githubTipFixture(t);
-  const first = preparedTip(automatic());
-
-  const repeated = preparedTip(automatic({ paths: ["src/policy.js", "uncommitted.js"] }));
-  const diagnostics = run(["diagnostics", first.path]);
-
-  assert.equal(repeated.requestId, first.requestId);
-  assert.equal(diagnostics.status, 0, diagnostics.stderr);
-  assert.equal(JSON.parse(diagnostics.stdout).currentId, first.requestId);
-});
-
 test("when a confirmed GitHub tip is explicitly reassessed, only a new accepted verdict replaces the retained failure", async (t) => {
-  // Arrange: accept a failure under the original interpretation of the handoff.
-  const fixture = await githubTipFixture(t, "Review whether the guard accepts all positive numbers.");
+  // Arrange
+  const fixture = await githubTipFixture(t);
   const initial = preparedTip(fixture.automatic());
   const initialPage = resumeReview(fixture, initial.path);
   assert.equal(initialPage.status, 0, initialPage.stderr);
@@ -328,11 +305,10 @@ test("when a confirmed GitHub tip is explicitly reassessed, only a new accepted 
   assert.equal(retainedText.status, 1, retainedText.stderr);
   assert.match(retainedText.stdout, /^.*retained assessment.*$/im);
 
-  // Explicitly prepare a new assessment for the corrected handoff, without changing the tip.
-  const correctedIntent = await fixture.requestIntent(
-    "Correction: inputs are integers. Review whether the guard rejects non-positive integers.",
-  );
-  const corrected = preparedTip(fixture.automatic({ request: correctedIntent.handle, fresh: true }));
+  // Act
+  const corrected = preparedTip(fixture.automatic({ fresh: true }));
+
+  // Assert
   assert.notEqual(corrected.requestId, initial.requestId);
   assert.deepEqual(corrected.scope.automatic.tipReviewTarget, initial.scope.automatic.tipReviewTarget);
   assert.deepEqual(corrected.scope.automatic.tipReviewTarget, {
@@ -342,7 +318,7 @@ test("when a confirmed GitHub tip is explicitly reassessed, only a new accepted 
     headCommit: fixture.git("rev-parse", "HEAD"),
   });
   assert.equal(corrected.scope.automatic.delivery.reviewScope, "commit");
-  assert.equal(preparedTip(fixture.automatic({ request: correctedIntent.handle })).requestId, corrected.requestId);
+  assert.equal(preparedTip(fixture.automatic()).requestId, corrected.requestId);
 
   const historicalReview = fixture.run(["review", initial.path]);
   assert.equal(historicalReview.status, 0, historicalReview.stderr);
@@ -376,7 +352,7 @@ test("when a confirmed GitHub tip is explicitly reassessed, only a new accepted 
   assert.equal(acceptedPass.scope.baseCommit, fixture.git("rev-parse", "main"));
   assert.equal(acceptedPass.scope.headCommit, fixture.git("rev-parse", "HEAD"));
 
-  const current = fixture.automatic({ request: correctedIntent.handle });
+  const current = fixture.automatic();
   assert.equal(current.status, 0, current.stderr);
   const [currentResult] = JSON.parse(current.stdout);
   assert.equal(currentResult.status, "PASS");
@@ -417,17 +393,21 @@ for (const [description, change, reason, initialOptions] of [
   });
 }
 
-test("final diagnostics follow a pinned renewal but not a separate preparation at identical revisions", async (t) => {
+test("when final revisions match, diagnostics follow a renewal but not an independent review", async (t) => {
+  // Arrange
   const { automatic, run } = await githubTipFixture(t);
   const first = preparedTip(automatic({ finalReview: true }));
+
+  // Act
   const renewed = preparedTip(run(["review", first.path, "--max-context-paths", "31"]));
   const matched = JSON.parse(run(["diagnostics", first.path]).stdout);
+  const separate = preparedTip(run(["automatic", "--base", "main", "--final-review"]));
+  const unmatched = JSON.parse(run(["diagnostics", first.path]).stdout);
+
+  // Assert
   assert.equal(matched.currentId, renewed.requestId);
   assert.equal(matched.status, "PENDING");
-
-  const separate = preparedTip(run(["automatic", "--base", "main", "--final-review"]));
   assert.notEqual(separate.requestId, renewed.requestId);
-  const unmatched = JSON.parse(run(["diagnostics", first.path]).stdout);
   assert.equal(unmatched.status, "UNKNOWN");
   assert.equal(unmatched.currentId, null);
   assert.equal(unmatched.settlement, null);
@@ -565,7 +545,7 @@ test("when automatic receives a larger source cap, it recovers a full authentica
   assert.match(completed.evidence, /src\/obsolete\.js:439 \(deleted\)/);
 });
 
-test("when manual verify receives a larger source cap, changed historical deletions remain in its review scope", async (t) => {
+test("when a manual rule run receives a larger source cap, changed historical deletions remain in its review scope", async (t) => {
   // Arrange
   const fixture = await preparationFixture(t, {
     changedPolicySource: POLICY_SOURCE.replace("value <= 0", "value < 1"),
@@ -573,7 +553,15 @@ test("when manual verify receives a larger source cap, changed historical deleti
   });
 
   // Act
-  const prepared = fixture.run(["verify", "publisher:alignment", "--tier", "quality", "--max-source-bytes", "32768"]);
+  const prepared = fixture.run([
+    "run",
+    "--rule",
+    "publisher:alignment",
+    "--tier",
+    "quality",
+    "--max-source-bytes",
+    "32768",
+  ]);
   const result = JSON.parse(prepared.stdout)[0];
 
   // Assert
