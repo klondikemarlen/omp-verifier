@@ -1,10 +1,11 @@
 # OMP Verifier
 
-Run verification on demand with `/verifier run` in OMP or `verifier run` in a terminal. Both use the same rule selection and reporting. Automatic feedback after edits is a separate profile setting.
+Run verification on demand with `/verifier run` in OMP or `verifier run` in a terminal. Both use the same rule selection and reporting. One mode and one tier apply across projects in the OMP profile, with Manual and Balanced as the defaults.
 
 ## Documentation
 
 - [Documentation Map](docs/index.md) — product, release, and reference-guide routing.
+- [Feature Inventory](docs/design/feature-inventory.md) — quick guide and complete feature list with stable decision IDs.
 - [Verifier Concepts Reference](docs/references/verifier-concepts-reference.md) — runtime lifecycle and verification contracts.
 
 ## Scope
@@ -39,9 +40,11 @@ verifier run --rule=marlens-rules:test-alignment test/request-selection.test.js
 
 Use a unique local commit hash (at least four hex digits). Prefix a file called `latest` or a hash-like name with `./`. File targets are regular files inside this checkout. Rules can use related files for context without making them targets. A different commit, or an explicit commit in a dirty checkout, runs in a temporary checkout without untracked dependencies. If a tool is missing, use a clean checkout with the project's dependencies installed. To finish a model check in a temporary checkout, supply `--model` during the run; a pending request cannot outlive that checkout.
 
-**For automatic checks**, run `/verifier mode automatic --allow-project-tools`. This opts your OMP profile into running existing formatter and linter tooling in all Git checkouts used by eligible sessions. Formatters and linters can execute project configuration and plugins. `/verifier mode command-only` turns it off everywhere. Both commands also work in the CLI and take effect on the next turn in already-open sessions running this release. Old checkout-only opt-ins stay on demand until you explicitly enable global Automatic.
+**For automatic checks**, run `/verifier mode automatic --allow-project-tools`. This opts your OMP profile into running existing formatter and linter tooling in all Git checkouts used by eligible sessions. Formatters and linters can execute project configuration and plugins. Repeat `/verifier mode automatic` to leave an enabled configuration unchanged, or use `/verifier mode manual` to turn automatic checks off everywhere. Changing mode preserves the tier. The same commands work in the CLI and take effect on the next turn in sessions running this release.
 
-After a turn changes files in a Git checkout, Automatic Budget runs formatting and lint. Add `--tier balanced` to also run applicable bounded file checks. Add `--allow-model-review` after `--tier balanced` to let Verifier send a bounded evidence packet to OMP's configured `smol` model for one applicable low-cost rule. Existing profiles do not start sending evidence on upgrade. A rule marked manual, higher-cost, or without a recognized cost does not start automatically. Quality and required delivery reviews remain on demand. See [Automatic edit feedback](docs/references/verifier-concepts-reference.md#automatic-edit-feedback) for bounds and cancellation.
+After a turn changes files in a Git checkout, Automatic uses the same tier as `run`. Budget runs formatting and lint. Balanced adds applicable bounded file checks. With Balanced selected, use `/verifier mode automatic --allow-project-tools --allow-model-review` to separately permit sending a bounded evidence packet to OMP's configured `smol` model for one applicable low-cost rule. Switching to Budget or Manual revokes model sharing; returning to Automatic Balanced does not restore it. A rule marked manual, higher-cost, or without a recognized cost does not start automatically. Quality and required delivery reviews remain on demand. See [Automatic edit feedback](docs/references/verifier-concepts-reference.md#automatic-edit-feedback) for bounds and cancellation.
+
+On upgrade from separate tiers, an active profile-wide Automatic configuration keeps its tier as the shared tier. Otherwise, the former on-demand tier is used. Existing checkout-only opt-ins do not enable global Automatic, and upgrading does not grant new model-sharing consent.
 
 A newer change supersedes checks still in flight. The editor widget shows progress only. Failures and blockers appear in the transcript with a short preview; use OMP's tool-output expansion (Ctrl+O by default) for the full report. Clean runs add nothing to the transcript. Automatic feedback does not satisfy project-required reviews.
 
@@ -73,9 +76,11 @@ The preview is display-only: it runs no checks, sends no advisor messages, recor
 /verifier status --details
 /verifier status --usage
 /verifier run
-/verifier run [latest|<commit-hash>|<file-path>] [--rule <check-id>]
+/verifier run [latest|<commit-hash>|<file-path>] [--rule <check-id>] [--tier <tier>]
 /verifier checks
-/verifier mode [command-only|automatic --allow-project-tools [--tier budget|balanced] [--allow-model-review]]
+/verifier mode
+/verifier mode manual
+/verifier mode automatic [--allow-project-tools [--allow-model-review]]
 /verifier tier [budget|balanced|quality]
 /verifier timings [<run-id|full-head-sha>]
 /verifier demo
@@ -89,13 +94,13 @@ The preview is display-only: it runs no checks, sends no advisor messages, recor
 /verifier closeout review <handoff-id>
 ```
 
-`/verifier` and `/verifier status` show whether Automatic's fixed Budget checks apply here and the separate default tier for `/verifier run`. Status does not say that any check ran or passed. OMP's LSP formatting and diagnostics are separate: a language server can rewrite a file during `write` or `edit`, while Verifier checks the project's existing formatter and linter without rewriting changed files, including changes made through Bash.
+`/verifier` and `/verifier status` show the shared mode and tier and whether Automatic applies here. Status does not say that any check ran or passed. OMP's LSP formatting and diagnostics are separate: a language server can rewrite a file during `write` or `edit`, while Verifier checks the project's existing formatter and linter without rewriting changed files, including changes made through Bash.
 
 Use `/verifier status --details` for the loaded version and runtime generation. The loaded plugin and selected coordinator can have different versions. Type the start of a maintenance command (`timings`, `generation`, or `closeout`) to complete it.
 
 Use `/verifier status --usage` to see how often each menu option was invoked across projects in your current OMP profile. The report separates bare `/verifier` from explicit `status` and shows when observation began. See [command usage](docs/references/verifier-concepts-reference.md#command-usage) for what counts and what stays private.
 
-`/verifier checks` lists installed rule IDs. `run` selects all applicable rules within the manual tier; `--rule` narrows the selection to one ID. Executable checks must declare changed-file or changed-line support for commit review; an unsupported required check reports `BLOCKED`. Deterministic checks need no model. To finish a semantic check, pass `--model provider/model`. Without it, preparation returns a `PENDING` request, not a verdict.
+`/verifier checks` lists installed rule IDs. `run` selects all applicable rules within the effective tier; `--rule` narrows the selection to one ID. Executable checks must declare changed-file or changed-line support for commit review; an unsupported required check reports `BLOCKED`. Deterministic checks need no model. To finish a semantic check, pass `--model provider/model`. Without it, preparation returns a `PENDING` request, not a verdict.
 
 Verifier includes `verifier:project-lint`, a bounded catalog for JavaScript/TypeScript (ESLint or Oxlint), Ruby (RuboCop), Go (golangci-lint), Python (Ruff or explicitly selected Pyflakes), and Shell (ShellCheck). It discovers existing project tooling before running it; missing or unsupported tooling is `BLOCKED`, actual lint violations are `FAIL`, and successful applicable commands are `PASS`. It never installs tools or creates lint configuration. See [project lint discovery and wrappers](docs/references/verifier-concepts-reference.md#project-lint-catalog) for supported signals, scope, and wrapper declarations.
 
@@ -109,9 +114,9 @@ The installed Verifier package supplies its own lint manifest; additional plugin
 
 A person or an agent can run the same checks. Run `verify` to select checks explicitly, `automatic` to select by change scope, or `assess` to finish an existing request without preparing another one. To name the worker explicitly, pass `--model provider/model`. Use `--handoff '…'` to include the accepted task or authorized runtime proof when the standard needs it. The CLI returns the coordinator result, not the worker's final message. Use the default JSON for automation, `--reporter text` for the terminal, or `/verifier run … --model provider/model` for an OMP notification.
 
-Use `verifier tier budget`, `verifier tier balanced`, or `verifier tier quality` to save a default for manual `verify` commands in the current OMP profile, across projects. `verifier tier` shows the effective tier. Profiles without a saved choice use Balanced. The same commands are available as `omp-verifier tier` and `/verifier tier`. Changing the preference runs no checks, uses no model tokens, and does not enable Verifier. An explicit `verify --tier` overrides it for one run. Automatic selection and final review do not read it.
+Use `verifier tier budget`, `verifier tier balanced`, or `verifier tier quality` to save the profile-wide tier for `run`, `verify`, and after-edit feedback. `verifier tier` shows the saved choice, which defaults to Balanced. The same commands are available as `omp-verifier tier` and `/verifier tier`. Changing the tier does not change mode, start checks, or use model tokens. Automatic and saved Quality cannot be combined: select Manual before saving Quality, or select Budget or Balanced before enabling Automatic. `verifier run --tier quality` works in either mode and overrides the tier for that run only, as does `verify --tier quality`. Explicit delivery selection through the `automatic` CLI command, including `--final-review`, does not use the shared tier.
 
-Manual CLI presets (`verify --tier`):
+On-demand tier selection:
 
 - `budget`: run low-cost executable checks. No `--model`. Project formatting and lint use the selected paths.
 - `balanced`: `run` includes low- and medium-cost checks and unlabeled executable checks. The older `verify` command defers optional semantic checks unless named. Use `--tier quality` for unlabeled semantic rules.

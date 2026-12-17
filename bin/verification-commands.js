@@ -7,7 +7,6 @@ import { addRequestOption, resolveVerificationInvocation } from "#root/bin/reque
 import { formatRunTimings, formatVerificationInventory } from "#root/omp-plugin/reporters.js";
 import { explainReviewWait, formatReviewWait } from "#root/omp-plugin/review-wait-report.js";
 import { isVerificationRuleId } from "#root/omp-plugin/manual-run-arguments.js";
-import { manualTierCommand, manualTiers, readManualTier } from "#root/omp-plugin/manual-tier.js";
 import { verifyProjectLint } from "#root/omp-plugin/project-lint.js";
 import { verifyResourceCloseout } from "#root/omp-plugin/resource-closeout.js";
 import {
@@ -25,10 +24,13 @@ import { readTimingHistory } from "#root/omp-plugin/timing-history.js";
 import { defaultPackageDirectory, discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";
 import { withVerificationRestart } from "#root/omp-plugin/verification-restart.js";
 import {
-  automaticTiers,
   modelReviewConsent,
   projectToolsConsent,
+  readVerifierMode,
   verifierModeCommand,
+  verifierModes,
+  verifierTierCommand,
+  verifierTiers,
 } from "#root/omp-plugin/verifier-mode.js";
 import { waivedVerificationResult } from "#root/omp-plugin/waived-verification-result.js";
 import {
@@ -63,23 +65,23 @@ export function registerVerificationCommands(program) {
 
   program
     .command("mode [value]")
+    .usage(`[${verifierModes.join("|")}] [options]`)
     .description("Show or set the shared verifier mode")
     .option(projectToolsConsent, "allow Automatic to run project-local tooling in all eligible Git checkouts")
-    .addOption(new Option("--tier <tier>", "select the tier for automatic edits").choices(automaticTiers))
     .option(modelReviewConsent, "allow Automatic Balanced to send bounded source evidence to the OMP smol model")
-    .action(async (value, { allowProjectTools, tier, allowModelReview }) => {
+    .action(async (value, { allowProjectTools, allowModelReview }) => {
       const args = value === undefined ? [] : [value];
       if (allowProjectTools) args.push(projectToolsConsent);
-      if (tier !== undefined) args.push("--tier", tier);
       if (allowModelReview) args.push(modelReviewConsent);
       process.stdout.write(`${await verifierModeCommand(args)}\n`);
     });
 
   program
     .command("tier [value]")
-    .description("Show or set the local profile’s manual verification tier (default: balanced)")
+    .usage(`[${verifierTiers.join("|")}]`)
+    .description("Show or set the shared verification tier (Quality is on demand only)")
     .action(async (value) => {
-      process.stdout.write(`${await manualTierCommand(value === undefined ? [] : [value])}\n`);
+      process.stdout.write(`${await verifierTierCommand(value === undefined ? [] : [value])}\n`);
     });
 
   const run = program
@@ -139,7 +141,7 @@ export function registerVerificationCommands(program) {
 function addManualVerificationOptions(command) {
   command
     .option("--worktree", "check worktree changes rather than selecting a commit")
-    .addOption(new Option("--tier <tier>", "override the manual verification tier for this run").choices(manualTiers))
+    .addOption(new Option("--tier <tier>", "override the shared verification tier for this run").choices(verifierTiers))
     .option("--fresh", freshDescription)
     .option("--max-source-bytes <bytes>", "source capture budget (16000–256000)", parseSourceByteLimit);
   addAssessmentOptions(command);
@@ -252,7 +254,7 @@ function verifyChecks(ids, options) {
 async function reportManualVerification(ids, options, { targeted, target, allApplicable }) {
   const startedAt = performance.now();
   if (options.handoff && !options.model) throw new Error("--handoff requires --model");
-  const tier = options.tier ?? (await readManualTier());
+  const tier = options.tier ?? (await readVerifierMode()).tier;
   if (tier === "budget" && options.model) throw new Error("Budget verification cannot use --model");
   if (tier === "balanced") {
     if (ids.length > 1) throw new Error("Balanced verification accepts at most one named check");

@@ -2,7 +2,6 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { activeGeneration } from "#root/bin/omp-verifier-runtime.mjs";
-import { readManualTier } from "#root/omp-plugin/manual-tier.js";
 import { removeManagedVerifierSetup } from "#root/omp-plugin/managed-verifier-setup.js";
 import { installRuntime, runtimePaths } from "#root/omp-plugin/runtime-generations.js";
 import { readVerifierMode } from "#root/omp-plugin/verifier-mode.js";
@@ -17,25 +16,24 @@ export async function installGlobalVerifier(ctx) {
   await installRuntime(agentDir);
 }
 
-async function configuredMode(agentDir) {
+async function configuredSettings(agentDir) {
   try {
     return await readVerifierMode(agentDir);
-  } catch (modeError) {
-    return { mode: null, modeError };
+  } catch (settingsError) {
+    return { mode: null, tier: null, settingsError };
   }
 }
 
 export async function collectGlobalVerifierStatus(ctx) {
   const agentDir = resolveAgentDir(ctx);
   const paths = runtimePaths(agentDir);
-  const [generation, modeStatus, manualTier] = await Promise.all([
+  const [generation, settings] = await Promise.all([
     activeGeneration(paths.root).then(
       (value) => ({ value }),
       (error) => ({ error: error.message }),
     ),
-    configuredMode(agentDir),
-    readManualTier(agentDir).catch(() => null),
+    configuredSettings(agentDir),
   ]);
 
-  return { ...modeStatus, generation, manualTier };
+  return { ...settings, generation };
 }
