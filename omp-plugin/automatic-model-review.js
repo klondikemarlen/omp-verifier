@@ -1,3 +1,4 @@
+import { reserveAutomaticReview } from "#root/omp-plugin/automatic-review-limit.js";
 import { runAutomaticReviewWorker } from "#root/omp-plugin/automatic-review-worker.js";
 import { matchesGlob } from "#root/omp-plugin/automatic-selection.js";
 import { captureEditReview } from "#root/omp-plugin/semantic-evaluations.js";
@@ -14,6 +15,7 @@ const INSTRUCTIONS = [
 ].join("\n");
 
 export async function runAutomaticModelReview({
+  agentDir,
   repositoryRoot,
   changedPaths,
   packageDirectory,
@@ -35,12 +37,21 @@ export async function runAutomaticModelReview({
       .filter((path) => check.pathTriggers?.some((trigger) => matchesGlob(path, trigger)));
     if (paths.length === 0) continue;
     signal.throwIfAborted();
-    const result = await assessEdit({ check, repositoryRoot, paths, resolveModel, canShareEvidence, signal, onStart });
+    const result = await assessEdit({
+      agentDir,
+      check,
+      repositoryRoot,
+      paths,
+      resolveModel,
+      canShareEvidence,
+      signal,
+      onStart,
+    });
     return result && { ...result, label: check.label };
   }
 }
 
-async function assessEdit({ check, repositoryRoot, paths, resolveModel, canShareEvidence, signal, onStart }) {
+async function assessEdit({ agentDir, check, repositoryRoot, paths, resolveModel, canShareEvidence, signal, onStart }) {
   const blocked = (summary, nextCheck) => ({ id: check.id, status: "BLOCKED", summary, nextCheck });
   try {
     const { payload, verifyFreshness, assess } = await captureEditReview(check, repositoryRoot, paths);
@@ -70,6 +81,7 @@ async function assessEdit({ check, repositoryRoot, paths, resolveModel, canShare
     }
     signal.throwIfAborted();
     onStart(check.label);
+    let retryAt;
     const reply = await runAutomaticReviewWorker({
       cwd: repositoryRoot,
       model,
@@ -78,12 +90,22 @@ async function assessEdit({ check, repositoryRoot, paths, resolveModel, canShare
       signal,
       async authorizeEvidence() {
         await verifyFreshness();
-        const authorized = await canShareEvidence();
-        signal.throwIfAborted();
-        return authorized;
+        if (!(await canShareEvidence())) return false;
+        retryAt = await reserveAutomaticReview(agentDir, signal);
+        if (retryAt !== undefined) return false;
+        return canShareEvidence();
       },
     });
     signal.throwIfAborted();
+    if (retryAt !== undefined) {
+      return {
+        ...blocked(
+          "Automatic model review reached the profile's submission limit",
+          `The next automatic slot opens at ${new Date(retryAt).toISOString()}. Explicit reviews are still available.`,
+        ),
+        retryAt,
+      };
+    }
     if (reply === undefined) return;
     if (Buffer.byteLength(reply) > MAX_ANSWER_BYTES) {
       throw new Error("Automatic model assessment exceeded its response budget");

@@ -66,6 +66,7 @@ export async function runAutomaticReviewWorker({ cwd, model, instructions, messa
           child.stdin.end();
           return;
         }
+        signal.throwIfAborted();
         send({ type: "prompt", id: "automatic-review", message });
         const result = await readReviewerPromptOutcome(frames, "automatic-review");
         if (

@@ -10,6 +10,8 @@ Automatic checks watch eligible Git checkouts after editing turns. Budget runs f
 
 The worker receives at most 24 KB of evidence and has a 60-second deadline. It cannot request more source. An unknown thinking dialect is blocked before dispatch instead of spending requests probing a model. Missing evidence or a failed worker is a blocker for that optional check, not a source finding. Verifier checks source freshness and profile consent immediately before sending evidence and again before publishing the result. It cancels superseded work, keeps progress in the editor, and sends findings to OMP's expandable transcript without starting a turn. Automatic feedback never becomes approval evidence or replaces a retained on-demand or delivery request. The old background advisor and its packaged prompt were removed; startup retains only the migration for its marked roster entry and unmodified guidance.
 
+All sessions in the profile share a rolling cap of 10 automatic model submissions per 24 hours. Verifier records only admission timestamps, immediately before dispatch, and does not refund a slot after admission. The cap survives restarts and applies neither to deterministic checks nor to explicit assessments. It does not depend on the provider's quota report.
+
 ## Lifecycle
 
 - On startup, the plugin removes only the retired managed advisor roster block and unchanged generated guidance. It preserves independent advisors and does not inject request guidance.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.73.2 - 2026-12-17
+
+- Limit Automatic Balanced model reviews to 10 submissions per rolling 24 hours across the OMP profile. Deterministic checks and explicit reviews are unaffected.
+
 ## 1.73.1 - 2026-12-16
 
 - Show automatic Verifier findings in the transcript. Use OMP tool-output expansion to see full evidence instead of a truncated editor widget.
