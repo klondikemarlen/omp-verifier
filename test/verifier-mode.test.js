@@ -10,7 +10,8 @@ import { promisify } from "node:util";
 import { collectGlobalVerifierStatus, installGlobalVerifier } from "#root/omp-plugin/global-verifier.js";
 import verifierPlugin from "#root/omp-plugin/index.js";
 import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
-import { verifierModeCommand } from "#root/omp-plugin/verifier-mode.js";
+
+import { verifierModeCommand, verifierTierCommand } from "#root/omp-plugin/verifier-mode.js";
 
 const execute = promisify(execFile);
 const cli = fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
@@ -159,10 +160,9 @@ test("when global Automatic is enabled, already-open sessions share mode and tie
   await verifierStatus(first, local.cwd, "mode automatic --allow-project-tools");
   await verifierStatus(second, other, "tier budget");
   const inside = await verifierStatus(first, local.cwd);
-  await assert.rejects(runCli(local, cli, "tier", "quality"), { code: 2, stderr: /Quality is on demand/ });
   await assert.rejects(runCli(local, cli, "mode", "automatic", "--allow-project-tools", "--allow-model-review"), {
     code: 2,
-    stderr: /requires tier balanced/,
+    stderr: /requires tier balanced or quality/,
   });
   await runCli(local, cli, "tier", "balanced");
   const elsewhere = await verifierStatus(second, other);
@@ -199,6 +199,137 @@ test("when global Automatic is enabled, already-open sessions share mode and tie
   assert.deepEqual(first.getArgumentCompletions("mode automatic rem"), []);
   await assert.rejects(readFile(local.roster), { code: "ENOENT" });
   await assert.rejects(readFile(local.guidance), { code: "ENOENT" });
+});
+
+test("when enabling Automatic with Quality already saved, applies all draft checks without model sharing", async (context) => {
+  // Arrange
+  const local = await profile(context);
+  await execute("git", ["init", "--quiet", local.cwd]);
+  await runCli(local, cli, "tier", "quality");
+  const command = await loadVerifierCommand(local.agentDir);
+
+  // Act
+  await verifierStatus(command, local.cwd, "mode automatic --allow-project-tools");
+
+  // Assert
+  const status = await verifierStatus(command, local.cwd);
+  assert.match(status, /Mode: Automatic\nTier: Quality\nAfter edits: All applicable draft checks\n/);
+  assert.match(status, /^Model review: On demand · opt in for after-edit review via OMP smol$/m);
+});
+
+test("when explicitly enabling model review at Automatic Quality, reports its full scope through OMP smol", async (context) => {
+  // Arrange
+  const local = await profile(context);
+  await execute("git", ["init", "--quiet", local.cwd]);
+  const command = await loadVerifierCommand(local.agentDir);
+  await verifierStatus(command, local.cwd, "mode automatic --allow-project-tools");
+  await verifierStatus(command, local.cwd, "tier quality");
+
+  // Act
+  await runCli(local, cli, "mode", "automatic", "--allow-project-tools", "--allow-model-review");
+
+  // Assert
+  const status = await verifierStatus(command, local.cwd);
+  assert.match(status, /Mode: Automatic\nTier: Quality\nAfter edits: All applicable draft checks\n/);
+  assert.match(status, /^Model review: After edits · all applicable rules via OMP smol$/m);
+});
+
+test("when selecting the already-active Quality tier again, preserves its model sharing consent", async (context) => {
+  // Arrange
+  const { agentDir } = await profile(context);
+  await verifierTierCommand(["quality"], agentDir);
+  await verifierModeCommand(["automatic", "--allow-project-tools", "--allow-model-review"], agentDir);
+
+  // Act
+  await verifierTierCommand(["quality"], agentDir);
+
+  // Assert
+  assert.match(await verifierModeCommand([], agentDir), /tier: quality\nAutomatic model review: enabled/);
+});
+
+test("when switching from Balanced to Quality, does not widen the existing model sharing consent", async (context) => {
+  // Arrange
+  const { agentDir } = await profile(context);
+  await verifierModeCommand(["automatic", "--allow-project-tools", "--allow-model-review"], agentDir);
+
+  // Act
+  await verifierTierCommand(["quality"], agentDir);
+
+  // Assert
+  assert.equal(await verifierModeCommand([], agentDir), "Verifier mode: automatic\nVerifier tier: quality");
+});
+
+test("when switching from Quality to Balanced, revokes model sharing consent", async (context) => {
+  // Arrange
+  const { agentDir } = await profile(context);
+  await verifierTierCommand(["quality"], agentDir);
+  await verifierModeCommand(["automatic", "--allow-project-tools", "--allow-model-review"], agentDir);
+
+  // Act
+  await verifierTierCommand(["balanced"], agentDir);
+
+  // Assert
+  assert.equal(await verifierModeCommand([], agentDir), "Verifier mode: automatic\nVerifier tier: balanced");
+});
+
+test("when leaving Automatic Quality for Manual, clears the saved model sharing consent", async (context) => {
+  // Arrange
+  const { agentDir, preferences } = await profile(context);
+  await verifierTierCommand(["quality"], agentDir);
+  await verifierModeCommand(["automatic", "--allow-project-tools", "--allow-model-review"], agentDir);
+
+  // Act
+  await verifierModeCommand(["manual"], agentDir);
+
+  // Assert
+  const { modelReview } = JSON.parse(await readFile(join(preferences, "mode.json"), "utf8"));
+  assert.equal(modelReview, false);
+});
+
+test("when reading old settings with an invalid Automatic Quality combination, does not activate it", async (context) => {
+  // Arrange
+  const local = await profile(context);
+  const command = await loadVerifierCommand(local.agentDir);
+  await execute("git", ["init", "--quiet", local.cwd]);
+  await mkdir(local.preferences, { recursive: true, mode: 0o700 });
+  await writeFile(
+    join(local.preferences, "mode.json"),
+    JSON.stringify({
+      version: 1,
+      mode: "automatic",
+      tier: "quality",
+      modelReview: true,
+    }),
+  );
+
+  // Act
+  const status = await verifierStatus(command, local.cwd);
+
+  // Assert
+  assert.match(status, /^Saved settings unreadable\./m);
+  assert.match(status, /^After edits: Off$/m);
+  assert.match(status, /^Model review: On demand only$/m);
+});
+
+test("when upgrading old settings with valid Automatic Balanced consent, retains that consent", async (context) => {
+  // Arrange
+  const { agentDir, preferences } = await profile(context);
+  await mkdir(preferences, { recursive: true, mode: 0o700 });
+  await writeFile(
+    join(preferences, "mode.json"),
+    JSON.stringify({
+      version: 1,
+      mode: "automatic",
+      tier: "balanced",
+      modelReview: true,
+    }),
+  );
+
+  // Act
+  await verifierTierCommand(["balanced"], agentDir);
+
+  // Assert
+  assert.match(await verifierModeCommand([], agentDir), /tier: balanced\nAutomatic model review: enabled/);
 });
 
 test("when legacy tiers disagree, keeps the active tier for runs and drops sharing after switching to Budget", async (context) => {
@@ -256,12 +387,7 @@ test("when upgrading an enrolled checkout, leaves Automatic off until explicit g
     code: 2,
     stderr: /project-local configs and plugins/,
   });
-  await assert.rejects(runCli(local, cli, "mode", "automatic", "--allow-project-tools"), {
-    code: 2,
-    stderr: /Quality is on demand/,
-  });
   const unchanged = await readFile(preference, "utf8");
-  await runCli(local, cli, "tier", "budget");
   const enabled = await runCli({ ...local, cwd: local.agentDir }, cli, "mode", "automatic", "--allow-project-tools");
 
   // Assert
@@ -269,8 +395,8 @@ test("when upgrading an enrolled checkout, leaves Automatic off until explicit g
   assert.match(status, /After edits: Off/);
   assert.match(status, /Checkout-only Automatic was retired/);
   assert.equal(unchanged, legacy);
-  assert.match(enabled.stdout, /Verifier mode: automatic/);
-  assert.match(await verifierStatus(command, local.cwd), /After edits: Format and lint/);
+  assert.match(enabled.stdout, /Verifier mode: automatic\nVerifier tier: quality/);
+  assert.match(await verifierStatus(command, local.cwd), /After edits: All applicable draft checks/);
 });
 
 test("when the saved mode is invalid, preserves manual verification and accepts an explicit reset to on demand", async (context) => {

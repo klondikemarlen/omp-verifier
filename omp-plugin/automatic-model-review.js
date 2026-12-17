@@ -1,7 +1,6 @@
 import { runAutomaticReviewWorker } from "#root/omp-plugin/automatic-review-worker.js";
 import { matchesGlob } from "#root/omp-plugin/automatic-selection.js";
 import { captureEditReview } from "#root/omp-plugin/semantic-evaluations.js";
-import { discoverAutomaticVerification } from "#root/omp-plugin/verification-catalog.js";
 
 const MAX_PACKET_BYTES = 24_000;
 const MAX_ANSWER_BYTES = 8_000;
@@ -13,28 +12,30 @@ const INSTRUCTIONS = [
   "Use BLOCKED if the supplied evidence is insufficient. Do not request more evidence, execute tools, or suggest that this satisfies delivery review.",
 ].join("\n");
 
-export async function runAutomaticModelReview({
+export async function* runAutomaticModelReview({
   repositoryRoot,
-  changedPaths,
-  packageDirectory,
+  tier,
+  selections,
   resolveModel,
   canShareEvidence,
   signal,
   onStart,
 }) {
-  const { selections, results } = await discoverAutomaticVerification({
-    repositoryRoot,
-    changedPaths,
-    packageDirectory,
-  });
-  if (results.some(({ status }) => status === "BLOCKED")) return undefined;
+  const isQuality = tier === "quality";
+
   for (const { check, matches } of selections) {
-    if (check.mode !== "agentic" || check.cost !== "low" || check.recommendedUse === "manual") continue;
-    const paths = matches
-      .map(({ path }) => path)
-      .filter((path) => check.pathTriggers?.some((trigger) => matchesGlob(path, trigger)));
+    if (check.mode !== "agentic" || matches.length === 0) continue;
+    if (!isQuality && (check.cost !== "low" || check.recommendedUse === "manual")) continue;
+
+    const paths = [];
+    for (const { path } of matches) {
+      if (isQuality || check.pathTriggers?.some((trigger) => matchesGlob(path, trigger))) paths.push(path);
+    }
     if (paths.length === 0) continue;
+
     signal.throwIfAborted();
+    if (!(await canShareEvidence())) return;
+
     const result = await assessEdit({
       check,
       repositoryRoot,
@@ -44,7 +45,10 @@ export async function runAutomaticModelReview({
       signal,
       onStart,
     });
-    return result && { ...result, label: check.label };
+    if (result === undefined) return;
+
+    yield { ...result, label: check.label };
+    if (!isQuality) return;
   }
 }
 

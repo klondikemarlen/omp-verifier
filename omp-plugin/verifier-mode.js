@@ -10,6 +10,7 @@ export const modelReviewConsent = "--allow-model-review";
 export const legacyModeNotice = "Checkout-only Automatic was retired. Global Automatic has not been enabled.";
 const usage = `mode [manual|automatic ${projectToolsConsent} [${modelReviewConsent}]]`;
 const tierUsage = `tier [${verifierTiers.join("|")}]`;
+const preferenceVersion = 2;
 
 class InvalidPreference extends Error {}
 
@@ -33,11 +34,12 @@ async function readPreference(path, fallback) {
 export async function readVerifierMode(agentDir) {
   const directory = preferences(agentDir);
   const saved = await readPreference(join(directory, "mode.json"), "command-only");
-  if (saved?.version === 1) {
+  if (saved?.version === 1 || saved?.version === preferenceVersion) {
+    // Version 1 could not grant project-tool or model-sharing consent for Automatic Quality.
     if (
       !verifierModes.includes(saved.mode) ||
       !verifierTiers.includes(saved.tier) ||
-      (saved.mode === "automatic" && saved.tier === "quality")
+      (saved.version === 1 && saved.mode === "automatic" && saved.tier === "quality")
     ) {
       throw new InvalidPreference("Invalid saved verifier mode or tier. Use mode manual to reset.");
     }
@@ -61,7 +63,7 @@ export async function readVerifierMode(agentDir) {
 }
 
 function settings(mode, tier, consent) {
-  const modelReview = mode === "automatic" && tier === "balanced" && consent === true;
+  const modelReview = mode === "automatic" && tier !== "budget" && consent === true;
   return { mode, tier, modelReview };
 }
 
@@ -75,15 +77,14 @@ async function updateSettings(agentDir, change) {
       if (!(error instanceof InvalidPreference) || change.mode === "automatic") throw error;
       current = settings("manual", "balanced");
     }
-    const { mode, tier, modelReview } = { ...current, ...change };
-    if (mode === "automatic" && tier === "quality") {
-      throw new Error(
-        "Quality is on demand. Use run --tier quality, or choose mode manual before saving Quality. Choose tier balanced or budget before enabling Automatic.",
-      );
+    const { mode = current.mode, tier = current.tier } = change;
+    if (change.modelReview && tier === "budget") {
+      throw new Error("Automatic model review requires tier balanced or quality.");
     }
-    if (change.modelReview && tier !== "balanced") throw new Error("Automatic model review requires tier balanced.");
-    const next = settings(mode, tier, modelReview);
-    await atomicJson(join(directory, "mode.json"), { version: 1, ...next });
+
+    const consent = change.modelReview ?? (tier === current.tier && current.modelReview);
+    const next = settings(mode, tier, consent);
+    await atomicJson(join(directory, "mode.json"), { version: preferenceVersion, ...next });
     return next;
   });
 }

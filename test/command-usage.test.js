@@ -92,6 +92,31 @@ test("when completing verifier commands, shows everyday actions and finds mainte
   }
 });
 
+test("when asking for tier help, explains the scope of Automatic Quality checks", async (t) => {
+  // Arrange
+  const { root, agentDir } = await usageFixture(t);
+
+  // Act
+  const { stdout } = await runCli(root, agentDir, "tier", "--help");
+
+  // Assert
+  assert.match(stdout.replace(/\s+/g, " "), /Automatic Quality runs all applicable draft checks/);
+});
+
+test("when asking for mode help, explains the separate model-sharing permission for Balanced and Quality", async (t) => {
+  // Arrange
+  const { root, agentDir } = await usageFixture(t);
+
+  // Act
+  const { stdout } = await runCli(root, agentDir, "mode", "--help");
+
+  // Assert
+  assert.match(
+    stdout.replace(/\s+/g, " "),
+    /--allow-model-review separately allow Automatic to send bounded evidence to OMP smol: up to one low-cost rule at Balanced, all applicable rules at Quality/,
+  );
+});
+
 test("when changing tier in OMP, the CLI reports that tier only in the same profile", async (t) => {
   // Arrange
   const { root, agentDir } = await usageFixture(t);

@@ -68,7 +68,10 @@ export function registerVerificationCommands(program) {
     .usage(`[${verifierModes.join("|")}] [options]`)
     .description("Show or set the shared verifier mode")
     .option(projectToolsConsent, "allow Automatic to run project-local tooling in all eligible Git checkouts")
-    .option(modelReviewConsent, "allow Automatic Balanced to send bounded source evidence to the OMP smol model")
+    .option(
+      modelReviewConsent,
+      "separately allow Automatic to send bounded evidence to OMP smol: up to one low-cost rule at Balanced, all applicable rules at Quality",
+    )
     .action(async (value, { allowProjectTools, allowModelReview }) => {
       const args = value === undefined ? [] : [value];
       if (allowProjectTools) args.push(projectToolsConsent);
@@ -79,7 +82,7 @@ export function registerVerificationCommands(program) {
   program
     .command("tier [value]")
     .usage(`[${verifierTiers.join("|")}]`)
-    .description("Show or set the shared verification tier (Quality is on demand only)")
+    .description("Show or set the shared verification tier (Automatic Quality runs all applicable draft checks)")
     .action(async (value) => {
       process.stdout.write(`${await verifierTierCommand(value === undefined ? [] : [value])}\n`);
     });

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.77.0 - 2026-12-17
+
+- Use `tier quality` in Automatic mode to check every applicable rule after edits. Automatic model checks require separate consent for the selected tier. Changing tiers turns sharing off.
+
 ## 1.76.0 - 2026-12-17
 
 - Share one tier across `run` and after-edit checks. Use `mode manual` or `mode automatic --allow-project-tools` to choose when checks run, `tier` to set the profile default, and `run --tier quality` for a one-time deeper review.

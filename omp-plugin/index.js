@@ -271,7 +271,7 @@ function completeSubcommands(argumentPrefix, commands) {
         {
           value: `mode automatic ${projectToolsConsent} ${modelReviewConsent}`,
           label: modelReviewConsent,
-          description: "Allow source sharing for model review in Automatic Balanced",
+          description: "Share evidence via OMP smol: one low-cost rule at Balanced, all applicable rules at Quality",
         },
       ];
     }

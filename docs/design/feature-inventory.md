@@ -31,7 +31,7 @@ One mode and one tier apply across projects in your OMP profile. **Manual + Bala
 
 - **Budget:** Fast checks without a model, including project formatting and lint where available. Neither rewrites files.
 - **Balanced:** More applicable checks. In Automatic, this adds bounded file checks; sending source for an automatic model review requires separate consent.
-- **Quality:** Deeper on-demand checks. Try `verifier run --tier quality` in either mode without changing the saved tier. To save Quality, switch to Manual first. A prepared model review is pending until assessed.
+- **Quality:** Run all applicable checks. Save `verifier tier quality` in either mode or use `verifier run --tier quality` once. Automatic model checks still require separate consent.
 - **Project policy:** Require or skip checks by path. Profile settings control automatic mode and model sharing.
 
 ## How rules work
@@ -53,7 +53,7 @@ The old advisor and daily model cap are gone. [File-by-file repository audits](h
 
 ---
 
-## Full feature spec — Verifier 1.76.0
+## Full feature spec — Verifier 1.77.0
 
 This inventory describes what exists, not what should change. Each bold ID identifies a separate feature decision. When proposing a change, cite the ID and optionally annotate it with **keep**, **change**, **delete**, or **move**. Annotations do not change runtime settings.
 
@@ -84,8 +84,8 @@ Example: `Change A2 — run after commits instead of edits. Delete U5 — I don'
 - **A4 · Nonblocking execution.** Let the next turn proceed, combine overlapping edits and discard obsolete work. Session changes and shutdown clear pending work.
 - **A5 · Live progress.** Show current activity in an OMP widget. Routine success stays quiet.
 - **A6 · Expandable findings.** Publish failures and blockers to the transcript. Ctrl+O expands the evidence. A finding doesn't itself start a repair turn.
-- **A7 · Optional model sharing.** With Balanced selected, `mode automatic --allow-project-tools --allow-model-review` separately permits sending bounded source evidence. Switching to Budget or Manual revokes this permission; a later switch does not restore it.
-- **A8 · Lightweight model pass.** At most one applicable low-cost rule per eligible run, using OMP's `smol` role without tools. No arbitrary daily quota.
+- **A7 · Optional model sharing.** `mode automatic --allow-project-tools --allow-model-review` permits sending evidence for the current Balanced or Quality tier. Changing tiers or switching to Manual revokes permission.
+- **A8 · Lightweight model pass.** Balanced reviews at most one eligible low-cost rule. Quality reviews every matching model rule in sequence. Both use OMP's `smol` role without tools. No daily quota.
 - **A9 · Automatic worker limits.** 24,000 bytes of evidence, 8,000 bytes of answer and 60 seconds. Missing evidence or an invalid response blocks the check rather than establishing a defect.
 - **A10 · Consent and freshness.** Recheck permission and source before sending evidence. Cancel superseded model work and don't publish stale results as current.
 
@@ -97,14 +97,14 @@ Example: `Change A2 — run after commits instead of edits. Delete U5 — I don'
 
 - **T3 · Budget.** Low-cost executable checks. No model calls.
 - **T4 · Balanced.** Adds medium-cost rules and unlabeled executable checks. Unlabeled model rules need Quality. Older `verify` defers optional model checks unless named.
-- **T5 · Quality.** Allows every cost class. Available only on request. Defaults to 64,000 bytes of changed source. Quality can be saved only in Manual. Selecting it alone doesn't launch a model or select a whole PR.
+- **T5 · Quality.** Allows every cost class. On-demand reviews default to 64,000 bytes of changed source. Selecting Quality alone doesn't launch a model or select a whole PR.
 
 **How the shared tier applies**
 
-- **T1 · Global tier.** `tier` shows the saved choice. `tier budget`, `tier balanced` or `tier quality` changes the tier without starting checks or changing the mode. Defaults to Balanced. Automatic and saved Quality cannot be combined, regardless of which setting is changed first.
+- **T1 · Global tier.** `tier` shows the saved choice. `tier budget`, `tier balanced` or `tier quality` changes the tier in either mode without starting checks. Defaults to Balanced.
 - **T2 · One-run override.** `run --tier quality` works in either mode and changes only that invocation.
 - **T6 · After-edit selection.** Automatic uses the same tier as `run`. Budget checks formatting and lint. When upgrading from separate tiers, an active global Automatic tier becomes the shared tier; otherwise the former on-demand tier is used. Checkout-only opt-ins do not enable global Automatic.
-- **T7 · After-edit additions.** With Automatic enabled, Balanced adds bounded file checks and, with separate consent (A7), one lightweight model review (A8).
+- **T7 · After-edit additions.** Balanced adds bounded file checks. Quality includes slower and higher-cost rules and honors project requirements and suppressions. Both require A7 for model review.
 
 ### U — Interface and output
 

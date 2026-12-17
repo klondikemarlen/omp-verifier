@@ -463,6 +463,7 @@ export async function discoverAutomaticVerification({
   workLevel = "normal",
   isDelivery = false,
   includePathlessFileChecks = false,
+  bundledChecks = [],
   rule,
   reviewScope,
   viewedPaths,
@@ -496,6 +497,13 @@ export async function discoverAutomaticVerification({
   }
 
   const { checks, blockedResults } = await discoverVerificationChecks({ packageDirectory });
+  // An extension loaded directly by OMP need not be in the installed provider registry.
+  for (const bundled of bundledChecks) {
+    if (blockedResults.some(({ id }) => id === bundled.id)) continue;
+    const index = checks.findIndex(({ id }) => id === bundled.id);
+    if (index === -1) checks.push(bundled);
+    else checks[index] = bundled;
+  }
   const {
     suppressions,
     requirements,
