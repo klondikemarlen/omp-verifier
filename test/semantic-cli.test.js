@@ -151,7 +151,7 @@ test("a saved tier controls manual selection unless overridden for a single run"
   assert.equal(JSON.parse(run(["verify", id, "--tier", "quality"]).stdout)[0].status, "PENDING");
   assert.equal(JSON.parse(run(["verify", id]).stdout)[0].status, "SUPPRESSED");
   assert.equal(run(["tier", "balanced"]).status, 0);
-  assert.equal(JSON.parse(run(["verify"]).stdout)[0].status, "SUPPRESSED");
+  assert.equal(JSON.parse(run(["verify", "--worktree"]).stdout)[0].status, "SUPPRESSED");
   assert.equal(run(["tier", "quality"]).status, 0);
   assert.equal(JSON.parse(run(["verify", id]).stdout)[0].status, "PENDING");
 });
@@ -280,7 +280,7 @@ test("when no tier or check is selected, runs bounded executable providers on ch
   await writeFile(join(root, "src/policy.js"), policySource.replace("<= 0", "< 0"));
 
   // Act
-  const balanced = run(["verify"]);
+  const balanced = run(["verify", "--worktree"]);
 
   // Assert
   assert.equal(balanced.status, 1, balanced.stderr);
@@ -303,7 +303,7 @@ test("when a clean local checkout has no change scope, Balanced reports no appli
   const { run } = await createSemanticCliProject(t, { executableChecks: [{ name: "medium", cost: "medium" }] });
 
   // Act
-  const balanced = run(["verify", "--tier", "balanced"]);
+  const balanced = run(["verify", "--worktree", "--tier", "balanced"]);
 
   // Assert
   assert.equal(balanced.status, 0, balanced.stderr);

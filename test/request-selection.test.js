@@ -450,7 +450,7 @@ console.log(JSON.stringify({ status: "PASS", summary: "Completed the slow check.
 
   // Act
   const tip = run(...scope, "--request", request.handle, "--progress");
-  const manual = run("verify", "--tier", "budget");
+  const manual = run("verify", "--worktree", "--tier", "budget");
 
   // Assert
   assert.equal(tip.status, 1, tip.stderr);
@@ -631,7 +631,7 @@ console.log(JSON.stringify({ status: "PASS", summary: "Reported after the deadli
   );
 
   // Act
-  const result = run("verify");
+  const result = run("verify", "--worktree");
 
   // Assert
   assert.equal(result.status, 1, result.stderr);

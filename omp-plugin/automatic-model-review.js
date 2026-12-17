@@ -1,4 +1,3 @@
-import { reserveAutomaticReview } from "#root/omp-plugin/automatic-review-limit.js";
 import { runAutomaticReviewWorker } from "#root/omp-plugin/automatic-review-worker.js";
 import { matchesGlob } from "#root/omp-plugin/automatic-selection.js";
 import { captureEditReview } from "#root/omp-plugin/semantic-evaluations.js";
@@ -15,7 +14,6 @@ const INSTRUCTIONS = [
 ].join("\n");
 
 export async function runAutomaticModelReview({
-  agentDir,
   repositoryRoot,
   changedPaths,
   packageDirectory,
@@ -38,7 +36,6 @@ export async function runAutomaticModelReview({
     if (paths.length === 0) continue;
     signal.throwIfAborted();
     const result = await assessEdit({
-      agentDir,
       check,
       repositoryRoot,
       paths,
@@ -51,7 +48,7 @@ export async function runAutomaticModelReview({
   }
 }
 
-async function assessEdit({ agentDir, check, repositoryRoot, paths, resolveModel, canShareEvidence, signal, onStart }) {
+async function assessEdit({ check, repositoryRoot, paths, resolveModel, canShareEvidence, signal, onStart }) {
   const blocked = (summary, nextCheck) => ({ id: check.id, status: "BLOCKED", summary, nextCheck });
   try {
     const { payload, verifyFreshness, assess } = await captureEditReview(check, repositoryRoot, paths);
@@ -81,7 +78,6 @@ async function assessEdit({ agentDir, check, repositoryRoot, paths, resolveModel
     }
     signal.throwIfAborted();
     onStart(check.label);
-    let retryAt;
     const reply = await runAutomaticReviewWorker({
       cwd: repositoryRoot,
       model,
@@ -90,23 +86,10 @@ async function assessEdit({ agentDir, check, repositoryRoot, paths, resolveModel
       signal,
       async authorizeEvidence() {
         await verifyFreshness();
-        if (!(await canShareEvidence())) return false;
-        retryAt = await reserveAutomaticReview(agentDir, signal);
-        if (retryAt !== undefined) return false;
-        await verifyFreshness();
         return canShareEvidence();
       },
     });
     signal.throwIfAborted();
-    if (retryAt !== undefined) {
-      return {
-        ...blocked(
-          "Automatic model review reached the profile's submission limit",
-          `The next automatic slot opens at ${new Date(retryAt).toISOString()}. Explicit reviews are still available.`,
-        ),
-        retryAt,
-      };
-    }
     if (reply === undefined) return;
     if (Buffer.byteLength(reply) > MAX_ANSWER_BYTES) {
       throw new Error("Automatic model assessment exceeded its response budget");

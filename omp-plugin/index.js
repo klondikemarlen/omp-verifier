@@ -38,7 +38,7 @@ import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
 const STATUS_USAGE = "/verifier status [<request>|--details|--usage]";
 const SUBCOMMANDS = [
   { name: "status", description: "Show what verification applies here" },
-  { name: "run", description: "Run verification now" },
+  { name: "run", description: "Verify the latest commit or run named checks" },
   { name: "checks", description: "List available checks" },
   { name: "mode", description: "Choose when verification runs" },
   { name: "tier", description: "Choose how much manual verification runs" },
@@ -146,7 +146,10 @@ async function buildVerification(cwd, ids, packageDirectory) {
   const results = await timeVerificationRun(cwd, "verify", () =>
     runInstalledVerificationChecks({
       cwd,
-      ids,
+      ids: ids.filter((id) => id !== "--worktree"),
+      latestCommit: ids.length === 0,
+      worktreeOnly: ids.includes("--worktree"),
+      ...(ids.length === 0 ? { tier: "balanced" } : {}),
       packageDirectory,
       reportLabels: labels,
     }),

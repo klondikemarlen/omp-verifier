@@ -32,6 +32,7 @@ async function reporterFixture(t) {
             label: "Alignment",
             description: "Check ordered comments",
             entry: "./alignment.mjs",
+            executionScope: "changed-files",
             pathTriggers: ["**/*.test.ts"],
           },
           {
@@ -39,6 +40,7 @@ async function reporterFixture(t) {
             label: "Passing check",
             description: "Already meets Gold",
             entry: "./pass.mjs",
+            executionScope: "changed-files",
             pathTriggers: ["**/*.test.ts"],
           },
         ],
@@ -72,6 +74,107 @@ process.exitCode = 1;
       }),
   };
 }
+
+function commitFixtureFiles(root, ...paths) {
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  git("add", "--", ...paths);
+  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Fixture commit");
+  return git("rev-parse", "HEAD");
+}
+
+test("when verifying the latest commit without a PR, excludes earlier commits and unrelated draft files", async (t) => {
+  // Arrange
+  const { root, run } = await reporterFixture(t);
+  await writeFile(join(root, "older.test.ts"), "export const older = 1;\n");
+  commitFixtureFiles(root, "older.test.ts");
+  await writeFile(join(root, "latest.test.ts"), "export const latest = 2;\n");
+  const head = commitFixtureFiles(root, "latest.test.ts");
+  await writeFile(join(root, "uncommitted.test.ts"), "export const draft = 3;\n");
+
+  // Act
+  const result = run(["verify"]);
+  const text = run(["verify", "--reporter", "text"]);
+
+  // Assert
+  assert.equal(result.status, 1, result.stderr);
+  assert.deepEqual(
+    JSON.parse(result.stdout).map(({ id, scope }) => [id, scope.headCommit, scope.changedPaths]),
+    [
+      ["publisher:alignment", head, ["latest.test.ts"]],
+      ["publisher:pass", head, ["latest.test.ts"]],
+    ],
+  );
+  assert.ok(text.stdout.includes(`Commit   ${head.slice(0, 12)}`));
+});
+
+test("when HEAD is the first commit, checks the files added in that commit", async (t) => {
+  // Arrange
+  const { root, run } = await reporterFixture(t);
+  await writeFile(join(root, "initial.test.ts"), "export const initial = 1;\n");
+  const head = commitFixtureFiles(root, "initial.test.ts");
+
+  // Act
+  const result = run(["verify"]);
+
+  // Assert
+  assert.equal(result.status, 1, result.stderr);
+  const [finding] = JSON.parse(result.stdout);
+  assert.equal(finding.id, "publisher:alignment");
+  assert.equal(finding.scope.headCommit, head);
+  assert.deepEqual(finding.scope.changedPaths, ["initial.test.ts"]);
+});
+
+test("when a committed path has draft edits, blocks commit verification and accepts explicit worktree verification", async (t) => {
+  // Arrange
+  const { root, run } = await reporterFixture(t);
+  await writeFile(join(root, "draft.test.ts"), "export const before = 1;\n");
+  commitFixtureFiles(root, "draft.test.ts");
+  await writeFile(join(root, "draft.test.ts"), "export const after = 2;\n");
+
+  // Act
+  const committed = run(["verify"]);
+  const draft = run(["verify", "--worktree"]);
+
+  // Assert
+  assert.equal(committed.status, 1);
+  const [blocker] = JSON.parse(committed.stdout);
+  assert.equal(blocker.id, "verifier:commit");
+  assert.equal(blocker.status, "BLOCKED");
+  assert.match(blocker.evidence, /draft\.test\.ts/);
+  assert.equal(JSON.parse(draft.stdout).find(({ id }) => id === "publisher:alignment")?.status, "FAIL");
+});
+
+test("when running Quality against a clean worktree, does not run checks against the commit", async (t) => {
+  // Arrange
+  const { root, run } = await reporterFixture(t);
+  await writeFile(join(root, ".git", "info", "exclude"), "/plugins/\n/agent/\n");
+  await writeFile(join(root, "committed.test.ts"), "export const committed = 1;\n");
+  commitFixtureFiles(root, "committed.test.ts");
+
+  // Act
+  const result = run(["verify", "--worktree", "--tier", "quality"]);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const results = JSON.parse(result.stdout);
+  assert.equal(results.find(({ id }) => id === "publisher:alignment")?.status, "N/A");
+});
+
+test("when the checkout has no commits, does not mistake untracked code for commit evidence", async (t) => {
+  // Arrange
+  const { root, run } = await reporterFixture(t);
+  await writeFile(join(root, "draft.test.ts"), "export const draft = 1;\n");
+
+  // Act
+  const result = run(["verify"]);
+
+  // Assert
+  assert.equal(result.status, 1);
+  const [blocker] = JSON.parse(result.stdout);
+  assert.equal(blocker.status, "BLOCKED");
+  assert.equal(blocker.id, "verifier:commit");
+  assert.match(blocker.nextCheck, /--worktree/);
+});
 
 test("when automatic checks return mixed results, advisor text contains only actionable failure evidence", async (t) => {
   // Arrange
