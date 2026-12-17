@@ -463,6 +463,7 @@ export async function discoverAutomaticVerification({
   workLevel = "normal",
   isDelivery = false,
   includePathlessFileChecks = false,
+  rule,
   reviewScope,
   viewedPaths,
   fastOnly,
@@ -503,7 +504,7 @@ export async function discoverAutomaticVerification({
   const plan = planAutomaticVerification({
     checks: includePathlessFileChecks
       ? checks.map((check) =>
-          !check.pathTriggers && check.executionScope === "changed-files"
+          !check.pathTriggers && (check.executionScope === "changed-files" || check.id === rule)
             ? { ...check, pathTriggers: ["**/*"] }
             : check,
         )
@@ -519,9 +520,17 @@ export async function discoverAutomaticVerification({
     viewedPaths: exactViewedPaths,
     fastOnly,
   });
+  const applies = ({ id }) => !rule || id === rule;
+  const results = [...blockedResults.filter(applies), ...policyBlocks, ...plan.results.filter(applies)];
+  if (rule && !checks.some(applies) && !results.some(applies)) {
+    results.push(blocked(rule, "Verification check is not installed"));
+  }
+  if (includePathlessFileChecks && !checks.length && !results.length) {
+    results.push(blocked("verifier", "No verification checks are installed"));
+  }
   return {
-    results: [...blockedResults, ...policyBlocks, ...plan.results],
-    selections: plan.selections,
+    results,
+    selections: rule ? plan.selections.filter(({ check }) => applies(check)) : plan.selections,
     packageDirectory,
   };
 }

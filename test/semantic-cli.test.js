@@ -142,14 +142,23 @@ async function cacheSnapshot(directory) {
   return snapshot;
 }
 
-test("a saved tier controls manual selection unless overridden for a single run", async (t) => {
+test("when a run overrides a saved tier, the next run still uses the saved tier", async (t) => {
+  // Arrange
   const { run } = await createSemanticCliProject(t);
   const id = "publisher:alignment";
   assert.equal(run(["tier", "budget"]).status, 0);
-  assert.equal(run(["verify", id, "--model", "advisor"]).status, 2);
-  assert.equal(JSON.parse(run(["verify", id]).stdout)[0].status, "SUPPRESSED");
-  assert.equal(JSON.parse(run(["verify", id, "--tier", "quality"]).stdout)[0].status, "PENDING");
-  assert.equal(JSON.parse(run(["verify", id]).stdout)[0].status, "SUPPRESSED");
+
+  // Act
+  const rejected = run(["verify", id, "--model", "advisor"]);
+  const before = run(["verify", id]);
+  const override = run(["verify", id, "--tier", "quality"]);
+  const after = run(["verify", id]);
+
+  // Assert
+  assert.equal(rejected.status, 2);
+  assert.equal(JSON.parse(before.stdout)[0].status, "SUPPRESSED");
+  assert.equal(JSON.parse(override.stdout)[0].status, "PENDING");
+  assert.equal(JSON.parse(after.stdout)[0].status, "SUPPRESSED");
   assert.equal(run(["tier", "balanced"]).status, 0);
   assert.equal(JSON.parse(run(["verify", "--worktree"]).stdout)[0].status, "SUPPRESSED");
   assert.equal(run(["tier", "quality"]).status, 0);
@@ -171,16 +180,22 @@ test("when a manual text run prepares one semantic check, opens the evidence pag
   assert.doesNotMatch(pending.stdout, /Verifier · On demand|Check details/);
 });
 
-test("manual cost tiers skip unknown semantic costs until quality is explicitly requested", async (t) => {
+test("when a semantic rule has no cost, only Quality prepares a request", async (t) => {
+  // Arrange
   const { run, cacheDirectory } = await createSemanticCliProject(t, { cost: undefined });
   await mkdir(cacheDirectory, { mode: 0o700 });
   const id = "publisher:alignment";
-  for (const tier of ["budget", "balanced"]) {
-    const result = run(["verify", id, "--tier", tier]);
-    assert.equal(JSON.parse(result.stdout)[0].status, "SUPPRESSED");
-    assert.deepEqual(await readdir(cacheDirectory), []);
-  }
+
+  // Act
+  const budget = run(["verify", id, "--tier", "budget"]);
+  const balanced = run(["verify", id, "--tier", "balanced"]);
+  const beforeQuality = await readdir(cacheDirectory);
   const quality = run(["verify", id, "--tier", "quality"]);
+
+  // Assert
+  assert.equal(JSON.parse(budget.stdout)[0].status, "SUPPRESSED");
+  assert.equal(JSON.parse(balanced.stdout)[0].status, "SUPPRESSED");
+  assert.deepEqual(beforeQuality, []);
   const [result] = JSON.parse(quality.stdout);
   assert.equal(result.status, "PENDING");
   const request = JSON.parse(await readFile(result.reviewRequest.path, "utf8"));
@@ -191,6 +206,7 @@ test("when only a low-cost semantic provider matches, fast defaults defer it wit
   // Arrange
   const { root, cacheDirectory, run } = await createSemanticCliProject(t, { cost: "low" });
   await mkdir(cacheDirectory, { mode: 0o700 });
+  await writeFile(join(root, ".git/info/exclude"), "/tools/\n/agent/\n/private-cache/\n");
   const tools = join(root, "tools");
   await mkdir(tools);
   await writeFile(
@@ -251,18 +267,41 @@ for (const [selection, args] of [
   ["quality", ["verify", "publisher:alignment", "--tier", "quality"]],
   ["automatic", ["automatic", "src/policy.js"]],
 ]) {
-  test(`${selection} selection still prepares a provider check with a legacy numeric cost`, async (t) => {
+  test(`when selection is ${selection}, a legacy numeric cost still permits preparation`, async (t) => {
+    // Arrange
     const { run } = await createSemanticCliProject(t, { cost: 1 });
+
+    // Act
     const [result] = JSON.parse(run(args).stdout);
+
+    // Assert
     assert.equal(result.id, "publisher:alignment");
     assert.equal(result.status, "PENDING");
   });
 }
 
-test("balanced selection does not promote a legacy numeric cost to a recognized semantic tier", async (t) => {
+test("when a rule has a legacy numeric cost, Balanced skips it", async (t) => {
+  // Arrange
   const { run } = await createSemanticCliProject(t, { cost: 1 });
+
+  // Act
   const result = run(["verify", "publisher:alignment", "--tier", "balanced"]);
+
+  // Assert
   assert.equal(JSON.parse(result.stdout)[0].status, "SUPPRESSED");
+});
+
+test("when a clean file matches a low-cost semantic rule, run prepares evidence for that file only", async (t) => {
+  // Arrange
+  const { run } = await createSemanticCliProject(t, { cost: "low" });
+
+  // Act
+  const result = run(["run", "src/policy.js"]);
+
+  // Assert
+  const [review] = JSON.parse(result.stdout);
+  assert.equal(review.status, "PENDING", result.stdout);
+  assert.deepEqual(review.scope.changedPaths, ["src/policy.js"]);
 });
 
 test("when no tier or check is selected, runs bounded executable providers on changed files without preparing a review", async (t) => {
@@ -322,10 +361,14 @@ test("when no Balanced check is named, rejects an explicit model", async (t) => 
   assert.match(result.stderr, /Balanced verification requires a named check with --model/);
 });
 
-test("budget verification rejects explicit model dispatch", () => {
-  const result = spawnSync(process.execPath, [cliPath, "verify", "--tier", "budget", "--model", "advisor"], {
-    encoding: "utf8",
-  });
+test("when Budget is selected, explicit model dispatch is rejected", () => {
+  // Arrange
+  const args = [cliPath, "run", "--tier", "budget", "--model", "advisor"];
+
+  // Act
+  const result = spawnSync(process.execPath, args, { encoding: "utf8" });
+
+  // Assert
   assert.equal(result.status, 2);
   assert.match(result.stderr, /Budget verification cannot use --model/);
 });
@@ -463,7 +506,7 @@ test("when an assessment arrives on stdin, completion retains JSON and failure-o
   });
 });
 
-test("after a fresh preparation, only its own request reports the final verdict and reviewed scope", async (t) => {
+test("when a review is prepared afresh, only its own request reports the final verdict and reviewed scope", async (t) => {
   // Arrange
   const fixture = await semanticCliFixture(t);
   const git = (...args) => execFileSync("git", ["-C", fixture.root, ...args], { encoding: "utf8" }).trim();

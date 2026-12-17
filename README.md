@@ -1,6 +1,6 @@
 # OMP Verifier
 
-Run verification on demand with `/verifier run` or `omp-verifier verify`, or enable automatic checks across your OMP profile. Budget uses no model; Balanced can add bounded model feedback.
+Run verification on demand with `/verifier run` in OMP or `verifier run` in a terminal. Both use the same rule selection and reporting. Automatic feedback after edits is a separate profile setting.
 
 ## Documentation
 
@@ -25,7 +25,19 @@ Runtime generation handover requires Linux `flock` and storage for the installed
 
 Start a fresh OMP process after installing or uninstalling. Upgrade from a version that installed the background advisor before uninstalling: on startup, Verifier removes its marked roster block and unchanged generated guidance. Independent advisors, custom guidance, and verification history are not removed.
 
-**On-demand verification** is the default. `/verifier run` and `omp-verifier verify` check the latest Git commit against its first parent (all added files for a root commit). No PR is needed. Unrelated uncommitted files are not selected; an uncommitted change to a selected path blocks commit verification. Use `--worktree` to check a draft explicitly. `/verifier tier budget` selects executable checks without a model; the saved tier applies only to explicitly requested checks.
+**On-demand verification** is the default. `run` checks staged, unstaged and untracked files using their working copies. With no changes it checks the latest commit against its first parent (all added files for a root commit). No PR is needed. Use the same arguments after `/verifier run` in OMP.
+
+If the OMP installation hasn't put `verifier` on your shell's `PATH`, use `node ~/.omp/agent/verifier/omp-verifier.mjs` in its place.
+
+```bash
+verifier run
+verifier run latest
+verifier run 0544a39
+verifier run test/request-selection.test.js
+verifier run --rule=marlens-rules:test-alignment test/request-selection.test.js
+```
+
+Use a unique local commit hash (at least four hex digits). Prefix a file called `latest` or a hash-like name with `./`. File targets are regular files inside this checkout. Rules can use related files for context without making them targets. A different commit, or an explicit commit in a dirty checkout, runs in a temporary checkout without untracked dependencies. If a tool is missing, use a clean checkout with the project's dependencies installed. To finish a model check in a temporary checkout, supply `--model` during the run; a pending request cannot outlive that checkout.
 
 **For automatic checks**, run `/verifier mode automatic --allow-project-tools`. This opts your OMP profile into running existing formatter and linter tooling in all Git checkouts used by eligible sessions. Formatters and linters can execute project configuration and plugins. `/verifier mode command-only` turns it off everywhere. Both commands also work in the CLI and take effect on the next turn in already-open sessions running this release. Old checkout-only opt-ins stay on demand until you explicitly enable global Automatic.
 
@@ -61,8 +73,7 @@ The preview is display-only: it runs no checks, sends no advisor messages, recor
 /verifier status --details
 /verifier status --usage
 /verifier run
-/verifier run --worktree
-/verifier run <check-id...>
+/verifier run [latest|<commit-hash>|<file-path>] [--rule <check-id>]
 /verifier checks
 /verifier mode [command-only|automatic --allow-project-tools [--tier budget|balanced] [--allow-model-review]]
 /verifier tier [budget|balanced|quality]
@@ -84,7 +95,7 @@ Use `/verifier status --details` for the loaded version and runtime generation. 
 
 Use `/verifier status --usage` to see how often each menu option was invoked across projects in your current OMP profile. The report separates bare `/verifier` from explicit `status` and shows when observation began. See [command usage](docs/references/verifier-concepts-reference.md#command-usage) for what counts and what stays private.
 
-`/verifier checks` lists checks declared by installed plugins. `/verifier run` selects applicable checks on the latest commit using the manual tier. Executable checks must declare changed-file or changed-line support for commit review; an unsupported required check reports `BLOCKED`. Named IDs select just those checks on demand. Deterministic checks need no model. To finish a semantic check in the owning checkout, pass `--model provider/model`. Without it, preparation returns a `PENDING` request, not a verdict.
+`/verifier checks` lists installed rule IDs. `run` selects all applicable rules within the manual tier; `--rule` narrows the selection to one ID. Executable checks must declare changed-file or changed-line support for commit review; an unsupported required check reports `BLOCKED`. Deterministic checks need no model. To finish a semantic check, pass `--model provider/model`. Without it, preparation returns a `PENDING` request, not a verdict.
 
 Verifier includes `verifier:project-lint`, a bounded catalog for JavaScript/TypeScript (ESLint or Oxlint), Ruby (RuboCop), Go (golangci-lint), Python (Ruff or explicitly selected Pyflakes), and Shell (ShellCheck). It discovers existing project tooling before running it; missing or unsupported tooling is `BLOCKED`, actual lint violations are `FAIL`, and successful applicable commands are `PASS`. It never installs tools or creates lint configuration. See [project lint discovery and wrappers](docs/references/verifier-concepts-reference.md#project-lint-catalog) for supported signals, scope, and wrapper declarations.
 
@@ -103,7 +114,7 @@ Use `verifier tier budget`, `verifier tier balanced`, or `verifier tier quality`
 Manual CLI presets (`verify --tier`):
 
 - `budget`: run low-cost executable checks. No `--model`. Project formatting and lint use the selected paths.
-- `balanced`: without a check ID, run applicable low, medium, or unlabeled executable checks. Optional semantic checks stay on demand; a project-required semantic check may prepare a request without using a model. Name an eligible check and pass `--model` to finish a semantic review.
+- `balanced`: `run` includes low- and medium-cost checks and unlabeled executable checks. The older `verify` command defers optional semantic checks unless named. Use `--tier quality` for unlabeled semantic rules.
 - `quality`: permit every cost class and allow 64,000 source bytes unless `--max-source-bytes` is supplied.
 
 `verifier:project-format` checks files with the checkout's own Prettier 3, declared in its root `package.json`. It uses Prettier's native configuration formats, overrides, and configured plugins, with the root `.prettierignore` and `.gitignore`. It does not apply configuration discovered above the checkout. It does not install a formatter or run a project’s write script. Formatting differences are `FAIL` even when lint passes. No applicable formatter or file is `N/A` in Budget. A Prettier configuration file in the selected file's directory or an ancestor within the checkout, or a root `package.json` Prettier configuration, makes a missing root declaration `BLOCKED`. A missing declared installation, a configuration or plugin that cannot load, or an exceeded check limit is also `BLOCKED`, not a pass. Other formatting tools are not yet supported.
@@ -118,6 +129,7 @@ Providers may declare `"cost": "low"`, `"medium"` or `"high"` on each verificati
 
 ```text
 omp-verifier checks
+verifier run [latest|<commit-hash>|<file-path>] [--rule <check-id>] [--tier <tier>] [--model <provider/model>]
 omp-verifier verify [check-id...] [--worktree] [--model <provider/model>] [--max-source-bytes <bytes>]
 omp-verifier assess <request-file> --model <provider/model> [--pull-request <url> --target-branch <branch>]
 omp-verifier automatic [--progress] [--base <actual-PR-base>] [--github-pr <url>] [<changed-path>...] [--whole-file <cleanup-path>...] [--max-source-bytes <bytes>]
@@ -199,7 +211,7 @@ An installed OMP plugin can opt in through `package.json`:
 }
 ```
 
-Without `mode`, an entry is a package-relative `.mjs` module that writes one JSON result with `PASS`, `FAIL`, or `BLOCKED`. Valid `FAIL` and `BLOCKED` results may exit nonzero when stderr is empty; the verifier preserves their summary, evidence, and next check. A `PASS` paired with a nonzero exit is `BLOCKED`, not successful verification. Automatic executable entries receive `OMP_VERIFIER_CHANGED_PATHS` as a JSON array of their matching project-relative paths; manual `/verifier run` removes it. The package must expose an `omp.extensions` or `pi.extensions` entry; executable checks run without a shell in the active project directory. `pathTriggers` is an optional non-empty array of project-relative glob patterns. Invalid manifests, traversal, duplicate IDs, timeouts, malformed output, missing entries, and other non-zero exits fail closed as `BLOCKED`; model-supplied executable paths are never accepted.
+Without `mode`, an entry is a package-relative `.mjs` module that writes one JSON result with `PASS`, `FAIL`, or `BLOCKED`. Valid `FAIL` and `BLOCKED` results may exit nonzero when stderr is empty; the verifier preserves their summary, evidence, and next check. A `PASS` paired with a nonzero exit is `BLOCKED`, not successful verification. Targeted `run` and automatic checks receive `OMP_VERIFIER_CHANGED_PATHS` as a JSON array of matching project-relative paths. The package must expose an `omp.extensions` or `pi.extensions` entry; executable checks run without a shell in the active project directory. `pathTriggers` is an optional non-empty array of project-relative glob patterns. Invalid manifests, traversal, duplicate IDs, timeouts, malformed output, missing entries, and other non-zero exits fail closed as `BLOCKED`; model-supplied executable paths are never accepted.
 
 Before enabling automatic PR execution, read the [manifest contract](docs/references/verifier-concepts-reference.md#manifest-contract). A filename trigger selects a check; it does not prove the provider limits its execution or findings to the selected changes.
 

@@ -56,14 +56,16 @@ function semanticManifest(contract = "./verifications/alignment.json") {
     version: "1.2.3",
     omp: {
       extensions: ["./index.js"],
-      verifications: [{
-        id: CHECK_ID,
-        label: "Module Boundary Alignment",
-        description: "Evaluates changed module boundaries against a supplied standard.",
-        mode: "agentic",
-        contract,
-        pathTriggers: ["**/*.js"],
-      }],
+      verifications: [
+        {
+          id: CHECK_ID,
+          label: "Module Boundary Alignment",
+          description: "Evaluates changed module boundaries against a supplied standard.",
+          mode: "agentic",
+          contract,
+          pathTriggers: ["**/*.js"],
+        },
+      ],
     },
   };
 }
@@ -75,10 +77,12 @@ function semanticContract(overrides = {}) {
     source: "./docs/standard.md#module-boundary-alignment",
     gold: "A changed module owns a meaningful invariant or behavior rather than forwarding alone.",
     requiredContext: ["changed-code", "callers", "siblings", "project-guidance"],
-    rubric: [{
-      id: "boundary-ownership",
-      question: "What meaningful responsibility or invariant does this module own?",
-    }],
+    rubric: [
+      {
+        id: "boundary-ownership",
+        question: "What meaningful responsibility or invariant does this module own?",
+      },
+    ],
     ...overrides,
   };
 }
@@ -113,7 +117,7 @@ async function createSemanticFixture({ untrackedHelper = false, helperSource = H
 
 async function discoverSemanticCheck(fixture) {
   const discovery = await discoverVerificationChecks({ packageDirectory: fixture.packageDirectory });
-  const check = discovery.checks.find(candidate => candidate.id === CHECK_ID);
+  const check = discovery.checks.find((candidate) => candidate.id === CHECK_ID);
   return check;
 }
 
@@ -136,6 +140,72 @@ function sourceRangeSelectors(path, lineCount, chunkSize = 180) {
   return selectors;
 }
 
+test("when reviewing one clean file, callers, siblings and guidance support only scoped findings", async () => {
+  // Arrange
+  const fixture = await createSemanticFixture();
+  const consumerSource = 'import { helper } from "./src/helper.js";\nexport const result = helper(2);\n';
+
+  try {
+    await writeFile(join(fixture.root, "consumer.js"), consumerSource);
+    execFileSync("git", ["add", "consumer.js"], { cwd: fixture.root });
+    execFileSync("git", ["commit", "--quiet", "-m", "Add consumer"], { cwd: fixture.root });
+    // Act
+
+    const prepared = await prepareSemanticEvaluation({
+      check: await discoverSemanticCheck(fixture),
+      cwd: fixture.root,
+      changedPaths: [CITATION.path],
+    });
+
+    // Assert
+    assert.equal(prepared.status, "PENDING");
+    const { path: requestPath, requestId, scope, context, missingContext } = prepared.reviewRequest;
+    assert.deepEqual(scope.changedPaths, [CITATION.path]);
+    assert.equal(scope.findingMode, "changed-files");
+    assert.deepEqual(missingContext, []);
+    assert.equal(context.callers.find((record) => record.path === "consumer.js")?.content, consumerSource);
+    assert.equal(context.siblings.find((record) => record.path === "src/caller.js")?.content, CALLER_SOURCE);
+    const guidance = context.projectGuidance.find((record) => record.path === "AGENTS.md");
+    assert.equal(guidance?.content, "Keep project modules aligned with their owned invariants.\n");
+
+    const summary = "The helper does not own a meaningful invariant.";
+    const assessment = {
+      requestId,
+      status: "FAIL",
+      summary,
+      rationale: "Both callers supply the values, while the helper only forwards them.",
+      citations: [
+        CITATION,
+        citationFor("consumer.js", consumerSource, 2),
+        citationFor("src/caller.js", CALLER_SOURCE, 2),
+        citationFor(guidance.path, guidance.content, 1),
+      ],
+    };
+
+    const unrelatedFinding = await completeSemanticEvaluation({
+      cwd: fixture.root,
+      requestPath,
+      assessment: {
+        ...assessment,
+        findings: [{ path: "consumer.js", summary: "The consumer exports a literal value." }],
+      },
+    });
+    assert.equal(unrelatedFinding.status, "BLOCKED");
+    assert.match(unrelatedFinding.evidence, /unchanged-context finding introducedBy/);
+
+    const scopedFinding = { path: CITATION.path, summary };
+    const accepted = await completeSemanticEvaluation({
+      cwd: fixture.root,
+      requestPath,
+      assessment: { ...assessment, findings: [scopedFinding] },
+    });
+    assert.equal(accepted.status, "FAIL");
+    assert.deepEqual(accepted.findings, [scopedFinding]);
+  } finally {
+    await rm(fixture.root, { recursive: true, force: true });
+  }
+});
+
 test("when readable changed source exceeds the per-record limit, premature assessment retains its recovery request", async () => {
   // Arrange
   const source = oversizedHelperSource();
@@ -148,7 +218,7 @@ test("when readable changed source exceeds the per-record limit, premature asses
       repositoryRoot: fixture.root,
       changedPaths: ["src/helper.js"],
     });
-    const changedSource = prepared.reviewRequest.context.changedCode.find(record => record.path === "src/helper.js");
+    const changedSource = prepared.reviewRequest.context.changedCode.find((record) => record.path === "src/helper.js");
 
     // Act
     const completed = await completeSemanticEvaluation({
@@ -195,7 +265,9 @@ test("when only part of oversized changed source is recovered, a cited assessmen
     });
 
     // Assert
-    const coverage = recovered.reviewRequest.context.changedCodeCoverage.find(record => record.path === "src/helper.js");
+    const coverage = recovered.reviewRequest.context.changedCodeCoverage.find(
+      (record) => record.path === "src/helper.js",
+    );
     assert.deepEqual(coverage.coveredRanges, [[1, 12]]);
     assert.ok(coverage.omittedRanges.length > 0);
     assert.equal(coverage.complete, false);
@@ -238,22 +310,21 @@ test("when bounded changed-source chunks cover the whole file, citations retain 
         status: "PASS",
         summary: "The classifier uses a meaningful event-policy table.",
         rationale: "It owns supported-event lookup and rejects unknown identifiers.",
-        citations: [
-          citationFor("src/helper.js", source, 2),
-          citationFor("src/helper.js", source, lineCount - 2),
-        ],
+        citations: [citationFor("src/helper.js", source, 2), citationFor("src/helper.js", source, lineCount - 2)],
       },
     });
 
     // Assert
-    const coverage = recovered.reviewRequest.context.changedCodeCoverage.find(record => record.path === "src/helper.js");
+    const coverage = recovered.reviewRequest.context.changedCodeCoverage.find(
+      (record) => record.path === "src/helper.js",
+    );
     assert.equal(coverage.complete, true);
     assert.equal(coverage.coveredRanges[0][0], 1);
     assert.equal(coverage.coveredRanges.at(-1)[1], lineCount);
     assert.deepEqual(coverage.omittedRanges, []);
     assert.deepEqual(recovered.reviewRequest.context.missingChangedPaths, []);
     assert.equal(
-      recovered.reviewRequest.context.targetedContext.some(record => record.path === "src/helper.js"),
+      recovered.reviewRequest.context.targetedContext.some((record) => record.path === "src/helper.js"),
       false,
     );
     assert.equal(completed.status, "PASS");
@@ -369,7 +440,9 @@ test("when partial ranges recover oversized changed source, attempted approval s
     assert.equal(completed.status, "PENDING");
     assert.equal(completed.reviewRequest.requestId, recovered.reviewRequest.requestId);
     assert.equal(completed.reviewRequest.context.changedCodeCoverage[0].complete, false);
-    assert.deepEqual(completed.reviewRequest.context.changedCodeCoverage[0].omittedRanges, [[21, source.split("\n").length]]);
+    assert.deepEqual(completed.reviewRequest.context.changedCodeCoverage[0].omittedRanges, [
+      [21, source.split("\n").length],
+    ]);
   } finally {
     await rm(fixture.root, { recursive: true, force: true });
   }
@@ -411,7 +484,12 @@ test("when an oversized recovered file is deleted, a partial excerpt is not trea
     // Assert
     assert.notEqual(recovered.reviewRequest.requestId, prepared.reviewRequest.requestId);
     assert.ok(deleted.reviewRequest.context.missingChangedPaths.includes("src/helper.js"));
-    assert.equal(deleted.reviewRequest.context.changedCode.some(record => record.path === "src/helper.js" && record.state === "deleted"), false);
+    assert.equal(
+      deleted.reviewRequest.context.changedCode.some(
+        (record) => record.path === "src/helper.js" && record.state === "deleted",
+      ),
+      false,
+    );
     assert.equal(completed.status, "BLOCKED");
   } finally {
     await rm(fixture.root, { recursive: true, force: true });
@@ -489,7 +567,10 @@ test("when README architecture guidance changes, an earlier assessment cannot re
     });
 
     // Act
-    await writeFile(join(fixture.root, "README.md"), "Keep direct forwarding in its caller; it is not an independent boundary.\n");
+    await writeFile(
+      join(fixture.root, "README.md"),
+      "Keep direct forwarding in its caller; it is not an independent boundary.\n",
+    );
     const completed = await completeSemanticEvaluation({
       cwd: fixture.root,
       requestPath: prepared.reviewRequest.path,
@@ -509,8 +590,9 @@ test("when a relevant guide exceeds the capture limit in a large repository, ran
   const fixture = await createSemanticFixture();
 
   try {
-    const guideLines = Array.from({ length: 500 }, (_, index) =>
-      `Guidance line ${index + 1}: a module should own meaningful behavior.`,
+    const guideLines = Array.from(
+      { length: 500 },
+      (_, index) => `Guidance line ${index + 1}: a module should own meaningful behavior.`,
     );
     await writeFile(join(fixture.root, "README.md"), `${guideLines.join("\n")}\n`);
     await mkdir(join(fixture.root, "noise"));
@@ -523,7 +605,10 @@ test("when a relevant guide exceeds the capture limit in a large repository, ran
     for (let index = 0; index < 45; index += 1) {
       const unrelatedDirectory = join(fixture.root, "unrelated", String(index));
       await mkdir(unrelatedDirectory, { recursive: true });
-      await writeFile(join(unrelatedDirectory, "README.md"), "Only this unrelated subtree uses this guidance.\n".repeat(300));
+      await writeFile(
+        join(unrelatedDirectory, "README.md"),
+        "Only this unrelated subtree uses this guidance.\n".repeat(300),
+      );
     }
 
     const check = await discoverSemanticCheck(fixture);
@@ -535,17 +620,21 @@ test("when a relevant guide exceeds the capture limit in a large repository, ran
     });
 
     // Act
-    const output = execFileSync(process.execPath, [
-      join(process.cwd(), "bin/omp-verifier.js"),
-      "review",
-      prepared.reviewRequest.path,
-      "--context",
-      "README.md#L130-L150",
-    ], { cwd: fixture.root, encoding: "utf8" });
+    const output = execFileSync(
+      process.execPath,
+      [
+        join(process.cwd(), "bin/omp-verifier.js"),
+        "review",
+        prepared.reviewRequest.path,
+        "--context",
+        "README.md#L130-L150",
+      ],
+      { cwd: fixture.root, encoding: "utf8" },
+    );
 
     // Assert
     const reviewed = JSON.parse(output)[0].reviewRequest;
-    const guide = reviewed.context.targetedContext.find(record => record.path === "README.md");
+    const guide = reviewed.context.targetedContext.find((record) => record.path === "README.md");
 
     assert.ok(guide);
     assert.equal(guide.startLine, 130);
@@ -555,10 +644,13 @@ test("when a relevant guide exceeds the capture limit in a large repository, ran
     assert.equal(reviewed.context.sourceInventory.complete, false);
     assert.deepEqual(reviewed.missingContext, []);
     assert.equal(reviewed.context.evidenceTruncated.siblings, true);
-    assert.ok(!reviewed.context.projectGuidance.some(record => record.path.startsWith("unrelated/")));
+    assert.ok(!reviewed.context.projectGuidance.some((record) => record.path.startsWith("unrelated/")));
 
     // Act
-    await writeFile(join(fixture.root, "README.md"), `${guideLines[0]}\n${guideLines.slice(1).join("\n")}\nChanged outside the recovered range.\n`);
+    await writeFile(
+      join(fixture.root, "README.md"),
+      `${guideLines[0]}\n${guideLines.slice(1).join("\n")}\nChanged outside the recovered range.\n`,
+    );
     const staleReview = await readSemanticEvaluation({
       cwd: fixture.root,
       requestPath: JSON.parse(output)[0].reviewRequest.path,
@@ -566,7 +658,7 @@ test("when a relevant guide exceeds the capture limit in a large repository, ran
     // Assert
     assert.equal(staleReview.status, "BLOCKED");
     assert.match(staleReview.evidence, /source or project context changed/);
-    assert.ok(reviewed.context.notes.some(note => note.includes("callers or siblings may be omitted")));
+    assert.ok(reviewed.context.notes.some((note) => note.includes("callers or siblings may be omitted")));
   } finally {
     await rm(fixture.root, { recursive: true, force: true });
   }
@@ -648,7 +740,10 @@ test("when architecture guidance cannot be captured, semantic completion cannot 
   const fixture = await createSemanticFixture();
 
   try {
-    await writeFile(join(fixture.root, "README.md"), "A transformation alone does not establish module ownership.\n".repeat(6_000));
+    await writeFile(
+      join(fixture.root, "README.md"),
+      "A transformation alone does not establish module ownership.\n".repeat(6_000),
+    );
     const check = await discoverSemanticCheck(fixture);
     const prepared = await prepareSemanticEvaluation({
       check,
@@ -678,24 +773,32 @@ test("when semantic requests overlap, only the current assessment can report PAS
 
   try {
     const check = await discoverSemanticCheck(fixture);
-    const prepared = await Promise.all(Array.from({ length: 8 }, () => prepareSemanticEvaluation({
-      check,
-      cwd: fixture.root,
-      repositoryRoot: fixture.root,
-      changedPaths: ["src/helper.js"],
-    })));
+    const prepared = await Promise.all(
+      Array.from({ length: 8 }, () =>
+        prepareSemanticEvaluation({
+          check,
+          cwd: fixture.root,
+          repositoryRoot: fixture.root,
+          changedPaths: ["src/helper.js"],
+        }),
+      ),
+    );
 
     // Act
-    const completed = await Promise.all(prepared.map(request => completeSemanticEvaluation({
-      cwd: fixture.root,
-      requestPath: request.reviewRequest.path,
-      assessment: passAssessment(request.reviewRequest.requestId),
-    })));
+    const completed = await Promise.all(
+      prepared.map((request) =>
+        completeSemanticEvaluation({
+          cwd: fixture.root,
+          requestPath: request.reviewRequest.path,
+          assessment: passAssessment(request.reviewRequest.requestId),
+        }),
+      ),
+    );
 
     // Assert
-    assert.equal(completed.filter(result => result.status === "PASS").length, 1);
-    const currentRequestId = completed.find(result => result.status === "PASS").evaluation.requestId;
-    for (const result of completed.filter(result => result.status !== "PASS")) {
+    assert.equal(completed.filter((result) => result.status === "PASS").length, 1);
+    const currentRequestId = completed.find((result) => result.status === "PASS").evaluation.requestId;
+    for (const result of completed.filter((result) => result.status !== "PASS")) {
       assert.ok(result.status === "PENDING" || result.status === "SUPERSEDED");
       assert.equal(result.evaluation.supersededBy, currentRequestId);
     }
@@ -769,7 +872,10 @@ test("when requested context is unavailable, semantic completion cannot report P
     });
     // Assert
     assert.equal(prepared.status, "PENDING");
-    assert.equal(prepared.reviewRequest.missingContext.some(reason => reason.includes("src/missing-caller.js")), true);
+    assert.equal(
+      prepared.reviewRequest.missingContext.some((reason) => reason.includes("src/missing-caller.js")),
+      true,
+    );
 
     // Act
     const result = await completeSemanticEvaluation({
@@ -967,7 +1073,7 @@ test("when a deletion was committed before any capture, Git history supplies the
     });
 
     // Assert
-    const deleted = prepared.reviewRequest.context.changedCode.find(record => record.path === "src/helper.js");
+    const deleted = prepared.reviewRequest.context.changedCode.find((record) => record.path === "src/helper.js");
     assert.equal(deleted.state, "deleted");
     assert.equal(deleted.content, HELPER_SOURCE);
     assert.match(deleted.previousSha256, /^[a-f0-9]{64}$/);
@@ -1018,7 +1124,7 @@ test("when a corrected change deletes an untracked helper, the fresh request ret
       changedPaths: ["src/helper.js", "src/caller.js"],
     });
     // Assert
-    const deletedHelper = corrected.reviewRequest.context.changedCode.find(record => record.path === "src/helper.js");
+    const deletedHelper = corrected.reviewRequest.context.changedCode.find((record) => record.path === "src/helper.js");
     assert.equal(deletedHelper.state, "deleted");
     assert.equal(deletedHelper.content, HELPER_SOURCE);
     assert.deepEqual(corrected.reviewRequest.missingContext, []);
@@ -1058,17 +1164,23 @@ test("when a project requirement has no provider, it blocks unless a reasoned bo
       packageDirectory,
     });
     // Assert
-    assert.equal(missingProvider.find(result => result.id === "publisher:required").status, "BLOCKED");
-    assert.match(missingProvider.find(result => result.id === "publisher:required").summary, /provider is not installed/);
+    assert.equal(missingProvider.find((result) => result.id === "publisher:required").status, "BLOCKED");
+    assert.match(
+      missingProvider.find((result) => result.id === "publisher:required").summary,
+      /provider is not installed/,
+    );
 
     // Arrange
-    await writeFile(projectConfigPath, JSON.stringify({
-      requirements,
-      suppressions: [
-        { id: "publisher:required", path: "src/**", reason: "The owner approved this bounded migration window." },
-        { id: "publisher:undeclared", path: "src/**", reason: "This id is not declared as a project requirement." },
-      ],
-    }));
+    await writeFile(
+      projectConfigPath,
+      JSON.stringify({
+        requirements,
+        suppressions: [
+          { id: "publisher:required", path: "src/**", reason: "The owner approved this bounded migration window." },
+          { id: "publisher:undeclared", path: "src/**", reason: "This id is not declared as a project requirement." },
+        ],
+      }),
+    );
     // Act
     const suppressedProvider = await runAutomaticVerification({
       cwd: root,
@@ -1077,26 +1189,34 @@ test("when a project requirement has no provider, it blocks unless a reasoned bo
       packageDirectory,
     });
     // Assert
-    assert.equal(suppressedProvider.find(result => result.id === "publisher:required").status, "SUPPRESSED");
-    assert.match(suppressedProvider.find(result => result.id === "publisher:required").evidence, /owner approved/);
-    assert.equal(suppressedProvider.find(result => result.id === "publisher:undeclared").status, "BLOCKED");
+    assert.equal(suppressedProvider.find((result) => result.id === "publisher:required").status, "SUPPRESSED");
+    assert.match(suppressedProvider.find((result) => result.id === "publisher:required").evidence, /owner approved/);
+    assert.equal(suppressedProvider.find((result) => result.id === "publisher:undeclared").status, "BLOCKED");
 
     // Arrange
     const packagePath = join(packageDirectory, "publisher");
     await mkdir(packagePath, { recursive: true });
-    await writeFile(join(packagePath, "package.json"), JSON.stringify({
-      name: "publisher",
-      omp: {
-        extensions: ["./index.js"],
-        verifications: [{
-          id: "publisher:required",
-          label: "Required project check",
-          description: "Runs whenever project configuration requires it.",
-          entry: "./required.mjs",
-        }],
-      },
-    }));
-    await writeFile(join(packagePath, "required.mjs"), 'process.stdout.write(JSON.stringify({ status: "PASS", summary: "Required provider ran" }));\n');
+    await writeFile(
+      join(packagePath, "package.json"),
+      JSON.stringify({
+        name: "publisher",
+        omp: {
+          extensions: ["./index.js"],
+          verifications: [
+            {
+              id: "publisher:required",
+              label: "Required project check",
+              description: "Runs whenever project configuration requires it.",
+              entry: "./required.mjs",
+            },
+          ],
+        },
+      }),
+    );
+    await writeFile(
+      join(packagePath, "required.mjs"),
+      'process.stdout.write(JSON.stringify({ status: "PASS", summary: "Required provider ran" }));\n',
+    );
     await writeFile(projectConfigPath, JSON.stringify({ requirements }));
 
     // Act
@@ -1107,8 +1227,8 @@ test("when a project requirement has no provider, it blocks unless a reasoned bo
       packageDirectory,
     });
     // Assert
-    assert.equal(installedProvider.find(result => result.id === "publisher:required").status, "PASS");
-    assert.deepEqual(installedProvider.find(result => result.id === "publisher:required").matches, [
+    assert.equal(installedProvider.find((result) => result.id === "publisher:required").status, "PASS");
+    assert.deepEqual(installedProvider.find((result) => result.id === "publisher:required").matches, [
       { path: "src/example.js", trigger: "src/**" },
     ]);
   } finally {
@@ -1122,27 +1242,30 @@ test("when a manifest declares unsupported semantic modes or context, discovery 
   const packageDirectory = join(root, "plugins");
   const packagePath = join(packageDirectory, "publisher");
   await mkdir(join(packagePath, "verifications"), { recursive: true });
-  await writeFile(join(packagePath, "package.json"), JSON.stringify({
-    name: "publisher",
-    omp: {
-      extensions: ["./index.js"],
-      verifications: [
-        {
-          id: "publisher:unknown-mode",
-          label: "Unknown mode",
-          description: "Must not be silently ignored.",
-          mode: "prose-only",
-        },
-        {
-          id: CHECK_ID,
-          label: "Unsupported context",
-          description: "The contract uses an unsupported context category.",
-          mode: "agentic",
-          contract: "./verifications/invalid-context.json",
-        },
-      ],
-    },
-  }));
+  await writeFile(
+    join(packagePath, "package.json"),
+    JSON.stringify({
+      name: "publisher",
+      omp: {
+        extensions: ["./index.js"],
+        verifications: [
+          {
+            id: "publisher:unknown-mode",
+            label: "Unknown mode",
+            description: "Must not be silently ignored.",
+            mode: "prose-only",
+          },
+          {
+            id: CHECK_ID,
+            label: "Unsupported context",
+            description: "The contract uses an unsupported context category.",
+            mode: "agentic",
+            contract: "./verifications/invalid-context.json",
+          },
+        ],
+      },
+    }),
+  );
   await writeFile(
     join(packagePath, "verifications", "invalid-context.json"),
     JSON.stringify(semanticContract({ requiredContext: ["free-form-policy"] })),
@@ -1153,10 +1276,16 @@ test("when a manifest declares unsupported semantic modes or context, discovery 
     const discovery = await discoverVerificationChecks({ packageDirectory });
     // Assert
     assert.deepEqual(discovery.checks, []);
-    assert.equal(discovery.blockedResults.find(result => result.id === "publisher:unknown-mode").status, "BLOCKED");
-    assert.match(discovery.blockedResults.find(result => result.id === "publisher:unknown-mode").evidence, /unsupported verification mode/);
-    assert.equal(discovery.blockedResults.find(result => result.id === CHECK_ID).status, "BLOCKED");
-    assert.match(discovery.blockedResults.find(result => result.id === CHECK_ID).evidence, /requiredContext entries must be unique supported values/);
+    assert.equal(discovery.blockedResults.find((result) => result.id === "publisher:unknown-mode").status, "BLOCKED");
+    assert.match(
+      discovery.blockedResults.find((result) => result.id === "publisher:unknown-mode").evidence,
+      /unsupported verification mode/,
+    );
+    assert.equal(discovery.blockedResults.find((result) => result.id === CHECK_ID).status, "BLOCKED");
+    assert.match(
+      discovery.blockedResults.find((result) => result.id === CHECK_ID).evidence,
+      /requiredContext entries must be unique supported values/,
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
