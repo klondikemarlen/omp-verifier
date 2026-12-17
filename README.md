@@ -136,7 +136,7 @@ Providers may declare `"cost": "low"`, `"medium"` or `"high"` on each verificati
 
 ```text
 omp-verifier checks
-verifier run [latest|<commit-hash>|<file-path>|--worktree] [--rule <check-id>] [--tier <tier>] [--model <provider/model>] [--max-source-bytes <bytes>]
+verifier run [latest|<commit-hash>|<file-path>] [--rule <check-id>] [--tier <tier>] [--model <provider/model>] [--max-source-bytes <bytes>]
 omp-verifier assess <request-file> --model <provider/model> [--pull-request <url> --target-branch <branch>]
 omp-verifier automatic [--progress] [--full] [--base <actual-PR-base>] [--github-pr <url>] [<changed-path>...] [--whole-file <cleanup-path>...] [--max-source-bytes <bytes>]
 omp-verifier automatic --base <actual-PR-base> --final-review --github-pr <url> --target-branch <name> --model <provider/model>

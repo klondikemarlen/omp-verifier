@@ -164,21 +164,19 @@ test("when a committed file has draft edits, runs against the draft unless lates
   assert.deepEqual(results[0].scope.changedPaths, ["draft.test.ts"]);
 });
 
-test("when running Quality against a clean worktree, does not run checks against the commit", async (t) => {
+test("when run receives --worktree, it rejects the option without reporting a commit verdict", async (t) => {
   // Arrange
   const { root, run } = await reporterFixture(t);
   await writeFile(join(root, "committed.test.ts"), "export const committed = 1;\n");
   commitFixtureFiles(root, "committed.test.ts");
 
   // Act
-  const result = run(["run", "--worktree", "--tier", "quality"]);
+  const result = run(["run", "--worktree"]);
 
   // Assert
-  assert.equal(result.status, 0, result.stderr || result.stdout);
-  const [finding] = JSON.parse(result.stdout);
-  assert.equal(finding.status, "N/A");
-  assert.equal(finding.scope.headCommit, undefined);
-  assert.deepEqual(finding.scope.changedPaths, []);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /unknown option '--worktree'/);
+  assert.equal(result.stdout, "");
 });
 
 test("when the checkout has no commits, does not mistake untracked code for commit evidence", async (t) => {

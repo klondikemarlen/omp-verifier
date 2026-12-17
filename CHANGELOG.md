@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.79.0 - 2026-12-17
+
+- Remove `run --worktree` from the CLI and OMP. Use `run` to check uncommitted changes or the latest commit when clean.
+
 ## 1.78.0 - 2026-12-17
 
 - Use `run [target] --rule=provider:id` in the CLI and OMP. The separate `verify` command and positional rule IDs are removed. Run each named rule separately.

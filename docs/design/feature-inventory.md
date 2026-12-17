@@ -20,7 +20,7 @@ verifier run --rule=marlens-rules:test-alignment test/request-selection.test.js
 ```
 
 - **Default:** All applicable rules within the selected tier. `--rule` narrows the run to one ID from `checks`.
-- **Draft:** Staged, unstaged and untracked files, using their current contents. `--worktree` prevents fallback to the latest commit.
+- **Draft:** Staged, unstaged and untracked files, using their current contents.
 - **Commit:** Compare with its first parent. Older commits and explicit commits in a dirty checkout use a temporary checkout without your untracked dependencies. Missing tools can block checks.
 - **File:** Review one file, even if unchanged. Rules can read callers, siblings and project guidance without turning those files into additional review targets.
 - **Full PR:** A separate, explicit review against the target branch. A commit check doesn't cover the whole PR.
@@ -53,7 +53,7 @@ The old advisor and daily model cap are gone. [File-by-file repository audits](h
 
 ---
 
-## Full feature spec — Verifier 1.78.0
+## Full feature spec — Verifier 1.79.0
 
 This inventory describes what exists, not what should change. Each bold ID identifies a separate feature decision. When proposing a change, cite the ID and optionally annotate it with **keep**, **change**, **delete**, or **move**. Annotations do not change runtime settings.
 
@@ -66,7 +66,6 @@ Example: `Change A2 — run after commits instead of edits. Delete U5 — I don'
 ### R — Running checks
 
 - **R1 · Smart default.** `run` checks uncommitted changes first. With a clean tree it checks the latest commit. No PR needed.
-- **R2 · Draft only.** `run --worktree` never falls back to a commit. Staged and unstaged edits use the current file, not an index-only snapshot. Untracked files count.
 - **R3 · Latest commit.** `run latest` compares HEAD with its first parent, or with an empty tree for the first commit.
 - **R4 · Historical commit.** `run 0544a39` accepts a unique local commit hash of at least four hex digits. Not a branch or arbitrary Git expression.
 - **R5 · Snapshot isolation.** An older commit or explicit commit in a dirty checkout runs in a temporary checkout. It leaves your files alone and doesn't copy ignored dependencies. A model review must finish there before cleanup.

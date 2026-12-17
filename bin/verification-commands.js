@@ -134,7 +134,6 @@ export function registerVerificationCommands(program) {
 
 function addManualVerificationOptions(command) {
   command
-    .option("--worktree", "check worktree changes rather than selecting a commit")
     .addOption(new Option("--tier <tier>", "override the shared verification tier for this run").choices(verifierTiers))
     .option("--fresh", freshDescription)
     .option("--max-source-bytes <bytes>", "source capture budget (16000–256000)", parseSourceByteLimit);
@@ -226,7 +225,6 @@ async function runChecks(selectors, options) {
   if (selectors.length > 1) throw new Error("Run accepts one target: latest, a commit hash, or a quoted file path");
   const [target] = selectors;
   if (target === "") throw new Error("Run target cannot be empty");
-  if (target !== undefined && options.worktree) throw new Error("--worktree cannot be combined with a run target");
 
   const startedAt = performance.now();
   if (options.handoff && !options.model) throw new Error("--handoff requires --model");
@@ -240,7 +238,6 @@ async function runChecks(selectors, options) {
     const selection = {
       target: resolvedTarget,
       rule: options.rule,
-      worktreeOnly: options.worktree,
       tier,
       model: options.model,
       maxSourceBytes,
