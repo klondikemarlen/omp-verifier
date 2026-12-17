@@ -144,6 +144,22 @@ test("when a committed path has draft edits, blocks commit verification and acce
   assert.equal(JSON.parse(draft.stdout).find(({ id }) => id === "publisher:alignment")?.status, "FAIL");
 });
 
+test("when running Quality against a clean worktree, does not run checks against the commit", async (t) => {
+  // Arrange
+  const { root, run } = await reporterFixture(t);
+  await writeFile(join(root, ".git", "info", "exclude"), "/plugins/\n/agent/\n");
+  await writeFile(join(root, "committed.test.ts"), "export const committed = 1;\n");
+  commitFixtureFiles(root, "committed.test.ts");
+
+  // Act
+  const result = run(["verify", "--worktree", "--tier", "quality"]);
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const results = JSON.parse(result.stdout);
+  assert.equal(results.find(({ id }) => id === "publisher:alignment")?.status, "N/A");
+});
+
 test("when the checkout has no commits, does not mistake untracked code for commit evidence", async (t) => {
   // Arrange
   const { root, run } = await reporterFixture(t);

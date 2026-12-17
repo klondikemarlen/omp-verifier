@@ -529,8 +529,11 @@ export async function runVerificationChecks(checks, cwd, ids = [], maxSourceByte
 
       return runVerificationCheckWithRoot(check, cwd, undefined, cwd, maxSourceBytes, {
         hardTimeout: fastOnly || unnamedBalanced,
-        manualScope: tier === "budget" || unnamedBalanced ? () => (manualScope ??= resolveManualScope()) : undefined,
-        scopeProviderChecks: unnamedBalanced,
+        manualScope:
+          worktreeOnly || tier === "budget" || unnamedBalanced
+            ? () => (manualScope ??= resolveManualScope())
+            : undefined,
+        scopeProviderChecks: worktreeOnly || unnamedBalanced,
       });
     }),
   );
