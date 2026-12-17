@@ -5,6 +5,7 @@ import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { withRuntimeLock } from "#root/bin/omp-verifier-runtime.mjs";
 import { registerAutomaticBudget } from "#root/omp-plugin/automatic-budget.js";
 import { reserveAutomaticReview } from "#root/omp-plugin/automatic-review-limit.js";
 import { verifierModeCommand } from "#root/omp-plugin/verifier-mode.js";
@@ -332,6 +333,32 @@ test("when source changes during worker startup, does not send the captured evid
   await project.waitForReviewToClear();
 
   // Assert
+  assert.doesNotMatch(await project.calls(), /prompt received/);
+});
+
+test("when guidance changes while waiting for a profile slot, does not send the captured evidence", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [{ id: "publisher:quick", cost: "low" }],
+  });
+  const guidance = join(project.cwd, "AGENTS.md");
+  await writeFile(guidance, "Explain values in prose.\n");
+  await project.setMode("balanced", true);
+  const waiting = join(project.cwd, "node_modules", "waiting-for-slot");
+  const realFlock = execFileSync("sh", ["-c", "command -v flock"], { encoding: "utf8" }).trim();
+  const flock = join(project.cwd, "node_modules", "flock");
+
+  // Act
+  await withRuntimeLock(join(project.agentDir, "verifier", "automatic-review"), async () => {
+    await writeFile(flock, `#!/bin/sh\nprintf 'waiting' > '${waiting}'\nexec '${realFlock}' "$@"\n`, { mode: 0o700 });
+    await project.edit("Captured answer");
+    await until(() => readFile(waiting, "utf8").catch(() => undefined), project.widgets);
+    await writeFile(guidance, "Explain values with a worked example.\n");
+  });
+  const report = await until(() => project.reports.at(-1), project.widgets);
+
+  // Assert
+  assert.match(report, /BLOCKED[\s\S]*captured source or project context changed/);
   assert.doesNotMatch(await project.calls(), /prompt received/);
 });
 

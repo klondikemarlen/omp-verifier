@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.73.3 - 2026-12-17
+
+- Recheck captured evidence after waiting for a shared automatic review slot so a concurrent edit cannot send outdated context.
+
 ## 1.73.2 - 2026-12-17
 
 - Limit Automatic Balanced model reviews to 10 submissions per rolling 24 hours across the OMP profile. Deterministic checks and explicit reviews are unaffected.
