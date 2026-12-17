@@ -441,6 +441,8 @@ assert.match(checksMessage, /BLOCKED publisher-duplicate:check/);
 assert.match(checksMessage, /Run checks: \/verifier run/);
 
 await verifier.handler("run", { ...ctx, cwd: verificationCwd, verificationPackageDirectory });
+assert.match(registrations.notices.at(-1).message, /Could not verify the latest commit/);
+await verifier.handler("run --worktree", { ...ctx, cwd: verificationCwd, verificationPackageDirectory });
 assert.match(registrations.notices.at(-1).message, /– SUPPRESSED [^\n]*\(publisher-pass:check\)/);
 
 await verifier.handler(

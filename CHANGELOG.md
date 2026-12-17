@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.74.0 - 2026-12-17
+
+- Default on-demand verification to the latest commit without requiring a pull request. Use `--worktree` for drafts.
+- Remove the shared daily limit on automatic model submissions. Automatic model review still requires opt-in.
+
 ## 1.73.3 - 2026-12-17
 
 - Recheck captured evidence after waiting for a shared automatic review slot so a concurrent edit cannot send outdated context.

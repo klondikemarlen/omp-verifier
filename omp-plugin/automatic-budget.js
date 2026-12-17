@@ -80,7 +80,6 @@ export function registerAutomaticBudget(pi, agentDir) {
   let active;
   const queued = new Map();
   let widgetUi;
-  let nextModelReviewAt = 0;
 
   function display(ui, lines) {
     widgetUi = ui;
@@ -155,10 +154,9 @@ export function registerAutomaticBudget(pi, agentDir) {
         }
         publish(results);
         clear();
-        if (!modelReview || tier !== "balanced" || Date.now() < nextModelReviewAt) continue;
+        if (!modelReview || tier !== "balanced") continue;
         const canShareEvidence = async () => (await currentMode())?.modelReview === true;
         const finding = await runAutomaticModelReview({
-          agentDir,
           repositoryRoot: projectRoot,
           changedPaths,
           packageDirectory,
@@ -174,10 +172,7 @@ export function registerAutomaticBudget(pi, agentDir) {
           if (!outdated()) clear();
           continue;
         }
-        if (finding && current.modelReview) {
-          publish([finding]);
-          if (finding.retryAt !== undefined) nextModelReviewAt = finding.retryAt;
-        }
+        if (finding && current.modelReview) publish([finding]);
         clear();
       } catch (error) {
         if (!outdated()) {

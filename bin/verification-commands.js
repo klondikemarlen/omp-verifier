@@ -82,7 +82,8 @@ export function registerVerificationCommands(program) {
 
   const verify = program
     .command("verify [check-id...]")
-    .description("Run checks using the manual tier (default: balanced)")
+    .description("Verify the latest commit, or explicitly select named checks (default tier: balanced)")
+    .option("--worktree", "check worktree changes instead of the latest commit")
     .addOption(new Option("--tier <tier>", "override the manual verification tier for this run").choices(manualTiers))
     .option("--fresh", freshDescription)
     .option("--max-source-bytes <bytes>", "source capture budget (16000–256000)", parseSourceByteLimit);
@@ -231,9 +232,12 @@ async function verifyChecks(ids, options) {
   }
 
   const cwd = process.cwd();
+  const latestCommit = ids.length === 0 && !options.worktree;
   const scope = {
     ids,
     tier,
+    latestCommit,
+    worktreeOnly: options.worktree,
     maxSourceBytes,
     request: options.request,
     waiver,
@@ -246,6 +250,9 @@ async function verifyChecks(ids, options) {
       maxSourceBytes,
       waiver,
       reportLabels: onDemandReport?.labels,
+      latestCommit,
+      worktreeOnly: options.worktree,
+      fresh: options.fresh,
     }),
   );
   await reportSelectedChecks(results, reportOptions, waiver);

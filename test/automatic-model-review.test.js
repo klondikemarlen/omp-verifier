@@ -5,9 +5,7 @@ import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { withRuntimeLock } from "#root/bin/omp-verifier-runtime.mjs";
 import { registerAutomaticBudget } from "#root/omp-plugin/automatic-budget.js";
-import { reserveAutomaticReview } from "#root/omp-plugin/automatic-review-limit.js";
 import { verifierModeCommand } from "#root/omp-plugin/verifier-mode.js";
 import { projectFixture } from "./project-lint-fixture.js";
 
@@ -236,42 +234,23 @@ test("when a second edit arrives during model review, cancels the older worker a
   ]);
 });
 
-test("when a cancelled submission uses the last slot, next edits still get local feedback without another submission", async (t) => {
+test("when a profile has the former submission history, automatic review still sends eligible evidence", async (t) => {
   // Arrange
   const project = await automaticReviewFixture(t, {
-    checks: [
-      { id: "publisher:file-check", cost: "low", entry: "./file-check.mjs" },
-      { id: "publisher:quick", cost: "low" },
-    ],
-    fileFinding: { status: "FAIL", summary: "Explain the value locally." },
-    respondToPrompt: ({ quote }) => (quote === "Last admitted answer" ? null : undefined),
+    checks: [{ id: "publisher:quick", cost: "low" }],
   });
-  const { signal } = new AbortController();
-  for (let i = 0; i < 9; i++) await reserveAutomaticReview(project.agentDir, signal);
   await project.setMode("balanced", true);
-  await project.edit("Last admitted answer");
-  await until(async () => (await project.calls()).includes("prompt received"), project.widgets);
+  const history = join(project.agentDir, "verifier", "automatic-review");
+  await mkdir(history, { recursive: true });
+  await writeFile(join(history, "submissions.json"), JSON.stringify(Array(10).fill(Date.now())));
 
   // Act
-  await project.edit("Next answer");
-  const blocked = await until(
-    () => project.reports.find((report) => report.includes("submission limit")),
-    project.widgets,
-  );
-  await project.edit("Another answer");
-  await until(
-    () => project.reports.filter((report) => report.includes("Explain the value locally.")).length === 3,
-    project.widgets,
-  );
+  await project.edit("Eligible answer");
+  const report = await until(() => project.reports.at(-1), project.widgets);
 
   // Assert
-  assert.match(blocked, /BLOCKED[\s\S]*next automatic slot opens at/);
-  assert.deepEqual((await project.calls()).trim().split("\n"), [
-    "prompt received",
-    "Explain the value for publisher:quick.",
-    "cancelled",
-  ]);
-  assert.equal(project.reports.filter((report) => report.includes("submission limit")).length, 1);
+  assert.match(report, /FAIL[\s\S]*Eligible answer/);
+  assert.match(await project.calls(), /prompt received/);
 });
 
 test("when OMP rejects the review prompt before invoking the model, reports BLOCKED without waiting for a result event", async (t) => {
@@ -333,32 +312,6 @@ test("when source changes during worker startup, does not send the captured evid
   await project.waitForReviewToClear();
 
   // Assert
-  assert.doesNotMatch(await project.calls(), /prompt received/);
-});
-
-test("when guidance changes while waiting for a profile slot, does not send the captured evidence", async (t) => {
-  // Arrange
-  const project = await automaticReviewFixture(t, {
-    checks: [{ id: "publisher:quick", cost: "low" }],
-  });
-  const guidance = join(project.cwd, "AGENTS.md");
-  await writeFile(guidance, "Explain values in prose.\n");
-  await project.setMode("balanced", true);
-  const waiting = join(project.cwd, "node_modules", "waiting-for-slot");
-  const realFlock = execFileSync("sh", ["-c", "command -v flock"], { encoding: "utf8" }).trim();
-  const flock = join(project.cwd, "node_modules", "flock");
-
-  // Act
-  await withRuntimeLock(join(project.agentDir, "verifier", "automatic-review"), async () => {
-    await writeFile(flock, `#!/bin/sh\nprintf 'waiting' > '${waiting}'\nexec '${realFlock}' "$@"\n`, { mode: 0o700 });
-    await project.edit("Captured answer");
-    await until(() => readFile(waiting, "utf8").catch(() => undefined), project.widgets);
-    await writeFile(guidance, "Explain values with a worked example.\n");
-  });
-  const report = await until(() => project.reports.at(-1), project.widgets);
-
-  // Assert
-  assert.match(report, /BLOCKED[\s\S]*captured source or project context changed/);
   assert.doesNotMatch(await project.calls(), /prompt received/);
 });
 

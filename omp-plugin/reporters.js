@@ -134,7 +134,8 @@ export function formatOnDemandReport(results, { tier, labels, durationMs, failur
   if (!results.length) return "";
 
   const heading = tier ? `On demand · ${tier[0].toUpperCase()}${tier.slice(1)}` : "On demand";
-  const lines = [`Verifier · ${heading}`, ""];
+  const commit = results.find(({ scope }) => scope?.reviewScope === "commit")?.scope.headCommit;
+  const lines = [`Verifier · ${heading}`, ...(commit ? [`Commit   ${commit.slice(0, 12)}`] : []), ""];
   for (const result of results) {
     const label = labels.get(result.id);
     const name = label && label !== result.id ? `${label} (${result.id})` : result.id;

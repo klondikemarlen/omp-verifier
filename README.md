@@ -25,13 +25,11 @@ Runtime generation handover requires Linux `flock` and storage for the installed
 
 Start a fresh OMP process after installing or uninstalling. Upgrade from a version that installed the background advisor before uninstalling: on startup, Verifier removes its marked roster block and unchanged generated guidance. Independent advisors, custom guidance, and verification history are not removed.
 
-**On-demand verification** is the default. Run `/verifier run` when you want results. `/verifier tier budget` selects executable checks without a model; the saved tier applies only to explicitly requested checks.
+**On-demand verification** is the default. `/verifier run` and `omp-verifier verify` check the latest Git commit against its first parent (all added files for a root commit). No PR is needed. Unrelated uncommitted files are not selected; an uncommitted change to a selected path blocks commit verification. Use `--worktree` to check a draft explicitly. `/verifier tier budget` selects executable checks without a model; the saved tier applies only to explicitly requested checks.
 
 **For automatic checks**, run `/verifier mode automatic --allow-project-tools`. This opts your OMP profile into running existing formatter and linter tooling in all Git checkouts used by eligible sessions. Formatters and linters can execute project configuration and plugins. `/verifier mode command-only` turns it off everywhere. Both commands also work in the CLI and take effect on the next turn in already-open sessions running this release. Old checkout-only opt-ins stay on demand until you explicitly enable global Automatic.
 
 After a turn changes files in a Git checkout, Automatic Budget runs formatting and lint. Add `--tier balanced` to also run applicable bounded file checks. Add `--allow-model-review` after `--tier balanced` to let Verifier send a bounded evidence packet to OMP's configured `smol` model for one applicable low-cost rule. Existing profiles do not start sending evidence on upgrade. A rule marked manual, higher-cost, or without a recognized cost does not start automatically. Quality and required delivery reviews remain on demand. See [Automatic edit feedback](docs/references/verifier-concepts-reference.md#automatic-edit-feedback) for bounds and cancellation.
-
-Automatic model review allows up to **10 submissions in a rolling 24 hours** across all sessions and checkouts in the OMP profile. A cancelled or failed submission still counts. On reaching the limit, Verifier reports when the next slot opens. Deterministic and on-demand checks keep running; this limit is independent of Codex account quota.
 
 A newer change supersedes checks still in flight. The editor widget shows progress only. Failures and blockers appear in the transcript with a short preview; use OMP's tool-output expansion (Ctrl+O by default) for the full report. Clean runs add nothing to the transcript. Automatic feedback does not satisfy project-required reviews.
 
@@ -63,6 +61,7 @@ The preview is display-only: it runs no checks, sends no advisor messages, recor
 /verifier status --details
 /verifier status --usage
 /verifier run
+/verifier run --worktree
 /verifier run <check-id...>
 /verifier checks
 /verifier mode [command-only|automatic --allow-project-tools [--tier budget|balanced] [--allow-model-review]]
@@ -85,7 +84,7 @@ Use `/verifier status --details` for the loaded version and runtime generation. 
 
 Use `/verifier status --usage` to see how often each menu option was invoked across projects in your current OMP profile. The report separates bare `/verifier` from explicit `status` and shows when observation began. See [command usage](docs/references/verifier-concepts-reference.md#command-usage) for what counts and what stays private.
 
-`/verifier checks` lists checks declared by installed plugins. `/verifier run` selects checks using the manual tier; named IDs select just those checks. Deterministic checks need no model. To finish a semantic check in the owning checkout, pass `--model provider/model`. Without it, preparation returns a `PENDING` request, not a verdict.
+`/verifier checks` lists checks declared by installed plugins. `/verifier run` selects applicable checks on the latest commit using the manual tier. Executable checks must declare changed-file or changed-line support for commit review; an unsupported required check reports `BLOCKED`. Named IDs select just those checks on demand. Deterministic checks need no model. To finish a semantic check in the owning checkout, pass `--model provider/model`. Without it, preparation returns a `PENDING` request, not a verdict.
 
 Verifier includes `verifier:project-lint`, a bounded catalog for JavaScript/TypeScript (ESLint or Oxlint), Ruby (RuboCop), Go (golangci-lint), Python (Ruff or explicitly selected Pyflakes), and Shell (ShellCheck). It discovers existing project tooling before running it; missing or unsupported tooling is `BLOCKED`, actual lint violations are `FAIL`, and successful applicable commands are `PASS`. It never installs tools or creates lint configuration. See [project lint discovery and wrappers](docs/references/verifier-concepts-reference.md#project-lint-catalog) for supported signals, scope, and wrapper declarations.
 
@@ -103,8 +102,8 @@ Use `verifier tier budget`, `verifier tier balanced`, or `verifier tier quality`
 
 Manual CLI presets (`verify --tier`):
 
-- `budget`: run only provider-labeled `low` executable checks. No semantic preparation or `--model`. Project formatting and lint use the same local changes. On a clean checkout with a GitHub.com remote, Budget uses `gh` to find an open PR at the exact HEAD and selects paths from its merge base. The base must be available locally. An unavailable or ambiguous comparison is `BLOCKED`.
-- `balanced`: without a check ID, run executable checks with low, medium, or unspecified cost and a deadline of at most two minutes per check. They receive the same local or clean-PR changed paths as Budget. No model is called or semantic review prepared. Name one eligible check to run it directly; a semantic check needs a low or medium cost label and `--model` to finish the review.
+- `budget`: run low-cost executable checks. No `--model`. Project formatting and lint use the selected paths.
+- `balanced`: without a check ID, run applicable low, medium, or unlabeled executable checks. Optional semantic checks stay on demand; a project-required semantic check may prepare a request without using a model. Name an eligible check and pass `--model` to finish a semantic review.
 - `quality`: permit every cost class and allow 64,000 source bytes unless `--max-source-bytes` is supplied.
 
 `verifier:project-format` checks files with the checkout's own Prettier 3, declared in its root `package.json`. It uses Prettier's native configuration formats, overrides, and configured plugins, with the root `.prettierignore` and `.gitignore`. It does not apply configuration discovered above the checkout. It does not install a formatter or run a project’s write script. Formatting differences are `FAIL` even when lint passes. No applicable formatter or file is `N/A` in Budget. A Prettier configuration file in the selected file's directory or an ancestor within the checkout, or a root `package.json` Prettier configuration, makes a missing root declaration `BLOCKED`. A missing declared installation, a configuration or plugin that cannot load, or an exceeded check limit is also `BLOCKED`, not a pass. Other formatting tools are not yet supported.
@@ -119,7 +118,7 @@ Providers may declare `"cost": "low"`, `"medium"` or `"high"` on each verificati
 
 ```text
 omp-verifier checks
-omp-verifier verify <check-id...> [--model <provider/model>] [--max-source-bytes <bytes>]
+omp-verifier verify [check-id...] [--worktree] [--model <provider/model>] [--max-source-bytes <bytes>]
 omp-verifier assess <request-file> --model <provider/model> [--pull-request <url> --target-branch <branch>]
 omp-verifier automatic [--progress] [--base <actual-PR-base>] [--github-pr <url>] [<changed-path>...] [--whole-file <cleanup-path>...] [--max-source-bytes <bytes>]
 omp-verifier automatic --base <actual-PR-base> --final-review --github-pr <url> --target-branch <name> --model <provider/model>
