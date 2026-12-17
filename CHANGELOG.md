@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.78.0 - 2026-12-17
+
+- Use `run [target] --rule=provider:id` in the CLI and OMP. The separate `verify` command and positional rule IDs are removed. Run each named rule separately.
+- Supply the review scope directly. The retired host's `--request` handles, work levels and waivers are no longer accepted. Saved semantic review IDs and `closeout verify` are unchanged.
+
 ## 1.77.0 - 2026-12-17
 
 - Use `tier quality` in Automatic mode to check every applicable rule after edits. Automatic model checks require separate consent for the selected tier. Changing tiers turns sharing off.

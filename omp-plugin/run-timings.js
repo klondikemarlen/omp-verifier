@@ -211,8 +211,8 @@ function recordUnexecutedChecks(run, results) {
   // can be reported without executing a check during this invocation.
   for (const result of results) {
     if (!run.checks.some((check) => check.id === result.id && (check.status === result.status || result.stale))) {
-      // An unmatched manual selector is arbitrary caller input, not an installed check ID.
-      const id = run.command === "verify" ? "unidentified" : result.id;
+      // An unmatched rule selector is arbitrary caller input, not an installed check ID.
+      const id = run.command === "run" ? "unidentified" : result.id;
       run.checks.push(checkObservation(id, result, null));
     }
   }

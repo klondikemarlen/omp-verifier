@@ -1,13 +1,5 @@
 import { isAbsolute, relative, resolve } from "node:path";
 
-const FAST_CHECK_TIMEOUT_MS = 120_000;
-
-export function isFastVerificationCheck(check) {
-  return (
-    check.mode !== "agentic" && check.cost === "low" && check.timeoutMs > 0 && check.timeoutMs <= FAST_CHECK_TIMEOUT_MS
-  );
-}
-
 export function matchesGlob(path, pattern) {
   let expression = "^";
   for (let index = 0; index < pattern.length; index += 1) {
@@ -78,17 +70,15 @@ function viewedResult(checkId, matches) {
 
 function selectCheckMatches(
   { check, matches },
-  { repositoryRoot, suppressions, requiredPathKeys, executionScope, viewedPaths, fastOnly },
+  { repositoryRoot, suppressions, requiredPathKeys, executionScope, viewedPaths },
 ) {
   const lacksDeliveryScope =
     executionScope !== undefined && check.mode !== "agentic" && check.executionScope !== executionScope;
-  const deferOptional = fastOnly && (check.recommendedUse === "manual" || !isFastVerificationCheck(check));
   const runnableMatches = [];
   const skippedResults = [];
   const optionalUnscopedMatches = [];
   const requiredUnscopedMatches = [];
   let viewedMatches;
-  let deferredMatches;
   let hasRequiredMatch = false;
 
   for (const match of matches) {
@@ -100,8 +90,6 @@ function selectCheckMatches(
     } else if (!lacksDeliveryScope) {
       if (viewedPaths?.has(match.path) && !isRequired) {
         (viewedMatches ??= []).push(match);
-      } else if (deferOptional && !isRequired) {
-        (deferredMatches ??= []).push(match);
       } else {
         runnableMatches.push(match);
       }
@@ -123,19 +111,6 @@ function selectCheckMatches(
   if (viewedMatches) {
     skippedResults.push(viewedResult(check.id, viewedMatches));
   }
-  if (deferredMatches) {
-    skippedResults.push({
-      id: check.id,
-      status: "SUPPRESSED",
-      summary:
-        check.recommendedUse === "manual"
-          ? "Provider recommends manual selection"
-          : "Optional check deferred by fast tip verification",
-      matches: deferredMatches,
-    });
-  }
-
-  // Keep these results beside their check so execution preserves reporting order and waivers.
   const selection = { check, matches: runnableMatches, skippedResults };
   if (hasRequiredMatch) {
     selection.hasRequiredMatch = true;
@@ -155,11 +130,9 @@ export function planAutomaticVerification({
   requirements,
   suppressions,
   blockedResults,
-  workLevel = "normal",
   isDelivery = false,
   reviewScope,
   viewedPaths,
-  fastOnly = false,
 }) {
   const checksById = new Map(checks.map((check) => [check.id, check]));
   const declaredRequirementIds = new Set(requirements.map((requirement) => requirement.id));
@@ -182,7 +155,7 @@ export function planAutomaticVerification({
   };
 
   for (const check of checks) {
-    if (workLevel === "quick-tweak" || !check.pathTriggers) continue;
+    if (!check.pathTriggers) continue;
     for (const path of changedPaths) {
       const trigger = check.pathTriggers.find((pattern) => matchesGlob(path, pattern));
       if (trigger) addSelection(check, { path, trigger });
@@ -239,7 +212,6 @@ export function planAutomaticVerification({
       requiredPathKeys,
       executionScope,
       viewedPaths,
-      fastOnly,
     }),
   );
   return { results, selections };

@@ -348,7 +348,7 @@ test("when a manual verification is cancelled, an explicit rerun reports both th
   await writeFile(join(project.cwd, "notes.js"), "export const note = 'before';\n");
   project.commitBaseline();
   await project.installChecks([executableCheck("completed"), executableCheck("interrupted")]);
-  const args = ["verify", "publisher:completed", "publisher:interrupted", "--tier", "quality"];
+  const args = ["run", "notes.js", "--tier", "quality"];
 
   // Act
   const interruption = await project.cancelAt(args, "interrupted", "publisher:completed");
@@ -361,20 +361,25 @@ test("when a manual verification is cancelled, an explicit rerun reports both th
   assert.equal(interruption.signal, "SIGTERM");
   assert.equal(interruption.stdout, "", "Cancellation must not print a verdict");
   assert.deepEqual((await project.invocations()).sort(), ["completed", "interrupted", "interrupted"]);
-  assert.deepEqual(resumed, [
-    {
-      id: "publisher:completed",
-      status: "PASS",
-      summary: "Completed source check",
-      evidence: "export const note = 'before';",
-    },
-    {
-      id: "publisher:interrupted",
-      status: "PASS",
-      summary: "Interrupted check completed",
-      evidence: "Passed after the external gate opened.",
-    },
-  ]);
+  assert.deepEqual(
+    resumed.map(({ scope, ...result }) => ({ ...result, paths: scope.changedPaths })),
+    [
+      {
+        id: "publisher:completed",
+        status: "PASS",
+        summary: "Completed source check",
+        evidence: "export const note = 'before';",
+        paths: ["notes.js"],
+      },
+      {
+        id: "publisher:interrupted",
+        status: "PASS",
+        summary: "Interrupted check completed",
+        evidence: "Passed after the external gate opened.",
+        paths: ["notes.js"],
+      },
+    ],
+  );
 });
 
 test("when untracked source bytes change before a restart, automatic verification discards the interrupted run's evidence", async (t) => {

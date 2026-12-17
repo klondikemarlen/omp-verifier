@@ -27,7 +27,7 @@ export function addAssessmentOptions(command, { required = false } = {}) {
     );
 }
 
-export function assessRequest(requestPath, options, waiver) {
+export function assessRequest(requestPath, options) {
   return assessSemanticRequest({
     cwd: options.cwd ?? process.cwd(),
     requestPath,
@@ -35,11 +35,10 @@ export function assessRequest(requestPath, options, waiver) {
     handoff: options.handoff,
     pullRequest: options.pullRequest ?? options.githubPr,
     targetBranch: options.targetBranch,
-    waiver,
   });
 }
 
-export async function reportSelectedChecks(results, options, waiver) {
+export async function reportSelectedChecks(results, options) {
   if (!options.model) return writeResults(results, options);
 
   // Run reviewers serially. Selection and deterministic results remain unchanged.
@@ -49,7 +48,7 @@ export async function reportSelectedChecks(results, options, waiver) {
       requestPath = await selectedRequestPath(options.cwd ?? process.cwd(), result.id, result.evaluation.requestId);
     }
     if (requestPath) {
-      const assessed = await assessRequest(requestPath, options, waiver);
+      const assessed = await assessRequest(requestPath, options);
       if (result.matches) assessed.matches = result.matches;
       if (result.evaluation?.reused && result.evaluation.requestId === assessed.evaluation?.requestId) {
         assessed.evaluation.reused = true;

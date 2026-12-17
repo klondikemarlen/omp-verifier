@@ -112,34 +112,33 @@ Before removing a clean committed delivery worktree whose final review is still 
 
 Routine cleanup does not require a Verifier receipt. Use the project's normal safety checks for ownership, unmerged work, unique data, and active consumers. If resource verification is explicitly requested, use the separate [resource closeout check](docs/references/verifier-concepts-reference.md#resource-closeout). Skipping that check is not a PASS or permission to delete.
 
-The installed Verifier package supplies its own lint manifest; additional plugins may supply other checks. In an isolated package directory with no compatible manifests, `/verifier checks` reports that no usable checks were found and `/verifier run` reports `BLOCKED`. Installed but inapplicable checks return no selected results; that is not a verdict. An applicable requirement whose provider is absent returns `BLOCKED` instead. Advisor setup and cleanup remain independent of the check surface.
+The installed Verifier package supplies its own lint manifest; additional plugins may supply other checks. In an isolated package directory with no compatible manifests, `/verifier checks` reports that no usable checks were found and `/verifier run` reports `BLOCKED`. Installed but inapplicable checks return `N/A` for `run`; that is not a verdict. An applicable requirement whose provider is absent returns `BLOCKED` instead. Advisor setup and cleanup remain independent of the check surface.
 
-A person or an agent can run the same checks. Run `verify` to select checks explicitly, `automatic` to select by change scope, or `assess` to finish an existing request without preparing another one. To name the worker explicitly, pass `--model provider/model`. Use `--handoff '…'` to include the accepted task or authorized runtime proof when the standard needs it. The CLI returns the coordinator result, not the worker's final message. Use the default JSON for automation, `--reporter text` for the terminal, or `/verifier run … --model provider/model` for an OMP notification.
+A person or an agent can run the same checks. Use `run --rule=provider:id` to select one rule, `automatic` to select by change scope, or `assess` to finish an existing request without preparing another one. To name the worker explicitly, pass `--model provider/model`. Use `--handoff '…'` to include the accepted task or authorized runtime proof when the standard needs it. The CLI returns the coordinator result, not the worker's final message. Use the default JSON for automation, `--reporter text` for the terminal, or `/verifier run … --model provider/model` for an OMP notification.
 
-Use `verifier tier budget`, `verifier tier balanced`, or `verifier tier quality` to save the profile-wide tier for `run`, `verify`, and after-edit feedback. `verifier tier` shows the saved choice, which defaults to Balanced. The same commands are available as `omp-verifier tier` and `/verifier tier`. Changing the tier does not change mode, start checks, or use model tokens. `verifier run --tier quality` works in either mode and overrides the tier for that run only, as does `verify --tier quality`. Explicit delivery selection through the `automatic` CLI command, including `--final-review`, does not use the shared tier.
+Use `verifier tier budget`, `verifier tier balanced`, or `verifier tier quality` to save the profile-wide tier for `run` and after-edit feedback. `verifier tier` shows the saved choice, which defaults to Balanced. The same commands are available as `omp-verifier tier` and `/verifier tier`. Changing the tier does not change mode, start checks, or use model tokens. `verifier run --tier quality` works in either mode and overrides the tier for that run only. Explicit delivery selection through the `automatic` CLI command, including `--final-review`, does not use the shared tier.
 
 On-demand tier selection:
 
 - `budget`: run low-cost executable checks. No `--model`. Project formatting and lint use the selected paths.
-- `balanced`: `run` includes low- and medium-cost checks and unlabeled executable checks. The older `verify` command defers optional semantic checks unless named. Use `--tier quality` for unlabeled semantic rules.
+- `balanced`: `run` includes low- and medium-cost checks and unlabeled executable checks. Use `--tier quality` for unlabeled semantic rules.
 - `quality`: permit every cost class and allow 64,000 source bytes unless `--max-source-bytes` is supplied.
 
 `verifier:project-format` checks files with the checkout's own Prettier 3, declared in its root `package.json`. It uses Prettier's native configuration formats, overrides, and configured plugins, with the root `.prettierignore` and `.gitignore`. It does not apply configuration discovered above the checkout. It does not install a formatter or run a project’s write script. Formatting differences are `FAIL` even when lint passes. No applicable formatter or file is `N/A` in Budget. A Prettier configuration file in the selected file's directory or an ancestor within the checkout, or a root `package.json` Prettier configuration, makes a missing root declaration `BLOCKED`. A missing declared installation, a configuration or plugin that cannot load, or an exceeded check limit is also `BLOCKED`, not a pass. Other formatting tools are not yet supported.
 
-Routine fast tip reviews favor executable checks labeled `low` with an execution timeout of at most two minutes. This is a per-check limit, not a deadline for the whole command. Bundled project lint runs in manual Balanced; its file-wide scope does not qualify for ordinary hunk-only tip review. A tip may have no applicable fast check. Project requirements remain obligations, not optional advice.
+Tip reviews check committed hunks. File-wide checks such as project lint do not qualify. Project requirements remain obligations, not optional advice.
 
-Use `verify --tier quality` for a deliberate deeper review, or name a check directly. For a final PR or automated merge, use `automatic --base <actual-PR-base> --final-review` to review the cumulative change. Neither a skipped check nor an earlier tip result satisfies that gate.
+Use `run --tier quality` for a deliberate deeper review, or select a rule with `--rule=provider:id`. For a final PR or automated merge, use `automatic --base <actual-PR-base> --final-review` to review the cumulative change. Neither a skipped check nor an earlier tip result satisfies that gate.
 
-A provider can set `recommendedUse` per check. `"manual"` defers optional checks in routine fast tip review. `"routine"` does not bypass the usual cost, time or scope limits. A missing or unrecognized hint leaves that check’s selection unchanged, even when a sibling has a hint. Hints do not change explicit tier or named selection, project requirements, or full/final review. Inspect recognized hints with `checks --reporter json`.
+A provider can set `recommendedUse` per check. `"manual"` defers optional checks during Automatic Balanced feedback. `"routine"` does not bypass the usual cost, time or scope limits. A missing or unrecognized hint leaves that check’s selection unchanged, even when a sibling has a hint. Hints do not change explicit tier or named selection, project requirements, or full/final review. Inspect recognized hints with `checks --reporter json`.
 
 Providers may declare `"cost": "low"`, `"medium"` or `"high"` on each verification manifest entry. Other values are treated as unlabeled. Unlabeled executable checks qualify for balanced; unlabeled semantic checks require quality when selecting by tier. `checks --reporter json` exposes recognized labels. Deferred checks report `SUPPRESSED`, not `PASS`. Semantic checks prepare requests without inference unless you explicitly pass `--model`.
 
 ```text
 omp-verifier checks
-verifier run [latest|<commit-hash>|<file-path>] [--rule <check-id>] [--tier <tier>] [--model <provider/model>]
-omp-verifier verify [check-id...] [--worktree] [--model <provider/model>] [--max-source-bytes <bytes>]
+verifier run [latest|<commit-hash>|<file-path>|--worktree] [--rule <check-id>] [--tier <tier>] [--model <provider/model>] [--max-source-bytes <bytes>]
 omp-verifier assess <request-file> --model <provider/model> [--pull-request <url> --target-branch <branch>]
-omp-verifier automatic [--progress] [--base <actual-PR-base>] [--github-pr <url>] [<changed-path>...] [--whole-file <cleanup-path>...] [--max-source-bytes <bytes>]
+omp-verifier automatic [--progress] [--full] [--base <actual-PR-base>] [--github-pr <url>] [<changed-path>...] [--whole-file <cleanup-path>...] [--max-source-bytes <bytes>]
 omp-verifier automatic --base <actual-PR-base> --final-review --github-pr <url> --target-branch <name> --model <provider/model>
 omp-verifier lint --budget-ms <milliseconds> <changed-path>... [--reporter json|text] [--failures-only]
 omp-verifier review <request-file> [--continue|--batch <index>] [--max-context-paths <30-256>] [--context <path[#Lstart-Lend]>...] [--surrounding <side:path#Lline>...] [--supporting-range <path#Lstart-Lend>...] [--caller-context <path[#Lstart-Lend]>...] [--external-context <pinned-source-URL[#Lstart-Lend]>...] [--remove-context <retained-selector>...] [--reporter json|text] [--page <index>]
@@ -154,9 +153,9 @@ omp-verifier automatic --closeout <receipt.json> [<changed-path>...]
 
 Use `omp-verifier --help` for the command list and `omp-verifier <command> --help` for its options. Lifecycle groups also provide action help, such as `omp-verifier handoff prepare --help`. Help exits `0` without running checks. Options belong to their command: irrelevant flags, extra arguments, and invalid combinations are rejected before execution.
 
-For an on-demand run, `/verifier run` and `verify --reporter text` list checks first, then actionable details, outcome totals, and elapsed time. A single pending semantic request still opens its evidence page directly.
+For an on-demand run, `/verifier run` and `run --reporter text` list checks first, then actionable details, outcome totals, and elapsed time. A single pending semantic request still opens its evidence page directly.
 
-JSON remains the default reporter; `--reporter json` selects it explicitly. `checks` writes `{ "checks": [...], "blockedResults": [...] }`; discovery never executes entries. `verify`, `automatic`, and `evaluate` write result arrays and support `--reporter text` and `--failures-only`. Failure-only output retains `PENDING` and `SUPERSEDED` results needed for recovery, as well as final `FAIL`/`BLOCKED`; successful results are omitted.
+JSON remains the default reporter; `--reporter json` selects it explicitly. `checks` writes `{ "checks": [...], "blockedResults": [...] }`; discovery never executes entries. `run`, `automatic`, and `evaluate` write result arrays and support `--reporter text` and `--failures-only`. Failure-only output retains `PENDING` and `SUPERSEDED` results needed for recovery, as well as final `FAIL`/`BLOCKED`; successful results are omitted.
 
 Final `FAIL`/`BLOCKED` results exit `1`. A scoped executable result invalidated by a source change also exits `1`: `SUPERSEDED` means rerun, not a current defect. Invocation errors exit `2`. Otherwise successful execution exits `0`, including semantic preparation, retrieval, and missing-page recovery. Exit `0` alone is not PASS. `evaluate --assessment -` reads literal JSON from stdin. Named verification shares its runner with `/verifier run`; the generated prompt uses the installed CLI's absolute path rather than requiring it on `PATH`.
 
@@ -172,7 +171,7 @@ To compare one-shot reviewers by rule, run `omp-verifier timings --rules --repor
 
 A one-shot semantic reviewer can add supporting evidence and continue on the new request in the same session, up to four renewals. Once that worker has received the complete prior packet, a renewal sends changed sections and identifies retained or removed sections. A new worker or an incomplete delivery gets the full packet. Only an assessment of the latest complete evidence counts.
 
-After a cancellation, rerun the same `automatic`, `verify`, `lint`, or `handoff check` command in the same checkout. Verifier restores completed work; the check or lint group that was still running starts again. Use `--fresh` if an external input changed. See [interrupted verification](docs/references/verifier-concepts-reference.md#interrupted-verification) for the reuse boundaries.
+After a cancellation, rerun the same `automatic`, `run`, `lint`, or `handoff check` command in the same checkout. Verifier restores completed work; the check or lint group that was still running starts again. Use `--fresh` if an external input changed. See [interrupted verification](docs/references/verifier-concepts-reference.md#interrupted-verification) for the reuse boundaries.
 
 For commit and final PR reviews, pass `--external-context 'https://raw.githubusercontent.com/<owner>/<repo>/<full-commit>/<path>#Lstart-Lend'` for each required public dependency excerpt. Use the applicable generation's current request on the verified base and head. An admitted excerpt is supporting evidence, not a finding target or a verdict.
 
@@ -182,7 +181,7 @@ When required evidence exhausts the aggregate capture budget, opt in once with `
 
 After an accepted checkpoint, use `assess <current-request-file> --model <provider/model>` in the owning checkout to continue with a fresh one-shot reviewer. For an open PR or MR, include `--pull-request <PR-or-MR-URL> --target-branch <branch>`. See [checkpoint recovery, limits and freshness](docs/references/verifier-concepts-reference.md#bounded-semantic-continuation).
 
-For an explicitly authorized one-off larger changed-source capture, start `automatic` or `verify` with `--max-source-bytes`; see the [capture-limit contract](docs/references/verifier-concepts-reference.md#agentic-standards-contract) for supported bounds and request-local behavior.
+For an explicitly authorized one-off larger changed-source capture, start `automatic` or `run` with `--max-source-bytes`; see the [capture-limit contract](docs/references/verifier-concepts-reference.md#agentic-standards-contract) for supported bounds and request-local behavior.
 
 A longer timeout is not permission to check more source. Keep the same scope when retrying a verification; run independently required release checks through the project’s documented commands.
 

@@ -20,8 +20,9 @@ const CHANGED_PATHS = ["src/present.js", "src/deleted.js"];
 const SOURCE_RECOVERY = { chunkBytes: 16_000, maxSourceBytes: 256_000, modelContext: "unavailable" };
 
 function largeSource(label) {
-  return Array.from({ length: 439 }, (_, index) =>
-    `export const ${label}${index + 1} = "${"x".repeat(70)}";`).join("\n");
+  return Array.from({ length: 439 }, (_, index) => `export const ${label}${index + 1} = "${"x".repeat(70)}";`).join(
+    "\n",
+  );
 }
 
 async function fixture(t) {
@@ -38,10 +39,12 @@ async function fixture(t) {
   await writeFile(join(cwd, "src/deleted.js"), deleted);
   await writeFile(join(cwd, "src/helper.js"), "export const helper = true;\n");
   await writeFile(join(cwd, "AGENTS.md"), "Changed exports own their values. Deleted exports may be removed.\n");
-  const git = (...args) => execFileSync("git", ["-C", cwd, ...args], {
-    encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
-  }).trim();
-  const commit = message => {
+  const git = (...args) =>
+    execFileSync("git", ["-C", cwd, ...args], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  const commit = (message) => {
     git("add", ".");
     git("-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "commit", "-qm", message);
   };
@@ -52,28 +55,55 @@ async function fixture(t) {
   await rm(join(cwd, "src/deleted.js"));
   commit("delivery");
   await writeFile(join(provider, "standard.md"), "Changed exports own their values. Deleted exports may be removed.\n");
-  await writeFile(join(provider, "contract.json"), JSON.stringify({
-    version: 1, standardId: CHECK_ID, source: "./standard.md",
-    gold: "Changed exports own their values.", requiredContext: ["changed-code", "project-guidance"],
-    rubric: [{ id: "ownership", question: "Do changed exports own their values?" }],
-  }));
-  await writeFile(join(provider, "package.json"), JSON.stringify({
-    name: "publisher", version: "1.0.0", omp: { extensions: ["./index.js"], verifications: [{
-      id: CHECK_ID, label: "Source Recovery", description: "Reviews complete changed source.",
-      mode: "agentic", contract: "./contract.json", pathTriggers: ["src/*.js"],
-    }] },
-  }));
-  const automaticResults = (options = {}) => runAutomaticVerificationForPaths({
-    cwd, packageDirectory, changedPaths: CHANGED_PATHS, baseRef, ...options,
-  });
-  const automatic = async options => (await automaticResults(options))[0];
+  await writeFile(
+    join(provider, "contract.json"),
+    JSON.stringify({
+      version: 1,
+      standardId: CHECK_ID,
+      source: "./standard.md",
+      gold: "Changed exports own their values.",
+      requiredContext: ["changed-code", "project-guidance"],
+      rubric: [{ id: "ownership", question: "Do changed exports own their values?" }],
+    }),
+  );
+  await writeFile(
+    join(provider, "package.json"),
+    JSON.stringify({
+      name: "publisher",
+      version: "1.0.0",
+      omp: {
+        extensions: ["./index.js"],
+        verifications: [
+          {
+            id: CHECK_ID,
+            label: "Source Recovery",
+            description: "Reviews complete changed source.",
+            mode: "agentic",
+            contract: "./contract.json",
+            pathTriggers: ["src/*.js"],
+          },
+        ],
+      },
+    }),
+  );
+  const automaticResults = (options = {}) =>
+    runAutomaticVerificationForPaths({
+      cwd,
+      packageDirectory,
+      changedPaths: CHANGED_PATHS,
+      baseRef,
+      ...options,
+    });
+  const automatic = async (options) => (await automaticResults(options))[0];
   return { cwd, packageDirectory, present, deleted, automatic, automaticResults };
 }
 
 function assessment(result, source, path = "src/deleted.js") {
   return {
-    requestId: result.reviewRequest.requestId, status: "PASS",
-    summary: "Changed exports meet the standard.", rationale: "The complete changed source supports the ownership review.",
+    requestId: result.reviewRequest.requestId,
+    status: "PASS",
+    summary: "Changed exports meet the standard.",
+    rationale: "The complete changed source supports the ownership review.",
     citations: [{ path, line: 439, quote: source.split("\n")[438] }],
   };
 }
@@ -87,7 +117,7 @@ async function deliverPages(cwd, result, start = 0) {
 }
 
 for (const withBase of [true, false]) {
-  test(`when automatic checks are ${withBase ? "base-backed" : "explicit no-base"}, complete present and historical source needs no selectors`, async t => {
+  test(`when automatic checks are ${withBase ? "base-backed" : "explicit no-base"}, complete present and historical source needs no selectors`, async (t) => {
     // Arrange
     const context = await fixture(t);
 
@@ -98,7 +128,9 @@ for (const withBase of [true, false]) {
     const reread = await readSemanticEvaluation({ cwd: context.cwd, requestPath: prepared.reviewRequest.path });
     const pages = await deliverPages(context.cwd, reread);
     const completed = await completeSemanticEvaluation({
-      cwd: context.cwd, requestPath: reread.reviewRequest.path, assessment: assessment(reread, context.deleted),
+      cwd: context.cwd,
+      requestPath: reread.reviewRequest.path,
+      assessment: assessment(reread, context.deleted),
     });
 
     // Assert
@@ -110,7 +142,7 @@ for (const withBase of [true, false]) {
     assert.deepEqual(prepared.reviewRequest.missingContext, []);
     assert.deepEqual(prepared.reviewRequest.context.missingChangedPaths, []);
     assert.equal(prepared.reviewRequest.context.changedCodeCoverage.length, 2);
-    assert.ok(prepared.reviewRequest.context.changedCodeCoverage.every(record => record.complete));
+    assert.ok(prepared.reviewRequest.context.changedCodeCoverage.every((record) => record.complete));
     assert.equal(Boolean(prepared.reviewRequest.scope.automatic), withBase);
     assert.deepEqual(stored.payload.scope.sourceRecovery, SOURCE_RECOVERY);
     assert.equal(reread.reviewRequest.requestId, prepared.reviewRequest.requestId);
@@ -120,14 +152,14 @@ for (const withBase of [true, false]) {
     assert.deepEqual(reread.reviewRequest.missingContext, []);
     assert.deepEqual(reread.reviewRequest.context.missingChangedPaths, []);
     assert.equal(reread.reviewRequest.context.changedCodeCoverage.length, 2);
-    assert.ok(reread.reviewRequest.context.changedCodeCoverage.every(record => record.complete));
+    assert.ok(reread.reviewRequest.context.changedCodeCoverage.every((record) => record.complete));
     assert.ok(pages > 1, "automatic source recovery still requires a complete paged review");
     assert.equal(completed.status, "PASS");
     assert.match(completed.evidence, /src\/deleted\.js:439 \(deleted\)/);
   });
 }
 
-test("when automatic evidence changes, renewal retains recovery policy and rejects the old assessment", async t => {
+test("when automatic evidence changes, renewal retains recovery policy and rejects the old assessment", async (t) => {
   // Arrange
   const context = await fixture(t);
   const prepared = await context.automatic();
@@ -137,14 +169,20 @@ test("when automatic evidence changes, renewal retains recovery policy and rejec
 
   // Act
   const renewed = await completeSemanticEvaluation({
-    cwd: context.cwd, requestPath: prepared.reviewRequest.path, assessment: oldAssessment,
+    cwd: context.cwd,
+    requestPath: prepared.reviewRequest.path,
+    assessment: oldAssessment,
   });
   const rejected = await completeSemanticEvaluation({
-    cwd: context.cwd, requestPath: renewed.reviewRequest.path, assessment: oldAssessment,
+    cwd: context.cwd,
+    requestPath: renewed.reviewRequest.path,
+    assessment: oldAssessment,
   });
   await deliverPages(context.cwd, renewed);
   const completed = await completeSemanticEvaluation({
-    cwd: context.cwd, requestPath: renewed.reviewRequest.path, assessment: assessment(renewed, context.deleted),
+    cwd: context.cwd,
+    requestPath: renewed.reviewRequest.path,
+    assessment: assessment(renewed, context.deleted),
   });
 
   // Assert
@@ -154,7 +192,7 @@ test("when automatic evidence changes, renewal retains recovery policy and rejec
   assert.deepEqual(renewed.reviewRequest.missingContext, []);
   assert.deepEqual(renewed.reviewRequest.context.missingChangedPaths, []);
   assert.equal(renewed.reviewRequest.context.changedCodeCoverage.length, 2);
-  assert.ok(renewed.reviewRequest.context.changedCodeCoverage.every(record => record.complete));
+  assert.ok(renewed.reviewRequest.context.changedCodeCoverage.every((record) => record.complete));
   assert.notEqual(renewed.reviewRequest.requestId, prepared.reviewRequest.requestId);
   assert.equal(renewed.evaluation.supersededBy, renewed.reviewRequest.requestId);
   assert.equal(rejected.status, "BLOCKED");
@@ -162,7 +200,7 @@ test("when automatic evidence changes, renewal retains recovery policy and rejec
   assert.equal(completed.status, "PASS");
 });
 
-test("when explicit no-base automatic evidence changes, the stale request invalidates until fresh capture", async t => {
+test("when explicit no-base automatic evidence changes, the stale request invalidates until fresh capture", async (t) => {
   // Arrange
   const context = await fixture(t);
   const prepared = await context.automatic({ baseRef: undefined });
@@ -181,11 +219,11 @@ test("when explicit no-base automatic evidence changes, the stale request invali
   assert.deepEqual(recaptured.reviewRequest.missingContext, []);
   assert.deepEqual(recaptured.reviewRequest.context.missingChangedPaths, []);
   assert.equal(recaptured.reviewRequest.context.changedCodeCoverage.length, 2);
-  assert.ok(recaptured.reviewRequest.context.changedCodeCoverage.every(record => record.complete));
+  assert.ok(recaptured.reviewRequest.context.changedCodeCoverage.every((record) => record.complete));
   assert.notEqual(recaptured.reviewRequest.requestId, prepared.reviewRequest.requestId);
 });
 
-test("when context selectors renew a request, recovery policy persists and incomplete new pages prevent completion", async t => {
+test("when context selectors renew a request, recovery policy persists and incomplete new pages prevent completion", async (t) => {
   // Arrange
   const context = await fixture(t);
   const prepared = await context.automatic();
@@ -193,15 +231,21 @@ test("when context selectors renew a request, recovery policy persists and incom
 
   // Act
   const renewed = await readSemanticEvaluation({
-    cwd: context.cwd, requestPath: prepared.reviewRequest.path, contextPaths: ["src/helper.js#L1-L1"],
+    cwd: context.cwd,
+    requestPath: prepared.reviewRequest.path,
+    contextPaths: ["src/helper.js#L1-L1"],
   });
   await recordSemanticReviewPage({ cwd: context.cwd, page: buildSemanticReviewPage(renewed) });
   const unread = await completeSemanticEvaluation({
-    cwd: context.cwd, requestPath: renewed.reviewRequest.path, assessment: assessment(renewed, context.deleted),
+    cwd: context.cwd,
+    requestPath: renewed.reviewRequest.path,
+    assessment: assessment(renewed, context.deleted),
   });
   await deliverPages(context.cwd, renewed, 1);
   const completed = await completeSemanticEvaluation({
-    cwd: context.cwd, requestPath: renewed.reviewRequest.path, assessment: assessment(renewed, context.deleted),
+    cwd: context.cwd,
+    requestPath: renewed.reviewRequest.path,
+    assessment: assessment(renewed, context.deleted),
   });
 
   // Assert
@@ -215,7 +259,7 @@ test("when context selectors renew a request, recovery policy persists and incom
   assert.equal(completed.status, "PASS");
 });
 
-test("when checks are manual or use explicit source caps, source recovery remains opt-in", async t => {
+test("when checks are manual or use explicit source caps, source recovery remains opt-in", async (t) => {
   // Arrange
   const context = await fixture(t);
   await context.automatic();
@@ -226,12 +270,19 @@ test("when checks are manual or use explicit source caps, source recovery remain
   const reread = await readSemanticEvaluation({ cwd: context.cwd, requestPath: manual.reviewRequest.path });
   const explicit = await context.automatic({ maxSourceBytes: 256_000 });
   await writeFile(join(context.cwd, "src/present.js"), `${context.present}\nexport const manualChange = true;\n`);
-  const defaultManual = (await runInstalledVerificationChecks({
-    cwd: context.cwd, packageDirectory: context.packageDirectory, ids: [CHECK_ID],
-  }))[0];
-  const expandedManual = (await runInstalledVerificationChecks({
-    cwd: context.cwd, packageDirectory: context.packageDirectory, ids: [CHECK_ID], maxSourceBytes: 256_000,
-  }))[0];
+  const [defaultManual] = await runInstalledVerificationChecks({
+    cwd: context.cwd,
+    packageDirectory: context.packageDirectory,
+    rule: CHECK_ID,
+    tier: "quality",
+  });
+  const [expandedManual] = await runInstalledVerificationChecks({
+    cwd: context.cwd,
+    packageDirectory: context.packageDirectory,
+    rule: CHECK_ID,
+    tier: "quality",
+    maxSourceBytes: 256_000,
+  });
 
   // Assert
   assert.equal(manual.reviewRequest.scope.sourceRecovery, undefined);
@@ -250,13 +301,15 @@ test("when checks are manual or use explicit source caps, source recovery remain
   assert.equal(expandedManual.reviewRequest.scope.maxSourceBytes, 256_000);
 });
 
-test("when stored automatic requests lack recovery policy, freshness and renewal retain legacy semantics", async t => {
+test("when stored automatic requests lack recovery policy, freshness and renewal retain legacy semantics", async (t) => {
   // Arrange
   const context = await fixture(t);
   const automatic = await context.automatic();
   const { checks } = await discoverVerificationChecks({ packageDirectory: context.packageDirectory });
   const legacy = await prepareSemanticEvaluation({
-    check: checks[0], cwd: context.cwd, changedPaths: CHANGED_PATHS,
+    check: checks[0],
+    cwd: context.cwd,
+    changedPaths: CHANGED_PATHS,
     automaticScope: automatic.reviewRequest.scope.automatic,
   });
 

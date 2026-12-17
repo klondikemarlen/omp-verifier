@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
 
-import { cleanPullRequestPaths, confirmFreshReviewerTarget } from "#root/omp-plugin/fresh-reviewer-target.js";
+import { confirmFreshReviewerTarget } from "#root/omp-plugin/fresh-reviewer-target.js";
 
 const githubPullRequest = "https://github.com/upstream/project/pull/42";
 const githubEndpoint = "gh api --hostname github.com repos/upstream/project/pulls/42";
@@ -46,16 +46,20 @@ async function fixture(t) {
   await mkdir(tools);
   await writeFile(calls, "");
   for (const tool of ["gh", "glab"]) {
-    await writeFile(join(tools, tool), `#!${process.execPath}
+    await writeFile(
+      join(tools, tool),
+      `#!${process.execPath}
 const { appendFileSync, readFileSync } = require("node:fs");
 const key = [${JSON.stringify(tool)}, ...process.argv.slice(2)].join(" ");
 appendFileSync(${JSON.stringify(calls)}, key + "\\n");
 const response = JSON.parse(readFileSync(${JSON.stringify(responses)}, "utf8"))[key];
 if (!response) process.exit(1);
 console.log(JSON.stringify(response));
-`, {
-      mode: 0o755,
-    });
+`,
+      {
+        mode: 0o755,
+      },
+    );
   }
   process.env.PATH = [tools, originalPath].join(delimiter);
 
@@ -66,7 +70,7 @@ console.log(JSON.stringify(response));
       baseCommit,
       headCommit,
     },
-    respond: data => writeFile(responses, JSON.stringify(data)),
+    respond: (data) => writeFile(responses, JSON.stringify(data)),
     hostCalls: () => readFile(calls, "utf8"),
   };
 }
@@ -91,25 +95,6 @@ function githubResponse(delivery) {
     },
   };
 }
-
-test("Budget includes earlier committed files on a clean detached pull request head", async t => {
-  const { cwd, delivery, respond } = await fixture(t);
-  await writeFile(join(cwd, "source.js"), "missingName();\n");
-  git(cwd, "add", "source.js");
-  git(cwd, "commit", "--quiet", "-m", "add source");
-  git(cwd, "commit", "--quiet", "--allow-empty", "-m", "later tip");
-  git(cwd, "checkout", "--detach", "--quiet");
-  git(cwd, "remote", "add", "origin", "https://github.com/upstream/project.git");
-  const headCommit = git(cwd, "rev-parse", "HEAD");
-  await respond({
-    [`gh api --hostname github.com repos/upstream/project/commits/${headCommit}/pulls?per_page=100`]: [
-      githubResponse({ ...delivery, headCommit }),
-    ],
-  });
-
-  assert.deepEqual(await cleanPullRequestPaths(cwd), ["source.js"]);
-});
-
 function gitlabResponse(delivery, targetTip) {
   return {
     [gitlabEndpoint]: {
@@ -156,7 +141,7 @@ test("when a PR is supplied without captured delivery, confirmation is rejected"
   await assert.rejects(confirmation, /require captured delivery review evidence/);
 });
 
-test("when the GitHub source fork is a fetch remote, the live PR target is confirmed", async t => {
+test("when the GitHub source fork is a fetch remote, the live PR target is confirmed", async (t) => {
   // Arrange
   const { cwd, delivery, respond } = await fixture(t);
   git(cwd, "remote", "add", "origin", "git@github.com:Contributor/Project.git");
@@ -181,7 +166,7 @@ test("when the GitHub source fork is a fetch remote, the live PR target is confi
   });
 });
 
-test("when the only GitHub remote is an unrelated repository, confirmation is rejected", async t => {
+test("when the only GitHub remote is an unrelated repository, confirmation is rejected", async (t) => {
   // Arrange
   const { cwd, delivery, respond } = await fixture(t);
   git(cwd, "remote", "add", "origin", "https://github.com/unrelated/project.git");
@@ -201,7 +186,7 @@ test("when the only GitHub remote is an unrelated repository, confirmation is re
   await assert.rejects(confirmation, /no checkout fetch remote matches/);
 });
 
-test("when the checkout has no fetch remote on the PR host, the host is not queried", async t => {
+test("when the checkout has no fetch remote on the PR host, the host is not queried", async (t) => {
   // Arrange
   const { cwd, delivery, hostCalls } = await fixture(t);
   git(cwd, "remote", "add", "origin", "https://unrelated.example/upstream/project.git");
@@ -219,7 +204,7 @@ test("when the checkout has no fetch remote on the PR host, the host is not quer
   assert.equal(await hostCalls(), "");
 });
 
-test("when the GitHub pull request is closed, confirmation is rejected", async t => {
+test("when the GitHub pull request is closed, confirmation is rejected", async (t) => {
   // Arrange
   const { cwd, delivery, respond } = await fixture(t);
   git(cwd, "remote", "add", "upstream", "https://github.com/upstream/project.git");
@@ -241,7 +226,7 @@ test("when the GitHub pull request is closed, confirmation is rejected", async t
   await assert.rejects(confirmation, /no longer open/);
 });
 
-test("when the GitHub pull request head advances, confirmation is rejected", async t => {
+test("when the GitHub pull request head advances, confirmation is rejected", async (t) => {
   // Arrange
   const { cwd, delivery, respond } = await fixture(t);
   git(cwd, "remote", "add", "upstream", "https://github.com/upstream/project.git");
@@ -263,7 +248,7 @@ test("when the GitHub pull request head advances, confirmation is rejected", asy
   await assert.rejects(confirmation, /live PR\/MR head commit no longer matches/);
 });
 
-test("when the GitHub pull request target branch changes, confirmation is rejected", async t => {
+test("when the GitHub pull request target branch changes, confirmation is rejected", async (t) => {
   // Arrange
   const { cwd, delivery, respond } = await fixture(t);
   git(cwd, "remote", "add", "upstream", "https://github.com/upstream/project.git");
@@ -285,7 +270,7 @@ test("when the GitHub pull request target branch changes, confirmation is reject
   await assert.rejects(confirmation, /live PR\/MR target branch does not match/);
 });
 
-test("when the local base ref moves but the remote does not, confirmation is rejected", async t => {
+test("when the local base ref moves but the remote does not, confirmation is rejected", async (t) => {
   // Arrange
   const { cwd, delivery, respond } = await fixture(t);
   git(cwd, "remote", "add", "upstream", "https://github.com/upstream/project.git");
@@ -306,7 +291,7 @@ test("when the local base ref moves but the remote does not, confirmation is rej
   await assert.rejects(confirmation, /owning checkout base or HEAD no longer matches/);
 });
 
-test("when the live GitLab target branch tip matches the captured base, the MR target is confirmed", async t => {
+test("when the live GitLab target branch tip matches the captured base, the MR target is confirmed", async (t) => {
   // Arrange
   const { cwd, delivery, respond } = await fixture(t);
   git(cwd, "remote", "add", "upstream", "ssh://git@gitlab.example/team/subgroup/project.git");
@@ -329,7 +314,7 @@ test("when the live GitLab target branch tip matches the captured base, the MR t
   });
 });
 
-test("when the GitLab source fork is a fetch remote, the live MR target is confirmed", async t => {
+test("when the GitLab source fork is a fetch remote, the live MR target is confirmed", async (t) => {
   // Arrange
   const { cwd, delivery, respond } = await fixture(t);
   git(cwd, "remote", "add", "origin", "git@gitlab.example:contributor/project.git");
@@ -358,7 +343,7 @@ test("when the GitLab source fork is a fetch remote, the live MR target is confi
   });
 });
 
-test("when the GitLab target branch advances but the diff merge base does not, confirmation is rejected", async t => {
+test("when the GitLab target branch advances but the diff merge base does not, confirmation is rejected", async (t) => {
   // Arrange
   const { cwd, delivery, respond } = await fixture(t);
   git(cwd, "remote", "add", "upstream", "https://gitlab.example/team/subgroup/project.git");
@@ -378,7 +363,7 @@ test("when the GitLab target branch advances but the diff merge base does not, c
   await assert.rejects(confirmation, /live PR\/MR base commit no longer matches/);
 });
 
-test("when the host is unavailable, local refs alone cannot confirm the PR target", async t => {
+test("when the host is unavailable, local refs alone cannot confirm the PR target", async (t) => {
   // Arrange
   const { cwd, delivery, respond } = await fixture(t);
   git(cwd, "remote", "add", "upstream", "https://github.com/upstream/project.git");

@@ -460,20 +460,17 @@ export async function discoverAutomaticVerification({
   repositoryRoot,
   changedPaths,
   packageDirectory = defaultPackageDirectory(),
-  workLevel = "normal",
   isDelivery = false,
   includePathlessFileChecks = false,
   bundledChecks = [],
   rule,
   reviewScope,
   viewedPaths,
-  fastOnly,
 }) {
   packageDirectory = resolve(packageDirectory);
   let paths;
   let exactViewedPaths;
   try {
-    if (!["normal", "quick-tweak", "rearchitecture"].includes(workLevel)) throw new Error("Unknown request work level");
     if (reviewScope !== undefined && reviewScope !== "commit" && reviewScope !== "final") {
       throw new Error("Unknown delivery review scope");
     }
@@ -481,7 +478,6 @@ export async function discoverAutomaticVerification({
     paths = [...new Set(normalizedPaths)];
     if (
       reviewScope === "commit" &&
-      workLevel === "normal" &&
       viewedPaths?.size &&
       normalizedPaths.every((path, index) => path === changedPaths[index])
     ) {
@@ -522,11 +518,9 @@ export async function discoverAutomaticVerification({
     requirements,
     suppressions,
     blockedResults,
-    workLevel,
     isDelivery,
     reviewScope,
     viewedPaths: exactViewedPaths,
-    fastOnly,
   });
   const applies = ({ id }) => !rule || id === rule;
   const results = [...blockedResults.filter(applies), ...policyBlocks, ...plan.results.filter(applies)];

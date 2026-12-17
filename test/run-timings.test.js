@@ -40,9 +40,34 @@ async function timingFixture(t) {
   const env = {
     PATH: process.env.PATH,
     HOME: root,
+    GIT_CONFIG_NOSYSTEM: "1",
     PI_CODING_AGENT_DIR: agentDirectory,
     OMP_VERIFIER_PACKAGE_DIRECTORY: packageDirectory,
   };
+
+  async function commitSource(path = "source.js", content = "export const value = 1;\n") {
+    const gitOptions = {
+      cwd,
+      env,
+    };
+    execFileSync("git", ["init", "--quiet"], gitOptions);
+    await writeFile(join(cwd, path), content);
+    execFileSync("git", ["add", "--", path], gitOptions);
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Verifier Test",
+        "-c",
+        "user.email=verifier@example.com",
+        "commit",
+        "--quiet",
+        "-m",
+        "Initial source",
+      ],
+      gitOptions,
+    );
+  }
 
   async function installChecks(verifications) {
     await writeFile(
@@ -83,6 +108,7 @@ async function timingFixture(t) {
     agentDirectory,
     provider,
     env,
+    commitSource,
     installChecks,
     run,
     useTimingStore,
@@ -156,7 +182,8 @@ async function readTimingsAfterFastCheck({ agentDirectory, run }, checkId, signa
 }
 
 async function interruptInstalledRun(fixture, signal) {
-  const { cwd, agentDirectory, provider, env, installChecks } = fixture;
+  const { cwd, agentDirectory, provider, env, commitSource, installChecks } = fixture;
+  await commitSource();
   const checkId = "publisher:slow";
   const readyFile = "slow-check-started";
   await installChecks([
@@ -181,7 +208,7 @@ await delay(30_000);
   );
   await installRuntime(agentDirectory);
   const { launcher } = runtimePaths(agentDirectory);
-  const child = spawn(process.execPath, [launcher, "verify", checkId], {
+  const child = spawn(process.execPath, [launcher, "run", "source.js", "--rule", checkId], {
     cwd,
     env,
     detached: true,
@@ -221,9 +248,9 @@ await delay(30_000);
   }
 }
 
-test("when source changes between verify and automatic, history retains both outcomes without storing private input or output", async (t) => {
+test("when source changes between run and automatic, history retains both outcomes without storing private input or output", async (t) => {
   // Arrange
-  const { cwd, agentDirectory, provider, env, installChecks, run } = await timingFixture(t);
+  const { cwd, agentDirectory, provider, env, commitSource, installChecks, run } = await timingFixture(t);
   const toolCallId = "private-native-tool-call-id";
   env.PI_TOOL_CALL_ID = toolCallId;
   const updates = new EventEmitter();
@@ -256,11 +283,7 @@ process.stdout.write(JSON.stringify(result));
 process.exitCode = isCorrected ? 0 : 1;
 `,
   );
-  execFileSync("git", ["init", "--quiet"], {
-    cwd,
-    env,
-  });
-  await writeFile(join(cwd, sourcePath), "private-source-before");
+  await commitSource(sourcePath, "private-source-before");
 
   const dispose = await watchAutomaticTiming(agentDirectory, toolCallId, (run) => {
     if (run.coordinatorMs !== null) {
@@ -273,7 +296,7 @@ process.exitCode = isCorrected ? 0 : 1;
   });
 
   // Act
-  const failed = run("verify", checkId);
+  const failed = run("run", sourcePath, "--rule", checkId);
   await writeFile(join(cwd, sourcePath), "private-source-after");
   const corrected = run("automatic", sourcePath, "--reporter", "text", "--failures-only");
   const report = run("timings", "--reporter", "json");
@@ -298,6 +321,12 @@ process.exitCode = isCorrected ? 0 : 1;
       summary: "private-summary",
       evidence: "private-source-before",
       nextCheck: "private-next-check",
+      scope: {
+        mode: "changed-files",
+        attribution: "provider-owned",
+        repositoryRoot: cwd,
+        changedPaths: [sourcePath],
+      },
     },
   ]);
   assert.equal(corrected.status, 0, corrected.stderr);
@@ -314,7 +343,7 @@ process.exitCode = isCorrected ? 0 : 1;
   const runs = JSON.parse(report.stdout);
   assert.deepEqual(
     runs.map((run) => run.command),
-    ["automatic", "verify"],
+    ["automatic", "run"],
   );
   const [newer, older] = runs;
   assert.notEqual(newer.id, older.id);
@@ -341,14 +370,16 @@ process.exitCode = isCorrected ? 0 : 1;
   }
 });
 
-test("when two verify checks overlap, wall time contains each check without adding their durations", async (t) => {
+test("when two checks in a manual run overlap, wall time contains each check without adding their durations", async (t) => {
   // Arrange
-  const { provider, installChecks, run } = await timingFixture(t);
+  const { provider, commitSource, installChecks, run } = await timingFixture(t);
+  await commitSource();
   const checks = ["first", "second"].map((name) => ({
     id: `publisher:${name}`,
     label: name,
     description: "Synchronizes with the peer check before passing.",
     entry: `./${name}.mjs`,
+    pathTriggers: ["source.js"],
     timeoutMs: 12_000,
   }));
   await installChecks(checks);
@@ -378,7 +409,7 @@ process.stdout.write(JSON.stringify({
   }
 
   // Act
-  const verified = run("verify", "publisher:first", "publisher:second", "--tier", "quality");
+  const verified = run("run", "source.js", "--tier", "quality");
   const report = run("timings", "--reporter", "json");
 
   // Assert
@@ -397,10 +428,11 @@ process.stdout.write(JSON.stringify({
   assert.equal(record.fullRunMs, record.coordinatorMs);
 });
 
-test("when a fast verify check finishes while another is gated, a separate timings reader sees both states on the same run", async (t) => {
+test("when a fast check finishes while another is gated, a separate timings reader sees both states on the same manual run", async (t) => {
   // Arrange
   const fixture = await timingFixture(t);
-  const { cwd, env, provider, installChecks, run } = fixture;
+  const { cwd, env, provider, commitSource, installChecks, run } = fixture;
+  await commitSource();
   const socketPath = join(cwd, "check.sock");
   const server = createServer();
   const listening = once(server, "listening");
@@ -418,6 +450,7 @@ test("when a fast verify check finishes while another is gated, a separate timin
       label: "Fast check",
       description: "Passes without waiting for the gate.",
       entry: "./fast.mjs",
+      pathTriggers: ["source.js"],
       timeoutMs: fastTimeoutMs,
     },
     {
@@ -425,6 +458,7 @@ test("when a fast verify check finishes while another is gated, a separate timin
       label: "Gated check",
       description: "Waits for the observer to release the gate.",
       entry: "./gated.mjs",
+      pathTriggers: ["source.js"],
       timeoutMs: slowTimeoutMs,
     },
   ]);
@@ -458,7 +492,7 @@ process.stdout.write(JSON.stringify({
     signal: timeout,
   });
   const beforeRun = Date.now();
-  const child = spawn(process.execPath, [cliPath, "verify", fastId, slowId, "--tier", "quality"], {
+  const child = spawn(process.execPath, [cliPath, "run", "source.js", "--tier", "quality"], {
     cwd,
     env,
     detached: true,
@@ -502,18 +536,23 @@ process.stdout.write(JSON.stringify({
     const [code, exitSignal] = await completion;
     assert.equal(code, 0, stdout);
     assert.equal(exitSignal, null);
-    assert.deepEqual(JSON.parse(stdout), [
-      {
-        id: fastId,
-        status: "PASS",
-        summary: "Fast check passed.",
-      },
-      {
-        id: slowId,
-        status: "PASS",
-        summary: "Gated check passed.",
-      },
-    ]);
+    assert.deepEqual(
+      JSON.parse(stdout).map(({ scope, ...result }) => ({ ...result, paths: scope.changedPaths })),
+      [
+        {
+          id: fastId,
+          status: "PASS",
+          summary: "Fast check passed.",
+          paths: ["source.js"],
+        },
+        {
+          id: slowId,
+          status: "PASS",
+          summary: "Gated check passed.",
+          paths: ["source.js"],
+        },
+      ],
+    );
     const report = run("timings", "--reporter", "json");
     assert.equal(report.status, 0, report.stderr);
     const finished = JSON.parse(report.stdout);
@@ -543,7 +582,8 @@ process.stdout.write(JSON.stringify({
 
 test("when a check exhausts its execution budget, timings records an observed timeout without changing the verdict", async (t) => {
   // Arrange
-  const { provider, installChecks, run } = await timingFixture(t);
+  const { cwd, provider, commitSource, installChecks, run } = await timingFixture(t);
+  await commitSource();
   const id = "publisher:timeout";
   const timeoutMs = 500;
   await installChecks([
@@ -565,7 +605,7 @@ await delay(30_000);
   );
 
   // Act
-  const verified = run("verify", id);
+  const verified = run("run", "source.js", "--rule", id);
   const report = run("timings", "--reporter", "json");
 
   // Assert
@@ -575,6 +615,12 @@ await delay(30_000);
       id,
       status: "BLOCKED",
       summary: "Verification timed out",
+      scope: {
+        mode: "changed-files",
+        attribution: "provider-owned",
+        repositoryRoot: cwd,
+        changedPaths: ["source.js"],
+      },
     },
   ]);
   assert.equal(report.status, 0, report.stderr);
@@ -592,14 +638,15 @@ await delay(30_000);
   assert.ok(durationMs > 0);
 });
 
-test("when no automatic check is selected and a manual ID is unknown, history shows no invented check runtime", async (t) => {
+test("when no automatic check is selected and a rule selector is unknown, history shows no invented check runtime", async (t) => {
   // Arrange
-  const { run } = await timingFixture(t);
+  const { commitSource, run } = await timingFixture(t);
+  await commitSource();
   const unknownId = "publisher:private-selector";
 
   // Act
   const empty = run("automatic", "--reporter", "text", "--failures-only");
-  const unknown = run("verify", unknownId);
+  const unknown = run("run", "source.js", "--rule", unknownId);
   const report = run("timings", "--reporter", "json");
 
   // Assert
@@ -617,7 +664,7 @@ test("when no automatic check is selected and a manual ID is unknown, history sh
   const runs = JSON.parse(report.stdout);
   assert.deepEqual(
     runs.map((run) => run.command),
-    ["verify", "automatic"],
+    ["run", "automatic"],
   );
   const [blocked, unselected] = runs;
   assert.deepEqual(blocked.checks, [
@@ -645,7 +692,7 @@ test("when the installed launcher receives SIGTERM, history reports observed can
   const runs = JSON.parse(json.stdout);
   assert.equal(runs.length, 1);
   const [record] = runs;
-  assert.equal(record.command, "verify");
+  assert.equal(record.command, "run");
   assert.equal(record.cancellationSignal, "SIGTERM");
   assert.ok(Number.isSafeInteger(record.cancelledAfterMs));
   assert.ok(record.cancelledAfterMs >= 100);
@@ -672,7 +719,7 @@ test("when SIGKILL leaves no cancellation witness, history keeps the finish unkn
   const runs = JSON.parse(json.stdout);
   assert.equal(runs.length, 1);
   const [record] = runs;
-  assert.equal(record.command, "verify");
+  assert.equal(record.command, "run");
   assert.ok(!Object.hasOwn(record, "cancellationSignal"));
   assert.ok(!Object.hasOwn(record, "cancelledAfterMs"));
   assert.equal(record.coordinatorMs, null);
@@ -699,7 +746,7 @@ test("when cancellation is immediate, history preserves zero elapsed millisecond
   // Act
   await saveTimingRun(cwd, {
     id: randomUUID(),
-    command: "verify",
+    command: "run",
     startedAt: 1,
     coordinatorMs: null,
     generation: null,
@@ -721,7 +768,7 @@ test("when cancellation metadata is incomplete or contradictory, history rejects
   useTimingStore();
   const startedRun = {
     id: randomUUID(),
-    command: "verify",
+    command: "run",
     startedAt: 1,
     coordinatorMs: null,
     generation: null,
@@ -770,6 +817,50 @@ test("when cancellation metadata is incomplete or contradictory, history rejects
   }
 });
 
+test("when retained verify snapshots predate the run command, the CLI still reads their private timing history", async (t) => {
+  // Arrange
+  const { cwd, agentDirectory, run, useTimingStore } = await timingFixture(t);
+  useTimingStore();
+  const id = randomUUID();
+  const check = {
+    id: "publisher:older",
+    status: "PASS",
+    durationMs: 3,
+  };
+  await saveTimingRun(cwd, {
+    id,
+    command: "run",
+    startedAt: 1,
+    coordinatorMs: 5,
+    generation: null,
+    checks: [check],
+  });
+  const directory = join(agentDirectory, "verifier", "timings", "runs");
+  const [filename] = await readdir(directory);
+  const path = join(directory, filename);
+  const snapshot = JSON.parse(await readFile(path, "utf8"));
+  snapshot.command = "verify";
+  snapshot.checks[0].summary = "private-old-summary";
+  await writeFile(path, JSON.stringify(snapshot));
+
+  // Act
+  const report = run("timings", "--reporter", "json");
+
+  // Assert
+  assert.equal(report.status, 0, report.stderr);
+  assert.deepEqual(JSON.parse(report.stdout), [
+    {
+      id,
+      command: "verify",
+      startedAt: 1,
+      coordinatorMs: 5,
+      checks: [check],
+      generation: null,
+      fullRunMs: 5,
+    },
+  ]);
+});
+
 test("when more than ten runs exist, the CLI defaults to the ten newest in the current checkout", async (t) => {
   // Arrange
   const { cwd, agentDirectory, run, useTimingStore } = await timingFixture(t);
@@ -781,7 +872,7 @@ test("when more than ten runs exist, the CLI defaults to the ten newest in the c
     ids.push(id);
     await saveTimingRun(cwd, {
       id,
-      command: "verify",
+      command: "run",
       startedAt,
       coordinatorMs: 5,
       generation: null,
@@ -790,7 +881,7 @@ test("when more than ten runs exist, the CLI defaults to the ten newest in the c
   }
   await saveTimingRun(agentDirectory, {
     id: randomUUID(),
-    command: "verify",
+    command: "run",
     startedAt: 12,
     coordinatorMs: 5,
     generation: null,
@@ -822,7 +913,7 @@ test("when a semantic check is pending, only its matching terminal assessment co
   const startedAt = 1_000;
   await saveTimingRun(cwd, {
     id: randomUUID(),
-    command: "verify",
+    command: "run",
     startedAt,
     coordinatorMs: 20,
     generation: null,

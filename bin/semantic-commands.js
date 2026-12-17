@@ -4,7 +4,6 @@ import { Option } from "commander";
 import { addReportingOptions, parseWholeNumber } from "#root/bin/cli-options.js";
 import { writeJson, writeResults } from "#root/bin/cli-output.js";
 import { addAssessmentOptions, assessRequest, reportOneShotResults } from "#root/bin/one-shot-assessment.js";
-import { addRequestOption, resolveVerificationInvocation } from "#root/bin/request-invocation.js";
 import { formatSemanticDiagnostics } from "#root/omp-plugin/format-semantic-diagnostics.js";
 import { validateContextPathLimit } from "#root/omp-plugin/semantic-context.js";
 import {
@@ -59,7 +58,7 @@ export function registerSemanticCommands(program) {
     .option("--resume", "Read the first undelivered text page of the current review")
     .addOption(new Option("--continue", "Restart the complete review as bounded batches").conflicts("batch"))
     .option("--batch <index>", "Zero-based semantic batch", parseWholeNumber);
-  addRequestOption(addReportingOptions(review));
+  addReportingOptions(review);
   review.action(reviewRequest);
 
   const evaluate = program
@@ -67,11 +66,9 @@ export function registerSemanticCommands(program) {
     .description("Complete a semantic review using a structured assessment")
     .argument("<request>", requestArgument)
     .requiredOption("--assessment <json>", "Assessment JSON, or - to read stdin");
-  addRequestOption(
-    addReportingOptions(evaluate, {
-      failuresOnly: true,
-    }),
-  );
+  addReportingOptions(evaluate, {
+    failuresOnly: true,
+  });
   evaluate.action(evaluateRequest);
 
   const assess = program
@@ -81,10 +78,9 @@ export function registerSemanticCommands(program) {
     .option("--pull-request <url>", "Intended GitHub PR or GitLab MR for a delivery review")
     .option("--target-branch <name>", "Expected target branch of that PR or MR");
   addAssessmentOptions(assess, { required: true });
-  addRequestOption(addReportingOptions(assess, { failuresOnly: true }));
+  addReportingOptions(assess, { failuresOnly: true });
   assess.action(async (requestPath, options) => {
-    const invocation = await resolveVerificationInvocation(options.request);
-    const result = invocation.result ?? (await assessRequest(requestPath, options, invocation.waiver));
+    const result = await assessRequest(requestPath, options);
     await reportOneShotResults([result], options);
   });
 
@@ -135,12 +131,6 @@ async function reviewRequest(requestPath, options) {
     maxContextPaths = validateContextPathLimit(options.maxContextPaths);
   }
 
-  const invocation = await resolveVerificationInvocation(options.request);
-  if (invocation.result) {
-    await writeResults([invocation.result], options);
-    return;
-  }
-
   const cwd = process.cwd();
   const result = await readSemanticEvaluation({
     cwd,
@@ -156,7 +146,6 @@ async function reviewRequest(requestPath, options) {
     batchIndex: options.batch,
     resume: options.resume,
     textPageIndex: options.reporter === "text" ? pageIndex : undefined,
-    waiver: invocation.waiver,
   });
   await writeResults([result], {
     reporter: options.reporter,
@@ -166,12 +155,6 @@ async function reviewRequest(requestPath, options) {
 }
 
 async function evaluateRequest(requestPath, options) {
-  const invocation = await resolveVerificationInvocation(options.request);
-  if (invocation.result) {
-    await writeResults([invocation.result], options);
-    return;
-  }
-
   let assessmentText = options.assessment;
   if (assessmentText === "-") assessmentText = readFileSync(0, "utf8");
   const assessment = JSON.parse(assessmentText);
@@ -180,7 +163,6 @@ async function evaluateRequest(requestPath, options) {
     cwd,
     requestPath,
     assessment,
-    waiver: invocation.waiver,
   });
   await writeResults([result], {
     reporter: options.reporter,

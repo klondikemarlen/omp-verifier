@@ -143,7 +143,30 @@ async function fixture(context, { verificationDependencies, agentDirectoryName =
   const agentDir = join(root, agentDirectoryName);
   const project = join(root, "project");
   await mkdir(join(project, "src"), { recursive: true });
-  execFileSync("git", ["init", "-q", project]);
+  const gitOptions = {
+    cwd: project,
+    env: {
+      PATH: process.env.PATH,
+      HOME: root,
+      GIT_CONFIG_NOSYSTEM: "1",
+    },
+  };
+  execFileSync("git", ["init", "--quiet"], gitOptions);
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=Verifier Test",
+      "-c",
+      "user.email=verifier@example.com",
+      "commit",
+      "--allow-empty",
+      "--quiet",
+      "-m",
+      "Initial source",
+    ],
+    gitOptions,
+  );
   await writeFile(join(project, "src", "value.js"), "export const value = 1;\n");
   const providerPath = await provider(root, "1.0.0", verificationDependencies);
   const initial = await installRuntime(agentDir);
@@ -161,6 +184,17 @@ async function fixture(context, { verificationDependencies, agentDirectoryName =
     });
     return result.stdout;
   }
+
+  async function runVersionCheck(environment) {
+    const output = await cli(["run", "src/value.js", "--rule", "probe:version"], environment);
+    return JSON.parse(output);
+  }
+
+  async function prepareReview() {
+    const output = await cli(["run", "--rule", "probe:semantic", "--tier", "quality", "--max-source-bytes", "16000"]);
+    return JSON.parse(output);
+  }
+
   async function replacement() {
     await rm(join(root, "plugins"), {
       recursive: true,
@@ -178,6 +212,8 @@ async function fixture(context, { verificationDependencies, agentDirectoryName =
     paths,
     initial,
     cli,
+    runVersionCheck,
+    prepareReview,
     replacement,
   };
 }
@@ -203,11 +239,11 @@ test("when a provider is reinstalled during two checks, both retain their origin
   const gate = join(current.root, "continue");
   const firstReady = join(current.root, "first-ready");
   const secondReady = join(current.root, "second-ready");
-  const first = current.cli(["verify", "probe:version"], {
+  const first = current.runVersionCheck({
     PROBE_GATE: gate,
     PROBE_READY: firstReady,
   });
-  const second = current.cli(["verify", "probe:version"], {
+  const second = current.runVersionCheck({
     PROBE_GATE: gate,
     PROBE_READY: secondReady,
   });
@@ -219,7 +255,7 @@ test("when a provider is reinstalled during two checks, both retain their origin
   await rm(join(current.root, "plugins"), { recursive: true });
   await writeFile(gate, "continue");
   const results = await Promise.all([first, second]);
-  const versions = results.map((output) => JSON.parse(output)[0].summary);
+  const versions = results.map(([result]) => result.summary);
 
   // Assert
   assert.deepEqual(versions, ["1.0.0", "1.0.0"]);
@@ -230,7 +266,7 @@ test("when a provider is reinstalled, its checks use only the selected dependenc
   const current = await fixture(context, {
     verificationDependencies: ["probe-dependency", "probe-optional"],
   });
-  await current.cli(["verify", "probe:version"]);
+  await current.runVersionCheck();
   const candidate = await current.replacement();
 
   // Act
@@ -240,7 +276,7 @@ test("when a provider is reinstalled, its checks use only the selected dependenc
   await rm(join(current.root, "plugins"), {
     recursive: true,
   });
-  const results = JSON.parse(await current.cli(["verify", "probe:version"]));
+  const results = await current.runVersionCheck();
   const directory = generationDirectory(current.paths.root, candidate.id);
   const dependencies = join(directory, "node_modules", "probe-provider", "node_modules");
   const snapshots = join(directory, "packages");
@@ -336,7 +372,7 @@ process.stdout.write(JSON.stringify({
   await rm(plugins, {
     recursive: true,
   });
-  const results = JSON.parse(await current.cli(["verify", "probe:consumer"]));
+  const results = JSON.parse(await current.cli(["run", "src/value.js", "--rule", "probe:consumer"]));
 
   // Assert
   const initialDirectory = generationDirectory(current.paths.root, current.initial.id);
@@ -400,9 +436,7 @@ test("when semantic command help is requested, the launcher does not require a r
 test("when inspecting one retained request, status shows readable diagnostics from current and older coordinators", async (t) => {
   // Arrange
   const current = await fixture(t, { agentDirectoryName: "agent  profile" });
-  const [prepared] = JSON.parse(
-    await current.cli(["verify", "probe:semantic", "--tier", "quality", "--max-source-bytes", "16000"]),
-  );
+  const [prepared] = await current.prepareReview();
   const { requestId, path: requestPath } = prepared.reviewRequest;
   let verifierCommand;
   await verifierPlugin({
@@ -478,9 +512,7 @@ test("when a review handle is shortened between pages, retrying the exact footer
     const source = `${"// Additional review evidence.\n".repeat(450)}export const ${name} = 1;\n`;
     await writeFile(join(current.project, "src", `${name}.js`), source);
   }
-  const prepared = JSON.parse(
-    await current.cli(["verify", "probe:semantic", "--tier", "quality", "--max-source-bytes", "16000"]),
-  );
+  const prepared = await current.prepareReview();
   const { path, requestId } = prepared[0].reviewRequest;
   const firstPage = await current.cli(["review", path, "--reporter", "text"]);
   const nextCommand = firstPage.match(/^Next command: (.+)$/m)[1];
@@ -545,9 +577,7 @@ test("when a review handle is shortened between pages, retrying the exact footer
 test("when a complete request belongs to another runtime, its own launcher can still read it", async (context) => {
   // Arrange
   const current = await fixture(context);
-  const prepared = JSON.parse(
-    await current.cli(["verify", "probe:semantic", "--tier", "quality", "--max-source-bytes", "16000"]),
-  );
+  const prepared = await current.prepareReview();
   const { path, requestId } = prepared[0].reviewRequest;
   const otherAgentDir = join(current.root, "other-agent");
   await installRuntime(otherAgentDir);
@@ -571,9 +601,7 @@ test("when a complete request belongs to another runtime, its own launcher can s
 test("when the generation for a complete request is missing, the launcher reports a generation blocker", async (context) => {
   // Arrange
   const current = await fixture(context);
-  const prepared = JSON.parse(
-    await current.cli(["verify", "probe:semantic", "--tier", "quality", "--max-source-bytes", "16000"]),
-  );
+  const prepared = await current.prepareReview();
   const { path } = prepared[0].reviewRequest;
   const candidate = await current.replacement();
   await activateGeneration(candidate.id, {
@@ -595,9 +623,7 @@ test("when the generation for a complete request is missing, the launcher report
 test("when a retained generation's checkout cache is a symlink, it is ignored during UUID lookup", async (context) => {
   // Arrange
   const current = await fixture(context);
-  const [prepared] = JSON.parse(
-    await current.cli(["verify", "probe:semantic", "--tier", "quality", "--max-source-bytes", "16000"]),
-  );
+  const [prepared] = await current.prepareReview();
   const { path, requestId } = prepared.reviewRequest;
   const checkoutCache = dirname(dirname(path));
   const candidate = await current.replacement();
@@ -621,16 +647,12 @@ test("when a retained generation's checkout cache is a symlink, it is ignored du
 test("when two retained generations contain the exact request UUID, the launcher rejects ambiguity", async (context) => {
   // Arrange
   const current = await fixture(context);
-  const [original] = JSON.parse(
-    await current.cli(["verify", "probe:semantic", "--tier", "quality", "--max-source-bytes", "16000"]),
-  );
+  const [original] = await current.prepareReview();
   const candidate = await current.replacement();
   await activateGeneration(candidate.id, {
     agentDir: current.agentDir,
   });
-  const [replacement] = JSON.parse(
-    await current.cli(["verify", "probe:semantic", "--tier", "quality", "--max-source-bytes", "16000"]),
-  );
+  const [replacement] = await current.prepareReview();
   const { path, requestId } = original.reviewRequest;
   await copyFile(path, join(dirname(replacement.reviewRequest.path), basename(path)));
 
@@ -647,9 +669,7 @@ test("when another checkout uses a valid request ID, the launcher does not open 
   const current = await fixture(context);
   const otherProject = join(current.root, "other-project");
   execFileSync("git", ["init", "-q", otherProject]);
-  const [prepared] = JSON.parse(
-    await current.cli(["verify", "probe:semantic", "--tier", "quality", "--max-source-bytes", "16000"]),
-  );
+  const [prepared] = await current.prepareReview();
   const { requestId } = prepared.reviewRequest;
 
   // Act / Assert
@@ -669,12 +689,8 @@ test("when another checkout uses a valid request ID, the launcher does not open 
 test("when a one-shot reviewer is bound to a request, it must keep using the handed-off path", async (context) => {
   // Arrange
   const current = await fixture(context);
-  const [original] = JSON.parse(
-    await current.cli(["verify", "probe:semantic", "--tier", "quality", "--max-source-bytes", "16000"]),
-  );
-  const [replacement] = JSON.parse(
-    await current.cli(["verify", "probe:semantic", "--tier", "quality", "--max-source-bytes", "16000"]),
-  );
+  const [original] = await current.prepareReview();
+  const [replacement] = await current.prepareReview();
   const environment = {
     OMP_VERIFIER_ONE_SHOT_REQUEST: replacement.reviewRequest.path,
     OMP_VERIFIER_REQUEST_ID_ARGUMENT: "1",
@@ -698,15 +714,11 @@ test("when an opted-in provider is reinstalled during semantic review, evaluatio
   const current = await fixture(context, {
     verificationDependencies: ["probe-dependency"],
   });
-  const prepared = JSON.parse(
-    await current.cli(["verify", "probe:semantic", "--tier", "quality", "--max-source-bytes", "16000"]),
-  );
+  const prepared = await current.prepareReview();
   const request = prepared[0].reviewRequest;
   const candidate = await current.replacement();
   await activateGeneration(candidate.id, { agentDir: current.agentDir });
-  const [active] = JSON.parse(
-    await current.cli(["verify", "probe:semantic", "--tier", "quality", "--max-source-bytes", "16000"]),
-  );
+  const [active] = await current.prepareReview();
   await rm(join(current.root, "plugins"), { recursive: true });
   const reviewSubdirectory = await execute(
     process.execPath,
@@ -767,7 +779,7 @@ test("when candidate contents change after preparation, activation preserves the
   } catch (error) {
     failure = error.message;
   }
-  const result = JSON.parse(await current.cli(["verify", "probe:version"]))[0];
+  const [result] = await current.runVersionCheck();
 
   // Assert
   assert.equal(failure, "Generation artifacts changed after preparation");
@@ -791,7 +803,7 @@ await withRuntimeLock(${JSON.stringify(current.paths.root)}, async () => {
   // Act
   process.kill("SIGKILL");
   await once(process, "exit");
-  const result = JSON.parse(await current.cli(["verify", "probe:version"]))[0];
+  const [result] = await current.runVersionCheck();
 
   // Assert
   assert.equal(result.summary, "1.0.0");

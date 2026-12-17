@@ -20,10 +20,9 @@ import {
   writeCurrentState,
 } from "#root/omp-plugin/semantic-request-store.js";
 import { saveRuleAttempt } from "#root/omp-plugin/timing-history.js";
-import { waivedVerificationResult } from "#root/omp-plugin/waived-verification-result.js";
 
 export async function assessSemanticRequest(
-  { cwd, requestPath, model, pullRequest, targetBranch, waiver, handoff },
+  { cwd, requestPath, model, pullRequest, targetBranch, handoff },
   dispatch = runOneShotReviewer,
 ) {
   let target;
@@ -36,7 +35,6 @@ export async function assessSemanticRequest(
   }
 
   const { repositoryRoot, cacheDirectory, checkId, requestId, absoluteRequestPath } = target;
-  if (checkId === waiver?.id) return waivedVerificationResult(waiver);
 
   const leaseOwner = randomUUID();
   const owner = oneShotAssessmentOwner(leaseOwner);

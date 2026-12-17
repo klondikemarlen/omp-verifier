@@ -20,7 +20,8 @@ const PROGRESS_RECORD_NAME = new RegExp(`^\\d{${TIMESTAMP_WIDTH}}-${UUID}-[0-9a-
 const MAX_PROGRESS_BYTES = 640 * 1024;
 const ORPHAN_PROGRESS_AGE_MS = 60_000;
 const ASSESSMENT_NAME = new RegExp(`^\\d{${TIMESTAMP_WIDTH}}-(${UUID})\\.json$`);
-const COMMANDS = new Set(["verify", "automatic", "handoff check", "lint"]);
+// Retained snapshots from older coordinators still use "verify".
+const COMMANDS = new Set(["run", "automatic", "handoff check", "lint", "verify"]);
 const TERMINAL_STATUSES = new Set(["PASS", "FAIL", "BLOCKED"]);
 const CHECK_STATUSES = new Set([...TERMINAL_STATUSES, "STARTED", "PENDING", "SUPPRESSED", "SUPERSEDED", "N/A"]);
 const CHECK_ID = /^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$/;

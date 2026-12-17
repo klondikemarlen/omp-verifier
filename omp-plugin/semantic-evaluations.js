@@ -46,7 +46,6 @@ import { projectRenewedReview, retainedReviewEvidence } from "#root/omp-plugin/s
 import { matchPriorAssessment, priorAssessmentResultHash } from "#root/omp-plugin/semantic-prior-assessment.js";
 import { hasActiveRequestLease, tryClaimRequestLease } from "#root/omp-plugin/file-lease.js";
 import { currentVerificationRestart } from "#root/omp-plugin/verification-restart.js";
-import { waivedVerificationResult } from "#root/omp-plugin/waived-verification-result.js";
 import {
   blocked,
   MissingSemanticRequestState,
@@ -369,7 +368,6 @@ async function reconcileAutomaticScope(target, current, { explicitSupport, exact
     repositoryRoot: target.repositoryRoot,
     changedPaths: delivery.changedPaths,
     packageDirectory: automatic.packageDirectory,
-    workLevel: automatic.workLevel,
     isDelivery: true,
     reviewScope: delivery.reviewScope,
     viewedPaths,
@@ -449,7 +447,6 @@ async function reconcileAutomaticScope(target, current, { explicitSupport, exact
       packageDirectory: plan.packageDirectory,
       delivery,
       ...(automatic.tipReviewTarget ? { tipReviewTarget: automatic.tipReviewTarget } : {}),
-      ...(automatic.workLevel ? { workLevel: automatic.workLevel } : {}),
       ...(selection.viewedPaths ? { viewedPaths: selection.viewedPaths } : {}),
     },
     selectionReason: current.stored.diagnostics?.selectionReason,
@@ -878,7 +875,6 @@ export async function readSemanticEvaluation({
   maxContextPaths,
   resume = false,
   textPageIndex,
-  waiver,
 }) {
   let target;
   try {
@@ -889,10 +885,6 @@ export async function readSemanticEvaluation({
     }
 
     return requestBlock(undefined, error);
-  }
-
-  if (target.checkId === waiver?.id) {
-    return waivedVerificationResult(waiver);
   }
 
   try {
@@ -1341,7 +1333,7 @@ function assessmentBusy(checkId) {
   };
 }
 
-export async function completeSemanticEvaluation({ cwd, requestPath, assessment, waiver }) {
+export async function completeSemanticEvaluation({ cwd, requestPath, assessment }) {
   let target;
   try {
     target = await loadRequestForOperation({ cwd, requestPath });
@@ -1351,10 +1343,6 @@ export async function completeSemanticEvaluation({ cwd, requestPath, assessment,
     }
 
     return requestBlock(undefined, error);
-  }
-
-  if (target.checkId === waiver?.id) {
-    return waivedVerificationResult(waiver);
   }
 
   let assessmentLease;
