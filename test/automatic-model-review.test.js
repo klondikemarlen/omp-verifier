@@ -6,6 +6,7 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { registerAutomaticBudget } from "#root/omp-plugin/automatic-budget.js";
+import { reserveAutomaticReview } from "#root/omp-plugin/automatic-review-limit.js";
 import { verifierModeCommand } from "#root/omp-plugin/verifier-mode.js";
 import { projectFixture } from "./project-lint-fixture.js";
 
@@ -144,6 +145,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     ui: { setWidget: (_id, lines) => widgets.push(lines) },
   };
   return {
+    agentDir,
     cwd,
     file,
     widgets,
@@ -231,6 +233,44 @@ test("when a second edit arrives during model review, cancels the older worker a
     "prompt received",
     "Explain the value for publisher:quick.",
   ]);
+});
+
+test("when a cancelled submission uses the last slot, next edits still get local feedback without another submission", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [
+      { id: "publisher:file-check", cost: "low", entry: "./file-check.mjs" },
+      { id: "publisher:quick", cost: "low" },
+    ],
+    fileFinding: { status: "FAIL", summary: "Explain the value locally." },
+    respondToPrompt: ({ quote }) => (quote === "Last admitted answer" ? null : undefined),
+  });
+  const { signal } = new AbortController();
+  for (let i = 0; i < 9; i++) await reserveAutomaticReview(project.agentDir, signal);
+  await project.setMode("balanced", true);
+  await project.edit("Last admitted answer");
+  await until(async () => (await project.calls()).includes("prompt received"), project.widgets);
+
+  // Act
+  await project.edit("Next answer");
+  const blocked = await until(
+    () => project.reports.find((report) => report.includes("submission limit")),
+    project.widgets,
+  );
+  await project.edit("Another answer");
+  await until(
+    () => project.reports.filter((report) => report.includes("Explain the value locally.")).length === 3,
+    project.widgets,
+  );
+
+  // Assert
+  assert.match(blocked, /BLOCKED[\s\S]*next automatic slot opens at/);
+  assert.deepEqual((await project.calls()).trim().split("\n"), [
+    "prompt received",
+    "Explain the value for publisher:quick.",
+    "cancelled",
+  ]);
+  assert.equal(project.reports.filter((report) => report.includes("submission limit")).length, 1);
 });
 
 test("when OMP rejects the review prompt before invoking the model, reports BLOCKED without waiting for a result event", async (t) => {
