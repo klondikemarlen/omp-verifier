@@ -251,7 +251,7 @@ test("when a clean file matches a low-cost semantic rule, run prepares evidence 
   assert.deepEqual(review.scope.changedPaths, ["src/policy.js"]);
 });
 
-test("when a worktree run uses the default tier, it runs bounded checks and prepares matching low-cost review", async (t) => {
+test("when a draft uses the default tier, it runs bounded checks and prepares matching low-cost review", async (t) => {
   // Arrange
   const { root, run } = await createSemanticCliProject(t, {
     cost: "low",
@@ -265,7 +265,7 @@ test("when a worktree run uses the default tier, it runs bounded checks and prep
   await writeFile(join(root, "src/policy.js"), policySource.replace("<= 0", "< 0"));
 
   // Act
-  const balanced = run(["run", "--worktree"]);
+  const balanced = run(["run"]);
 
   // Assert
   assert.equal(balanced.status, 1, balanced.stderr);
@@ -281,20 +281,6 @@ test("when a worktree run uses the default tier, it runs bounded checks and prep
   const slow = results.find(({ id }) => id === "publisher:slow");
   assert.equal(slow.status, "BLOCKED");
   assert.match(slow.evidence, /timeoutMs must be an integer between 1 and 120000/);
-});
-
-test("when a clean local checkout has no change scope, Balanced reports no applicable work", async (t) => {
-  // Arrange
-  const { run } = await createSemanticCliProject(t, { executableChecks: [{ name: "medium", cost: "medium" }] });
-
-  // Act
-  const balanced = run(["run", "--worktree", "--tier", "balanced"]);
-
-  // Assert
-  assert.equal(balanced.status, 0, balanced.stderr);
-  const [result] = JSON.parse(balanced.stdout);
-  assert.equal(result.status, "N/A");
-  assert.deepEqual(result.scope.changedPaths, []);
 });
 
 test("when Budget is selected, explicit model dispatch is rejected", () => {

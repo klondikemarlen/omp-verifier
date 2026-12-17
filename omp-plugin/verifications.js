@@ -502,11 +502,11 @@ function withinManualTier(check, tier) {
   return true;
 }
 
-async function resolveRunScope(cwd, target, worktreeOnly) {
+async function resolveRunScope(cwd, target) {
   if (target === undefined) {
     const workspace = await changedProjectPaths(cwd);
     if (workspace.error) throw new Error(workspace.error);
-    if (workspace.paths.length || worktreeOnly) {
+    if (workspace.paths.length) {
       return { repositoryRoot: workspace.repositoryRoot, changedPaths: workspace.paths, renames: workspace.renames };
     }
   }
@@ -531,11 +531,10 @@ export async function runInstalledVerificationChecks({
   target,
   model,
   rule,
-  worktreeOnly,
 }) {
   let source;
   try {
-    source = await resolveRunScope(cwd, target, worktreeOnly);
+    source = await resolveRunScope(cwd, target);
   } catch (error) {
     return [blocked("verifier:target", "Could not resolve verification target", error.message)];
   }

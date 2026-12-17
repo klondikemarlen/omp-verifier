@@ -1,7 +1,7 @@
 import { verifierTiers } from "#root/omp-plugin/verifier-mode.js";
 
 const RULE_ID = /^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$/;
-const runOptions = ["--rule", "--worktree", "--tier", "--fresh", "--model", "--failures-only", "--help"];
+const runOptions = ["--rule", "--tier", "--fresh", "--model", "--failures-only", "--help"];
 const optionsWithValue = new Set(["--rule", "--tier", "--model", "--handoff", "--max-source-bytes", "--reporter"]);
 
 export function isVerificationRuleId(value) {
@@ -26,7 +26,7 @@ export function completeSlashRunArguments(input) {
   if (input.slice(completionStart) !== optionPrefix) return null;
 
   const completedOptions = new Set();
-  const targets = [];
+  let hasTarget = false;
   let awaitingValue;
   for (const arg of args) {
     if (awaitingValue) {
@@ -38,7 +38,7 @@ export function completeSlashRunArguments(input) {
       completedOptions.add(option);
       if (inlineValue === undefined && optionsWithValue.has(option)) awaitingValue = option;
     } else {
-      targets.push(arg);
+      hasTarget = true;
     }
   }
 
@@ -54,12 +54,11 @@ export function completeSlashRunArguments(input) {
   }
 
   const options = [];
-  if (!targets.length && !completedOptions.has("--worktree") && "latest".startsWith(optionPrefix)) {
+  if (!hasTarget && "latest".startsWith(optionPrefix)) {
     options.push(complete("latest"));
   }
   for (const option of runOptions) {
     if (!option.startsWith(optionPrefix) || completedOptions.has(option)) continue;
-    if (option === "--worktree" && targets.length) continue;
 
     let value = option;
     if (option === "--rule") value += "=";

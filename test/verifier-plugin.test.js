@@ -548,8 +548,8 @@ assert.deepEqual(registrations.notices.at(-1), {
   level: "error",
 });
 
-await verifier.handler("run latest --worktree", scopedCtx);
-assert.match(registrations.notices.at(-1).message, /--worktree cannot be combined with a run target/);
+await verifier.handler("run --worktree", scopedCtx);
+assert.match(registrations.notices.at(-1).message, /unknown option '--worktree'/);
 
 await verifier.handler("run --help", scopedCtx);
 assert.match(registrations.notices.at(-1).message, /^Usage: \/verifier run \[latest\|hash\|file\]/);
