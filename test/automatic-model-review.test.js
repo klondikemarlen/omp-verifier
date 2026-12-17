@@ -6,6 +6,8 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { registerAutomaticBudget } from "#root/omp-plugin/automatic-budget.js";
+import { runAutomaticModelReview } from "#root/omp-plugin/automatic-model-review.js";
+import { discoverAutomaticVerification } from "#root/omp-plugin/verification-catalog.js";
 import { verifierModeCommand, verifierTierCommand } from "#root/omp-plugin/verifier-mode.js";
 import { projectFixture } from "./project-lint-fixture.js";
 
@@ -23,7 +25,8 @@ async function automaticReviewFixture(t, { checks, respondToPrompt = () => undef
   const cwd = await projectFixture(t);
   const state = join(cwd, "node_modules");
   const agentDir = join(state, "profile");
-  const provider = join(state, "plugins", "node_modules", "publisher");
+  const packageDirectory = join(state, "plugins", "node_modules");
+  const provider = join(packageDirectory, "publisher");
   const file = join(cwd, "answer.txt");
   const calls = join(state, "calls");
   const waiting = join(state, "worker-waiting");
@@ -58,11 +61,11 @@ async function automaticReviewFixture(t, { checks, respondToPrompt = () => undef
       omp: {
         extensions: ["./index.js"],
         verifications: checks.map((check) => ({
+          pathTriggers: ["**/*.txt"],
           ...check,
           label: check.id,
           description: "Assess a documented answer.",
           ...(check.entry ? {} : { mode: "agentic", contract: `./${check.id.split(":")[1]}.json` }),
-          pathTriggers: ["**/*.txt"],
         })),
       },
     }),
@@ -104,7 +107,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     const record = packet.context.changedCode.find(({path}) => path === 'answer.txt');
     const quote = record.content.split('\\n')[0];
     fs.appendFileSync(calls, packet.standard.gold + '\\n');
-    const response = respondToPrompt({ id, quote });
+    const response = respondToPrompt({ id, quote, gold: packet.standard.gold });
     if (response === null) return;
     if (response !== undefined) return console.log(JSON.stringify(response));
     assessment = {
@@ -140,7 +143,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     cwd,
     mode: "tui",
     agent: { kind: "main" },
-    models: { resolve: () => ({ provider: "fixture", id: "quick" }) },
+    models: { resolve: (selector) => (selector === "@smol" ? { provider: "fixture", id: "quick" } : undefined) },
     ui: { setWidget: (_id, lines) => widgets.push(lines) },
   };
   return {
@@ -154,6 +157,23 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     releaseHandshake: () => writeFile(release, ""),
     waitForHandshakeCompletion: () => until(() => readFile(handshakeCompleted, "utf8").catch(() => undefined), widgets),
     waitForReviewToClear: () => until(() => widgets.at(-1) === undefined, widgets),
+    async startQualityReview(canShareEvidence) {
+      const { selections } = await discoverAutomaticVerification({
+        repositoryRoot: cwd,
+        changedPaths: ["answer.txt"],
+        packageDirectory,
+        includePathlessFileChecks: true,
+      });
+      return runAutomaticModelReview({
+        repositoryRoot: cwd,
+        tier: "quality",
+        selections,
+        resolveModel: () => ctx.models.resolve("@smol"),
+        canShareEvidence,
+        signal: new AbortController().signal,
+        onStart() {},
+      });
+    },
     async setMode(tier, model = false) {
       await verifierTierCommand([tier], agentDir);
       await verifierModeCommand(
@@ -205,6 +225,103 @@ test("when Balanced consents to model review, only the first eligible low-cost c
   assert.equal(afterBudget, "");
   assert.equal(await project.calls(), "prompt received\nExplain the value for publisher:quick.\n");
   assert.match(report, /publisher:quick[\s\S]*Balanced answer/);
+});
+
+test("when Quality consents to model review, reviews all applicable declared rules except suppressed matches", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [
+      { id: "publisher:expensive", cost: "high" },
+      { id: "publisher:unlabeled" },
+      { id: "publisher:manual", recommendedUse: "manual" },
+      { id: "publisher:required", pathTriggers: undefined },
+      { id: "publisher:suppressed", cost: "low" },
+    ],
+  });
+  await writeFile(
+    join(project.cwd, ".omp-verifier.json"),
+    JSON.stringify({
+      requirements: [{ id: "publisher:required", path: "answer.txt" }],
+      suppressions: [{ id: "publisher:suppressed", path: "answer.txt", reason: "Project policy excludes this check." }],
+    }),
+  );
+  await project.setMode("quality", true);
+
+  // Act
+  await project.edit("Quality answer");
+  await until(() => project.reports.some((report) => report.includes("publisher:required")), project.widgets);
+  await project.waitForReviewToClear();
+
+  // Assert
+  assert.deepEqual((await project.calls()).match(/^Explain the value for .*$/gm), [
+    "Explain the value for publisher:expensive.",
+    "Explain the value for publisher:unlabeled.",
+    "Explain the value for publisher:manual.",
+    "Explain the value for publisher:required.",
+  ]);
+  assert.match(project.reports.join("\n"), /publisher:required[\s\S]*Quality answer/);
+});
+
+test("when one Quality review worker fails, reports the blocker and continues to the later rule", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [
+      { id: "publisher:rejected", cost: "low" },
+      { id: "publisher:later", cost: "low" },
+    ],
+    respondToPrompt: ({ id, gold }) =>
+      gold === "Explain the value for publisher:rejected."
+        ? { type: "response", id, command: "prompt", success: false }
+        : undefined,
+  });
+  await project.setMode("quality", true);
+
+  // Act
+  await project.edit("Captured answer");
+  await until(() => project.reports.some((report) => report.includes("publisher:later")), project.widgets);
+
+  // Assert
+  assert.match(project.reports[0], /^BLOCKED[\s\S]*publisher:rejected[\s\S]*OMP did not settle/);
+  assert.match(project.reports[1], /^FAIL[\s\S]*publisher:later[\s\S]*Captured answer/);
+});
+
+test("when Quality has no model consent, does not submit evidence or yield review results", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [{ id: "publisher:quick", cost: "low" }],
+  });
+  await writeFile(project.file, "Private answer\n");
+  const review = await project.startQualityReview(() => false);
+
+  // Act
+  const result = await review.next();
+
+  // Assert
+  assert.deepEqual(result, { value: undefined, done: true });
+  assert.equal(await project.calls(), "");
+});
+
+test("when model consent is withdrawn between Quality results, does not submit a second review", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [
+      { id: "publisher:first", cost: "low" },
+      { id: "publisher:second", cost: "low" },
+    ],
+  });
+  await writeFile(project.file, "Captured answer\n");
+  let modelConsent = true;
+  const review = await project.startQualityReview(() => modelConsent);
+  const first = await review.next();
+
+  // Act
+  modelConsent = false;
+  const second = await review.next();
+
+  // Assert
+  assert.equal(first.value?.label, "publisher:first");
+  assert.deepEqual(second, { value: undefined, done: true });
+  assert.equal(await project.calls(), "prompt received\nExplain the value for publisher:first.\n");
 });
 
 test("when a second edit arrives during model review, cancels the older worker and publishes only current feedback", async (t) => {

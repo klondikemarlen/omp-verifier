@@ -46,7 +46,9 @@ function settingLabel(value) {
 function afterEditsLabel(automaticChecks, tier) {
   switch (automaticChecks) {
     case "enabled":
+      if (tier === "quality") return "All applicable draft checks";
       if (tier === "balanced") return "Format, lint, and file checks";
+
       return "Format and lint";
     case "unsupported-session":
       return "Off here (needs an interactive OMP session)";
@@ -60,9 +62,16 @@ function afterEditsLabel(automaticChecks, tier) {
 }
 
 function modelReviewLabel(mode, tier, modelReview, automaticChecks) {
-  if (mode !== "automatic" || tier !== "balanced") return "On demand only";
-  if (!modelReview) return "On demand · after-edit sharing not enabled";
+  if (mode !== "automatic" || tier === "budget") return "On demand only";
+
+  if (!modelReview) {
+    if (tier === "quality") return "On demand · opt in for after-edit review via OMP smol";
+
+    return "On demand · after-edit sharing not enabled";
+  }
+
   if (automaticChecks !== "enabled") return "After-edit sharing allowed · on demand here";
+  if (tier === "quality") return "After edits · all applicable rules via OMP smol";
 
   return "After edits · up to one eligible low-cost check";
 }

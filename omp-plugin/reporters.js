@@ -190,7 +190,8 @@ export function formatAutomaticEditReport(results, { tier, durationMs, theme, ex
 
   const paint = (color, text) => (theme ? theme.fg(color, text) : text);
   const verdict = failed.length ? paint("error", "FAIL") : paint("warning", "BLOCKED");
-  const lines = [`${verdict} Verifier · ${tier === "balanced" ? "Balanced" : "Budget"}`];
+  const heading = tier ? `${tier[0].toUpperCase()}${tier.slice(1)}` : "Automatic";
+  const lines = [`${verdict} Verifier · ${heading}`];
   if (expanded) {
     lines.push("", stripVTControlCharacters(formatVerificationResults([...failed, ...blocked])));
     appendCheckTotals(lines, results, durationMs, { theme });

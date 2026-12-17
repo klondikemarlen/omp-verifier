@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { runAutomaticModelReview } from "#root/omp-plugin/automatic-model-review.js";
 import { deliveryGit, gitFields } from "#root/omp-plugin/delivery-git.js";
 import { showAutomaticReport } from "#root/omp-plugin/show-automatic-report.js";
+import { discoverAutomaticVerification } from "#root/omp-plugin/verification-catalog.js";
 import { captureVerificationFreshness, revalidateVerificationResult } from "#root/omp-plugin/verification-freshness.js";
 import { readVerifierMode } from "#root/omp-plugin/verifier-mode.js";
 import { runAutomaticEditChecks } from "#root/omp-plugin/verifications.js";
@@ -130,10 +131,10 @@ export function registerAutomaticBudget(pi, agentDir) {
         if (turn?.projectRoot === projectRoot) display(ui, ["RUN Verifier · checking changed files…"]);
         const started = performance.now();
         const packageDirectory = runtimePaths(agentDir).packageDirectory;
-        const results = await runAutomaticEditChecks(projectRoot, changedPaths, {
+        const checks = await runAutomaticEditChecks(projectRoot, changedPaths, {
           tier,
           packageDirectory,
-          signal: shutdown.signal,
+          signal: tier === "quality" ? review.signal : shutdown.signal,
         });
         const observed = { scope, freshness };
         async function currentMode() {
@@ -153,14 +154,16 @@ export function registerAutomaticBudget(pi, agentDir) {
           if (!outdated()) clear();
           continue;
         }
-        publish(results);
+        publish(checks.results);
         clear();
-        if (!modelReview || tier !== "balanced") continue;
+        if (!modelReview) continue;
+        const plan = checks.selections ? checks : await discoverAutomaticVerification({ ...scope, packageDirectory });
+        if (tier === "balanced" && plan.results.some(({ status }) => status === "BLOCKED")) continue;
         const canShareEvidence = async () => (await currentMode())?.modelReview === true;
-        const finding = await runAutomaticModelReview({
+        const findings = runAutomaticModelReview({
           repositoryRoot: projectRoot,
-          changedPaths,
-          packageDirectory,
+          tier,
+          selections: plan.selections,
           signal: review.signal,
           resolveModel,
           canShareEvidence,
@@ -168,13 +171,11 @@ export function registerAutomaticBudget(pi, agentDir) {
             if (!outdated()) display(ui, [`RUN Verifier · reviewing ${label}…`]);
           },
         });
-        const current = await currentMode();
-        if (!current) {
-          if (!outdated()) clear();
-          continue;
+        for await (const finding of findings) {
+          if (!(await canShareEvidence())) break;
+          publish([finding]);
         }
-        if (finding && current.modelReview) publish([finding]);
-        clear();
+        if (!outdated()) clear();
       } catch (error) {
         if (!outdated()) {
           clear();

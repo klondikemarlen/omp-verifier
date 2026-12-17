@@ -239,9 +239,7 @@ test("when the profile turns Automatic on and off, the same session switches wit
   assert.equal(project.widgets.at(-1), undefined);
 });
 
-test("when an open session switches to Automatic Balanced, adds only eligible checks on matching files", async (t) => {
-  // Arrange
-  const project = await fixture(t);
+async function installSampleChecks(project) {
   const provider = join(dirname(project.agentDir), "plugins", "node_modules", "sample-verifier");
   await mkdir(provider, { recursive: true });
   const check = {
@@ -278,6 +276,42 @@ test("when an open session switches to Automatic Balanced, adds only eligible ch
     }));
   `,
   );
+}
+
+test("when Quality checks an edit, runs expensive and manual rules only on unsuppressed paths", async (t) => {
+  // Arrange
+  const project = await fixture(t);
+  await installSampleChecks(project);
+  await project.setMode("automatic", "quality");
+  await writeFile(
+    join(project.cwd, ".omp-verifier.json"),
+    JSON.stringify({
+      requirements: [{ id: "test:missing", path: "**/*.js" }],
+      suppressions: [{ id: "sample:high-cost", path: "excluded.js", reason: "Generated file" }],
+    }),
+  );
+
+  // Act
+  await project.begin();
+  await writeFile(project.file, good);
+  await writeFile(join(project.cwd, "excluded.js"), good);
+  project.end();
+  const { message } = await until(() => project.messages.at(-1));
+
+  // Assert
+  assert.match(message.content, /FAIL Verifier · Quality/);
+  const report = message.details.expanded;
+  assert.match(report, /FAIL sample:manual/);
+  assert.match(report, /FAIL sample:slow/);
+  assert.ok(report.includes("FAIL sample:high-cost\n  Sample finding\n  Evidence: answer.js\n"));
+  assert.doesNotMatch(report, /sample:unmatched/);
+  assert.match(report, /BLOCKED test:missing/);
+});
+
+test("when an open session switches to Automatic Balanced, adds only eligible checks on matching files", async (t) => {
+  // Arrange
+  const project = await fixture(t);
+  await installSampleChecks(project);
 
   // Act
   await project.begin();

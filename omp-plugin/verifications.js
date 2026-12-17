@@ -423,22 +423,23 @@ export async function runVerificationCheck(check, cwd, changedPaths, maxSourceBy
   return runVerificationCheckWithRoot(check, cwd, changedPaths, cwd, maxSourceBytes);
 }
 
-const automaticProjectChecks = ["verifier:project-format", "verifier:project-lint"];
+const automaticProjectChecks = packageManifest.omp.verifications.map((check) => ({
+  ...check,
+  entryPath: fileURLToPath(new URL(check.entry, new URL("../", import.meta.url))),
+}));
 const automaticCheckTimeoutMs = 30_000;
 
 export async function runAutomaticEditChecks(repositoryRoot, changedPaths, { tier, packageDirectory, signal }) {
-  if (changedPaths.length === 0) return [];
+  if (changedPaths.length === 0) return { results: [], selections: [] };
+  if (tier === "quality") return runQualityEditChecks(repositoryRoot, changedPaths, packageDirectory, signal);
 
   const environment = verificationEnvironment(changedPaths);
   environment.OMP_VERIFIER_LINT_CHANGED_FILES_ONLY = "1";
   const results = await Promise.all([
-    ...automaticProjectChecks.map((id) => {
-      const check = packageManifest.omp.verifications.find((entry) => entry.id === id);
-      const entryPath = fileURLToPath(new URL(check.entry, new URL("../", import.meta.url)));
-      const lint = id === "verifier:project-lint";
+    ...automaticProjectChecks.map((check) => {
+      const lint = check.id === "verifier:project-lint";
 
       return runAutomaticEditCheck(check, repositoryRoot, environment, automaticCheckTimeoutMs, {
-        entryPath,
         lintBudgetMs: lint ? 25_000 : undefined,
         hardTimeout: !lint,
         signal,
@@ -447,7 +448,29 @@ export async function runAutomaticEditChecks(repositoryRoot, changedPaths, { tie
     ...(tier === "balanced" ? [runBalancedEditChecks(repositoryRoot, changedPaths, packageDirectory, signal)] : []),
   ]);
 
-  return results.flat().filter(Boolean);
+  return { results: results.flat().filter(Boolean) };
+}
+
+async function runQualityEditChecks(repositoryRoot, changedPaths, packageDirectory, signal) {
+  const { results, selections } = await discoverAutomaticVerification({
+    repositoryRoot,
+    changedPaths,
+    packageDirectory,
+    includePathlessFileChecks: true,
+    bundledChecks: automaticProjectChecks,
+  });
+  const runs = [];
+  for (const { check, matches } of selections) {
+    if (check.mode === "agentic" || !matches.length) continue;
+    const environment = verificationEnvironment(matches.map(({ path }) => path));
+    const lint = check.id === "verifier:project-lint";
+    if (lint) environment.OMP_VERIFIER_LINT_CHANGED_FILES_ONLY = "1";
+    runs.push(
+      runAutomaticEditCheck(check, repositoryRoot, environment, check.timeoutMs, { hardTimeout: !lint, signal }),
+    );
+  }
+  const completed = await Promise.all(runs);
+  return { results: [...results, ...completed.filter(Boolean)], selections };
 }
 
 async function runAutomaticEditCheck(check, repositoryRoot, environment, timeoutMs, options) {
@@ -461,7 +484,7 @@ async function runBalancedEditChecks(repositoryRoot, changedPaths, packageDirect
   const runs = [];
   for (const check of checks) {
     if (
-      automaticProjectChecks.includes(check.id) ||
+      automaticProjectChecks.some(({ id }) => id === check.id) ||
       check.mode === "agentic" ||
       !withinManualTier(check, "balanced") ||
       check.recommendedUse === "manual" ||

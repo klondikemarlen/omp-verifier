@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import test from "node:test";
 
 import { discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";
 import { runAutomaticVerification, runVerificationChecks } from "#root/omp-plugin/verifications.js";
@@ -59,6 +60,18 @@ assert.deepEqual(
 );
 
 assert.equal(verifier.getArgumentCompletions("status --det")[0].value, "status --details");
+
+test("when completing the model-sharing opt-in, explains what Balanced and Quality share", () => {
+  // Arrange
+  const prefix = "mode automatic --allow-project-tools --allow";
+
+  // Act
+  const [completion] = verifier.getArgumentCompletions(prefix);
+
+  // Assert
+  assert.equal(completion.value, "mode automatic --allow-project-tools --allow-model-review");
+  assert.match(completion.description, /OMP smol: one low-cost rule at Balanced, all applicable rules at Quality/);
+});
 
 const startupProject = join(startupAgentDir, "project");
 await verifier.handler("", { ...ctx, cwd: startupProject });
