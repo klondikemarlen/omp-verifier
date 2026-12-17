@@ -11,7 +11,6 @@ import createVerifierCommandUsage from "#root/omp-plugin/create-verifier-command
 import { formatSemanticDiagnostics } from "#root/omp-plugin/format-semantic-diagnostics.js";
 import { collectGlobalVerifierStatus, installGlobalVerifier } from "#root/omp-plugin/global-verifier.js";
 import { completeSlashRunArguments, splitSlashRunArguments } from "#root/omp-plugin/manual-run-arguments.js";
-import { manualTierCommand, manualTiers } from "#root/omp-plugin/manual-tier.js";
 import { formatVerificationResults } from "#root/omp-plugin/reporters.js";
 import { registerAutomaticReport } from "#root/omp-plugin/show-automatic-report.js";
 import {
@@ -27,11 +26,12 @@ import {
 } from "#root/omp-plugin/slash-command-reports.js";
 import { discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";
 import {
-  automaticTiers,
   modelReviewConsent,
   projectToolsConsent,
   verifierModeCommand,
   verifierModes,
+  verifierTierCommand,
+  verifierTiers,
 } from "#root/omp-plugin/verifier-mode.js";
 import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
 
@@ -41,7 +41,7 @@ const SUBCOMMANDS = [
   { name: "run", description: "Verify draft changes, a commit, or one file" },
   { name: "checks", description: "List available checks" },
   { name: "mode", description: "Choose when verification runs" },
-  { name: "tier", description: "Choose how much manual verification runs" },
+  { name: "tier", description: "Choose how much verification runs" },
   {
     name: "timings",
     description: "Show recent durations, or explain review waits for a run ID or full commit SHA",
@@ -60,7 +60,7 @@ const SUBCOMMANDS = [
   },
 ];
 const preferenceValues = {
-  tier: manualTiers,
+  tier: verifierTiers,
   mode: verifierModes,
 };
 const commandUsage = createVerifierCommandUsage(SUBCOMMANDS.map((command) => command.name));
@@ -260,37 +260,22 @@ function completeSubcommands(argumentPrefix, commands) {
     return completeSlashRunArguments(argumentPrefix.slice("run".length));
   }
 
-  const modelConsent = argumentPrefix.match(/^mode\s+automatic\s+--allow-project-tools\s+--tier\s+balanced\s+(\S*)$/);
-  if (modelConsent) {
-    return modelReviewConsent.startsWith(modelConsent[1])
-      ? [
-          {
-            value: `mode automatic ${projectToolsConsent} --tier balanced ${modelReviewConsent}`,
-            label: modelReviewConsent,
-          },
-        ]
-      : [];
-  }
-
-  const automaticTier = argumentPrefix.match(/^mode\s+automatic\s+--allow-project-tools\s+--tier\s+(\S*)$/);
-  if (automaticTier) {
-    return automaticTiers
-      .filter((tier) => tier.startsWith(automaticTier[1]))
-      .map((tier) => ({ value: `mode automatic ${projectToolsConsent} --tier ${tier}`, label: tier }));
-  }
-
-  const tierOption = argumentPrefix.match(/^mode\s+automatic\s+--allow-project-tools\s+(\S*)$/);
-  if (tierOption) {
-    return "--tier".startsWith(tierOption[1])
-      ? [{ value: `mode automatic ${projectToolsConsent} --tier `, label: "--tier" }]
-      : [];
-  }
-
-  const consentOption = argumentPrefix.match(/^mode\s+automatic\s+(\S*)$/);
-  if (consentOption) {
-    return projectToolsConsent.startsWith(consentOption[1])
-      ? [{ value: `mode automatic ${projectToolsConsent}`, label: projectToolsConsent }]
-      : [];
+  const automaticOption = argumentPrefix.match(/^mode\s+automatic\s+(?:(\S+)\s+)?(\S*)$/);
+  if (automaticOption) {
+    const [, consent, prefix] = automaticOption;
+    if (!consent && projectToolsConsent.startsWith(prefix)) {
+      return [{ value: `mode automatic ${projectToolsConsent}`, label: projectToolsConsent }];
+    }
+    if (consent === projectToolsConsent && modelReviewConsent.startsWith(prefix)) {
+      return [
+        {
+          value: `mode automatic ${projectToolsConsent} ${modelReviewConsent}`,
+          label: modelReviewConsent,
+          description: "Allow source sharing for model review in Automatic Balanced",
+        },
+      ];
+    }
+    return [];
   }
 
   const preferenceOption = argumentPrefix.match(/^(tier|mode)\s+(\S*)$/);
@@ -390,7 +375,7 @@ export default async function verifierPlugin(pi) {
 
       if (action === "tier") {
         try {
-          return ctx.ui.notify(await manualTierCommand(rest, agentDir), "info");
+          return ctx.ui.notify(await verifierTierCommand(rest, agentDir), "info");
         } catch (error) {
           return ctx.ui.notify(error.message, "error");
         }

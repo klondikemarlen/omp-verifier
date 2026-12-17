@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.76.0 - 2026-12-17
+
+- Share one tier across `run` and after-edit checks. Use `mode manual` or `mode automatic --allow-project-tools` to choose when checks run, `tier` to set the profile default, and `run --tier quality` for a one-time deeper review.
+
 ## 1.75.0 - 2026-12-17
 
 - Use `verifier run` or `/verifier run` to check uncommitted changes first and the latest commit otherwise. Choose `latest`, a commit hash, or a file explicitly, and narrow the run with `--rule`.

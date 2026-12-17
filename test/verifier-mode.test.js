@@ -78,8 +78,8 @@ test("when starting with a clean profile and a saved Budget tier, keeps verifica
 
   // Assert
   assert.match(await verifierStatus(command, local.cwd), /Model review: On demand only/);
-  assert.equal((await runCli(local, local.launcher, "mode")).stdout, "Verifier mode: command-only\n");
-  assert.equal((await runCli(local, local.launcher, "tier")).stdout, "Manual verification tier: budget\n");
+  assert.equal((await runCli(local, local.launcher, "mode")).stdout, "Verifier mode: manual\nVerifier tier: budget\n");
+  assert.equal((await runCli(local, local.launcher, "tier")).stdout, "Verifier tier: budget\n");
   const checks = JSON.parse((await runCli(local, local.launcher, "checks")).stdout);
   assert.ok(checks.checks.some((check) => check.id === "verifier:project-lint"));
   await assert.rejects(runCli(local, local.launcher, "mode", "advisor"), {
@@ -87,7 +87,7 @@ test("when starting with a clean profile and a saved Budget tier, keeps verifica
     stderr: /Usage: mode/,
   });
   await assert.rejects(runCli(local, local.launcher, "mode", "automatic-budget"), { code: 2, stderr: /Usage: mode/ });
-  await assert.rejects(readFile(join(local.preferences, "mode.json")), { code: "ENOENT" });
+  assert.match((await runCli(local, cli, "mode")).stdout, /mode: manual\nVerifier tier: budget/);
   await assert.rejects(readFile(local.roster), { code: "ENOENT" });
   await assert.rejects(readFile(local.guidance), { code: "ENOENT" });
 });
@@ -120,8 +120,8 @@ test("when upgrading an advisor profile, removes only the marked roster entry an
   assert.equal(await readFile(local.roster, "utf8"), before + after);
   assert.equal(await readFile(local.guidance, "utf8"), customized);
   assert.equal(await readFile(join(local.cwd, "WATCHDOG.yml"), "utf8"), projectRoster);
-  assert.equal((await runCli(local, local.launcher, "mode")).stdout, "Verifier mode: command-only\n");
-  assert.match(status, /Profile mode: command-only/);
+  assert.match((await runCli(local, local.launcher, "mode")).stdout, /Verifier mode: manual/);
+  assert.match(status, /Mode: Manual/);
   assert.doesNotMatch(status, /WATCHDOG|Global advisors:|Project advisors:|Advisor guidance:/);
 });
 
@@ -154,35 +154,43 @@ test("when global Automatic is enabled, already-open sessions share mode and tie
   const stillOff = await verifierStatus(second, other);
   await assert.rejects(runCli(local, cli, "mode", "automatic", "--allow-project-tools", "--tier", "quality"), {
     code: 2,
-    stderr: /Allowed choices are budget, balanced/,
+    stderr: /unknown option.*--tier/i,
   });
   await verifierStatus(first, local.cwd, "mode automatic --allow-project-tools");
   await verifierStatus(second, other, "tier budget");
   const inside = await verifierStatus(first, local.cwd);
-  await runCli(local, cli, "mode", "automatic", "--allow-project-tools", "--tier", "balanced");
+  await assert.rejects(runCli(local, cli, "tier", "quality"), { code: 2, stderr: /Quality is on demand/ });
+  await assert.rejects(runCli(local, cli, "mode", "automatic", "--allow-project-tools", "--allow-model-review"), {
+    code: 2,
+    stderr: /requires tier balanced/,
+  });
+  await runCli(local, cli, "tier", "balanced");
   const elsewhere = await verifierStatus(second, other);
-  await runCli(local, cli, "mode", "automatic", "--allow-project-tools", "--tier", "balanced", "--allow-model-review");
+  await runCli(local, cli, "mode", "automatic", "--allow-project-tools", "--allow-model-review");
   const optedIn = await verifierStatus(second, other);
   const headless = await verifierStatus(first, local.cwd, "status", "print");
   const outsideGit = await verifierStatus(first, local.agentDir);
-  await runCli(local, cli, "mode", "command-only");
+  await runCli(local, cli, "mode", "manual");
   const rolledBack = await verifierStatus(second, other);
 
   // Assert
   assert.match(before, /After edits: Off/);
   assert.match(consent, /all eligible Git checkouts, including project-local configs and plugins/);
   assert.equal(stillOff, before);
-  assert.match(inside, /After edits: Budget · format and lint\nRun now: \/verifier run · Budget/);
+  assert.match(inside, /Tier: Budget/);
+  assert.match(inside, /After edits: Format and lint/);
   assert.match(inside, /Model review: On demand only/);
-  assert.match(elsewhere, /After edits: Balanced · format, lint, and file checks\nRun now: \/verifier run · Budget/);
-  assert.match(elsewhere, /Model review: On demand · enable with --allow-model-review/);
+  assert.match(elsewhere, /Tier: Balanced/);
+  assert.match(elsewhere, /After edits: Format, lint, and file checks/);
+  assert.match(elsewhere, /Model review: On demand · after-edit sharing not enabled/);
   assert.match(optedIn, /Model review: After edits · up to one eligible low-cost check/);
-  assert.match(headless, /After edits: Off here \(Balanced needs an interactive OMP session\)/);
-  assert.match(outsideGit, /After edits: Off here \(Balanced needs a Git checkout\)/);
-  assert.match(rolledBack, /After edits: Off\nRun now: \/verifier run · Budget/);
+  assert.match(headless, /After edits: Off here \(needs an interactive OMP session\)/);
+  assert.match(outsideGit, /After edits: Off here \(needs a Git checkout\)/);
+  assert.match(rolledBack, /After edits: Off/);
+  assert.match(rolledBack, /Tier: Balanced/);
   assert.deepEqual(
-    first.getArgumentCompletions("mode automatic --allow-project-tools --tier ba").map(({ label }) => label),
-    ["balanced"],
+    first.getArgumentCompletions("mode automatic --allow-project-tools --allow").map(({ label }) => label),
+    ["--allow-model-review"],
   );
   assert.deepEqual(
     first.getArgumentCompletions("mode automatic --all").map(({ value }) => value),
@@ -193,6 +201,44 @@ test("when global Automatic is enabled, already-open sessions share mode and tie
   await assert.rejects(readFile(local.guidance), { code: "ENOENT" });
 });
 
+test("when legacy tiers disagree, keeps the active tier for runs and drops sharing after switching to Budget", async (context) => {
+  // Arrange
+  const local = await profile(context);
+  await mkdir(local.preferences, { recursive: true, mode: 0o700 });
+  const active = { mode: "automatic", automaticTier: "balanced", modelReview: true };
+  await writeFile(join(local.preferences, "mode.json"), JSON.stringify(active));
+  await writeFile(join(local.preferences, "manual-tier.json"), JSON.stringify("quality"));
+
+  // Act
+  const upgraded = await runCli(local, cli, "mode");
+  const repeated = await runCli(local, cli, "mode", "automatic");
+  await runCli(local, cli, "tier", "budget");
+  const budget = await runCli(local, cli, "mode");
+  await runCli(local, cli, "tier", "balanced");
+  const restored = await runCli(local, cli, "mode");
+
+  // Assert
+  assert.match(upgraded.stdout, /tier: balanced\nAutomatic model review: enabled/);
+  assert.equal(repeated.stdout, upgraded.stdout);
+  assert.equal(budget.stdout, "Verifier mode: automatic\nVerifier tier: budget\n");
+  assert.equal(restored.stdout, "Verifier mode: automatic\nVerifier tier: balanced\n");
+});
+
+test("when enabling Automatic and updating the tier concurrently, preserves both profile choices", async (context) => {
+  // Arrange
+  const local = await profile(context);
+
+  // Act
+  await Promise.all([
+    runCli(local, cli, "mode", "automatic", "--allow-project-tools"),
+    runCli(local, cli, "tier", "budget"),
+  ]);
+  const profileMode = await runCli(local, cli, "mode");
+
+  // Assert
+  assert.equal(profileMode.stdout, "Verifier mode: automatic\nVerifier tier: budget\n");
+});
+
 test("when upgrading an enrolled checkout, leaves Automatic off until explicit global consent", async (context) => {
   // Arrange
   const local = await profile(context);
@@ -201,7 +247,7 @@ test("when upgrading an enrolled checkout, leaves Automatic off until explicit g
   const preference = join(local.preferences, "mode.json");
   const legacy = JSON.stringify({ mode: "automatic-budget", projectRoots: [local.cwd] });
   await writeFile(preference, legacy);
-  await runCli(local, cli, "tier", "quality");
+  await writeFile(join(local.preferences, "manual-tier.json"), JSON.stringify("quality"));
   const command = await loadVerifierCommand(local.agentDir);
 
   // Act
@@ -210,18 +256,21 @@ test("when upgrading an enrolled checkout, leaves Automatic off until explicit g
     code: 2,
     stderr: /project-local configs and plugins/,
   });
+  await assert.rejects(runCli(local, cli, "mode", "automatic", "--allow-project-tools"), {
+    code: 2,
+    stderr: /Quality is on demand/,
+  });
   const unchanged = await readFile(preference, "utf8");
+  await runCli(local, cli, "tier", "budget");
   const enabled = await runCli({ ...local, cwd: local.agentDir }, cli, "mode", "automatic", "--allow-project-tools");
 
   // Assert
-  assert.match(status, /After edits: Off\nRun now: \/verifier run · Quality/);
+  assert.match(status, /Tier: Quality/);
+  assert.match(status, /After edits: Off/);
   assert.match(status, /Checkout-only Automatic was retired/);
   assert.equal(unchanged, legacy);
   assert.match(enabled.stdout, /Verifier mode: automatic/);
-  assert.match(
-    await verifierStatus(command, local.cwd),
-    /After edits: Budget · format and lint\nRun now: \/verifier run · Quality/,
-  );
+  assert.match(await verifierStatus(command, local.cwd), /After edits: Format and lint/);
 });
 
 test("when the saved mode is invalid, preserves manual verification and accepts an explicit reset to on demand", async (context) => {
@@ -237,7 +286,7 @@ test("when the saved mode is invalid, preserves manual verification and accepts 
   const unreadableStatus = await verifierStatus(command, local.cwd);
 
   // Assert
-  assert.match(unreadableStatus, /Saved mode unreadable/);
+  assert.match(unreadableStatus, /Saved settings unreadable/);
   await assert.rejects(readFile(local.roster), { code: "ENOENT" });
   await assert.rejects(readFile(local.guidance), { code: "ENOENT" });
   const checks = JSON.parse((await runCli(local, local.launcher, "checks")).stdout);
@@ -245,7 +294,7 @@ test("when the saved mode is invalid, preserves manual verification and accepts 
 
   await writeFile(preference, JSON.stringify("unexpected"));
   await assert.rejects(runCli(local, local.launcher, "mode"), { code: 2, stderr: /Invalid saved verifier mode/ });
-  await verifierModeCommand(["command-only"], local.agentDir);
+  await verifierModeCommand(["manual"], local.agentDir);
   const status = await collectGlobalVerifierStatus(local);
-  assert.equal(status.mode, "command-only");
+  assert.equal(status.mode, "manual");
 });

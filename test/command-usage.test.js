@@ -92,26 +92,51 @@ test("when completing verifier commands, shows everyday actions and finds mainte
   }
 });
 
-test("the slash command and CLI share a tier only within the same profile", async (t) => {
+test("when changing tier in OMP, the CLI reports that tier only in the same profile", async (t) => {
+  // Arrange
   const { root, agentDir } = await usageFixture(t);
   const command = await loadVerifierCommand(agentDir, root);
-  assert.deepEqual(
-    command.complete("tier ba").map((item) => item.value),
-    ["tier balanced"],
-  );
-  assert.match(await command.invoke("tier budget"), /tier: budget/);
-  assert.match((await runCli(root, agentDir, "tier")).stdout, /tier: budget/);
-  assert.match((await runCli(root, join(root, "other-agent"), "tier")).stdout, /tier: balanced/);
+
+  // Act
+  await command.invoke("tier budget");
+
+  // Assert
+  assert.equal((await runCli(root, agentDir, "tier")).stdout, "Verifier tier: budget\n");
+  assert.equal((await runCli(root, join(root, "other-agent"), "tier")).stdout, "Verifier tier: balanced\n");
+});
+
+test("when the requested tier is invalid, the command leaves the saved tier unchanged", async (t) => {
+  // Arrange
+  const { root, agentDir } = await usageFixture(t);
+  const command = await loadVerifierCommand(agentDir, root);
+  await command.invoke("tier budget");
+
+  // Act / Assert
   assert.match(await command.invoke("tier invalid"), /Usage:/);
   assert.match(await command.invoke("tier balanced quality"), /Usage:/);
-  assert.match(await command.invoke("tier"), /tier: budget/);
-  assert.deepEqual(
-    command.complete("tier ").map(({ label }) => label),
-    ["budget", "balanced", "quality"],
-  );
   await assert.rejects(runCli(root, agentDir, "tier", "reset"), { code: 2, stderr: /Usage:/ });
   assert.match(await command.invoke("tier reset"), /Usage:/);
-  assert.match(await command.invoke("tier"), /tier: budget/);
+  assert.equal(await command.invoke("tier"), "Verifier tier: budget");
+});
+
+test("when completing a tier, suggests supported values matching the prefix", async (t) => {
+  // Arrange
+  const { root, agentDir } = await usageFixture(t);
+  const command = await loadVerifierCommand(agentDir, root);
+
+  // Act
+  const allTiers = command.complete("tier ");
+  const matchingTiers = command.complete("tier ba");
+
+  // Assert
+  assert.deepEqual(
+    allTiers.map(({ value }) => value),
+    ["tier budget", "tier balanced", "tier quality"],
+  );
+  assert.deepEqual(
+    matchingTiers.map(({ value }) => value),
+    ["tier balanced"],
+  );
 });
 
 test("when the saved tier is invalid, choosing a supported tier replaces it", async (t) => {
@@ -120,16 +145,17 @@ test("when the saved tier is invalid, choosing a supported tier replaces it", as
   const preferences = join(agentDir, "verifier", "preferences");
   await mkdir(preferences, { mode: 0o700 });
   await writeFile(join(preferences, "manual-tier.json"), JSON.stringify("invalid"));
-  await assert.rejects(runCli(root, agentDir, "tier"), { code: 2, stderr: /set one with tier/ });
+  await assert.rejects(runCli(root, agentDir, "tier"), { code: 2, stderr: /Invalid saved verifier tier/ });
 
   // Act
   await runCli(root, agentDir, "tier", "quality");
 
   // Assert
-  assert.equal((await runCli(root, agentDir, "tier")).stdout, "Manual verification tier: quality\n");
+  assert.equal((await runCli(root, agentDir, "tier")).stdout, "Verifier tier: quality\n");
 });
 
-test("changing mode preserves usage counts from before the mode command", async (t) => {
+test("when changing mode, preserves usage counts from before the mode command", async (t) => {
+  // Arrange
   const { root, agentDir, usageDir } = await usageFixture(t);
   const command = await loadVerifierCommand(agentDir, root);
   await mkdir(usageDir, { mode: 0o700 });
@@ -155,9 +181,11 @@ test("changing mode preserves usage counts from before the mode command", async 
     { mode: 0o600 },
   );
 
-  await command.invoke("mode command-only");
+  // Act
+  await command.invoke("mode manual");
   const output = await command.invoke("status --usage");
 
+  // Assert
   assert.match(output, /^checks: 2$/m);
   assert.match(output, /^tier: 1$/m);
   assert.match(output, /^mode: 1$/m);

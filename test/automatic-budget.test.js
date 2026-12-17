@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { registerAutomaticBudget } from "#root/omp-plugin/automatic-budget.js";
-import { verifierModeCommand } from "#root/omp-plugin/verifier-mode.js";
+import { verifierModeCommand, verifierTierCommand } from "#root/omp-plugin/verifier-mode.js";
 import { installProjectEslint, projectFixture } from "./project-lint-fixture.js";
 
 const bad = "export const answer=42;\n";
@@ -62,8 +62,10 @@ export default [{ rules: { 'no-undef': 'error' } }];
   const widgets = [];
   const ctx = { cwd, mode: "tui", agent: { kind: "main" }, ui: { setWidget: (_key, lines) => widgets.push(lines) } };
   const agentDir = join(cwd, "node_modules", "verifier-profile");
-  const setMode = (mode, tier = "budget") =>
-    verifierModeCommand(mode === "automatic" ? [mode, "--allow-project-tools", "--tier", tier] : [mode], agentDir);
+  const setMode = async (mode, tier = "budget") => {
+    if (mode === "automatic") await verifierTierCommand([tier], agentDir);
+    return verifierModeCommand(mode === "automatic" ? [mode, "--allow-project-tools"] : [mode], agentDir);
+  };
   if (automatic) await setMode("automatic");
   const reports = [];
   const messages = [];
@@ -226,7 +228,7 @@ test("when the profile turns Automatic on and off, the same session switches wit
   await writeFile(project.file, "export const answer=43;\n");
   project.end();
   await until(() => project.reports.at(-1)?.includes("× FAIL Project Formatting"));
-  await project.setMode("command-only");
+  await project.setMode("manual");
   await project.begin();
   await writeFile(project.file, bad);
   project.end();

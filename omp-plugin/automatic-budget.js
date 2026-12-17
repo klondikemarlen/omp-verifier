@@ -99,8 +99,8 @@ export function registerAutomaticBudget(pi, agentDir) {
   }
 
   async function automaticTier() {
-    const { automaticTier } = await readVerifierMode(agentDir);
-    return automaticTier;
+    const { mode, tier } = await readVerifierMode(agentDir);
+    if (mode === "automatic") return tier;
   }
 
   async function drain() {
@@ -120,8 +120,8 @@ export function registerAutomaticBudget(pi, agentDir) {
         const changedPaths = [...paths];
         const scope = { repositoryRoot: projectRoot, changedPaths };
         const freshness = await captureVerificationFreshness(scope);
-        const { automaticTier: tier, modelReview } = await readVerifierMode(agentDir);
-        if (!tier) {
+        const { mode, tier, modelReview } = await readVerifierMode(agentDir);
+        if (mode !== "automatic") {
           if (turn?.projectRoot === projectRoot) clear();
           continue;
         }
@@ -138,12 +138,13 @@ export function registerAutomaticBudget(pi, agentDir) {
         const observed = { scope, freshness };
         async function currentMode() {
           if (outdated()) return;
-          const [current, revision, mode] = await Promise.all([
+          const [current, revision, profile] = await Promise.all([
             revalidateVerificationResult(observed),
             currentHead(projectRoot),
             readVerifierMode(agentDir),
           ]);
-          if (!outdated() && mode.automaticTier === tier && current === observed && revision === head) return mode;
+          if (profile.mode !== "automatic" || profile.tier !== tier) return;
+          if (!outdated() && current === observed && revision === head) return profile;
         }
 
         const publish = (findings) =>

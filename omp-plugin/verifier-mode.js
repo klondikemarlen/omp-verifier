@@ -1,93 +1,126 @@
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
 import { atomicJson, readJson, withRuntimeLock } from "#root/bin/omp-verifier-runtime.mjs";
 
-export const verifierModes = ["command-only", "automatic"];
+export const verifierModes = ["manual", "automatic"];
+export const verifierTiers = ["budget", "balanced", "quality"];
 export const projectToolsConsent = "--allow-project-tools";
 export const modelReviewConsent = "--allow-model-review";
-export const automaticTiers = ["budget", "balanced"];
-const usage = `mode [command-only|automatic ${projectToolsConsent} [--tier ${automaticTiers.join("|")}] [${modelReviewConsent}]]`;
 export const legacyModeNotice = "Checkout-only Automatic was retired. Global Automatic has not been enabled.";
+const usage = `mode [manual|automatic ${projectToolsConsent} [${modelReviewConsent}]]`;
+const tierUsage = `tier [${verifierTiers.join("|")}]`;
 
-export class InvalidVerifierMode extends Error {
-  constructor(message, options) {
-    super(`${message} Use ${usage} to select a valid mode.`, options);
-  }
+class InvalidPreference extends Error {}
+
+function preferences(agentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".omp", "agent")) {
+  return join(agentDir, "verifier", "preferences");
 }
 
-function preferencePath(agentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".omp", "agent")) {
-  return join(agentDir, "verifier", "preferences", "mode.json");
+async function readPreference(path, fallback) {
+  try {
+    return await readJson(path);
+  } catch (error) {
+    if (error.code === "ENOENT") return fallback;
+    if (error instanceof SyntaxError)
+      throw new InvalidPreference(`Invalid saved verifier mode or tier at ${path}. Use mode manual to reset.`, {
+        cause: error,
+      });
+    throw error;
+  }
 }
 
 export async function readVerifierMode(agentDir) {
-  const path = preferencePath(agentDir);
-  let mode;
-  try {
-    mode = await readJson(path);
-  } catch (error) {
-    if (error.code === "ENOENT") return { mode: "command-only" };
-    if (error instanceof SyntaxError)
-      throw new InvalidVerifierMode(`Invalid saved verifier mode at ${path}.`, { cause: error });
-
-    throw new InvalidVerifierMode(`Could not read verifier mode at ${path}: ${error.message}.`, { cause: error });
-  }
-  if (mode === "command-only") return { mode };
-  if (mode === "automatic") return { mode, automaticTier: "budget" };
-  if (mode?.mode === "automatic" && automaticTiers.includes(mode.automaticTier)) {
-    const modelReview = mode.automaticTier === "balanced" && mode.modelReview === true;
-    return { mode: mode.mode, automaticTier: mode.automaticTier, ...(modelReview ? { modelReview } : {}) };
-  }
-  if (mode === "advisor") return { mode: "command-only" };
-  if (mode?.mode === "automatic-budget" || (mode?.mode === "automatic" && !Object.hasOwn(mode, "automaticTier"))) {
-    return { mode: "command-only", legacyCheckoutMode: true };
+  const directory = preferences(agentDir);
+  const saved = await readPreference(join(directory, "mode.json"), "command-only");
+  if (saved?.version === 1) {
+    if (
+      !verifierModes.includes(saved.mode) ||
+      !verifierTiers.includes(saved.tier) ||
+      (saved.mode === "automatic" && saved.tier === "quality")
+    ) {
+      throw new InvalidPreference("Invalid saved verifier mode or tier. Use mode manual to reset.");
+    }
+    return settings(saved.mode, saved.tier, saved.modelReview);
   }
 
-  throw new InvalidVerifierMode(`Invalid saved verifier mode at ${path}.`);
+  // Preserve the active after-edit scope rather than upgrading a background check to the old run tier.
+  if (saved === "automatic") return settings("automatic", "budget");
+  if (saved?.mode === "automatic" && ["budget", "balanced"].includes(saved.automaticTier)) {
+    return settings("automatic", saved.automaticTier, saved.modelReview);
+  }
+  const legacyCheckoutMode =
+    saved?.mode === "automatic-budget" || (saved?.mode === "automatic" && !Object.hasOwn(saved, "automaticTier"));
+  if (!legacyCheckoutMode && saved !== "command-only" && saved !== "advisor") {
+    throw new InvalidPreference("Invalid saved verifier mode. Use mode manual to reset.");
+  }
+  const tier = await readPreference(join(directory, "manual-tier.json"), "balanced");
+  if (!verifierTiers.includes(tier))
+    throw new InvalidPreference(`Invalid saved verifier tier; set one with ${tierUsage}.`);
+  return { mode: "manual", tier, legacyCheckoutMode };
+}
+
+function settings(mode, tier, consent) {
+  const modelReview = mode === "automatic" && tier === "balanced" && consent === true;
+  return { mode, tier, modelReview };
+}
+
+async function updateSettings(agentDir, change) {
+  const directory = preferences(agentDir);
+  return withRuntimeLock(directory, async () => {
+    let current;
+    try {
+      current = await readVerifierMode(agentDir);
+    } catch (error) {
+      if (!(error instanceof InvalidPreference) || change.mode === "automatic") throw error;
+      current = settings("manual", "balanced");
+    }
+    const { mode, tier, modelReview } = { ...current, ...change };
+    if (mode === "automatic" && tier === "quality") {
+      throw new Error(
+        "Quality is on demand. Use run --tier quality, or choose mode manual before saving Quality. Choose tier balanced or budget before enabling Automatic.",
+      );
+    }
+    if (change.modelReview && tier !== "balanced") throw new Error("Automatic model review requires tier balanced.");
+    const next = settings(mode, tier, modelReview);
+    await atomicJson(join(directory, "mode.json"), { version: 1, ...next });
+    return next;
+  });
 }
 
 export async function verifierModeCommand(args, agentDir) {
-  const [mode, consent, tierFlag, tier, reviewConsent] = args;
-  if (args.length === 0) {
-    const configured = await readVerifierMode(agentDir);
-    return [
-      `Verifier mode: ${configured.mode}`,
-      configured.legacyCheckoutMode ? legacyModeNotice : undefined,
-      configured.automaticTier ? `Automatic tier: ${configured.automaticTier}` : undefined,
-      configured.modelReview ? "Automatic model review: enabled" : undefined,
-    ]
-      .filter(Boolean)
-      .join("\n");
-  }
-
+  const [mode, consent, review] = args;
   if (mode === "automatic" && args.length === 1) {
+    const current = await readVerifierMode(agentDir);
+    if (current.mode === "automatic") return describeMode(current);
     throw new Error(
-      `Automatic runs formatting and lint in all eligible Git checkouts, including project-local configs and plugins.\n` +
-        `To enable it, use mode automatic ${projectToolsConsent}.`,
+      `Automatic runs project tools in all eligible Git checkouts, including project-local configs and plugins.\nTo enable it, use mode automatic ${projectToolsConsent}.`,
     );
   }
-  const automaticTier = tier ?? "budget";
-  const enablingAutomatic =
+  const automatic =
     mode === "automatic" &&
     consent === projectToolsConsent &&
-    (args.length === 2 ||
-      (tierFlag === "--tier" &&
-        automaticTiers.includes(tier) &&
-        (args.length === 4 || (args.length === 5 && tier === "balanced" && reviewConsent === modelReviewConsent))));
-  if (!enablingAutomatic && !(mode === "command-only" && args.length === 1)) {
-    throw new Error(`Usage: ${usage}`);
-  }
+    (args.length === 2 || (args.length === 3 && review === modelReviewConsent));
+  if (args.length && !automatic && !(mode === "manual" && args.length === 1)) throw new Error(`Usage: ${usage}`);
 
-  const path = preferencePath(agentDir);
-  const modelReview = reviewConsent === modelReviewConsent;
-  const preference =
-    enablingAutomatic && automaticTier === "balanced"
-      ? { mode, automaticTier, ...(modelReview ? { modelReview } : {}) }
-      : mode;
-  await withRuntimeLock(dirname(path), () => atomicJson(path, preference));
-  const selection = enablingAutomatic ? `\nAutomatic tier: ${automaticTier}` : "";
-  const review = modelReview
-    ? "\nAutomatic model review: enabled; eligible source evidence is sent to the OMP smol model."
-    : "";
-  return `Verifier mode: ${mode}${selection}${review}\nApplies across this profile from the next turn.`;
+  const configured = args.length
+    ? await updateSettings(agentDir, { mode, modelReview: review === modelReviewConsent })
+    : await readVerifierMode(agentDir);
+  const description = describeMode(configured);
+  return args.length ? `${description}\nApplies across this profile from the next turn.` : description;
+}
+
+function describeMode(configured) {
+  const lines = [`Verifier mode: ${configured.mode}`, `Verifier tier: ${configured.tier}`];
+  if (configured.legacyCheckoutMode) lines.push(legacyModeNotice);
+  if (configured.modelReview)
+    lines.push("Automatic model review: enabled; eligible source evidence is sent to the OMP smol model.");
+  return lines.join("\n");
+}
+
+export async function verifierTierCommand(args, agentDir) {
+  const [tier] = args;
+  if (args.length > 1 || (args.length && !verifierTiers.includes(tier))) throw new Error(`Usage: ${tierUsage}`);
+  const configured = args.length ? await updateSettings(agentDir, { tier }) : await readVerifierMode(agentDir);
+  return `Verifier tier: ${configured.tier}`;
 }

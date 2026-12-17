@@ -6,7 +6,7 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { registerAutomaticBudget } from "#root/omp-plugin/automatic-budget.js";
-import { verifierModeCommand } from "#root/omp-plugin/verifier-mode.js";
+import { verifierModeCommand, verifierTierCommand } from "#root/omp-plugin/verifier-mode.js";
 import { projectFixture } from "./project-lint-fixture.js";
 
 async function until(read, widgets) {
@@ -154,11 +154,13 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     releaseHandshake: () => writeFile(release, ""),
     waitForHandshakeCompletion: () => until(() => readFile(handshakeCompleted, "utf8").catch(() => undefined), widgets),
     waitForReviewToClear: () => until(() => widgets.at(-1) === undefined, widgets),
-    setMode: (tier, model = false) =>
-      verifierModeCommand(
-        ["automatic", "--allow-project-tools", "--tier", tier, ...(model ? ["--allow-model-review"] : [])],
+    async setMode(tier, model = false) {
+      await verifierTierCommand([tier], agentDir);
+      await verifierModeCommand(
+        ["automatic", "--allow-project-tools", ...(model ? ["--allow-model-review"] : [])],
         agentDir,
-      ),
+      );
+    },
     async edit(value) {
       await events.get("before_agent_start")({ reason: "prompt" }, ctx);
       await writeFile(file, `${value}\n`);

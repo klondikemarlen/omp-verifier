@@ -2,7 +2,15 @@
 
 ## Product Shape
 
-On-demand checks use the same coordinator from OMP and the CLI. Explicit semantic reviews use a one-shot reviewer to assess a supplied standard; the coordinator validates and retains the result. Automatic mode is shared by the OMP profile. Budget is model-free; Balanced adds bounded file checks and, with explicit consent, bounded semantic feedback. Quality remains an explicit review tier.
+On-demand checks use the same coordinator from OMP and the CLI. Explicit semantic reviews use a one-shot reviewer to assess a supplied standard; the coordinator validates and retains the result. One shared mode and tier apply per OMP profile, across projects and sessions. Manual and Balanced are the defaults. Manual waits for an explicit command; Automatic adds eligible after-edit feedback. The explicit `automatic` CLI command is a separate change-scoped coordinator entry point, not a profile preference.
+
+## Profile Settings
+
+The slash commands and CLI read and write the same profile settings. `mode manual` and `mode automatic --allow-project-tools` change the mode without changing the tier. Enabling Automatic requires explicit project-tool consent; repeating `mode automatic` while already enabled leaves the settings unchanged. `tier budget`, `tier balanced`, and `tier quality` change the tier without changing the mode or starting checks. The shared tier governs `run`, `verify`, and after-edit selection, not the explicit delivery coordinator.
+
+A saved Quality tier requires Manual mode. An attempt to save Quality while Automatic is enabled or enable Automatic while Quality is saved is rejected without changing the settings. `run --tier quality` is available in either mode and overrides only that invocation. Passing `--allow-model-review` on `mode automatic --allow-project-tools` grants separate evidence-sharing consent and requires Balanced. Switching to Manual or Budget revokes that consent; switching back does not restore it.
+
+On upgrade from separate settings, an active profile-wide Automatic tier takes precedence over the former on-demand tier. If Automatic was not active, the former on-demand tier is used. A legacy checkout-only opt-in does not enable profile-wide Automatic. Migration grants no new model-sharing consent.
 
 ## Automatic Edit Feedback
 
@@ -15,7 +23,7 @@ Lead with verification of the latest commit. Keep cumulative delivery review exp
 ## Lifecycle
 
 - On startup, the plugin removes only the retired managed advisor roster block and unchanged generated guidance. It preserves independent advisors and does not inject request guidance.
-- `/verifier status` shows what applies in this checkout. `--details` includes version, checkout selections, and generation identity.
+- `/verifier status` shows the shared mode and tier and whether Automatic applies to this checkout. `--details` includes version, checkout selections, and generation identity.
 - OMP's plugin manager owns package installation and removal. Restart OMP to pick up a change.
 
 ### Command Usage
@@ -600,7 +608,7 @@ Each manifest entry has a namespaced lowercase `id`, `label`, `description`, and
 Selection differs by interface:
 
 - `/verifier checks` lists valid installed checks and any manifest discovery blocks.
-- `/verifier run` selects checks using the manual tier; `/verifier run <id...>` runs only those exact IDs. `pathTriggers` do not restrict explicit runs. With no checks installed, `verify` reports `BLOCKED`.
+- `/verifier run` selects checks using the shared tier unless a one-run `--tier` override is supplied; `/verifier run <id...>` runs only those exact IDs. `pathTriggers` do not restrict explicit runs. With no checks installed, `verify` reports `BLOCKED`.
 - The automatic coordinator receives only paths changed by the current completed run, as project-relative arguments. Matching manifest `pathTriggers` or bounded project `requirements` select installed checks and record each selected path and trigger. Checks selected by neither remain manual-only. `automatic --worktree` is a separate explicit mode that derives all current Git-worktree changes.
 
 Automatic executable entries receive matching paths as the `OMP_VERIFIER_CHANGED_PATHS` JSON-array environment variable. The runner removes any inherited value first; manual executable checks do not receive it. Other environment variables are inherited. Agentic entries capture matching current source instead. The coordinator applies `.omp-verifier.json` from the repository root and affected ancestors: bounded `requirements` select named checks and make missing providers observable, while bounded `suppressions` preserve an explicit reason and optional valid expiry. A suppression may name an installed check or an explicitly required absent provider. Invalid/expired configuration and other unknown IDs produce BLOCKED; an exception is SUPPRESSED, never PASS.

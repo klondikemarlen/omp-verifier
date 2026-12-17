@@ -67,12 +67,17 @@ assert.equal(retainedStatus.message.customType, "verifier-status");
 assert.equal(retainedStatus.message.display, true);
 assert.equal(retainedStatus.message.attribution, "user");
 assert.equal(retainedStatus.options.triggerTurn, false);
-assert.match(retainedStatus.message.content, /^Verifier status\nAfter edits: Off\n/);
-assert.match(retainedStatus.message.content, /Details: \/verifier status --details/);
-assert.match(retainedStatus.message.content, /Run now: \/verifier run · Balanced\nModel review: On demand only/);
-assert.doesNotMatch(
+assert.equal(
   retainedStatus.message.content,
-  /Loaded plugin:|Generation ID:|Generation digest:|WATCHDOG|Advisor guidance:/,
+  [
+    "Verifier status",
+    "Mode: Manual",
+    "Tier: Balanced",
+    "After edits: Off",
+    "Run now: /verifier run",
+    "Model review: On demand only",
+    "Details: /verifier status --details",
+  ].join("\n"),
 );
 assert.ok(retainedStatus.message.content.split("\n").every((line) => line.length <= 80));
 assert.equal(registrations.notices.length, 0);
@@ -550,26 +555,25 @@ assert.match(
   /^Active verifier generation selected for new runs:\nCoordinator version: /,
 );
 
-const commandOnlyAgentDir = join(registryRoot, "agent");
-const commandOnlyRoster = join(commandOnlyAgentDir, "WATCHDOG.yml");
+const manualAgentDir = join(registryRoot, "agent");
+const manualRoster = join(manualAgentDir, "WATCHDOG.yml");
 const independentAdvisor = "advisors:\n  - name: learner\n";
-await mkdir(commandOnlyAgentDir, { mode: 0o700 });
-await writeFile(commandOnlyRoster, independentAdvisor);
-const commandOnlyCtx = {
+await mkdir(manualAgentDir, { mode: 0o700 });
+await writeFile(manualRoster, independentAdvisor);
+const manualCtx = {
   ...ctx,
   cwd: repo,
-  agentDir: commandOnlyAgentDir,
+  agentDir: manualAgentDir,
 };
-await verifier.handler("mode command-only", commandOnlyCtx);
-assert.match(registrations.notices.at(-1).message, /command-only/);
-assert.match(registrations.notices.at(-1).message, /Applies across this profile from the next turn/);
-assert.equal(await readFile(commandOnlyRoster, "utf8"), independentAdvisor);
+await verifier.handler("mode manual", manualCtx);
+assert.match(registrations.notices.at(-1).message, /^Verifier mode: manual\nVerifier tier: balanced\b/);
+assert.equal(await readFile(manualRoster, "utf8"), independentAdvisor);
 
 const advisorRegistrations = [];
 let manualVerifier;
 await verifierPlugin({
   ...pi,
-  pi: { getAgentDir: () => commandOnlyAgentDir },
+  pi: { getAgentDir: () => manualAgentDir },
   on(event) {
     advisorRegistrations.push(event);
   },
@@ -587,22 +591,22 @@ await verifierPlugin({
   },
 });
 assert.ok(!advisorRegistrations.some((event) => event.startsWith("advisor")));
-assert.equal(await readFile(commandOnlyRoster, "utf8"), independentAdvisor);
+assert.equal(await readFile(manualRoster, "utf8"), independentAdvisor);
 
 assert.deepEqual(
-  manualVerifier.getArgumentCompletions("mode c").map((item) => item.value),
-  ["mode command-only"],
+  manualVerifier.getArgumentCompletions("mode m").map((item) => item.value),
+  ["mode manual"],
 );
-assert.equal(manualVerifier.getArgumentCompletions("mode command-only "), null);
+assert.equal(manualVerifier.getArgumentCompletions("mode manual "), null);
 assert.deepEqual(manualVerifier.getArgumentCompletions("wa"), []);
 
-await manualVerifier.handler("status", commandOnlyCtx);
-const commandOnlyStatus = registrations.messages.at(-1);
-assert.equal(commandOnlyStatus.options.triggerTurn, false);
-assert.match(commandOnlyStatus.message.content, /After edits: Off/);
-assert.doesNotMatch(commandOnlyStatus.message.content, /incomplete|Advisor activity|Advisor guidance/);
+await manualVerifier.handler("status", manualCtx);
+const manualStatus = registrations.messages.at(-1);
+assert.equal(manualStatus.options.triggerTurn, false);
+assert.match(manualStatus.message.content, /Mode: Manual\nTier: Balanced\nAfter edits: Off/);
+assert.doesNotMatch(manualStatus.message.content, /incomplete|Advisor activity|Advisor guidance/);
 
-await manualVerifier.handler("run publisher-registry:check --tier budget", commandOnlyCtx);
+await manualVerifier.handler("run publisher-registry:check --tier budget", manualCtx);
 assert.match(registrations.notices.at(-1).message, /✓ PASS [^\n]*\(publisher-registry:check\)/);
 
 await Promise.all([

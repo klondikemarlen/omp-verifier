@@ -1,39 +1,19 @@
 import { formatRunTimings, formatVerificationResults } from "#root/omp-plugin/reporters.js";
-import { legacyModeNotice, modelReviewConsent, projectToolsConsent } from "#root/omp-plugin/verifier-mode.js";
+import { legacyModeNotice, projectToolsConsent } from "#root/omp-plugin/verifier-mode.js";
 import packageManifest from "../package.json" with { type: "json" };
 
 export function formatVerifierStatus(status, { automaticChecks, details = false }) {
-  const { mode, modeError, generation, legacyCheckoutMode, manualTier, automaticTier, modelReview } = status;
-  const lines = [];
-  const automaticLabel = automaticTier === "balanced" ? "Balanced" : "Budget";
+  const { mode, tier, settingsError, generation, legacyCheckoutMode, modelReview } = status;
+  const lines = [
+    `Mode: ${settingLabel(mode)}`,
+    `Tier: ${settingLabel(tier)}`,
+    `After edits: ${afterEditsLabel(automaticChecks, tier)}`,
+    "Run now: /verifier run",
+    `Model review: ${modelReviewLabel(mode, tier, modelReview, automaticChecks)}`,
+  ];
 
-  if (automaticChecks === "enabled") {
-    lines.push(
-      `After edits: ${automaticLabel} · ${automaticTier === "balanced" ? "format, lint, and file checks" : "format and lint"}`,
-    );
-  } else if (automaticChecks === "unsupported-session") {
-    lines.push(`After edits: Off here (${automaticLabel} needs an interactive OMP session)`);
-  } else if (automaticChecks === "no-checkout") {
-    lines.push(`After edits: Off here (${automaticLabel} needs a Git checkout)`);
-  } else if (automaticChecks === "unresolved") {
-    lines.push(`After edits: Unavailable here (could not resolve the Git checkout)`);
-  } else {
-    lines.push("After edits: Off");
-  }
-  const manualLabel = manualTier ? manualTier[0].toUpperCase() + manualTier.slice(1) : "tier unavailable";
-  lines.push(`Run now: /verifier run · ${manualLabel}`);
-  if (automaticChecks === "enabled" && automaticTier === "balanced") {
-    lines.push(
-      modelReview
-        ? "Model review: After edits · up to one eligible low-cost check"
-        : `Model review: On demand · enable with ${modelReviewConsent}`,
-    );
-  } else {
-    lines.push("Model review: On demand only");
-  }
-
-  if (modeError) {
-    lines.push("Saved mode unreadable. Use /verifier mode command-only.");
+  if (settingsError) {
+    lines.push("Saved settings unreadable. Try /verifier mode manual or /verifier tier balanced.");
   } else if (legacyCheckoutMode) {
     lines.push(legacyModeNotice, `To opt in globally: /verifier mode automatic ${projectToolsConsent}`);
   }
@@ -44,9 +24,9 @@ export function formatVerifierStatus(status, { automaticChecks, details = false 
     return { title: "Verifier status", lines };
   }
 
-  lines.push(`Profile mode: ${mode ?? "Unavailable"}`, `Loaded plugin: ${packageManifest.version}`);
-  if (modeError) {
-    lines.push(`Mode error details: ${modeError.message}`);
+  lines.push(`Loaded plugin: ${packageManifest.version}`);
+  if (settingsError) {
+    lines.push(`Settings error details: ${settingsError.message}`);
   }
   if (generation.value) {
     lines.push(...generationIdentity(generation.value));
@@ -55,6 +35,36 @@ export function formatVerifierStatus(status, { automaticChecks, details = false 
   }
 
   return { title: "Verifier status details", lines };
+}
+
+function settingLabel(value) {
+  if (!value) return "Unavailable";
+
+  return value[0].toUpperCase() + value.slice(1);
+}
+
+function afterEditsLabel(automaticChecks, tier) {
+  switch (automaticChecks) {
+    case "enabled":
+      if (tier === "balanced") return "Format, lint, and file checks";
+      return "Format and lint";
+    case "unsupported-session":
+      return "Off here (needs an interactive OMP session)";
+    case "no-checkout":
+      return "Off here (needs a Git checkout)";
+    case "unresolved":
+      return "Unavailable here (could not resolve the Git checkout)";
+    default:
+      return "Off";
+  }
+}
+
+function modelReviewLabel(mode, tier, modelReview, automaticChecks) {
+  if (mode !== "automatic" || tier !== "balanced") return "On demand only";
+  if (!modelReview) return "On demand · after-edit sharing not enabled";
+  if (automaticChecks !== "enabled") return "After-edit sharing allowed · on demand here";
+
+  return "After edits · up to one eligible low-cost check";
 }
 
 export function formatSlashChecks({ checks, blockedResults }) {

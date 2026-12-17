@@ -1,4 +1,4 @@
-import { manualTiers } from "#root/omp-plugin/manual-tier.js";
+import { verifierTiers } from "#root/omp-plugin/verifier-mode.js";
 
 const RULE_ID = /^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$/;
 const runOptions = ["--rule", "--worktree", "--tier", "--fresh", "--model", "--failures-only", "--help"];
@@ -53,12 +53,12 @@ export function completeSlashRunArguments(input) {
   const before = `run${input.slice(0, completionStart)}`;
   const complete = (value, label = value) => ({ value: `${before}${value}`, label });
   if (awaitingValue === "--tier") {
-    return manualTiers.filter((tier) => tier.startsWith(optionPrefix)).map((tier) => complete(tier));
+    return verifierTiers.filter((tier) => tier.startsWith(optionPrefix)).map((tier) => complete(tier));
   }
   if (awaitingValue) return null;
   if (!completedOptions.has("--tier") && optionPrefix.startsWith("--tier=")) {
     const tierPrefix = optionPrefix.slice("--tier=".length);
-    return manualTiers.filter((tier) => tier.startsWith(tierPrefix)).map((tier) => complete(`--tier=${tier}`, tier));
+    return verifierTiers.filter((tier) => tier.startsWith(tierPrefix)).map((tier) => complete(`--tier=${tier}`, tier));
   }
 
   const options = [];
