@@ -476,7 +476,7 @@ console.log(JSON.stringify({ status: "PASS", summary: "Completed the slow check.
 
   const extendedSelections = [
     ["verify", "publisher:slow", "--tier", "quality"],
-    ["verify", "--tier", "quality"],
+    ["run", "latest", "--tier", "quality"],
     ["automatic", "source.js"],
     scope,
     [...scope, "--request", request.handle, "--full"],
@@ -489,7 +489,8 @@ console.log(JSON.stringify({ status: "PASS", summary: "Completed the slow check.
   }
 });
 
-test("a manual hint in a mixed manifest changes only optional routine selection for that check", async (t) => {
+test("when a mixed manifest marks one rule manual, only its optional tip paths are deferred", async (t) => {
+  // Arrange
   const id = "publisher:manual";
   const { project, provider, run, intent } = await fixture(t, {
     optionalExecutionScope: "changed-lines",
@@ -524,13 +525,16 @@ console.log(JSON.stringify({ status: "FAIL", summary: "Manual finding", evidence
   commitSources(project, "Change both paths", ["source.js", "required.js"]);
   const request = await intent("Review the published tip.");
 
-  const catalog = JSON.parse(run("checks").stdout).checks;
-  assert.equal(catalog.find((check) => check.id === id).recommendedUse, "manual");
-  assert.equal(catalog.find((check) => check.id === "publisher:optional").recommendedUse, undefined);
-
   const automatic = ["automatic", "--request", request.handle, "--base", base];
+
+  // Act
+  const catalog = JSON.parse(run("checks").stdout).checks;
   const tip = JSON.parse(run(...automatic).stdout);
   const [deferred, required] = tip.filter((check) => check.id === id);
+
+  // Assert
+  assert.equal(catalog.find((check) => check.id === id).recommendedUse, "manual");
+  assert.equal(catalog.find((check) => check.id === "publisher:optional").recommendedUse, undefined);
   assert.equal(deferred.status, "SUPPRESSED");
   assert.deepEqual(
     deferred.matches.map((match) => match.path),
@@ -542,9 +546,9 @@ console.log(JSON.stringify({ status: "FAIL", summary: "Manual finding", evidence
 
   for (const args of [
     ["verify", id],
-    ["verify", "--tier", "budget"],
+    ["run", "latest", "--tier", "budget"],
     ["verify", id, "--tier", "balanced"],
-    ["verify", "--tier", "quality"],
+    ["run", "latest", "--tier", "quality"],
     [...automatic, "--full"],
     [...automatic, "--final-review"],
   ]) {

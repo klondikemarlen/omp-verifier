@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.75.0 - 2026-12-17
+
+- Use `verifier run` or `/verifier run` to check uncommitted changes first and the latest commit otherwise. Choose `latest`, a commit hash, or a file explicitly, and narrow the run with `--rule`.
+
 ## 1.74.0 - 2026-12-17
 
 - Default on-demand verification to the latest commit without requiring a pull request. Use `--worktree` for drafts.

@@ -6,6 +6,7 @@ import { addAssessmentOptions, reportSelectedChecks } from "#root/bin/one-shot-a
 import { addRequestOption, resolveVerificationInvocation } from "#root/bin/request-invocation.js";
 import { formatRunTimings, formatVerificationInventory } from "#root/omp-plugin/reporters.js";
 import { explainReviewWait, formatReviewWait } from "#root/omp-plugin/review-wait-report.js";
+import { isVerificationRuleId } from "#root/omp-plugin/manual-run-arguments.js";
 import { manualTierCommand, manualTiers, readManualTier } from "#root/omp-plugin/manual-tier.js";
 import { verifyProjectLint } from "#root/omp-plugin/project-lint.js";
 import { verifyResourceCloseout } from "#root/omp-plugin/resource-closeout.js";
@@ -15,6 +16,7 @@ import {
   timeVerificationRun,
   verificationCancellationSignal,
 } from "#root/omp-plugin/run-timings.js";
+import { withRunTarget } from "#root/omp-plugin/run-target.js";
 import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
 import { formatRuleAttemptReport, readRuleAttemptReport } from "#root/omp-plugin/rule-attempt-report.js";
 import { validateSourceByteLimit } from "#root/omp-plugin/semantic-context.js";
@@ -80,18 +82,18 @@ export function registerVerificationCommands(program) {
       process.stdout.write(`${await manualTierCommand(value === undefined ? [] : [value])}\n`);
     });
 
+  const run = program
+    .command("run [target...]")
+    .usage("[latest|hash|file] [options]")
+    .description("Verify worktree changes, the latest commit, an exact commit hash, or one file")
+    .option("--rule <provider:id>", "select one verification rule for the target", parseRunRule)
+    .addHelpText("after", "\nWithout a target, verify draft changes if present, otherwise the latest commit.");
+  addManualVerificationOptions(run).action(runChecks);
+
   const verify = program
     .command("verify [check-id...]")
-    .description("Verify the latest commit, or explicitly select named checks (default tier: balanced)")
-    .option("--worktree", "check worktree changes instead of the latest commit")
-    .addOption(new Option("--tier <tier>", "override the manual verification tier for this run").choices(manualTiers))
-    .option("--fresh", freshDescription)
-    .option("--max-source-bytes <bytes>", "source capture budget (16000–256000)", parseSourceByteLimit);
-  addAssessmentOptions(verify);
-  addRequestOption(verify);
-  addReportingOptions(verify, {
-    failuresOnly: true,
-  }).action(verifyChecks);
+    .description("Verify draft changes or the latest commit, or explicitly run named checks");
+  addManualVerificationOptions(verify).action(verifyChecks);
 
   const lint = program
     .command("lint <changed-path...>")
@@ -132,6 +134,23 @@ export function registerVerificationCommands(program) {
   addReportingOptions(automatic, {
     failuresOnly: true,
   }).action(verifyAutomatic);
+}
+
+function addManualVerificationOptions(command) {
+  command
+    .option("--worktree", "check worktree changes rather than selecting a commit")
+    .addOption(new Option("--tier <tier>", "override the manual verification tier for this run").choices(manualTiers))
+    .option("--fresh", freshDescription)
+    .option("--max-source-bytes <bytes>", "source capture budget (16000–256000)", parseSourceByteLimit);
+  addAssessmentOptions(command);
+  addRequestOption(command);
+  return addReportingOptions(command, { failuresOnly: true });
+}
+
+function parseRunRule(value, previous) {
+  if (previous !== undefined) throw new InvalidArgumentError("Specify --rule only once");
+  if (!isVerificationRuleId(value)) throw new InvalidArgumentError("Use --rule=provider:id with lowercase identifiers");
+  return value;
 }
 
 async function showTimings(options) {
@@ -209,14 +228,37 @@ function runRestartableCommand(command, scope, options, execute, progress) {
   return timeVerificationRun(cwd, command, run, progress);
 }
 
-async function verifyChecks(ids, options) {
+function runChecks(selectors, options) {
+  // Existing /verifier run invocations can still name one or more checks positionally.
+  if (selectors.length > 0 && selectors.every(isVerificationRuleId)) {
+    if (options.rule !== undefined) throw new Error("Use positional check IDs or --rule, not both");
+    return verifyChecks(selectors, options);
+  }
+
+  if (selectors.length > 1) throw new Error("Run accepts one target: latest, a commit hash, or a quoted file path");
+  const [target] = selectors;
+  if (target === "") throw new Error("Run target cannot be empty");
+  if (target !== undefined && options.worktree) throw new Error("--worktree cannot be combined with a run target");
+
+  const ids = options.rule ? [options.rule] : [];
+  return reportManualVerification(ids, options, { targeted: true, target, allApplicable: true });
+}
+
+function verifyChecks(ids, options) {
+  const targeted = ids.length === 0 && !options.worktree;
+  return reportManualVerification(ids, options, { targeted });
+}
+
+async function reportManualVerification(ids, options, { targeted, target, allApplicable }) {
   const startedAt = performance.now();
   if (options.handoff && !options.model) throw new Error("--handoff requires --model");
   const tier = options.tier ?? (await readManualTier());
   if (tier === "budget" && options.model) throw new Error("Budget verification cannot use --model");
   if (tier === "balanced") {
     if (ids.length > 1) throw new Error("Balanced verification accepts at most one named check");
-    if (ids.length === 0 && options.model) throw new Error("Balanced verification requires a named check with --model");
+    if (ids.length === 0 && options.model && !allApplicable) {
+      throw new Error("Balanced verification requires a named check with --model");
+    }
   }
 
   const maxSourceBytes = options.maxSourceBytes ?? (tier === "quality" ? 64_000 : undefined);
@@ -231,31 +273,33 @@ async function verifyChecks(ids, options) {
     return;
   }
 
-  const cwd = process.cwd();
-  const latestCommit = ids.length === 0 && !options.worktree;
-  const scope = {
-    ids,
-    tier,
-    latestCommit,
-    worktreeOnly: options.worktree,
-    maxSourceBytes,
-    request: options.request,
-    waiver,
-  };
-  const results = await runRestartableCommand("verify", scope, options, () =>
-    runInstalledVerificationChecks({
-      cwd,
+  async function execute(cwd, resolvedTarget) {
+    const selection = {
+      targeted,
+      target: resolvedTarget,
       ids,
+      worktreeOnly: options.worktree,
       tier,
+      allApplicable,
+      model: options.model,
       maxSourceBytes,
       waiver,
-      reportLabels: onDemandReport?.labels,
-      latestCommit,
-      worktreeOnly: options.worktree,
-      fresh: options.fresh,
-    }),
-  );
-  await reportSelectedChecks(results, reportOptions, waiver);
+    };
+    const scope = { ...selection, request: options.request };
+    const results = await runRestartableCommand("verify", scope, options, () =>
+      runInstalledVerificationChecks({
+        cwd,
+        ...selection,
+        reportLabels: onDemandReport?.labels,
+        fresh: options.fresh,
+      }),
+    );
+    await reportSelectedChecks(results, { ...reportOptions, cwd }, waiver);
+  }
+
+  if (targeted) return withRunTarget(process.cwd(), target, execute);
+
+  return execute(process.cwd());
 }
 
 async function lintPaths(paths, options) {

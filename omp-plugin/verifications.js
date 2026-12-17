@@ -14,6 +14,7 @@ import {
   projectPath,
 } from "#root/omp-plugin/verification-catalog.js";
 import { captureDeliveryScope } from "#root/omp-plugin/delivery-scope.js";
+import { selectedFile } from "#root/omp-plugin/run-target.js";
 import { readViewedPaths } from "#root/omp-plugin/github-viewed-paths.js";
 import { cleanPullRequestPaths, confirmFreshReviewerTarget } from "#root/omp-plugin/fresh-reviewer-target.js";
 import { deliveryFindingEligibility, verificationScope } from "#root/omp-plugin/finding-scope.js";
@@ -548,12 +549,28 @@ export async function runInstalledVerificationChecks({
   waiver,
   tier,
   reportLabels,
-  latestCommit = false,
+  targeted,
+  target,
+  model,
+  allApplicable,
   worktreeOnly,
   fresh,
 }) {
-  if (latestCommit) {
-    return runLatestCommitChecks({ cwd, packageDirectory, maxSourceBytes, waiver, tier, reportLabels, fresh });
+  if (targeted) {
+    return runTargetChecks({
+      cwd,
+      packageDirectory,
+      maxSourceBytes,
+      waiver,
+      tier,
+      reportLabels,
+      fresh,
+      target,
+      model,
+      rule: ids[0],
+      allApplicable,
+      worktreeOnly,
+    });
   }
   const { checks, blockedResults } = await discoverVerificationChecks({ packageDirectory });
   if (reportLabels) {
@@ -569,23 +586,47 @@ export async function runInstalledVerificationChecks({
   return reportWaivedGate(results, waiver);
 }
 
-async function runLatestCommitChecks({ cwd, packageDirectory, maxSourceBytes, waiver, tier, reportLabels, fresh }) {
-  const { repositoryRoot, error } = await projectRepositoryRoot(cwd);
-  const id = "verifier:commit";
-  const unavailable = (evidence) => ({
-    ...blocked(id, "Could not verify the latest commit", evidence),
-    nextCheck: "Use --worktree to check uncommitted files explicitly.",
-  });
-  if (error) return [unavailable(error)];
-
-  let delivery;
-  try {
-    delivery = await captureDeliveryScope({ repositoryRoot, baseRef: "HEAD", reviewScope: "commit" });
-  } catch (error) {
-    return [unavailable(error.message)];
+async function resolveRunScope(cwd, target, worktreeOnly) {
+  if (target === undefined) {
+    const workspace = await changedProjectPaths(cwd);
+    if (workspace.error) throw new Error(workspace.error);
+    if (workspace.paths.length || worktreeOnly) {
+      return { repositoryRoot: workspace.repositoryRoot, changedPaths: workspace.paths, renames: workspace.renames };
+    }
   }
+  const { repositoryRoot, error } = await projectRepositoryRoot(cwd);
+  if (error) throw new Error(error);
+  if (typeof target === "string") {
+    return { repositoryRoot, changedPaths: [await selectedFile(repositoryRoot, cwd, target)] };
+  }
+  const delivery = await captureDeliveryScope({ repositoryRoot, baseRef: "HEAD", reviewScope: "commit" });
+  if (target?.commit && target.commit !== delivery.headCommit)
+    throw new Error("The selected commit changed before verification");
+  return { repositoryRoot, changedPaths: delivery.changedPaths, delivery };
+}
 
-  const { changedPaths, deletedPaths, headCommit } = delivery;
+async function runTargetChecks({
+  cwd,
+  packageDirectory,
+  maxSourceBytes,
+  waiver,
+  tier,
+  reportLabels,
+  fresh,
+  target,
+  model,
+  rule,
+  allApplicable,
+  worktreeOnly,
+}) {
+  let source;
+  try {
+    source = await resolveRunScope(cwd, target, worktreeOnly);
+  } catch (error) {
+    return [blocked("verifier:target", "Could not resolve verification target", error.message)];
+  }
+  const { repositoryRoot, changedPaths, delivery, renames } = source;
+  const { deletedPaths = [], headCommit } = delivery ?? {};
   const {
     selections,
     results: discoveryResults,
@@ -595,7 +636,9 @@ async function runLatestCommitChecks({ cwd, packageDirectory, maxSourceBytes, wa
     changedPaths,
     packageDirectory,
     includePathlessFileChecks: true,
+    rule,
   });
+
   const results = await Promise.all(
     selections.map(async ({ check, matches, skippedResults, hasRequiredMatch }) => {
       reportLabels?.set(check.id, check.label);
@@ -610,24 +653,38 @@ async function runLatestCommitChecks({ cwd, packageDirectory, maxSourceBytes, wa
       );
       if (!hunkScoped) scope.mode = "changed-files";
       if (check.id === waiver?.id) return [{ ...waivedVerificationResult(waiver), scope }];
-      if (!hunkScoped && check.executionScope !== "changed-files") {
+      if (delivery && !hunkScoped && check.executionScope !== "changed-files") {
         const summary = "Provider has not declared changed-file or changed-line execution";
         return [
           ...skippedResults,
           { id: check.id, status: hasRequiredMatch ? "BLOCKED" : "SUPPRESSED", summary, scope },
         ];
       }
-      if (!hasRequiredMatch && (!withinManualTier(check, tier) || (tier === "balanced" && check.mode === "agentic"))) {
+      const deferred = tier === "balanced" && check.mode === "agentic" && !rule && !allApplicable;
+      if (!hasRequiredMatch && (!withinManualTier(check, tier) || deferred)) {
         return [
           ...skippedResults,
           { id: check.id, status: "SUPPRESSED", summary: `Not run at the ${tier} manual tier`, scope },
+        ];
+      }
+      if (target?.isolated && check.mode === "agentic" && !model) {
+        return [
+          ...skippedResults,
+          {
+            ...blocked(
+              check.id,
+              "A temporary checkout cannot retain a pending review",
+              "Pass --model provider/model or run from a clean checkout of the selected commit.",
+            ),
+            scope,
+          },
         ];
       }
       try {
         const executableScope =
           check.mode === "agentic"
             ? undefined
-            : { scope, freshness: await captureVerificationFreshness(scope, { delivery }) };
+            : { scope, freshness: await captureVerificationFreshness(scope, { delivery, renames }) };
         const result = await runVerificationCheckWithRoot(
           check,
           repositoryRoot,
@@ -635,7 +692,7 @@ async function runLatestCommitChecks({ cwd, packageDirectory, maxSourceBytes, wa
           repositoryRoot,
           maxSourceBytes,
           {
-            automaticScope: hunkScoped ? { delivery, packageDirectory: selectedDirectory } : undefined,
+            automaticScope: delivery && hunkScoped ? { delivery, packageDirectory: selectedDirectory } : undefined,
             executableScope,
             commitFiles: true,
             hardTimeout: tier !== "quality" && !hasRequiredMatch,
@@ -647,16 +704,16 @@ async function runLatestCommitChecks({ cwd, packageDirectory, maxSourceBytes, wa
       } catch (error) {
         if (error instanceof ObsoleteVerificationSource)
           return [...skippedResults, obsoleteVerificationResult(check.id)];
-        return [...skippedResults, { ...blocked(check.id, "Could not verify committed inputs", error.message), scope }];
+        return [...skippedResults, { ...blocked(check.id, "Could not verify selected inputs", error.message), scope }];
       }
     }),
   );
   const reported = [...discoveryResults, ...results.flat()];
   if (!reported.length) {
     reported.push({
-      id,
+      id: rule ?? (delivery ? "verifier:commit" : "verifier:target"),
       status: "N/A",
-      summary: `No checks applied to commit ${headCommit}`,
+      summary: delivery ? `No checks applied to commit ${headCommit}` : "No checks applied to the selected files",
       scope: verificationScope(repositoryRoot, changedPaths, delivery, "provider-owned"),
     });
   }

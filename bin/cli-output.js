@@ -21,6 +21,7 @@ export async function writeResults(
     pageIndex = 0,
     review = false,
     inlineReviewPage = true,
+    cwd = process.cwd(),
     onDemandReport,
   } = {},
 ) {
@@ -80,7 +81,6 @@ export async function writeResults(
       });
     });
     if (reviewPage && reported[0].status === "PENDING") {
-      const cwd = process.cwd();
       await recordSemanticReviewPage({
         cwd,
         page: reviewPage,

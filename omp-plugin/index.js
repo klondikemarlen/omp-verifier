@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import {
@@ -9,8 +10,9 @@ import {
 import createVerifierCommandUsage from "#root/omp-plugin/create-verifier-command-usage.js";
 import { formatSemanticDiagnostics } from "#root/omp-plugin/format-semantic-diagnostics.js";
 import { collectGlobalVerifierStatus, installGlobalVerifier } from "#root/omp-plugin/global-verifier.js";
+import { completeSlashRunArguments, splitSlashRunArguments } from "#root/omp-plugin/manual-run-arguments.js";
 import { manualTierCommand, manualTiers } from "#root/omp-plugin/manual-tier.js";
-import { formatOnDemandReport, formatVerificationResults } from "#root/omp-plugin/reporters.js";
+import { formatVerificationResults } from "#root/omp-plugin/reporters.js";
 import { registerAutomaticReport } from "#root/omp-plugin/show-automatic-report.js";
 import {
   registerVerifierStatusReport,
@@ -24,8 +26,6 @@ import {
   formatVerifierStatus,
 } from "#root/omp-plugin/slash-command-reports.js";
 import { discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";
-import { timeVerificationRun } from "#root/omp-plugin/run-timings.js";
-import { runInstalledVerificationChecks } from "#root/omp-plugin/verifications.js";
 import {
   automaticTiers,
   modelReviewConsent,
@@ -38,7 +38,7 @@ import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
 const STATUS_USAGE = "/verifier status [<request>|--details|--usage]";
 const SUBCOMMANDS = [
   { name: "status", description: "Show what verification applies here" },
-  { name: "run", description: "Verify the latest commit or run named checks" },
+  { name: "run", description: "Verify draft changes, a commit, or one file" },
   { name: "checks", description: "List available checks" },
   { name: "mode", description: "Choose when verification runs" },
   { name: "tier", description: "Choose how much manual verification runs" },
@@ -65,23 +65,28 @@ const preferenceValues = {
 };
 const commandUsage = createVerifierCommandUsage(SUBCOMMANDS.map((command) => command.name));
 const execute = promisify(execFile);
+const bundledCli = fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
 
-function executeRuntimeCommand(agentDir, cwd, args) {
-  const paths = runtimePaths(agentDir);
-  return execute("node", [paths.launcher, ...args], {
+function executeRuntimeCommand(agentDir, cwd, args, packageDirectory) {
+  const entry = packageDirectory ? bundledCli : runtimePaths(agentDir).launcher;
+  return execute("node", [entry, ...args], {
     cwd,
-    env: { ...process.env, PI_CODING_AGENT_DIR: agentDir },
+    env: {
+      ...process.env,
+      PI_CODING_AGENT_DIR: agentDir,
+      ...(packageDirectory && { OMP_VERIFIER_PACKAGE_DIRECTORY: packageDirectory }),
+    },
     timeout: 600_000,
     maxBuffer: 1_000_000,
   });
 }
 
-async function runtimeCommand(agentDir, cwd, args) {
+async function runtimeCommand(agentDir, cwd, args, packageDirectory) {
   try {
-    const { stdout } = await executeRuntimeCommand(agentDir, cwd, args);
+    const { stdout } = await executeRuntimeCommand(agentDir, cwd, args, packageDirectory);
     return { output: stdout.trimEnd(), level: "info", hasResult: true };
   } catch (error) {
-    if (args[0] === "verify" && ["SIGINT", "SIGTERM"].includes(error.signal)) {
+    if (args[0] === "run" && ["SIGINT", "SIGTERM"].includes(error.signal)) {
       return {
         output: `Verification interrupted by ${error.signal}.\nNext: Rerun the same /verifier run command.`,
         level: "warning",
@@ -140,21 +145,20 @@ function verificationReport(output, args) {
   return "No verification checks applied. No verdict was recorded.";
 }
 
-async function buildVerification(cwd, ids, packageDirectory) {
-  const startedAt = performance.now();
-  const labels = new Map();
-  const results = await timeVerificationRun(cwd, "verify", () =>
-    runInstalledVerificationChecks({
-      cwd,
-      ids: ids.filter((id) => id !== "--worktree"),
-      latestCommit: ids.length === 0,
-      worktreeOnly: ids.includes("--worktree"),
-      ...(ids.length === 0 ? { tier: "balanced" } : {}),
-      packageDirectory,
-      reportLabels: labels,
-    }),
-  );
-  return formatOnDemandReport(results, { labels, durationMs: Math.round(performance.now() - startedAt) });
+async function runVerification(input, cwd, agentDir, ctx) {
+  let args;
+  try {
+    args = splitSlashRunArguments(input);
+  } catch (error) {
+    return ctx.ui.notify(`${error.message}. Quote the full file path and retry.`, "error");
+  }
+
+  const separator = args.indexOf("--");
+  const optionEnd = separator === -1 ? args.length : separator;
+  args.splice(optionEnd, 0, "--reporter", "text");
+  const result = await runtimeCommand(agentDir, cwd, ["run", ...args], ctx.verificationPackageDirectory);
+  const output = result.output.replace(/^Usage: omp-verifier run\b/m, "Usage: /verifier run");
+  return ctx.ui.notify(verificationReport(output, args), result.level);
 }
 
 async function showDemo(ctx) {
@@ -252,6 +256,10 @@ async function showDemo(ctx) {
 }
 
 function completeSubcommands(argumentPrefix, commands) {
+  if (/^run\s/.test(argumentPrefix)) {
+    return completeSlashRunArguments(argumentPrefix.slice("run".length));
+  }
+
   const modelConsent = argumentPrefix.match(/^mode\s+automatic\s+--allow-project-tools\s+--tier\s+balanced\s+(\S*)$/);
   if (modelConsent) {
     return modelReviewConsent.startsWith(modelConsent[1])
@@ -326,7 +334,7 @@ export default async function verifierPlugin(pi) {
     description: "Show what verification applies here or run checks now",
     getArgumentCompletions: (prefix) => completeSubcommands(prefix, SUBCOMMANDS),
     handler: async (args, ctx) => {
-      const [submittedAction, ...rest] = args.trim().split(/\s+/).filter(Boolean);
+      const [, submittedAction, actionArguments = ""] = args.match(/^\s*(\S+)([\s\S]*)$/) ?? [];
       const action = submittedAction ?? "status";
       const cwd = ctx.cwd || process.cwd();
       const agentDir = ctx.agentDir || pi.pi.getAgentDir();
@@ -335,6 +343,11 @@ export default async function verifierPlugin(pi) {
         invocationRecorded = await commandUsage.record(agentDir, submittedAction);
       }
 
+      if (action === "run") {
+        return runVerification(actionArguments, cwd, agentDir, ctx);
+      }
+
+      const rest = actionArguments.trim().split(/\s+/).filter(Boolean);
       if (action === "status" && rest.length === 1 && rest[0] === "--usage") {
         const report = await commandUsage.report(agentDir, { invocationRecorded });
         return showVerifierStatusReport(pi, ctx, report);
@@ -343,7 +356,7 @@ export default async function verifierPlugin(pi) {
       if (action === "status") {
         const details = rest.length === 1 && rest[0] === "--details";
         if (rest.length && !rest[0].startsWith("-")) {
-          const request = args.trim().slice(action.length).trimStart();
+          const request = actionArguments.trim();
           const result = await runtimeCommand(agentDir, cwd, ["diagnostics", request, "--reporter", "text"]);
           return ctx.ui.notify(formatRetainedDiagnosticsOutput(result.output), result.level);
         }
@@ -415,16 +428,6 @@ export default async function verifierPlugin(pi) {
 
       if (action === "demo" && rest.length === 0) {
         return showDemo(ctx);
-      }
-
-      if (action === "run") {
-        if (ctx.verificationPackageDirectory) {
-          const output = await buildVerification(cwd, rest, ctx.verificationPackageDirectory);
-          return ctx.ui.notify(verificationReport(output, rest), "info");
-        }
-
-        const result = await runtimeCommand(agentDir, cwd, ["verify", ...rest, "--reporter", "text"]);
-        return ctx.ui.notify(verificationReport(result.output, rest), result.level);
       }
 
       if (action === "generation") {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -43,7 +44,19 @@ assert.deepEqual(
   verifier.getArgumentCompletions("").map((item) => item.label),
   ["status", "run", "checks", "mode", "tier", "demo"],
 );
-assert.equal(verifier.getArgumentCompletions("run "), null);
+assert.deepEqual(
+  verifier.getArgumentCompletions("run la").map((item) => item.value),
+  ["run latest"],
+);
+assert.deepEqual(
+  verifier.getArgumentCompletions('run "dir with spaces/file.js" --r').map((item) => item.value),
+  ['run "dir with spaces/file.js" --rule='],
+);
+assert.deepEqual(verifier.getArgumentCompletions("run latest la"), []);
+assert.deepEqual(
+  verifier.getArgumentCompletions("run latest --tier=q").map((item) => item.value),
+  ["run latest --tier=quality"],
+);
 
 assert.equal(verifier.getArgumentCompletions("status --det")[0].value, "status --details");
 
@@ -126,7 +139,7 @@ await writeVerificationPackage(
   ],
   {
     "scoped.mjs":
-      'const paths = process.env.OMP_VERIFIER_CHANGED_PATHS || "manual";\nprocess.stdout.write(JSON.stringify({ status: "PASS", summary: "The scoped check passed", evidence: paths }));\n',
+      'const paths = process.env.OMP_VERIFIER_CHANGED_PATHS || "manual";\nprocess.stdout.write(JSON.stringify({ status: "PASS", summary: `Scoped paths: ${paths}`, evidence: paths }));\n',
   },
 );
 await writeVerificationPackage(
@@ -440,13 +453,59 @@ assert.match(checksMessage, /publisher-pass:check — Pass check/);
 assert.match(checksMessage, /BLOCKED publisher-duplicate:check/);
 assert.match(checksMessage, /Run checks: \/verifier run/);
 
-await verifier.handler("run", { ...ctx, cwd: verificationCwd, verificationPackageDirectory });
-assert.match(registrations.notices.at(-1).message, /Could not verify the latest commit/);
-await verifier.handler("run --worktree", { ...ctx, cwd: verificationCwd, verificationPackageDirectory });
-assert.match(registrations.notices.at(-1).message, /– SUPPRESSED [^\n]*\(publisher-pass:check\)/);
+const scopedCheckout = join(registryRoot, "scoped-checkout");
+const committedFile = "tests/committed.js";
+const draftFile = "tests/file with spaces.js";
+const otherDraftFile = "tests/other draft.js";
+await mkdir(join(scopedCheckout, "tests"), { recursive: true });
+await writeFile(join(scopedCheckout, committedFile), "export const committed = 1;\n");
+const git = (...args) => execFileSync("git", args, { cwd: scopedCheckout, encoding: "utf8" }).trim();
+git("init", "--quiet");
+git("add", "--", committedFile);
+git(
+  "-c",
+  "user.name=Fixture",
+  "-c",
+  "user.email=fixture@example.invalid",
+  "-c",
+  "commit.gpgsign=false",
+  "-c",
+  "core.hooksPath=/dev/null",
+  "commit",
+  "-qm",
+  "Fixture commit",
+);
+await writeFile(join(scopedCheckout, draftFile), "export const draft = 2;\n");
+await writeFile(join(scopedCheckout, otherDraftFile), "export const otherDraft = 3;\n");
+git("add", "--", draftFile, otherDraftFile);
+const scopedCtx = { ...ctx, cwd: scopedCheckout, verificationPackageDirectory };
+
+await verifier.handler("run --rule=publisher-scoped:check", scopedCtx);
+assert.match(
+  registrations.notices.at(-1).message,
+  /Scoped paths: \["tests\/file with spaces\.js","tests\/other draft\.js"\]/,
+);
+
+await verifier.handler('run "tests/file with spaces.js" --rule publisher-scoped:check', scopedCtx);
+assert.match(registrations.notices.at(-1).message, /Scoped paths: \["tests\/file with spaces\.js"\]/);
+
+await verifier.handler("run latest --rule=publisher-scoped:check", scopedCtx);
+assert.match(registrations.notices.at(-1).message, /Scoped paths: \["tests\/committed\.js"\]/);
+
+await verifier.handler('run "tests/file with spaces.js', scopedCtx);
+assert.deepEqual(registrations.notices.at(-1), {
+  message: "Unclosed quote in /verifier run arguments. Quote the full file path and retry.",
+  level: "error",
+});
+
+await verifier.handler("run latest --worktree", scopedCtx);
+assert.match(registrations.notices.at(-1).message, /--worktree cannot be combined with a run target/);
+
+await verifier.handler("run --help", scopedCtx);
+assert.match(registrations.notices.at(-1).message, /^Usage: \/verifier run \[latest\|hash\|file\]/);
 
 await verifier.handler(
-  "run publisher-pass:check publisher-pi-only:check publisher-fail:check publisher-missing-entry:check publisher-nonzero:check publisher-invalid:check publisher-symlink:check publisher-timeout:check publisher-duplicate:check",
+  "run publisher-pass:check publisher-pi-only:check publisher-fail:check publisher-missing-entry:check publisher-nonzero:check publisher-invalid:check publisher-symlink:check publisher-timeout:check publisher-duplicate:check --tier quality",
   { ...ctx, cwd: verificationCwd, verificationPackageDirectory },
 );
 const verificationMessage = registrations.notices.at(-1).message;

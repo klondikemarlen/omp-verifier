@@ -140,7 +140,7 @@ Captures and reports are retained locally in the active OMP profile under `verif
 
 ## Manifest Contract
 
-For commit and final PR review, an executable must declare `"executionScope": "changed-lines"`. It promises to check only the ranges delivered in `OMP_VERIFIER_PR_SCOPE` (also when invoking subprocesses), not to check entire files and filter diagnostics afterward. `lineRanges` are head-side lines; `removedLineRanges` are comparison-side lines. Both use inclusive, one-based coordinates. Use `comparisonCommit`, `headCommit` and `renames` to locate the two sources. A file-only or undeclared executable is suppressed if optional and blocked if required. Neither is a pass. These are contracts for trusted providers, not an operating-system sandbox. A direct manual file-scoped audit still accepts `"changed-files"`.
+For PR tip and final review, an executable must declare `"executionScope": "changed-lines"`. It promises to check only the ranges delivered in `OMP_VERIFIER_PR_SCOPE` (also when invoking subprocesses), not to check entire files and filter diagnostics afterward. `lineRanges` are head-side lines; `removedLineRanges` are comparison-side lines. Both use inclusive, one-based coordinates. Use `comparisonCommit`, `headCommit` and `renames` to locate the two sources. A file-only or undeclared executable is suppressed if optional and blocked if required. Neither is a pass. These are contracts for trusted providers, not an operating-system sandbox. A local `run` against a commit also accepts `"changed-files"` for checks such as formatting and lint.
 
 An installed plugin package may declare:
 
@@ -176,17 +176,17 @@ An entry without `mode` is a package-relative `.mjs` module. The verifier execut
 
 “All checks” means all valid checks explicitly declared by installed plugin manifests. It does not mean scanning remote repositories, guessing from tool names, or running package-maintainer `scripts/verify-*.mjs` files. Verification entries are trusted installed code, not a sandbox; the verifier accepts no model-supplied command or executable path.
 
-The public commands are:
+Use `/verifier checks` to list installed checks. Select a target and optionally one exact rule ID with `/verifier run [latest|<commit-hash>|<file>] [--rule=<provider:id>]`. The CLI uses the same arguments with `omp-verifier run`. For example:
 
 ```text
-/verifier checks
-/verifier run
-/verifier run <check-id...>
+/verifier run latest
+/verifier run src/module.js --rule=publisher:check-id
+omp-verifier run src/module.js --rule=publisher:check-id
 ```
 
 Verifier itself declares the project-lint manifest. An isolated package directory without compatible manifests reports no usable checks from `/verifier checks` and `BLOCKED` from `/verifier run`. Installed checks with no applicable work produce no verdict (an empty array in the CLI).
 
-The CLI exposes `checks` and `verify [<check-id>...]` for people and automation. By default, `checks` returns a JSON object with public check metadata (`id`, `label`, `description`, optional `pathTriggers`) and `blockedResults`; it does not execute entries. `verify` returns a result array, shares manual execution with `/verifier run`, and runs only exact requested IDs when supplied. Both commands also support `--reporter text`.
+The CLI also exposes `checks` and `verify [<check-id>...]` for people and automation. By default, `checks` returns a JSON object with public check metadata (`id`, `label`, `description`, optional `pathTriggers`) and `blockedResults`; it does not execute entries. `verify` returns a result array and runs only exact requested IDs when supplied. Both commands also support `--reporter text`.
 
 ## Request Intent and Proof Reuse
 
@@ -401,7 +401,29 @@ JSON result arrays and text use `verifier:project-lint`. Completed project outco
 
 ## Agentic Standards Contract
 
-An entry may instead declare `mode: "agentic"` and a package-relative JSON `contract`, with no dummy executable. The [README declaration](../../README.md#supplied-standards-verification) shows the manifest shape. Contract version 1 requires:
+Publish semantic rules through the installed provider's `package.json`, under `omp.verifications`. For example:
+
+```json
+{
+  "omp": {
+    "verifications": [
+      {
+        "id": "publisher:check-id",
+        "label": "Boundary ownership",
+        "description": "Checks whether a module owns a meaningful responsibility.",
+        "mode": "agentic",
+        "contract": "./verifications/boundary-ownership.json",
+        "pathTriggers": ["src/**/*.js"],
+        "cost": "medium"
+      }
+    ]
+  }
+}
+```
+
+Use a lowercase `namespace:name` ID, a nonempty label and description, and a package-relative `.json` contract. `pathTriggers` is an optional nonempty list of project-relative glob patterns for applicability. Recognized `cost` values are `low`, `medium`, and `high`; recognized `recommendedUse` values are `routine` and `manual`. They are selection metadata, not consent to send evidence. An agentic entry must omit `entry` and `executionScope`; an executable check uses the [manifest contract](#manifest-contract) instead. There is no separate YAML rule format.
+
+The referenced JSON contract uses version 1:
 
 ```json
 {
@@ -419,7 +441,9 @@ An entry may instead declare `mode: "agentic"` and a package-relative JSON `cont
 }
 ```
 
-`standardId` must match the manifest ID. `source` identifies a maintained file and optional Markdown heading fragment inside the installed package. Contract and source paths are checked after realpath resolution; unsupported modes, versions, context types, missing sources, or invalid fragments are BLOCKED with the actual check ID. The provider owns policy and its quality standard/rubric; the runtime does not derive semantic policy from arbitrary prose or metrics.
+`standardId` must match the manifest ID. `source` identifies a maintained file and optional Markdown heading fragment inside the installed package. Contract and source paths are checked after realpath resolution; unsupported modes, versions, context types, missing sources, or invalid fragments are BLOCKED with the actual check ID. `requiredContext` must be nonempty and contain unique values from the four shown above. `rubric` must be nonempty; each item has a lowercase identifier (`a–z`, `0–9`, and hyphens, starting with a letter or digit) and a nonempty `question`. The provider owns policy and its quality standard/rubric; the runtime does not derive semantic policy from arbitrary prose or metrics.
+
+In an explicit file review, the selected file is review source even if Git reports no changes. `changed-code` refers to that selected source; `callers` look for plausible references in bounded project source, `siblings` supply nearby source in the selected file's directory, and `project-guidance` supplies applicable project instructions. Caller discovery is heuristic, not a call graph or proof that no caller exists. Use `review <request-file> --context 'src/sibling.js#L10-L30'` for a known material passage, or `--caller-context 'scripts/runner.js#L1-L30'` for real runtime entrypoint evidence. These selectors do not add finding targets. Findings in unchanged context must identify a cited selected file and explain the regression it introduced; unrelated findings are rejected. Commit and final delivery reviews retain their separate pinned-hunk and supporting-selector limits.
 
 **Versioned terminology migration:** version 1 still requires `gold` in provider contracts, review payloads, and result `standard` objects. It means quality standard; it is not an optional alias. This release changes readable labels and prompting, not that wire protocol. Version 2 with `qualityStandard` is planned, not supported or activated:
 
@@ -429,7 +453,7 @@ An entry may instead declare `mode: "agentic"` and a package-relative JSON `cont
 
 The saved-request protocol uses the coordinator and an explicitly dispatched one-shot reviewer:
 
-1. `automatic` or `verify` normally prepares a fresh request and returns status `PENDING` with `reviewRequest`, both when the review is ready and when recoverable context is still needed. Normal request-intent automatic calls may instead reuse a current accepted result under [Request Intent and Proof Reuse](#request-intent-and-proof-reuse). Successful preparation exits `0`: it supplies review work, not a source verdict or approval. A final `FAIL`/`BLOCKED` result exits `1`. CLI text output with exactly one pending result presents bounded page `0` immediately and records its delivery; mixed results keep separate request handles. JSON remains unchanged for requests not enrolled in text paging.
+1. `run`, `automatic`, or `verify` can prepare a semantic request and return status `PENDING` with `reviewRequest`, both when the review is ready and when recoverable context is still needed. Normal request-intent automatic calls may instead reuse a current accepted result under [Request Intent and Proof Reuse](#request-intent-and-proof-reuse). Successful preparation exits `0`: it supplies review work, not a source verdict or approval. A final `FAIL`/`BLOCKED` result exits `1`. CLI text output with exactly one pending result presents bounded page `0` immediately and records its delivery; mixed results keep separate request handles. JSON remains unchanged for requests not enrolled in text paging.
 2. `review <request-file>` returns current captured evidence, scope, provider source, quality standard, and rubric as a full pretty-printed JSON export. Provider source `text` is an array of original lines, while project-record `content` maps original one-based line numbers to exact source text. Use those keys in citations rather than counting JSON entries. `review ... --reporter text [--page <index>]` exposes bounded JSON fragments for model/human inspection, starting at page `0`. The first bounded text presentation enrolls that request; each valid served page records the request path/ID, canonical text-view fingerprint, index, and count. An enrolled request may be evaluated only after every page has been served. If any index is missing, `evaluate` ignores its draft assessment and remains `PENDING`, returning `reviewProgress.nextPage` (the first missing index) and `missingPages`; the CLI text response presents and records that next page immediately. The advisor must inspect every page before judging the full scope: page calls and metadata are delivery/accounting, not proof of comprehension or evidence of scope. Metadata such as matches, evaluation, or review progress does not change the canonical evidence view used for page accounting. JSON-only/API consumers that have not enrolled retain their existing behavior, but switching to JSON after text enrollment cannot bypass the outstanding pages. Page delivery neither renews nor consumes the request.
    `review ... --reporter text --context <project-relative-path>` captures targeted additional files and supersedes the earlier request ID. For a bounded chunk, use a shell-quoted selector such as `--context 'api/tests/README.md#L130-L150'`; repeated selectors retain separate chunks of the same file. Ranged selectors replace a prior whole-file request for that path. Recovery starts on page `0`; read later pages from the renewed path without context options. Invalid page arguments are rejected before recovery can renew a request. Paging does not relax capture, freshness, citations, or the rubric, and does not combine independent per-page verdicts.
    Display lines wrap at 600 UTF-8 bytes, with a backslash at each inserted line break so column limits do not hide source. Remove each backslash-newline continuation without inserting a newline to reconstruct the JSON fragment or execute a page footer's literal `Next command`. Ordinary JSON line breaks remain. Byte offsets address the unwrapped JSON view, and content keys remain original source line numbers. The formatted page budget includes wrapping overhead. Full JSON export does not add display continuations.

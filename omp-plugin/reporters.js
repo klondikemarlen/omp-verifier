@@ -135,7 +135,15 @@ export function formatOnDemandReport(results, { tier, labels, durationMs, failur
 
   const heading = tier ? `On demand · ${tier[0].toUpperCase()}${tier.slice(1)}` : "On demand";
   const commit = results.find(({ scope }) => scope?.reviewScope === "commit")?.scope.headCommit;
-  const lines = [`Verifier · ${heading}`, ...(commit ? [`Commit   ${commit.slice(0, 12)}`] : []), ""];
+  const lines = [`Verifier · ${heading}`];
+  if (commit) {
+    lines.push(`Commit   ${commit.slice(0, 12)}`);
+  } else {
+    const paths = new Set(results.flatMap(({ scope }) => scope?.changedPaths ?? []));
+    if (paths.size === 1) lines.push(`File     ${stripVTControlCharacters([...paths][0])}`);
+    if (paths.size > 1) lines.push(`Files    ${paths.size} in the working tree`);
+  }
+  lines.push("");
   for (const result of results) {
     const label = labels.get(result.id);
     const name = label && label !== result.id ? `${label} (${result.id})` : result.id;
