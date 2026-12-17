@@ -93,6 +93,7 @@ async function assessEdit({ agentDir, check, repositoryRoot, paths, resolveModel
         if (!(await canShareEvidence())) return false;
         retryAt = await reserveAutomaticReview(agentDir, signal);
         if (retryAt !== undefined) return false;
+        await verifyFreshness();
         return canShareEvidence();
       },
     });
