@@ -40,13 +40,11 @@ verifier run --rule=marlens-rules:test-alignment test/request-selection.test.js
 
 Use a unique local commit hash (at least four hex digits). Prefix a file called `latest` or a hash-like name with `./`. File targets are regular files inside this checkout. Rules can use related files for context without making them targets. A different commit, or an explicit commit in a dirty checkout, runs in a temporary checkout without untracked dependencies. If a tool is missing, use a clean checkout with the project's dependencies installed. To finish a model check in a temporary checkout, supply `--model` during the run; a pending request cannot outlive that checkout.
 
-**For automatic checks**, run `/verifier mode automatic --allow-project-tools`. This opts your OMP profile into running existing formatter and linter tooling in all Git checkouts used by eligible sessions. Formatters and linters can execute project configuration and plugins. Repeat `/verifier mode automatic` to leave an enabled configuration unchanged, or use `/verifier mode manual` to turn automatic checks off everywhere. Changing mode preserves the tier. The same commands work in the CLI and take effect on the next turn in sessions running this release.
+**Automatic can send source to models and spend tokens at every tier, including Budget.** `/verifier mode automatic --allow-project-tools` enables both project tools and model checks after eligible edits across your OMP profile. Tools can execute project configuration and plugins. Use `/verifier mode manual` to stop both without changing your tier. The same commands work in the CLI.
 
-After an editing turn, Budget runs formatting and lint. Balanced adds bounded file checks. For every applicable executable rule, including slower and higher-cost checks, use `/verifier tier quality`. You can set the tier before or after enabling Automatic. After-edit checks don't replace required delivery reviews.
+Upgrading to 1.80 starts you in Manual at your saved tier. Restart OMP and explicitly enable Automatic if you want after-edit feedback. There is no separate model switch.
 
-Selecting a tier never grants permission to share source. To opt in for the current tier, use `/verifier mode automatic --allow-project-tools --allow-model-review`. Balanced reviews at most one eligible low-cost rule. Quality reviews each matching model rule in turn. Both use OMP's `smol` model. Changing tiers or switching to Manual revokes sharing. See [Automatic edit feedback](docs/references/verifier-concepts-reference.md#automatic-edit-feedback) for bounds and cancellation.
-
-On upgrade from separate tiers, an active profile-wide Automatic configuration keeps its tier as the shared tier. Otherwise, the former on-demand tier is used. Existing checkout-only opt-ins do not enable global Automatic, and upgrading does not grant new model-sharing consent.
+Each matching model rule runs in turn using its configured OMP role. Budget and Balanced defer manual-only rules and slower provider scripts after edits. Quality includes those checks. See [Automatic edit feedback](docs/references/verifier-concepts-reference.md#automatic-edit-feedback) for limits and cancellation. This feedback never replaces required delivery reviews.
 
 A newer change supersedes checks still in flight. The editor widget shows progress only. Failures and blockers appear in the transcript with a short preview; use OMP's tool-output expansion (Ctrl+O by default) for the full report. Clean runs add nothing to the transcript. Automatic feedback does not satisfy project-required reviews.
 
@@ -82,7 +80,7 @@ The preview is display-only: it runs no checks, sends no advisor messages, recor
 /verifier checks
 /verifier mode
 /verifier mode manual
-/verifier mode automatic [--allow-project-tools [--allow-model-review]]
+/verifier mode automatic [--allow-project-tools]
 /verifier tier [budget|balanced|quality]
 /verifier timings [<run-id|full-head-sha>]
 /verifier demo
@@ -118,11 +116,11 @@ A person or an agent can run the same checks. Use `run --rule=provider:id` to se
 
 Use `verifier tier budget`, `verifier tier balanced`, or `verifier tier quality` to save the profile-wide tier for `run` and after-edit feedback. `verifier tier` shows the saved choice, which defaults to Balanced. The same commands are available as `omp-verifier tier` and `/verifier tier`. Changing the tier does not change mode, start checks, or use model tokens. `verifier run --tier quality` works in either mode and overrides the tier for that run only. Explicit delivery selection through the `automatic` CLI command, including `--final-review`, does not use the shared tier.
 
-On-demand tier selection:
+Tiers are cumulative. A rule's minimum capability doesn't require a particular provider.
 
-- `budget`: run low-cost executable checks. No `--model`. Project formatting and lint use the selected paths.
-- `balanced`: `run` includes low- and medium-cost checks and unlabeled executable checks. Use `--tier quality` for unlabeled semantic rules.
-- `quality`: permit every cost class and allow 64,000 source bytes unless `--max-source-bytes` is supplied.
+- `budget`: applicable scripts, including formatting and lint, plus low-cost rules suitable for a tiny model.
+- `balanced`: adds medium-cost rules suitable for a small model.
+- `quality`: adds high-cost and unclassified model rules. `run` allows 64,000 source bytes unless `--max-source-bytes` is supplied.
 
 `verifier:project-format` checks files with the checkout's own Prettier 3, declared in its root `package.json`. It uses Prettier's native configuration formats, overrides, and configured plugins, with the root `.prettierignore` and `.gitignore`. It does not apply configuration discovered above the checkout. It does not install a formatter or run a project’s write script. Formatting differences are `FAIL` even when lint passes. No applicable formatter or file is `N/A` in Budget. A Prettier configuration file in the selected file's directory or an ancestor within the checkout, or a root `package.json` Prettier configuration, makes a missing root declaration `BLOCKED`. A missing declared installation, a configuration or plugin that cannot load, or an exceeded check limit is also `BLOCKED`, not a pass. Other formatting tools are not yet supported.
 
@@ -130,9 +128,7 @@ Tip reviews check committed hunks. File-wide checks such as project lint do not 
 
 Use `run --tier quality` for a deliberate deeper review, or select a rule with `--rule=provider:id`. For a final PR or automated merge, use `automatic --base <actual-PR-base> --final-review` to review the cumulative change. Neither a skipped check nor an earlier tip result satisfies that gate.
 
-A provider can set `recommendedUse` per check. `"manual"` defers optional checks during Automatic Balanced feedback. `"routine"` does not bypass the usual cost, time or scope limits. A missing or unrecognized hint leaves that check’s selection unchanged, even when a sibling has a hint. Hints do not change explicit tier or named selection, project requirements, or full/final review. Inspect recognized hints with `checks --reporter json`.
-
-Providers may declare `"cost": "low"`, `"medium"` or `"high"` on each verification manifest entry. Other values are treated as unlabeled. Unlabeled executable checks qualify for balanced; unlabeled semantic checks require quality when selecting by tier. `checks --reporter json` exposes recognized labels. Deferred checks report `SUPPRESSED`, not `PASS`. Semantic checks prepare requests without inference unless you explicitly pass `--model`.
+`checks --reporter json` exposes provider hints. `recommendedUse: "manual"` defers third-party checks during Budget and Balanced after-edit feedback, not explicit runs. Model rules use `cost: "low"`, `"medium"` or `"high"`; other values count as unclassified. Script cost does not set a model tier. On demand, `run` prepares model requests without inference unless you pass `--model`. A deferred check is not a pass.
 
 ```text
 omp-verifier checks

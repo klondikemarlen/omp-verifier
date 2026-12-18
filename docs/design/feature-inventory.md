@@ -29,10 +29,11 @@ verifier run --rule=marlens-rules:test-alignment test/request-selection.test.js
 
 One mode and one tier apply across projects in your OMP profile. **Manual + Balanced** is the default. Manual runs checks only on request; Automatic also checks eligible edits. Use `verifier mode automatic --allow-project-tools` to enable it, `verifier mode manual` to turn it off, and `verifier tier` to show or change the tier. These commands also work as `/verifier mode` and `/verifier tier` in OMP.
 
-- **Budget:** Fast checks without a model, including project formatting and lint where available. Neither rewrites files.
-- **Balanced:** More applicable checks. In Automatic, this adds bounded file checks; sending source for an automatic model review requires separate consent.
-- **Quality:** Run all applicable checks. Save `verifier tier quality` in either mode or use `verifier run --tier quality` once. Automatic model checks still require separate consent.
-- **Project policy:** Require or skip checks by path. Profile settings control automatic mode and model sharing.
+- **Budget:** Scripts, including project formatting and lint, plus rules a tiny model can handle.
+- **Balanced:** Adds rules that need a small model.
+- **Quality:** Adds rules that need a normal model or have no classification.
+- **Automatic:** Every tier can send source and use tokens. Switch to Manual to stop after-edit checks. On demand, `run` prepares model reviews unless you pass `--model`.
+- **Project policy:** Require or skip checks by path.
 
 ## How rules work
 
@@ -53,7 +54,7 @@ The old advisor and daily model cap are gone. [File-by-file repository audits](h
 
 ---
 
-## Full feature spec — Verifier 1.79.0
+## Full feature spec — Verifier 1.80.0
 
 This inventory describes what exists, not what should change. Each bold ID identifies a separate feature decision. When proposing a change, cite the ID and optionally annotate it with **keep**, **change**, **delete**, or **move**. Annotations do not change runtime settings.
 
@@ -76,16 +77,15 @@ Example: `Change A2 — run after commits instead of edits. Delete U5 — I don'
 
 ### A — Automatic feedback
 
-- **A1 · Global switch.** `mode automatic --allow-project-tools` opts the OMP profile into running project tools. Repeating `mode automatic` when already enabled leaves settings unchanged. `mode manual` turns automatic checks off without changing the tier. Changes apply on the next turn in sessions running this version.
+- **A1 · Global switch.** `mode automatic --allow-project-tools` enables project tools and model calls across the profile. `mode manual` stops both after edits without changing the tier.
 - **A2 · Trigger after editing.** Compare Git state before and after an eligible interactive OMP turn, including edits through Bash. Not a Git hook or a continuous file watcher.
 - **A3 · Eligibility.** Skip unsupported sessions, subagents and directories outside Git. Bound automatic selection to 256 paths. A profile setting isn't proof a particular turn was checked.
 - **A4 · Nonblocking execution.** Let the next turn proceed, combine overlapping edits and discard obsolete work. Session changes and shutdown clear pending work.
 - **A5 · Live progress.** Show current activity in an OMP widget. Routine success stays quiet.
 - **A6 · Expandable findings.** Publish failures and blockers to the transcript. Ctrl+O expands the evidence. A finding doesn't itself start a repair turn.
-- **A7 · Optional model sharing.** `mode automatic --allow-project-tools --allow-model-review` permits sending evidence for the current Balanced or Quality tier. Changing tiers or switching to Manual revokes permission.
-- **A8 · Lightweight model pass.** Balanced reviews at most one eligible low-cost rule. Quality reviews every matching model rule in sequence. Both use OMP's `smol` role without tools. No daily quota.
+- **A8 · Model checks.** Review each eligible rule in sequence without tools. Use OMP's configured `tiny`, `smol` or `advisor` role according to that rule's minimum capability.
 - **A9 · Automatic worker limits.** 24,000 bytes of evidence, 8,000 bytes of answer and 60 seconds. Missing evidence or an invalid response blocks the check rather than establishing a defect.
-- **A10 · Consent and freshness.** Recheck permission and source before sending evidence. Cancel superseded model work and don't publish stale results as current.
+- **A10 · Freshness.** Recheck mode, tier and source before sending evidence. Cancel superseded model work and don't publish stale results as current.
 
 ### T — Tiers
 
@@ -93,16 +93,16 @@ Example: `Change A2 — run after commits instead of edits. Delete U5 — I don'
 
 **Tier decides which checks are eligible.** There are three tiers:
 
-- **T3 · Budget.** Low-cost executable checks. No model calls.
-- **T4 · Balanced.** Adds medium-cost rules and unlabeled executable checks. Unlabeled model rules need Quality.
-- **T5 · Quality.** Allows every cost class. On-demand reviews default to 64,000 bytes of changed source. Selecting Quality alone doesn't launch a model or select a whole PR.
+- **T3 · Budget.** Scripts and low-cost model checks.
+- **T4 · Balanced.** Adds medium-cost model checks.
+- **T5 · Quality.** Adds high-cost and unclassified model checks. On-demand reviews default to 64,000 bytes of changed source.
 
 **How the shared tier applies**
 
 - **T1 · Global tier.** `tier` shows the saved choice. `tier budget`, `tier balanced` or `tier quality` changes the tier in either mode without starting checks. Defaults to Balanced.
 - **T2 · One-run override.** `run --tier quality` works in either mode and changes only that invocation.
-- **T6 · After-edit selection.** Automatic uses the same tier as `run`. Budget checks formatting and lint. When upgrading from separate tiers, an active global Automatic tier becomes the shared tier; otherwise the former on-demand tier is used. Checkout-only opt-ins do not enable global Automatic.
-- **T7 · After-edit additions.** Balanced adds bounded file checks. Quality includes slower and higher-cost rules and honors project requirements and suppressions. Both require A7 for model review.
+- **T6 · Upgrade.** Profiles from before 1.80 start in Manual at their saved tier. Re-enable Automatic explicitly to resume after-edit checks.
+- **T7 · After-edit selection.** Automatic uses the same tier as `run`. Budget and Balanced defer third-party manual checks, hunk-only scripts and scripts declaring more than 30 seconds. Quality includes all applicable draft checks.
 
 ### U — Interface and output
 
@@ -165,8 +165,8 @@ These are **provider decisions**, not built-in Verifier policies. IDs below omit
 - **S3 · Model contract.** Version 1 JSON identifies `standardId`, maintained `source`, quality standard (`gold`), `requiredContext` and `rubric`. Validate the source, heading and contract before assessment.
 - **S4 · Path triggers.** Project-relative globs decide when a rule applies. Matching a filename doesn't prove the provider limits its findings to that file.
 - **S5 · Execution scope.** `changed-files` receives paths; `changed-lines` receives revision and range information for committed hunks. Unsupported optional commit checks are suppressed, required ones blocked.
-- **S6 · Cost labels.** Providers declare low, medium or high. Unknown costs are treated as unlabeled, not assumed cheap.
-- **S7 · Usage hints.** `recommendedUse: manual` defers optional after-edit checks in Balanced. `routine` doesn't bypass cost, timeout or scope restrictions.
+- **S6 · Cost labels.** Low, medium and high describe the minimum model capability, not a required provider or a price guarantee. Script cost doesn't set a model tier.
+- **S7 · Usage hints.** `recommendedUse: manual` defers third-party after-edit checks in Budget and Balanced. `routine` doesn't bypass tier, timeout or scope restrictions.
 - **S8 · Project requirements.** Require a rule on bounded paths even without a provider trigger. Missing required providers block. Automatic edit feedback doesn't settle requirements.
 - **S9 · Project suppressions.** Skip a named rule for bounded paths with a reason. Keep the skip visible and still check other applicable paths.
 - **S10 · Reference guides.** Designate project manuals for selective consultation without loading every guide into every review.

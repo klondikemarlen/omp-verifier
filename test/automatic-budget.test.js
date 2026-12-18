@@ -31,10 +31,6 @@ async function fixture(t, { automatic = true } = {}) {
   await mkdir(join(cwd, "node_modules"));
   await writeFile(join(cwd, ".gitignore"), "node_modules/\n");
   await writeFile(
-    join(cwd, ".omp-verifier.json"),
-    JSON.stringify({ requirements: [{ id: "test:semantic", path: "**/*.js" }] }),
-  );
-  await writeFile(
     join(cwd, "package.json"),
     JSON.stringify({
       type: "module",
@@ -105,7 +101,7 @@ export default [{ rules: { 'no-undef': 'error' } }];
   };
 }
 
-test("when a turn misformats a file, reports only that finding without admitting semantic review", async (t) => {
+test("when a turn misformats a file, reports only that finding on the edited path", async (t) => {
   // Arrange
   const project = await fixture(t);
   await writeFile(join(project.cwd, "unrelated.js"), "unrelatedUndefined();\n");
@@ -308,7 +304,7 @@ test("when Quality checks an edit, runs expensive and manual rules only on unsup
   assert.match(report, /BLOCKED test:missing/);
 });
 
-test("when an open session switches to Automatic Balanced, adds only eligible checks on matching files", async (t) => {
+test("when switching from Budget to Balanced, both run eligible scripts only on matching files", async (t) => {
   // Arrange
   const project = await fixture(t);
   await installSampleChecks(project);
@@ -328,15 +324,15 @@ test("when an open session switches to Automatic Balanced, adds only eligible ch
   await writeFile(project.file, good);
   await writeFile(join(project.cwd, "notes.txt"), "Only JavaScript matches the check.\n");
   project.end();
-  await until(() => project.reports.at(-1)?.includes("× FAIL Sample file check"));
-  const balancedPreview = project.reports.at(-1).join("\n");
+  const balancedPreview = (await until(() => project.reports[1])).join("\n");
   const { message, options } = project.messages.at(-1);
 
   // Assert
-  assert.doesNotMatch(budgetPreview, /Sample file check/);
+  assert.match(budgetPreview, /FAIL Sample file check/);
+  assert.doesNotMatch(budgetPreview, /sample:manual|sample:slow|sample:hunk/);
   assert.match(balancedPreview, /FAIL Verifier · Balanced[\s\S]*× FAIL Sample file check[\s\S]*answer\.js/);
   assert.match(balancedPreview, /x…\n {2}… Preview shortened/);
-  assert.match(balancedPreview, /Checks +1 failed \| 2 passed \(3\)/);
+  assert.match(balancedPreview, /Checks +2 failed \| 2 passed \(4\)/);
   assert.doesNotMatch(balancedPreview, /notes\.txt|third detail|more checks need attention/);
   assert.equal(message.display, true);
   assert.equal(options.triggerTurn, false);

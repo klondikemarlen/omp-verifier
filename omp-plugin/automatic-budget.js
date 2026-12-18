@@ -3,12 +3,11 @@ import { join } from "node:path";
 
 import { runAutomaticModelReview } from "#root/omp-plugin/automatic-model-review.js";
 import { deliveryGit, gitFields } from "#root/omp-plugin/delivery-git.js";
+import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
 import { showAutomaticReport } from "#root/omp-plugin/show-automatic-report.js";
-import { discoverAutomaticVerification } from "#root/omp-plugin/verification-catalog.js";
 import { captureVerificationFreshness, revalidateVerificationResult } from "#root/omp-plugin/verification-freshness.js";
 import { readVerifierMode } from "#root/omp-plugin/verifier-mode.js";
 import { runAutomaticEditChecks } from "#root/omp-plugin/verifications.js";
-import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
 
 const WIDGET = "verifier:automatic";
 const MAX_PATHS = 256;
@@ -109,7 +108,7 @@ export function registerAutomaticBudget(pi, agentDir) {
     for (const [projectRoot, job] of queued) {
       queued.delete(projectRoot);
       active = job;
-      const { paths, ui, head, review, resolveModel } = job;
+      const { paths, ui, head, tier, review, resolveModel } = job;
       const outdated = () =>
         job.discarded ||
         review.signal.aborted ||
@@ -117,69 +116,67 @@ export function registerAutomaticBudget(pi, agentDir) {
         queued.has(projectRoot) ||
         turn?.projectRoot !== projectRoot;
       try {
+        if (outdated()) continue;
+
         if (paths.size > MAX_PATHS) throw new Error(`Automatic checks are limited to ${MAX_PATHS} changed paths.`);
         const changedPaths = [...paths];
         const scope = { repositoryRoot: projectRoot, changedPaths };
         const freshness = await captureVerificationFreshness(scope);
-        const { mode, tier, modelReview } = await readVerifierMode(agentDir);
-        if (mode !== "automatic") {
-          if (turn?.projectRoot === projectRoot) clear();
+        if (outdated()) continue;
+        if ((await automaticTier()) !== tier) {
+          if (!outdated()) clear();
           continue;
         }
-        if (job.discarded || queued.has(projectRoot) || shutdown.signal.aborted) continue;
+        if (outdated()) continue;
 
-        if (turn?.projectRoot === projectRoot) display(ui, ["RUN Verifier · checking changed files…"]);
+        display(ui, ["RUN Verifier · checking changed files…"]);
         const started = performance.now();
         const packageDirectory = runtimePaths(agentDir).packageDirectory;
-        const checks = await runAutomaticEditChecks(projectRoot, changedPaths, {
+        const { results, selections } = await runAutomaticEditChecks(projectRoot, changedPaths, {
           tier,
           packageDirectory,
           signal: tier === "quality" ? review.signal : shutdown.signal,
         });
         const observed = { scope, freshness };
-        async function currentMode() {
-          if (outdated()) return;
-          const [current, revision, profile] = await Promise.all([
+        async function isCurrent() {
+          if (outdated()) return false;
+
+          const [current, revision] = await Promise.all([
             revalidateVerificationResult(observed),
             currentHead(projectRoot),
-            readVerifierMode(agentDir),
           ]);
-          if (profile.mode !== "automatic" || profile.tier !== tier) return;
-          if (!outdated() && current === observed && revision === head) return profile;
+          if (current !== observed || revision !== head || outdated()) return false;
+
+          return (await automaticTier()) === tier && !outdated();
         }
 
         const publish = (findings) =>
           showAutomaticReport(pi, findings, { tier, durationMs: Math.round(performance.now() - started) });
-        if (!(await currentMode())) {
+        if (!(await isCurrent())) {
           if (!outdated()) clear();
           continue;
         }
-        publish(checks.results);
-        clear();
-        if (!modelReview) continue;
-        const plan = checks.selections ? checks : await discoverAutomaticVerification({ ...scope, packageDirectory });
-        if (tier === "balanced" && plan.results.some(({ status }) => status === "BLOCKED")) continue;
-        const canShareEvidence = async () => (await currentMode())?.modelReview === true;
+        publish(results);
         const findings = runAutomaticModelReview({
           repositoryRoot: projectRoot,
-          tier,
-          selections: plan.selections,
+          selections,
           signal: review.signal,
           resolveModel,
-          canShareEvidence,
+          canShareEvidence: isCurrent,
           onStart: (label) => {
             if (!outdated()) display(ui, [`RUN Verifier · reviewing ${label}…`]);
           },
         });
         for await (const finding of findings) {
-          if (!(await canShareEvidence())) break;
+          if (!(await isCurrent())) break;
           publish([finding]);
         }
         if (!outdated()) clear();
       } catch (error) {
         if (!outdated()) {
           clear();
-          publishAutomaticError(error, turn?.tier);
+          const currentTier = await automaticTier().catch(() => undefined);
+          if (currentTier === tier && !outdated()) publishAutomaticError(error, tier);
         }
       } finally {
         active = undefined;
@@ -200,7 +197,7 @@ export function registerAutomaticBudget(pi, agentDir) {
       cwd: ctx.cwd,
       ui: ctx.ui,
       projectRoot: sameDirectory ? turn.projectRoot : undefined,
-      resolveModel: () => ctx.models?.resolve("@smol"),
+      resolveModel: (role) => ctx.models?.resolve(role),
     };
     turn = current;
     try {
@@ -231,11 +228,13 @@ export function registerAutomaticBudget(pi, agentDir) {
 
   async function settle(current) {
     const { projectRoot } = current;
-    if (!(await automaticTier())) {
+    const tier = await automaticTier();
+    if (!tier) {
       if (turn === current) reset();
       return;
     }
-    if (turn !== current) return;
+    if (turn !== current || tier !== current.tier) return;
+
     const after = await checkoutSnapshot(projectRoot);
     const paths = await changedSince(projectRoot, current.before, after);
     if (turn !== current || !paths.size) return;
@@ -251,6 +250,7 @@ export function registerAutomaticBudget(pi, agentDir) {
       paths,
       ui: current.ui,
       head: after.head,
+      tier,
       resolveModel: current.resolveModel,
       review: new AbortController(),
     });

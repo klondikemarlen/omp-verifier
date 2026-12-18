@@ -238,12 +238,12 @@ test("when a rule has a legacy numeric cost, Balanced skips it", async (t) => {
   assert.equal(JSON.parse(result.stdout)[0].status, "SUPPRESSED");
 });
 
-test("when a clean file matches a low-cost semantic rule, run prepares evidence for that file only", async (t) => {
+test("when Budget matches a tiny-capable rule, it prepares evidence for the selected file only", async (t) => {
   // Arrange
   const { run } = await createSemanticCliProject(t, { cost: "low" });
 
   // Act
-  const result = run(["run", "src/policy.js"]);
+  const result = run(["run", "src/policy.js", "--tier", "budget"]);
 
   // Assert
   const [review] = JSON.parse(result.stdout);
@@ -270,29 +270,32 @@ test("when a draft uses the default tier, it runs bounded checks and prepares ma
   // Assert
   assert.equal(balanced.status, 1, balanced.stderr);
   const results = JSON.parse(balanced.stdout);
-  for (const name of ["medium", "unlabeled"]) {
+  for (const name of ["medium", "unlabeled", "expensive"]) {
     const result = results.find(({ id }) => id === `publisher:${name}`);
     assert.deepEqual([result.status, result.evidence], ["FAIL", "src/policy.js"]);
   }
   const review = results.find(({ id }) => id === "publisher:alignment");
   assert.equal(review.status, "PENDING");
   assert.deepEqual(review.reviewRequest.scope.changedPaths, ["src/policy.js"]);
-  assert.equal(results.find(({ id }) => id === "publisher:expensive").status, "SUPPRESSED");
   const slow = results.find(({ id }) => id === "publisher:slow");
   assert.equal(slow.status, "BLOCKED");
   assert.match(slow.evidence, /timeoutMs must be an integer between 1 and 120000/);
 });
 
-test("when Budget is selected, explicit model dispatch is rejected", () => {
+test("when Budget names a stronger model, medium rules still require Balanced", async (t) => {
   // Arrange
-  const args = [cliPath, "run", "--tier", "budget", "--model", "advisor"];
+  const { run } = await createSemanticCliProject(t, { cost: "medium", executableChecks: [{ name: "script" }] });
+  const command = ["run", "src/policy.js"];
 
   // Act
-  const result = spawnSync(process.execPath, args, { encoding: "utf8" });
+  const budget = run([...command, "--tier", "budget", "--model", "advisor"]);
+  const balanced = run([...command, "--tier", "balanced"]);
 
   // Assert
-  assert.equal(result.status, 2);
-  assert.match(result.stderr, /Budget verification cannot use --model/);
+  const results = JSON.parse(budget.stdout);
+  assert.equal(results.find(({ id }) => id === "publisher:alignment").status, "SUPPRESSED");
+  assert.equal(results.find(({ id }) => id === "publisher:script").evidence, "src/policy.js");
+  assert.equal(JSON.parse(balanced.stdout).find(({ id }) => id === "publisher:alignment").status, "PENDING");
 });
 
 test("when review inputs conflict or flags are irrelevant, request state does not advance", async (t) => {

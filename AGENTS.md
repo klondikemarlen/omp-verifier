@@ -37,5 +37,5 @@ Current scope:
 - `/verifier status` reports shared profile settings and whether automatic checks apply here. `--details` includes the active generation.
 - `/verifier checks` and `/verifier run` expose declared checks. Saved semantic requests require explicit dispatch.
 - The installed `verifier:project-lint` manifest discovers existing lint tools for JavaScript/TypeScript, Ruby, Go, Python, and Shell. It does not provision tools.
-- Automatic mode is profile-wide. Budget runs formatting and lint after edits; Balanced adds bounded file checks; Quality runs all applicable edit checks. Model sharing requires separate consent for the selected tier: one eligible low-cost rule for Balanced, all matching rules for Quality. After-edit feedback never satisfies project-required reviews.
+- Automatic mode enables project tools and model calls profile-wide. Budget includes scripts and tiny-capable rules; Balanced adds small-model rules; Quality includes all applicable checks. After-edit feedback never satisfies project-required reviews.
 - Startup removes only the retired marked advisor block and unchanged generated guidance. Independent advisors are untouched. OMP owns package install and uninstall.

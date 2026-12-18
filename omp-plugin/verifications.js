@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import packageManifest from "../package.json" with { type: "json" };
-import { matchesGlob } from "#root/omp-plugin/automatic-selection.js";
+import { withinTier } from "#root/omp-plugin/verification-tier.js";
 import { prepareSemanticEvaluation } from "#root/omp-plugin/semantic-evaluations.js";
 import {
   availableTipApplicabilityPath,
@@ -420,86 +420,54 @@ const automaticCheckTimeoutMs = 30_000;
 
 export async function runAutomaticEditChecks(repositoryRoot, changedPaths, { tier, packageDirectory, signal }) {
   if (changedPaths.length === 0) return { results: [], selections: [] };
-  if (tier === "quality") return runQualityEditChecks(repositoryRoot, changedPaths, packageDirectory, signal);
-
-  const environment = verificationEnvironment(changedPaths);
-  environment.OMP_VERIFIER_LINT_CHANGED_FILES_ONLY = "1";
-  const results = await Promise.all([
-    ...automaticProjectChecks.map((check) => {
-      const lint = check.id === "verifier:project-lint";
-
-      return runAutomaticEditCheck(check, repositoryRoot, environment, automaticCheckTimeoutMs, {
-        lintBudgetMs: lint ? 25_000 : undefined,
-        hardTimeout: !lint,
-        signal,
-      });
-    }),
-    ...(tier === "balanced" ? [runBalancedEditChecks(repositoryRoot, changedPaths, packageDirectory, signal)] : []),
-  ]);
-
-  return { results: results.flat().filter(Boolean) };
-}
-
-async function runQualityEditChecks(repositoryRoot, changedPaths, packageDirectory, signal) {
-  const { results, selections } = await discoverAutomaticVerification({
+  const { results, selections, invalidPolicy } = await discoverAutomaticVerification({
     repositoryRoot,
     changedPaths,
     packageDirectory,
     includePathlessFileChecks: true,
     bundledChecks: automaticProjectChecks,
   });
+  if (invalidPolicy) return { results, selections: [] };
+
   const runs = [];
-  for (const { check, matches } of selections) {
-    if (check.mode === "agentic" || !matches.length) continue;
+  const reviews = [];
+  const bounded = tier !== "quality";
+  for (const selection of selections) {
+    const { check, matches } = selection;
+    if (!matches.length || !withinTier(check, tier)) continue;
+    const projectTool = automaticProjectChecks.some(({ id }) => id === check.id);
+    if (bounded && !projectTool && check.recommendedUse === "manual") continue;
+    if (check.mode === "agentic") {
+      reviews.push(selection);
+      continue;
+    }
+    if (
+      bounded &&
+      !projectTool &&
+      (check.executionScope === "changed-lines" || check.timeoutMs > automaticCheckTimeoutMs)
+    )
+      continue;
+
     const environment = verificationEnvironment(matches.map(({ path }) => path));
     const lint = check.id === "verifier:project-lint";
     if (lint) environment.OMP_VERIFIER_LINT_CHANGED_FILES_ONLY = "1";
+    const timeout = bounded ? Math.min(check.timeoutMs, automaticCheckTimeoutMs) : check.timeoutMs;
     runs.push(
-      runAutomaticEditCheck(check, repositoryRoot, environment, check.timeoutMs, { hardTimeout: !lint, signal }),
+      runAutomaticEditCheck(check, repositoryRoot, environment, timeout, {
+        hardTimeout: !lint,
+        lintBudgetMs: bounded && lint ? 25_000 : undefined,
+        signal,
+      }),
     );
   }
   const completed = await Promise.all(runs);
-  return { results: [...results, ...completed.filter(Boolean)], selections };
+  return { results: [...results, ...completed.filter(Boolean)], selections: reviews };
 }
 
 async function runAutomaticEditCheck(check, repositoryRoot, environment, timeoutMs, options) {
   const result = await executeVerificationCheck(check, repositoryRoot, environment, timeoutMs, options);
   if (result) result.label = check.label;
   return result;
-}
-
-async function runBalancedEditChecks(repositoryRoot, changedPaths, packageDirectory, signal) {
-  const { checks } = await discoverVerificationChecks({ packageDirectory });
-  const runs = [];
-  for (const check of checks) {
-    if (
-      automaticProjectChecks.some(({ id }) => id === check.id) ||
-      check.mode === "agentic" ||
-      !withinManualTier(check, "balanced") ||
-      check.recommendedUse === "manual" ||
-      check.executionScope === "changed-lines" ||
-      check.timeoutMs > automaticCheckTimeoutMs ||
-      !check.pathTriggers?.length
-    )
-      continue;
-
-    const matchingPaths = changedPaths.filter((path) =>
-      check.pathTriggers.some((trigger) => matchesGlob(path, trigger)),
-    );
-    if (matchingPaths.length === 0) continue;
-    const environment = verificationEnvironment(matchingPaths);
-    runs.push(
-      runAutomaticEditCheck(check, repositoryRoot, environment, check.timeoutMs, { hardTimeout: true, signal }),
-    );
-  }
-
-  return Promise.all(runs);
-}
-
-function withinManualTier(check, tier) {
-  if (tier === "budget") return check.mode !== "agentic" && check.cost === "low";
-  if (tier === "balanced") return check.cost !== "high" && (check.cost !== undefined || check.mode !== "agentic");
-  return true;
 }
 
 async function resolveRunScope(cwd, target) {
@@ -572,10 +540,10 @@ export async function runInstalledVerificationChecks({
           { id: check.id, status: hasRequiredMatch ? "BLOCKED" : "SUPPRESSED", summary, scope },
         ];
       }
-      if (!hasRequiredMatch && !withinManualTier(check, tier)) {
+      if (!hasRequiredMatch && !withinTier(check, tier)) {
         return [
           ...skippedResults,
-          { id: check.id, status: "SUPPRESSED", summary: `Not run at the ${tier} manual tier`, scope },
+          { id: check.id, status: "SUPPRESSED", summary: `Not run at the ${tier} tier`, scope },
         ];
       }
       if (target?.isolated && check.mode === "agentic" && !model) {

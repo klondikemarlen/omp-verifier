@@ -61,16 +61,32 @@ assert.deepEqual(
 
 assert.equal(verifier.getArgumentCompletions("status --det")[0].value, "status --details");
 
-test("when completing the model-sharing opt-in, explains what Balanced and Quality share", () => {
+test("when completing the Automatic opt-in, discloses profile scope, source sharing, and model costs", () => {
+  // Arrange
+  const prefix = "mode automatic --allow";
+
+  // Act
+  const completions = verifier.getArgumentCompletions(prefix);
+
+  // Assert
+  assert.deepEqual(completions, [
+    {
+      value: "mode automatic --allow-project-tools",
+      label: "--allow-project-tools",
+      description: "Project tools profile-wide; models get bounded source and may incur costs",
+    },
+  ]);
+});
+
+test("when completing a second Automatic option, does not offer a separate model permission", () => {
   // Arrange
   const prefix = "mode automatic --allow-project-tools --allow";
 
   // Act
-  const [completion] = verifier.getArgumentCompletions(prefix);
+  const completions = verifier.getArgumentCompletions(prefix);
 
   // Assert
-  assert.equal(completion.value, "mode automatic --allow-project-tools --allow-model-review");
-  assert.match(completion.description, /OMP smol: one low-cost rule at Balanced, all applicable rules at Quality/);
+  assert.deepEqual(completions, []);
 });
 
 const startupProject = join(startupAgentDir, "project");

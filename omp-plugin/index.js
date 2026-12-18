@@ -26,7 +26,9 @@ import {
 } from "#root/omp-plugin/slash-command-reports.js";
 import { discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";
 import {
-  modelReviewConsent,
+  automaticActivation,
+  automaticActivationDescription,
+  automaticTierDescriptions,
   projectToolsConsent,
   verifierModeCommand,
   verifierModes,
@@ -260,22 +262,17 @@ function completeSubcommands(argumentPrefix, commands) {
     return completeSlashRunArguments(argumentPrefix.slice("run".length));
   }
 
-  const automaticOption = argumentPrefix.match(/^mode\s+automatic\s+(?:(\S+)\s+)?(\S*)$/);
-  if (automaticOption) {
-    const [, consent, prefix] = automaticOption;
-    if (!consent && projectToolsConsent.startsWith(prefix)) {
-      return [{ value: `mode automatic ${projectToolsConsent}`, label: projectToolsConsent }];
-    }
-    if (consent === projectToolsConsent && modelReviewConsent.startsWith(prefix)) {
-      return [
-        {
-          value: `mode automatic ${projectToolsConsent} ${modelReviewConsent}`,
-          label: modelReviewConsent,
-          description: "Share evidence via OMP smol: one low-cost rule at Balanced, all applicable rules at Quality",
-        },
-      ];
-    }
-    return [];
+  if (/^mode\s+automatic\s/.test(argumentPrefix)) {
+    const option = argumentPrefix.match(/^mode\s+automatic\s+(\S*)$/);
+    if (!option || !projectToolsConsent.startsWith(option[1])) return [];
+
+    return [
+      {
+        value: automaticActivation,
+        label: projectToolsConsent,
+        description: automaticActivationDescription,
+      },
+    ];
   }
 
   const preferenceOption = argumentPrefix.match(/^(tier|mode)\s+(\S*)$/);
@@ -283,7 +280,12 @@ function completeSubcommands(argumentPrefix, commands) {
     const [, command, optionPrefix] = preferenceOption;
     return preferenceValues[command]
       .filter((value) => value.startsWith(optionPrefix))
-      .map((value) => ({ value: `${command} ${value}`, label: value }));
+      .map((value) => {
+        const item = { value: `${command} ${value}`, label: value };
+        if (command === "tier") item.description = automaticTierDescriptions[value];
+        else if (value === "automatic") item.description = automaticActivationDescription;
+        return item;
+      });
   }
 
   const statusOption = argumentPrefix.match(/^status\s+(\S*)$/);

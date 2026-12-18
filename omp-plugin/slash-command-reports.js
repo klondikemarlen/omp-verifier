@@ -1,21 +1,32 @@
 import { formatRunTimings, formatVerificationResults } from "#root/omp-plugin/reporters.js";
-import { legacyModeNotice, projectToolsConsent } from "#root/omp-plugin/verifier-mode.js";
+import {
+  automaticActivation,
+  automaticActivationDisclosure,
+  automaticReactivationNotice,
+  automaticTierDescriptions,
+} from "#root/omp-plugin/verifier-mode.js";
 import packageManifest from "../package.json" with { type: "json" };
 
 export function formatVerifierStatus(status, { automaticChecks, details = false }) {
-  const { mode, tier, settingsError, generation, legacyCheckoutMode, modelReview } = status;
+  const { mode, tier, settingsError, generation, requiresAutomaticReactivation } = status;
   const lines = [
     `Mode: ${settingLabel(mode)}`,
     `Tier: ${settingLabel(tier)}`,
     `After edits: ${afterEditsLabel(automaticChecks, tier)}`,
     "Run now: /verifier run",
-    `Model review: ${modelReviewLabel(mode, tier, modelReview, automaticChecks)}`,
+    `Model review: ${modelReviewLabel(mode, automaticChecks)}`,
   ];
 
   if (settingsError) {
     lines.push("Saved settings unreadable. Try /verifier mode manual or /verifier tier balanced.");
-  } else if (legacyCheckoutMode) {
-    lines.push(legacyModeNotice, `To opt in globally: /verifier mode automatic ${projectToolsConsent}`);
+  } else if (requiresAutomaticReactivation) {
+    lines.push(
+      automaticReactivationNotice,
+      ...automaticActivationDisclosure,
+      `To re-enable: /verifier ${automaticActivation}`,
+    );
+  } else if (mode === "automatic") {
+    lines.push(...automaticActivationDisclosure);
   }
   if (!generation.value) lines.push("Verification runtime unavailable. See /verifier generation status.");
 
@@ -46,10 +57,7 @@ function settingLabel(value) {
 function afterEditsLabel(automaticChecks, tier) {
   switch (automaticChecks) {
     case "enabled":
-      if (tier === "quality") return "All applicable draft checks";
-      if (tier === "balanced") return "Format, lint, and file checks";
-
-      return "Format and lint";
+      return automaticTierDescriptions[tier];
     case "unsupported-session":
       return "Off here (needs an interactive OMP session)";
     case "no-checkout":
@@ -61,19 +69,11 @@ function afterEditsLabel(automaticChecks, tier) {
   }
 }
 
-function modelReviewLabel(mode, tier, modelReview, automaticChecks) {
-  if (mode !== "automatic" || tier === "budget") return "On demand only";
+function modelReviewLabel(mode, automaticChecks) {
+  if (mode !== "automatic") return "On demand only";
+  if (automaticChecks !== "enabled") return "Automatic allowed · on demand here";
 
-  if (!modelReview) {
-    if (tier === "quality") return "On demand · opt in for after-edit review via OMP smol";
-
-    return "On demand · after-edit sharing not enabled";
-  }
-
-  if (automaticChecks !== "enabled") return "After-edit sharing allowed · on demand here";
-  if (tier === "quality") return "After edits · all applicable rules via OMP smol";
-
-  return "After edits · up to one eligible low-cost check";
+  return "After edits";
 }
 
 export function formatSlashChecks({ checks, blockedResults }) {
