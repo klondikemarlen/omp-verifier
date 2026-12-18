@@ -1,6 +1,6 @@
 import { runAutomaticReviewWorker } from "#root/omp-plugin/automatic-review-worker.js";
-import { matchesGlob } from "#root/omp-plugin/automatic-selection.js";
 import { captureEditReview } from "#root/omp-plugin/semantic-evaluations.js";
+import { automaticModelRole } from "#root/omp-plugin/verification-tier.js";
 
 const MAX_PACKET_BYTES = 24_000;
 const MAX_ANSWER_BYTES = 8_000;
@@ -14,28 +14,17 @@ const INSTRUCTIONS = [
 
 export async function* runAutomaticModelReview({
   repositoryRoot,
-  tier,
   selections,
   resolveModel,
   canShareEvidence,
   signal,
   onStart,
 }) {
-  const isQuality = tier === "quality";
-
   for (const { check, matches } of selections) {
-    if (check.mode !== "agentic" || matches.length === 0) continue;
-    if (!isQuality && (check.cost !== "low" || check.recommendedUse === "manual")) continue;
-
-    const paths = [];
-    for (const { path } of matches) {
-      if (isQuality || check.pathTriggers?.some((trigger) => matchesGlob(path, trigger))) paths.push(path);
-    }
-    if (paths.length === 0) continue;
-
     signal.throwIfAborted();
     if (!(await canShareEvidence())) return;
 
+    const paths = matches.map(({ path }) => path);
     const result = await assessEdit({
       check,
       repositoryRoot,
@@ -48,7 +37,6 @@ export async function* runAutomaticModelReview({
     if (result === undefined) return;
 
     yield { ...result, label: check.label };
-    if (!isQuality) return;
   }
 }
 
@@ -73,13 +61,16 @@ async function assessEdit({ check, repositoryRoot, paths, resolveModel, canShare
       );
     }
     if (!(await canShareEvidence())) return;
-    const model = await resolveModel();
-    if (!model || model.provider === "devin") {
-      return blocked(
-        "No eligible lightweight model is configured",
-        "Configure the OMP smol role for automatic review.",
-      );
+
+    const role = automaticModelRole(check);
+    const model = await resolveModel(role);
+    if (!model) {
+      return blocked(`No model is configured for OMP role ${role}`, `Configure ${role} for automatic review.`);
     }
+    if (model.provider === "devin") {
+      return blocked(`Automatic model review cannot use Devin for ${role}`, `Configure a non-Devin model for ${role}.`);
+    }
+
     signal.throwIfAborted();
     onStart(check.label);
     const reply = await runAutomaticReviewWorker({

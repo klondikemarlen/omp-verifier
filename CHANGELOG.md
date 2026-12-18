@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.80.0 - 2026-12-17
+
+- Choose checks by minimum model capability. Budget includes scripts and tiny-capable rules, Balanced adds small-model rules, and Quality adds the rest.
+- Automatic can send source and spend tokens at every tier. Existing profiles start in Manual at their saved tier. Use `verifier mode automatic --allow-project-tools` to resume after-edit checks. The separate model switch is removed.
+
 ## 1.79.0 - 2026-12-17
 
 - Remove `run --worktree` from the CLI and OMP. Use `run` to check uncommitted changes or the latest commit when clean.

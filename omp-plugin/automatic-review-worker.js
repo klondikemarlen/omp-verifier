@@ -13,6 +13,7 @@ const REVIEW_TIMEOUT_MS = 60_000;
 
 export async function runAutomaticReviewWorker({ cwd, model, instructions, message, signal, authorizeEvidence }) {
   const selector = `${model.provider}/${model.id}`;
+  const effort = model.reasoning === false ? "off" : "low";
   let reply;
   await runReviewerProcess({
     cwd,
@@ -32,7 +33,7 @@ export async function runAutomaticReviewWorker({ cwd, model, instructions, messa
       "--no-title",
       "--no-extensions",
       `--config=${CONFIG_PATH}`,
-      `--model=${selector}:low`,
+      `--model=${selector}:${effort}`,
       `--system-prompt=${instructions}`,
     ],
     stdout: "pipe",
@@ -50,16 +51,19 @@ export async function runAutomaticReviewWorker({ cwd, model, instructions, messa
       }
       try {
         const state = await request("get_state");
-        if (
-          state.dumpTools?.length !== 0 ||
-          state.configuredThinkingLevel !== "low" ||
-          `${state.model?.provider}/${state.model?.id}` !== selector
-        ) {
-          throw new Error("OMP could not confirm the exact low-effort model and tool-free worker");
+        if (state.dumpTools?.length !== 0) {
+          throw new Error("OMP could not confirm a tool-free automatic review worker");
         }
+        if (`${state.model?.provider}/${state.model?.id}` !== selector) {
+          throw new Error(`OMP could not confirm the selected model ${selector}`);
+        }
+        if (state.configuredThinkingLevel !== effort) {
+          throw new Error(`OMP could not confirm thinking level ${effort} for ${selector}`);
+        }
+
         const thinking = state.model.thinking;
         if (state.model.transport !== "pi-native" && (thinking?.unverified || thinking?.dialectUnverified)) {
-          throw new Error("The lightweight model needs a configured thinking dialect before it can run without probes");
+          throw new Error(`${selector} needs a configured thinking dialect before it can run without probes`);
         }
         await request("set_event_filter", { events: [] });
         if (!(await authorizeEvidence())) {

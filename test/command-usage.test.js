@@ -92,7 +92,7 @@ test("when completing verifier commands, shows everyday actions and finds mainte
   }
 });
 
-test("when asking for tier help, explains the scope of Automatic Quality checks", async (t) => {
+test("when asking for tier help, explains the cumulative model capabilities", async (t) => {
   // Arrange
   const { root, agentDir } = await usageFixture(t);
 
@@ -100,10 +100,12 @@ test("when asking for tier help, explains the scope of Automatic Quality checks"
   const { stdout } = await runCli(root, agentDir, "tier", "--help");
 
   // Assert
-  assert.match(stdout.replace(/\s+/g, " "), /Automatic Quality runs all applicable draft checks/);
+  assert.match(stdout, /^budget: Applicable scripts and low-cost model checks \(@tiny\)$/m);
+  assert.match(stdout, /^balanced: Budget plus medium-cost model checks \(@smol\)$/m);
+  assert.match(stdout, /^quality: Balanced plus high-cost and unlabeled model checks \(@advisor\)$/m);
 });
 
-test("when asking for mode help, explains the separate model-sharing permission for Balanced and Quality", async (t) => {
+test("when asking for CLI mode help, explains that one Automatic opt-in enables tools and model calls", async (t) => {
   // Arrange
   const { root, agentDir } = await usageFixture(t);
 
@@ -113,8 +115,66 @@ test("when asking for mode help, explains the separate model-sharing permission 
   // Assert
   assert.match(
     stdout.replace(/\s+/g, " "),
-    /--allow-model-review separately allow Automatic to send bounded evidence to OMP smol: up to one low-cost rule at Balanced, all applicable rules at Quality/,
+    /--allow-project-tools enable Automatic project tools and model calls across this profile/,
   );
+  assert.match(stdout, /^Model checks send bounded source evidence to configured model providers\.$/m);
+  assert.match(stdout, /^Model calls may incur costs\.$/m);
+  assert.doesNotMatch(stdout, /--allow-model-review/);
+});
+
+test("when asking for slash mode help, explains what the Automatic opt-in shares", async (t) => {
+  // Arrange
+  const { root, agentDir } = await usageFixture(t);
+  const command = await loadVerifierCommand(agentDir, root);
+
+  // Act
+  const notice = await command.invoke("mode --help");
+
+  // Assert
+  assert.match(notice, /^Usage: mode \[manual\|automatic --allow-project-tools\]$/m);
+  assert.match(notice, /^Model checks send bounded source evidence to configured model providers\.$/m);
+  assert.match(notice, /^Model calls may incur costs\.$/m);
+});
+
+test("when trying to enable Automatic without the opt-in, explains the effects and leaves it off", async (t) => {
+  // Arrange
+  const { root, agentDir } = await usageFixture(t);
+  const command = await loadVerifierCommand(agentDir, root);
+
+  // Act
+  const notice = await command.invoke("mode automatic");
+
+  // Assert
+  assert.match(notice, /^Automatic runs project tools in all eligible Git checkouts in this profile\.$/m);
+  assert.match(notice, /^Model checks send bounded source evidence to configured model providers\.$/m);
+  assert.match(notice, /^Model calls may incur costs\.$/m);
+  assert.match(notice, /^To enable it, use mode automatic --allow-project-tools\.$/m);
+  assert.match(await command.invoke("mode"), /^Verifier mode: manual$/m);
+});
+
+test("when using the retired model permission flag in the CLI, rejects the activation", async (t) => {
+  // Arrange
+  const { root, agentDir } = await usageFixture(t);
+
+  // Act / Assert
+  await assert.rejects(runCli(root, agentDir, "mode", "automatic", "--allow-project-tools", "--allow-model-review"), {
+    code: 2,
+    stderr: /unknown option.*--allow-model-review/i,
+  });
+  assert.match((await runCli(root, agentDir, "mode")).stdout, /^Verifier mode: manual$/m);
+});
+
+test("when using the retired model permission flag in OMP, rejects the activation", async (t) => {
+  // Arrange
+  const { root, agentDir } = await usageFixture(t);
+  const command = await loadVerifierCommand(agentDir, root);
+
+  // Act
+  const notice = await command.invoke("mode automatic --allow-project-tools --allow-model-review");
+
+  // Assert
+  assert.match(notice, /^Usage: mode \[manual\|automatic --allow-project-tools\]$/m);
+  assert.match(await command.invoke("mode"), /^Verifier mode: manual$/m);
 });
 
 test("when changing tier in OMP, the CLI reports that tier only in the same profile", async (t) => {

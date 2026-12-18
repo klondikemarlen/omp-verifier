@@ -150,58 +150,27 @@ test("when global Automatic is enabled, already-open sessions share mode and tie
   const second = await loadVerifierCommand(local.agentDir);
 
   // Act
-  const before = await verifierStatus(second, other);
-  const consent = await verifierStatus(first, local.cwd, "mode automatic");
-  const stillOff = await verifierStatus(second, other);
-  await assert.rejects(runCli(local, cli, "mode", "automatic", "--allow-project-tools", "--tier", "quality"), {
-    code: 2,
-    stderr: /unknown option.*--tier/i,
-  });
   await verifierStatus(first, local.cwd, "mode automatic --allow-project-tools");
   await verifierStatus(second, other, "tier budget");
   const inside = await verifierStatus(first, local.cwd);
-  await assert.rejects(runCli(local, cli, "mode", "automatic", "--allow-project-tools", "--allow-model-review"), {
-    code: 2,
-    stderr: /requires tier balanced or quality/,
-  });
   await runCli(local, cli, "tier", "balanced");
   const elsewhere = await verifierStatus(second, other);
-  await runCli(local, cli, "mode", "automatic", "--allow-project-tools", "--allow-model-review");
-  const optedIn = await verifierStatus(second, other);
   const headless = await verifierStatus(first, local.cwd, "status", "print");
   const outsideGit = await verifierStatus(first, local.agentDir);
   await runCli(local, cli, "mode", "manual");
   const rolledBack = await verifierStatus(second, other);
 
   // Assert
-  assert.match(before, /After edits: Off/);
-  assert.match(consent, /all eligible Git checkouts, including project-local configs and plugins/);
-  assert.equal(stillOff, before);
-  assert.match(inside, /Tier: Budget/);
-  assert.match(inside, /After edits: Format and lint/);
-  assert.match(inside, /Model review: On demand only/);
-  assert.match(elsewhere, /Tier: Balanced/);
-  assert.match(elsewhere, /After edits: Format, lint, and file checks/);
-  assert.match(elsewhere, /Model review: On demand · after-edit sharing not enabled/);
-  assert.match(optedIn, /Model review: After edits · up to one eligible low-cost check/);
+  assert.match(inside, /Tier: Budget\nAfter edits: Applicable scripts and low-cost model checks \(@tiny\)/);
+  assert.match(inside, /^Model review: After edits$/m);
+  assert.match(elsewhere, /Tier: Balanced\nAfter edits: Budget plus medium-cost model checks \(@smol\)/);
+  assert.match(elsewhere, /^Model review: After edits$/m);
   assert.match(headless, /After edits: Off here \(needs an interactive OMP session\)/);
   assert.match(outsideGit, /After edits: Off here \(needs a Git checkout\)/);
-  assert.match(rolledBack, /After edits: Off/);
-  assert.match(rolledBack, /Tier: Balanced/);
-  assert.deepEqual(
-    first.getArgumentCompletions("mode automatic --allow-project-tools --allow").map(({ label }) => label),
-    ["--allow-model-review"],
-  );
-  assert.deepEqual(
-    first.getArgumentCompletions("mode automatic --all").map(({ value }) => value),
-    ["mode automatic --allow-project-tools"],
-  );
-  assert.deepEqual(first.getArgumentCompletions("mode automatic rem"), []);
-  await assert.rejects(readFile(local.roster), { code: "ENOENT" });
-  await assert.rejects(readFile(local.guidance), { code: "ENOENT" });
+  assert.match(rolledBack, /Tier: Balanced\nAfter edits: Off/);
 });
 
-test("when enabling Automatic with Quality already saved, applies all draft checks without model sharing", async (context) => {
+test("when enabling Automatic with Quality already saved, status explains its model checks and source sharing", async (context) => {
   // Arrange
   const local = await profile(context);
   await execute("git", ["init", "--quiet", local.cwd]);
@@ -210,115 +179,27 @@ test("when enabling Automatic with Quality already saved, applies all draft chec
 
   // Act
   await verifierStatus(command, local.cwd, "mode automatic --allow-project-tools");
-
-  // Assert
   const status = await verifierStatus(command, local.cwd);
-  assert.match(status, /Mode: Automatic\nTier: Quality\nAfter edits: All applicable draft checks\n/);
-  assert.match(status, /^Model review: On demand · opt in for after-edit review via OMP smol$/m);
-});
-
-test("when explicitly enabling model review at Automatic Quality, reports its full scope through OMP smol", async (context) => {
-  // Arrange
-  const local = await profile(context);
-  await execute("git", ["init", "--quiet", local.cwd]);
-  const command = await loadVerifierCommand(local.agentDir);
-  await verifierStatus(command, local.cwd, "mode automatic --allow-project-tools");
-  await verifierStatus(command, local.cwd, "tier quality");
-
-  // Act
-  await runCli(local, cli, "mode", "automatic", "--allow-project-tools", "--allow-model-review");
 
   // Assert
-  const status = await verifierStatus(command, local.cwd);
-  assert.match(status, /Mode: Automatic\nTier: Quality\nAfter edits: All applicable draft checks\n/);
-  assert.match(status, /^Model review: After edits · all applicable rules via OMP smol$/m);
-});
-
-test("when selecting the already-active Quality tier again, preserves its model sharing consent", async (context) => {
-  // Arrange
-  const { agentDir } = await profile(context);
-  await verifierTierCommand(["quality"], agentDir);
-  await verifierModeCommand(["automatic", "--allow-project-tools", "--allow-model-review"], agentDir);
-
-  // Act
-  await verifierTierCommand(["quality"], agentDir);
-
-  // Assert
-  assert.match(await verifierModeCommand([], agentDir), /tier: quality\nAutomatic model review: enabled/);
-});
-
-test("when switching from Balanced to Quality, does not widen the existing model sharing consent", async (context) => {
-  // Arrange
-  const { agentDir } = await profile(context);
-  await verifierModeCommand(["automatic", "--allow-project-tools", "--allow-model-review"], agentDir);
-
-  // Act
-  await verifierTierCommand(["quality"], agentDir);
-
-  // Assert
-  assert.equal(await verifierModeCommand([], agentDir), "Verifier mode: automatic\nVerifier tier: quality");
-});
-
-test("when switching from Quality to Balanced, revokes model sharing consent", async (context) => {
-  // Arrange
-  const { agentDir } = await profile(context);
-  await verifierTierCommand(["quality"], agentDir);
-  await verifierModeCommand(["automatic", "--allow-project-tools", "--allow-model-review"], agentDir);
-
-  // Act
-  await verifierTierCommand(["balanced"], agentDir);
-
-  // Assert
-  assert.equal(await verifierModeCommand([], agentDir), "Verifier mode: automatic\nVerifier tier: balanced");
-});
-
-test("when leaving Automatic Quality for Manual, clears the saved model sharing consent", async (context) => {
-  // Arrange
-  const { agentDir, preferences } = await profile(context);
-  await verifierTierCommand(["quality"], agentDir);
-  await verifierModeCommand(["automatic", "--allow-project-tools", "--allow-model-review"], agentDir);
-
-  // Act
-  await verifierModeCommand(["manual"], agentDir);
-
-  // Assert
-  const { modelReview } = JSON.parse(await readFile(join(preferences, "mode.json"), "utf8"));
-  assert.equal(modelReview, false);
-});
-
-test("when reading old settings with an invalid Automatic Quality combination, does not activate it", async (context) => {
-  // Arrange
-  const local = await profile(context);
-  const command = await loadVerifierCommand(local.agentDir);
-  await execute("git", ["init", "--quiet", local.cwd]);
-  await mkdir(local.preferences, { recursive: true, mode: 0o700 });
-  await writeFile(
-    join(local.preferences, "mode.json"),
-    JSON.stringify({
-      version: 1,
-      mode: "automatic",
-      tier: "quality",
-      modelReview: true,
-    }),
+  assert.match(
+    status,
+    /^Mode: Automatic\nTier: Quality\nAfter edits: Balanced plus high-cost and unlabeled model checks \(@advisor\)$/m,
   );
-
-  // Act
-  const status = await verifierStatus(command, local.cwd);
-
-  // Assert
-  assert.match(status, /^Saved settings unreadable\./m);
-  assert.match(status, /^After edits: Off$/m);
-  assert.match(status, /^Model review: On demand only$/m);
+  assert.match(status, /^Model review: After edits$/m);
+  assert.match(status, /^Model checks send bounded source evidence to configured model providers\.$/m);
+  assert.match(status, /^Model calls may incur costs\.$/m);
 });
 
-test("when upgrading old settings with valid Automatic Balanced consent, retains that consent", async (context) => {
+test("when changing the tier of an upgraded Automatic profile, does not reactivate Automatic", async (context) => {
   // Arrange
   const { agentDir, preferences } = await profile(context);
   await mkdir(preferences, { recursive: true, mode: 0o700 });
+  const preference = join(preferences, "mode.json");
   await writeFile(
-    join(preferences, "mode.json"),
+    preference,
     JSON.stringify({
-      version: 1,
+      version: 2,
       mode: "automatic",
       tier: "balanced",
       modelReview: true,
@@ -326,48 +207,110 @@ test("when upgrading old settings with valid Automatic Balanced consent, retains
   );
 
   // Act
-  await verifierTierCommand(["balanced"], agentDir);
+  await verifierTierCommand(["quality"], agentDir);
 
   // Assert
-  assert.match(await verifierModeCommand([], agentDir), /tier: balanced\nAutomatic model review: enabled/);
+  const saved = JSON.parse(await readFile(preference, "utf8"));
+  assert.deepEqual(saved, {
+    version: 3,
+    mode: "manual",
+    tier: "quality",
+  });
 });
 
-test("when legacy tiers disagree, keeps the active tier for runs and drops sharing after switching to Budget", async (context) => {
+const legacyAutomaticProfiles = [
+  {
+    release: "v2 Quality with prior sharing consent",
+    saved: {
+      version: 2,
+      mode: "automatic",
+      tier: "quality",
+      modelReview: true,
+    },
+    tier: "quality",
+  },
+  {
+    release: "v2 Budget without prior sharing consent",
+    saved: {
+      version: 2,
+      mode: "automatic",
+      tier: "budget",
+      modelReview: false,
+    },
+    tier: "budget",
+  },
+  {
+    release: "v1 Balanced",
+    saved: {
+      version: 1,
+      mode: "automatic",
+      tier: "balanced",
+      modelReview: true,
+    },
+    tier: "balanced",
+  },
+  {
+    release: "early global Automatic with a distinct automatic tier",
+    saved: {
+      mode: "automatic",
+      automaticTier: "balanced",
+      modelReview: true,
+    },
+    tier: "balanced",
+  },
+  {
+    release: "early global Automatic without a tier",
+    saved: "automatic",
+    tier: "budget",
+  },
+];
+
+for (const { release, saved, tier } of legacyAutomaticProfiles) {
+  test(`when upgrading ${release}, starts in Manual at the same tier`, async (context) => {
+    // Arrange
+    const { agentDir, preferences } = await profile(context);
+    await mkdir(preferences, { recursive: true, mode: 0o700 });
+    await writeFile(join(preferences, "mode.json"), JSON.stringify(saved));
+    await writeFile(join(preferences, "manual-tier.json"), JSON.stringify("quality"));
+
+    // Act
+    const mode = await verifierModeCommand([], agentDir);
+
+    // Assert
+    assert.match(mode, new RegExp(`^Verifier mode: manual\\nVerifier tier: ${tier}$`, "m"));
+    assert.match(mode, /^Automatic was switched to Manual at the same tier\. Re-enable it to opt in\.$/m);
+    assert.match(mode, /^To re-enable: mode automatic --allow-project-tools$/m);
+  });
+}
+
+test("when reactivating an upgraded Automatic profile and updating the tier concurrently, preserves both choices", async (context) => {
   // Arrange
   const local = await profile(context);
   await mkdir(local.preferences, { recursive: true, mode: 0o700 });
-  const active = { mode: "automatic", automaticTier: "balanced", modelReview: true };
-  await writeFile(join(local.preferences, "mode.json"), JSON.stringify(active));
-  await writeFile(join(local.preferences, "manual-tier.json"), JSON.stringify("quality"));
-
-  // Act
-  const upgraded = await runCli(local, cli, "mode");
-  const repeated = await runCli(local, cli, "mode", "automatic");
-  await runCli(local, cli, "tier", "budget");
-  const budget = await runCli(local, cli, "mode");
-  await runCli(local, cli, "tier", "balanced");
-  const restored = await runCli(local, cli, "mode");
-
-  // Assert
-  assert.match(upgraded.stdout, /tier: balanced\nAutomatic model review: enabled/);
-  assert.equal(repeated.stdout, upgraded.stdout);
-  assert.equal(budget.stdout, "Verifier mode: automatic\nVerifier tier: budget\n");
-  assert.equal(restored.stdout, "Verifier mode: automatic\nVerifier tier: balanced\n");
-});
-
-test("when enabling Automatic and updating the tier concurrently, preserves both profile choices", async (context) => {
-  // Arrange
-  const local = await profile(context);
+  const preference = join(local.preferences, "mode.json");
+  await writeFile(
+    preference,
+    JSON.stringify({
+      version: 2,
+      mode: "automatic",
+      tier: "balanced",
+      modelReview: false,
+    }),
+  );
 
   // Act
   await Promise.all([
     runCli(local, cli, "mode", "automatic", "--allow-project-tools"),
     runCli(local, cli, "tier", "budget"),
   ]);
-  const profileMode = await runCli(local, cli, "mode");
 
   // Assert
-  assert.equal(profileMode.stdout, "Verifier mode: automatic\nVerifier tier: budget\n");
+  const saved = JSON.parse(await readFile(preference, "utf8"));
+  assert.deepEqual(saved, {
+    version: 3,
+    mode: "automatic",
+    tier: "budget",
+  });
 });
 
 test("when upgrading an enrolled checkout, leaves Automatic off until explicit global consent", async (context) => {
@@ -385,7 +328,7 @@ test("when upgrading an enrolled checkout, leaves Automatic off until explicit g
   const status = await verifierStatus(command, local.cwd);
   await assert.rejects(runCli(local, cli, "mode", "automatic"), {
     code: 2,
-    stderr: /project-local configs and plugins/,
+    stderr: /Model checks send bounded source evidence to configured model providers\.\nModel calls may incur costs\./,
   });
   const unchanged = await readFile(preference, "utf8");
   const enabled = await runCli({ ...local, cwd: local.agentDir }, cli, "mode", "automatic", "--allow-project-tools");
@@ -393,10 +336,14 @@ test("when upgrading an enrolled checkout, leaves Automatic off until explicit g
   // Assert
   assert.match(status, /Tier: Quality/);
   assert.match(status, /After edits: Off/);
-  assert.match(status, /Checkout-only Automatic was retired/);
+  assert.match(status, /^Automatic was switched to Manual at the same tier\. Re-enable it to opt in\.$/m);
+  assert.match(status, /^To re-enable: \/verifier mode automatic --allow-project-tools$/m);
   assert.equal(unchanged, legacy);
   assert.match(enabled.stdout, /Verifier mode: automatic\nVerifier tier: quality/);
-  assert.match(await verifierStatus(command, local.cwd), /After edits: All applicable draft checks/);
+  assert.match(
+    await verifierStatus(command, local.cwd),
+    /After edits: Balanced plus high-cost and unlabeled model checks/,
+  );
 });
 
 test("when the saved mode is invalid, preserves manual verification and accepts an explicit reset to on demand", async (context) => {

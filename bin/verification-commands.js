@@ -23,7 +23,8 @@ import { readTimingHistory } from "#root/omp-plugin/timing-history.js";
 import { defaultPackageDirectory, discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";
 import { withVerificationRestart } from "#root/omp-plugin/verification-restart.js";
 import {
-  modelReviewConsent,
+  automaticActivationDisclosure,
+  automaticTierHelp,
   projectToolsConsent,
   readVerifierMode,
   verifierModeCommand,
@@ -65,22 +66,19 @@ export function registerVerificationCommands(program) {
     .command("mode [value]")
     .usage(`[${verifierModes.join("|")}] [options]`)
     .description("Show or set the shared verifier mode")
-    .option(projectToolsConsent, "allow Automatic to run project-local tooling in all eligible Git checkouts")
-    .option(
-      modelReviewConsent,
-      "separately allow Automatic to send bounded evidence to OMP smol: up to one low-cost rule at Balanced, all applicable rules at Quality",
-    )
-    .action(async (value, { allowProjectTools, allowModelReview }) => {
+    .option(projectToolsConsent, "enable Automatic project tools and model calls across this profile")
+    .addHelpText("after", `\n${automaticActivationDisclosure.join("\n")}`)
+    .action(async (value, { allowProjectTools }) => {
       const args = value === undefined ? [] : [value];
       if (allowProjectTools) args.push(projectToolsConsent);
-      if (allowModelReview) args.push(modelReviewConsent);
       process.stdout.write(`${await verifierModeCommand(args)}\n`);
     });
 
   program
     .command("tier [value]")
     .usage(`[${verifierTiers.join("|")}]`)
-    .description("Show or set the shared verification tier (Automatic Quality runs all applicable draft checks)")
+    .description("Show or set the shared verification tier")
+    .addHelpText("after", `\nCheck scope by tier:\n${automaticTierHelp}`)
     .action(async (value) => {
       process.stdout.write(`${await verifierTierCommand(value === undefined ? [] : [value])}\n`);
     });
@@ -229,7 +227,6 @@ async function runChecks(selectors, options) {
   const startedAt = performance.now();
   if (options.handoff && !options.model) throw new Error("--handoff requires --model");
   const tier = options.tier ?? (await readVerifierMode()).tier;
-  if (tier === "budget" && options.model) throw new Error("Budget verification cannot use --model");
   const maxSourceBytes = options.maxSourceBytes ?? (tier === "quality" ? 64_000 : undefined);
 
   const onDemandReport = options.reporter === "text" ? { tier, startedAt, labels: new Map() } : undefined;

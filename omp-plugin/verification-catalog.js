@@ -532,6 +532,7 @@ export async function discoverAutomaticVerification({
   }
   return {
     results,
+    invalidPolicy: policyBlocks.length > 0,
     selections: rule ? plan.selections.filter(({ check }) => applies(check)) : plan.selections,
     packageDirectory,
   };
