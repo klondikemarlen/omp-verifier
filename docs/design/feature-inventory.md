@@ -54,7 +54,7 @@ The old advisor and daily model cap are gone. [File-by-file repository audits](h
 
 ---
 
-## Full feature spec — Verifier 1.80.4
+## Full feature spec — Verifier 1.80.5
 
 This inventory describes what exists, not what should change. Each bold ID identifies a separate feature decision. When proposing a change, cite the ID and optionally annotate it with **keep**, **change**, **delete**, or **move**. Annotations do not change runtime settings.
 
@@ -113,7 +113,7 @@ Example: `Change A2 — run after commits instead of edits. Delete U5 — I don'
 - **U3 · Rule catalog.** `checks` lists installed IDs, descriptions and discovery problems without running rules. JSON exposes selection metadata.
 - **U4 · Command discovery.** OMP Tab completion for commands, targets and options. CLI `--help` also works on subcommands. Invalid combinations are rejected.
 - **U5 · Demo.** `/verifier demo` previews sample failure and blocker cards. Tab switches examples; Escape or Enter closes. No checks or saved verdicts.
-- **U6 · Human report.** OMP notification or CLI `--reporter text`: target, check rows, details, totals and duration. A lone pending model request can open its first evidence page instead.
+- **U6 · Human report.** `/verifier run` and interactive `run --reporter text` use color and labels for outcomes and counts. Piped text stays plain. A lone pending model request can open its first evidence page instead.
 - **U7 · Machine report.** CLI JSON by default or `--reporter json`. Preserve check IDs, scope, evidence and next actions for automation.
 - **U8 · Failure filter.** `--failures-only` omits successes but retains failures, blockers, pending and superseded results where supported.
 - **U9 · Progressive CLI output.** `automatic --progress` sends transitions and provisional findings to stderr, including through a pipe. Interactive terminals can show progress by default.

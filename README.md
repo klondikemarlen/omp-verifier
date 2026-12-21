@@ -66,7 +66,7 @@ node "<agent-dir>/verifier/omp-verifier.mjs" report show <report-id> --evidence 
 
 Run `/verifier demo` in an interactive OMP terminal to preview sample `FAIL` and `BLOCKED` findings. Press **Tab** to switch samples and **Escape** or **Enter** to close the preview and return to the editor. The preview illustrates finding content, not the exact appearance of a live advisor note.
 
-The preview is display-only: it runs no checks, sends no advisor messages, records no verdicts, and changes no verification state. Every card is labeled as a sample, not a finding about your project. Normal `/verifier run` remains a plain manual-result notification. Internal request coordination stays hidden, and automatic advisor silence is not proof of success.
+The preview runs no checks, records no verdicts, and changes no verification state. Every card is labeled as a sample, not a finding about your project.
 
 ## Commands
 
@@ -112,7 +112,7 @@ Routine cleanup does not require a Verifier receipt. Use the project's normal sa
 
 The installed Verifier package supplies its own lint manifest; additional plugins may supply other checks. In an isolated package directory with no compatible manifests, `/verifier checks` reports that no usable checks were found and `/verifier run` reports `BLOCKED`. Installed but inapplicable checks return `N/A` for `run`; that is not a verdict. An applicable requirement whose provider is absent returns `BLOCKED` instead. Advisor setup and cleanup remain independent of the check surface.
 
-A person or an agent can run the same checks. Use `run --rule=provider:id` to select one rule, `automatic` to select by change scope, or `assess` to finish an existing request without preparing another one. To name the worker explicitly, pass `--model provider/model`. Use `--handoff '…'` to include the accepted task or authorized runtime proof when the standard needs it. The CLI returns the coordinator result, not the worker's final message. Use the default JSON for automation, `--reporter text` for the terminal, or `/verifier run … --model provider/model` for an OMP notification.
+A person or an agent can run the same checks. Use `run --rule=provider:id` to select one rule, `automatic` to select by change scope, or `assess` to finish an existing request without preparing another one. To name the worker explicitly, pass `--model provider/model`. Use `--handoff '…'` to include the accepted task or authorized runtime proof when the standard needs it. The CLI returns the coordinator result, not the worker's final message. Use the default JSON for automation, `--reporter text` for the terminal, or `/verifier run … --model provider/model` for an OMP report.
 
 Use `verifier tier budget`, `verifier tier balanced`, or `verifier tier quality` to save the profile-wide tier for `run` and after-edit feedback. `verifier tier` shows the saved choice, which defaults to Balanced. The same commands are available as `omp-verifier tier` and `/verifier tier`. Changing the tier does not change mode, start checks, or use model tokens. `verifier run --tier quality` works in either mode and overrides the tier for that run only. Explicit delivery selection through the `automatic` CLI command, including `--final-review`, does not use the shared tier.
 
@@ -149,7 +149,7 @@ omp-verifier automatic --closeout <receipt.json> [<changed-path>...]
 
 Use `omp-verifier --help` for the command list and `omp-verifier <command> --help` for its options. Lifecycle groups also provide action help, such as `omp-verifier handoff prepare --help`. Help exits `0` without running checks. Options belong to their command: irrelevant flags, extra arguments, and invalid combinations are rejected before execution.
 
-For an on-demand run, `/verifier run` and `run --reporter text` list checks first, then actionable details, outcome totals, and elapsed time. A single pending semantic request still opens its evidence page directly.
+For an on-demand run, `/verifier run` and `run --reporter text` list checks first, then actionable details, outcome totals, and elapsed time. OMP uses your theme. The terminal CLI colors failures red, blockers yellow and passes green. Set `NO_COLOR=1` or redirect output for plain text. A single pending semantic request still opens its evidence page directly.
 
 JSON remains the default reporter; `--reporter json` selects it explicitly. `checks` writes `{ "checks": [...], "blockedResults": [...] }`; discovery never executes entries. `run`, `automatic`, and `evaluate` write result arrays and support `--reporter text` and `--failures-only`. Failure-only output retains `PENDING` and `SUPERSEDED` results needed for recovery, as well as final `FAIL`/`BLOCKED`; successful results are omitted.
 

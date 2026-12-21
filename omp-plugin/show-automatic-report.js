@@ -18,7 +18,7 @@ export function showAutomaticReport(pi, results, { tier, durationMs }) {
   );
 }
 
-export async function registerAutomaticReport(pi) {
+export async function registerReportRenderers(pi) {
   let jsx;
   try {
     ({ jsx } = await import("@oh-my-pi/pi-tui"));
@@ -26,13 +26,17 @@ export async function registerAutomaticReport(pi) {
     // Headless consumers still receive the transcript payload.
     return;
   }
-  pi.registerMessageRenderer(REPORT_TYPE, (message, { expanded }) => {
-    const text = expanded ? message.details?.expanded : message.content;
+  function renderReport(message, options) {
+    const expanded = options.expanded && typeof message.details?.expanded === "string";
+    const text = expanded ? message.details.expanded : message.content;
     if (typeof text !== "string") return;
     const styles = expanded ? message.details?.expandedStyles : message.details?.previewStyles;
     const spans = reportSpans(text, styles);
     return jsx("card", { children: [jsx("text", { spans, wrap: "word" })] });
-  });
+  }
+
+  pi.registerMessageRenderer(REPORT_TYPE, renderReport);
+  pi.registerMessageRenderer("verifier-run", renderReport);
 }
 
 function reportSpans(text, styles = []) {
