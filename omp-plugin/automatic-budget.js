@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { lstat, realpath } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -11,13 +12,14 @@ import { readVerifierMode } from "#root/omp-plugin/verifier-mode.js";
 import { runAutomaticEditChecks } from "#root/omp-plugin/verifications.js";
 
 const WIDGET = "verifier:automatic";
-const MAX_PATHS = 256;
+const DEFAULT_PATHS = 256;
+const EXPANDED_PATHS = 2_000;
 
 async function currentHead(root) {
   return (await deliveryGit(root, ["rev-parse", "--revs-only", "HEAD"])).trim();
 }
 
-async function checkoutSnapshot(root) {
+async function checkoutSnapshot(root, limit) {
   const [head, status] = await Promise.all([
     currentHead(root),
     deliveryGit(root, [
@@ -31,7 +33,7 @@ async function checkoutSnapshot(root) {
     ]),
   ]);
   const entries = gitFields(status);
-  if (entries.length > MAX_PATHS) throw new Error(`Automatic checks observe at most ${MAX_PATHS} changed paths.`);
+  if (entries.length > limit) return { overflow: entries.length };
 
   const paths = new Map();
   for (const entry of entries) {
@@ -81,6 +83,42 @@ export function registerAutomaticBudget(pi, agentDir) {
   let active;
   const queued = new Map();
   let widgetUi;
+  const offers = new Map();
+  let nextBaseline;
+  let retrying;
+  let expanding = false;
+
+  function offer(owner, action) {
+    const token = randomUUID().slice(0, 8);
+    offers.set(token, { owner, action });
+    return `/verifier expand ${token}`;
+  }
+
+  function baselineOffer(owner) {
+    if (owner.pathLimit !== DEFAULT_PATHS) return "Reduce the checkout or review explicitly.";
+    const command = offer(owner, () => {
+      nextBaseline = owner;
+      return "Expanded to 2000 paths for the next edit only. Repeat the edit from a fresh baseline.";
+    });
+    return `${command} — next edit only: capture up to ${EXPANDED_PATHS} paths; more local reads and checks.`;
+  }
+
+  async function expand(token, ctx) {
+    const entry = offers.get(token);
+    if (!entry || ctx.cwd !== entry.owner.cwd || !supportsAutomaticChecks(ctx))
+      return "No matching expansion in this checkout.";
+    const { owner, action } = entry;
+    const tier = await automaticTier();
+    if (owner !== turn || tier !== owner.tier || offers.get(token) !== entry) return "Expansion expired.";
+    if (expanding || retrying || active) return "Wait for automatic checks to finish, then retry this command.";
+    offers.delete(token);
+    expanding = true;
+    try {
+      return await action();
+    } finally {
+      expanding = false;
+    }
+  }
 
   function display(ui, lines) {
     widgetUi = ui;
@@ -92,8 +130,8 @@ export function registerAutomaticBudget(pi, agentDir) {
     widgetUi = undefined;
   }
 
-  function publishAutomaticError(error, tier) {
-    showAutomaticReport(pi, [{ id: "verifier:automatic", status: "BLOCKED", summary: error.message }], {
+  function publishAutomaticError(error, tier, nextCheck) {
+    showAutomaticReport(pi, [{ id: "verifier:automatic", status: "BLOCKED", summary: error.message, nextCheck }], {
       tier,
       durationMs: 0,
     });
@@ -119,10 +157,13 @@ export function registerAutomaticBudget(pi, agentDir) {
       try {
         if (outdated()) continue;
 
-        if (paths.size > MAX_PATHS) throw new Error(`Automatic checks are limited to ${MAX_PATHS} changed paths.`);
+        const count = Math.max(paths.size, job.snapshotSize);
+        if (count > EXPANDED_PATHS) {
+          throw new Error(`${count} paths exceed the ${EXPANDED_PATHS}-path freshness limit. Split the edit.`);
+        }
         const changedPaths = [...paths];
         const scope = { repositoryRoot: projectRoot, changedPaths };
-        const freshness = await captureVerificationFreshness(scope);
+        const freshness = job.freshness ?? (await captureVerificationFreshness(scope));
         if (outdated()) continue;
         if ((await automaticTier()) !== tier) {
           if (!outdated()) clear();
@@ -130,14 +171,6 @@ export function registerAutomaticBudget(pi, agentDir) {
         }
         if (outdated()) continue;
 
-        display(ui, ["RUN Verifier · checking changed files…"]);
-        const started = performance.now();
-        const packageDirectory = runtimePaths(agentDir).packageDirectory;
-        const { results, selections } = await runAutomaticEditChecks(projectRoot, changedPaths, {
-          tier,
-          packageDirectory,
-          signal: tier === "quality" ? review.signal : shutdown.signal,
-        });
         const observed = { scope, freshness };
         async function isCurrent() {
           if (outdated()) return false;
@@ -151,6 +184,30 @@ export function registerAutomaticBudget(pi, agentDir) {
           return (await automaticTier()) === tier && !outdated();
         }
 
+        if (count > job.pathLimit) {
+          clear();
+          const command = offer(job.owner, async () => {
+            if (!(await isCurrent()) || turn !== job.owner) return "Expansion expired. The edit is no longer current.";
+            queued.set(projectRoot, { ...job, pathLimit: count, freshness });
+            void drain();
+            return "Checking the expanded edit.";
+          });
+          publishAutomaticError(
+            new Error(`${count} paths exceed ${job.pathLimit}.`),
+            tier,
+            `${command} — check this edit once; more files may be read and sent to models.`,
+          );
+          continue;
+        }
+        if (job.freshness && !(await isCurrent())) continue;
+        display(ui, ["RUN Verifier · checking changed files…"]);
+        const started = performance.now();
+        const packageDirectory = runtimePaths(agentDir).packageDirectory;
+        const { results, selections } = await runAutomaticEditChecks(projectRoot, changedPaths, {
+          tier,
+          packageDirectory,
+          signal: tier === "quality" ? review.signal : shutdown.signal,
+        });
         const publish = (findings) =>
           showAutomaticReport(pi, findings, { tier, durationMs: Math.round(performance.now() - started) });
         if (!(await isCurrent())) {
@@ -171,6 +228,17 @@ export function registerAutomaticBudget(pi, agentDir) {
         });
         for await (const finding of findings) {
           if (!(await isCurrent())) break;
+          if (finding.needsBaseline) finding.nextCheck = baselineOffer(job.owner);
+          if (finding.resume) {
+            const command = offer(job.owner, async () => {
+              if (!(await isCurrent()) || job.owner !== turn)
+                return "Expansion expired. The edit is no longer current.";
+              retrying = review;
+              void retryFinding(finding, job, isCurrent);
+              return `Expanding ${finding.id} once.`;
+            });
+            finding.nextCheck = `${command} — ${finding.nextCheck}`;
+          }
           publish([finding]);
         }
         if (!outdated()) clear();
@@ -182,6 +250,32 @@ export function registerAutomaticBudget(pi, agentDir) {
         }
       } finally {
         active = undefined;
+      }
+    }
+  }
+
+  async function retryFinding(finding, job, isCurrent) {
+    const started = performance.now();
+    try {
+      const result = await finding.resume();
+      if (!result || !(await isCurrent())) return;
+      if (result.status === "PASS") job.ui.notify?.(`${finding.id}: PASS`, "info");
+      else
+        showAutomaticReport(pi, [{ ...result, label: finding.label }], {
+          tier: job.tier,
+          durationMs: Math.round(performance.now() - started),
+        });
+    } catch (error) {
+      if (job.owner === turn && (await isCurrent().catch(() => false))) {
+        showAutomaticReport(pi, [{ id: finding.id, status: "BLOCKED", summary: error.message }], {
+          tier: job.tier,
+          durationMs: Math.round(performance.now() - started),
+        });
+      }
+    } finally {
+      if (retrying === job.review) {
+        retrying = undefined;
+        clear();
       }
     }
   }
@@ -216,14 +310,33 @@ export function registerAutomaticBudget(pi, agentDir) {
         return;
       }
 
+      offers.clear();
+      if (retrying) {
+        retrying.abort();
+        retrying = undefined;
+        clear();
+      }
+      const expanded = sameDirectory && nextBaseline === previous && previous?.tier === tier;
+      nextBaseline = undefined;
       const projectRoot = await automaticBudgetCheckout(ctx.cwd);
       if (turn !== current) return;
       if (current.projectRoot !== projectRoot) clear();
       current.projectRoot = projectRoot;
       if (!projectRoot) return;
 
-      current.before = await checkoutSnapshot(projectRoot);
-      current.baseline = await configurationBaseline(projectRoot, current.before, event, MAX_PATHS);
+      current.pathLimit = expanded && previous.projectRoot === projectRoot ? EXPANDED_PATHS : DEFAULT_PATHS;
+      const before = await checkoutSnapshot(projectRoot, current.pathLimit);
+      if (turn !== current) return;
+      if (before.overflow) {
+        publishAutomaticError(
+          new Error(`${before.overflow} paths exceed ${current.pathLimit}. Missing pre-edit snapshot.`),
+          tier,
+          before.overflow > EXPANDED_PATHS ? "Split the edit before starting a new baseline." : baselineOffer(current),
+        );
+        return;
+      }
+      current.before = before;
+      current.baseline = await configurationBaseline(projectRoot, before, event, current.pathLimit);
     } catch (error) {
       if (turn === current) publishAutomaticError(error, current.tier);
     }
@@ -238,7 +351,9 @@ export function registerAutomaticBudget(pi, agentDir) {
     }
     if (turn !== current || tier !== current.tier) return;
 
-    const after = await checkoutSnapshot(projectRoot);
+    const after = await checkoutSnapshot(projectRoot, EXPANDED_PATHS);
+    if (after.overflow)
+      throw new Error(`${after.overflow} paths exceed the ${EXPANDED_PATHS}-path freshness limit. Split the edit.`);
     const paths = await changedSince(projectRoot, current.before, after);
     if (turn !== current || !paths.size) return;
 
@@ -254,6 +369,9 @@ export function registerAutomaticBudget(pi, agentDir) {
     queued.set(projectRoot, {
       projectRoot,
       paths,
+      owner: current,
+      snapshotSize: after.paths.size,
+      pathLimit: current.pathLimit,
       ui: current.ui,
       head: after.head,
       baseline,
@@ -281,6 +399,10 @@ export function registerAutomaticBudget(pi, agentDir) {
 
   function reset() {
     turn = undefined;
+    offers.clear();
+    nextBaseline = undefined;
+    retrying?.abort();
+    retrying = undefined;
     queued.clear();
     if (active) {
       active.discarded = true;
@@ -294,4 +416,5 @@ export function registerAutomaticBudget(pi, agentDir) {
     reset();
     shutdown.abort();
   });
+  return expand;
 }

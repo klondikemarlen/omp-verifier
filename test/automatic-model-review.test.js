@@ -28,6 +28,7 @@ async function automaticReviewFixture(
     checks,
     filename = "answer.txt",
     respondToPrompt = () => undefined,
+    replyBytes = 0,
     fileFinding,
     models = {
       "@tiny": { provider: "fixture", id: "tiny", reasoning: false },
@@ -151,7 +152,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       console.log(JSON.stringify({ type: 'prompt_result', id, status: 'completed', agentInvoked: true, sessionSettled: true }));
     });
   }
-  if (type === 'get_last_assistant_text') reply({ text: JSON.stringify(assessment) });
+  if (type === 'get_last_assistant_text') reply({ text: JSON.stringify(assessment).padEnd(${replyBytes}) });
 });
 `,
   );
@@ -165,7 +166,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   const widgets = [];
   const reports = [];
   const events = new Map();
-  registerAutomaticBudget(
+  const expand = registerAutomaticBudget(
     {
       on: (name, hook) => events.set(name, hook),
       sendMessage: (message) => reports.push(message.content),
@@ -186,6 +187,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     file,
     widgets,
     reports,
+    expand: (token) => expand(token, ctx),
     holdHandshake: () => unlink(release),
     waitForHandshake: () => until(() => readFile(waiting, "utf8").catch(() => undefined), widgets),
     releaseHandshake: () => writeFile(release, ""),
@@ -198,9 +200,10 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       await verifierModeCommand(["automatic", "--allow-project-tools"], agentDir);
     },
     packet: async () => JSON.parse(await readFile(join(state, "packet.json"), "utf8")),
-    async edit(value, prompt) {
+    async edit(value, prompt, adjacent) {
       await events.get("before_agent_start")({ reason: "prompt", prompt }, ctx);
       await writeFile(file, `${value}\n`);
+      if (adjacent) await writeFile(join(cwd, "other.txt"), adjacent);
       events.get("agent_end")({}, ctx);
     },
     calls: () =>
@@ -210,6 +213,106 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       }),
   };
 }
+
+for (const replyBytes of [8000, 8001]) {
+  test(`when a reply is ${replyBytes} bytes, validates the complete reply without a second model call`, async (t) => {
+    // Arrange
+    const project = await automaticReviewFixture(t, { checks: [{ id: "publisher:answer", cost: "low" }], replyBytes });
+    await project.activate("budget");
+
+    // Act
+    await project.edit("answer");
+    const report = await until(() => project.reports[0], project.widgets);
+    if (replyBytes > 8000) {
+      assert.match(report, /BLOCKED[\s\S]*8001 bytes exceed 8000/);
+      const token = report.match(/\/verifier expand (\w+)/)[1];
+      await project.expand(token);
+      await until(() => project.reports[1], project.widgets);
+      assert.match(await project.expand(token), /No matching/);
+    }
+
+    // Assert
+    assert.match(project.reports.at(-1), /FAIL publisher:answer/);
+    assert.equal((await project.calls()).trim().split("\n").length, 1);
+  });
+}
+
+test("when a packet exceeds the default, sends only the approved rule and refuses a changed source", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [
+      { id: "publisher:large", cost: "low" },
+      { id: "publisher:other", cost: "low" },
+    ],
+  });
+  await project.activate("budget");
+
+  // Act
+  await project.edit("answer\n" + "a".repeat(13000), undefined, "b".repeat(13000));
+  await until(() => project.reports[1], project.widgets);
+  const [first, second] = project.reports.map((report) => report.match(/\/verifier expand (\w+)/)[1]);
+  assert.equal(await project.calls(), "");
+  await project.expand(first);
+  await until(() => project.reports[2], project.widgets);
+  await writeFile(project.file, "changed externally");
+  const stale = await project.expand(second);
+
+  // Assert
+  assert.match(project.reports[0], /Evidence: \d+ bytes exceed 24000/);
+  assert.match(project.reports[2], /FAIL publisher:large/);
+  assert.match(stale, /expired/);
+  assert.equal(await project.calls(), "fixture/tiny:off Explain the value for publisher:large.\n");
+});
+
+test("when a packet fits exactly, sends it without approval and expires the previous offer", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [{ id: "publisher:answer", cost: "low" }] });
+  await project.activate("budget");
+  // Keep both source byte counts at five digits while adjusting the packet size.
+  const draft = "answer\n" + "a".repeat(15000);
+  const adjacent = "b".repeat(10000);
+  await project.edit(draft, undefined, adjacent);
+  const blocked = await until(() => project.reports[0], project.widgets);
+  const excess = Number(blocked.match(/Evidence: (\d+) bytes/)[1]) - 24000;
+
+  // Act
+  await project.edit(draft.slice(0, -excess), undefined, adjacent);
+  await until(() => project.reports[1], project.widgets);
+  const expired = await project.expand(blocked.match(/\/verifier expand (\w+)/)[1]);
+
+  // Assert
+  assert.match(expired, /No matching/);
+  assert.match(project.reports[1], /FAIL publisher:answer/);
+  assert.equal(Buffer.byteLength(JSON.stringify(await project.packet())), 24000);
+  assert.equal(await project.calls(), "fixture/tiny:off Explain the value for publisher:answer.\n");
+});
+
+test("when the worker times out, grants one longer attempt without another offer", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [{ id: "publisher:answer", cost: "low" }] });
+  await project.activate("budget");
+  const schedule = globalThis.setTimeout;
+  const deadlines = [];
+  t.mock.method(globalThis, "setTimeout", (callback, ms, ...args) => {
+    if (ms === 60000 || ms === 120000) {
+      deadlines.push(ms);
+      return schedule(callback, 1, ...args);
+    }
+    return schedule(callback, ms, ...args);
+  });
+
+  // Act
+  await project.edit("answer");
+  const report = await until(() => project.reports[0], project.widgets);
+  await project.expand(report.match(/\/verifier expand (\w+)/)[1]);
+  const retry = await until(() => project.reports[1], project.widgets);
+
+  // Assert
+  assert.match(report, /timed out after 60 seconds/);
+  assert.match(retry, /timed out after 120 seconds/);
+  assert.doesNotMatch(retry, /\/verifier expand/);
+  assert.deepEqual(deadlines, [60000, 120000]);
+});
 
 const configurationCheck = {
   id: "marlens-rules:configuration-intent-alignment",
@@ -357,7 +460,7 @@ test("when Balanced checks an edit, sends low and medium rules to their own mini
       { id: "publisher:quick", cost: "low" },
       { id: "publisher:expensive", cost: "high" },
       { id: "publisher:middle", cost: "medium" },
-      { id: "publisher:second-middle", cost: "medium" },
+      { id: "publisher:second-middle", cost: "medium", recommendedUse: "manual" },
       { id: "publisher:unlabeled" },
     ],
   });

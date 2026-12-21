@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.81.0 - 2026-12-21
+
+- Run matching draft scripts at every tier with their declared timeouts, including longer and manual-recommended checks.
+- Approve one larger automatic check with `/verifier expand <code>` from its blocked report, without changing profile settings.
+
 ## 1.80.6 - 2026-12-21
 
 - Switch between automatic and on-demand sample reports with Tab in `/verifier demo`. Text reports omit runtime generation IDs and digests; JSON retains them.

@@ -6,7 +6,7 @@ import { privateDirectory } from "#root/bin/omp-verifier-runtime.mjs";
 import { acquireFileLease } from "#root/omp-plugin/file-lease.js";
 
 const IMPLICIT_STATUS = "implicit-status";
-const BACKFILLED_COUNT_KEYS = ["tier", "mode"];
+const BACKFILLED_COUNT_KEYS = ["tier", "mode", "expand"];
 const MAX_RECORD_BYTES = 4096;
 const LEASE_WAIT_MS = 1000;
 const READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
