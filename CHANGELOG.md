@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.81.2 - 2026-12-21
+
+- Follow `automatic --progress --model advisor` past selection. See the active rule, waiting count, elapsed time and each result before the next review starts.
+
 ## 1.81.1 - 2026-12-21
 
 - Let automatic model reviews continue past one minute. Show elapsed minutes in the editor and offer one optional longer retry after a 10-minute timeout.
