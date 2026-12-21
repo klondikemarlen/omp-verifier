@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.81.1 - 2026-12-21
+
+- Let automatic model reviews continue past one minute. Show elapsed minutes in the editor and offer one optional longer retry after a 10-minute timeout.
+
 ## 1.81.0 - 2026-12-21
 
 - Run matching draft scripts at every tier with their declared timeouts, including longer and manual-recommended checks.

@@ -287,6 +287,33 @@ test("when a packet fits exactly, sends it without approval and expires the prev
   assert.equal(await project.calls(), "fixture/tiny:off Explain the value for publisher:answer.\n");
 });
 
+test("when review takes minutes, updates only the widget and finishes the original call", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [{ id: "publisher:answer", cost: "low" }] });
+  await project.activate("budget");
+  await project.holdResult();
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  await project.edit("answer");
+  await until(() => project.calls(), project.widgets);
+
+  // Act
+  t.mock.timers.tick(60_000);
+  const first = project.widgets.at(-1);
+  t.mock.timers.tick(60_000);
+  const second = project.widgets.at(-1);
+  assert.deepEqual(project.reports, []);
+  await project.releaseResult();
+  await project.waitForReviewToClear();
+  t.mock.timers.tick(60_000);
+
+  // Assert
+  assert.match(first[0], /publisher:answer… 1 min/);
+  assert.match(second[0], /publisher:answer… 2 min/);
+  assert.equal(project.widgets.at(-1), undefined);
+  assert.match(project.reports[0], /FAIL publisher:answer/);
+  assert.equal(await project.calls(), "fixture/tiny:off Explain the value for publisher:answer.\n");
+});
+
 test("when the worker times out, grants one longer attempt without another offer", async (t) => {
   // Arrange
   const project = await automaticReviewFixture(t, { checks: [{ id: "publisher:answer", cost: "low" }] });
@@ -294,7 +321,7 @@ test("when the worker times out, grants one longer attempt without another offer
   const schedule = globalThis.setTimeout;
   const deadlines = [];
   t.mock.method(globalThis, "setTimeout", (callback, ms, ...args) => {
-    if (ms === 60000 || ms === 120000) {
+    if (ms === 600_000 || ms === 1_200_000) {
       deadlines.push(ms);
       return schedule(callback, 1, ...args);
     }
@@ -308,10 +335,10 @@ test("when the worker times out, grants one longer attempt without another offer
   const retry = await until(() => project.reports[1], project.widgets);
 
   // Assert
-  assert.match(report, /timed out after 60 seconds/);
-  assert.match(retry, /timed out after 120 seconds/);
+  assert.match(report, /timed out after 10 minutes[\s\S]*another model call with up to 20 minutes/);
+  assert.match(retry, /timed out after 20 minutes/);
   assert.doesNotMatch(retry, /\/verifier expand/);
-  assert.deepEqual(deadlines, [60000, 120000]);
+  assert.deepEqual(deadlines, [600_000, 1_200_000]);
 });
 
 const configurationCheck = {

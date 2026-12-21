@@ -223,7 +223,13 @@ export function registerAutomaticBudget(pi, agentDir) {
           resolveModel,
           canShareEvidence: isCurrent,
           onStart: (label) => {
-            if (!outdated()) display(ui, [`RUN Verifier · reviewing ${label}…`]);
+            const activity = `RUN Verifier · reviewing ${label}…`;
+            if (!outdated()) display(ui, [activity]);
+            let minutes = 0;
+            const timer = setInterval(() => {
+              if (!outdated()) display(ui, [`${activity} ${++minutes} min`]);
+            }, 60_000);
+            return () => clearInterval(timer);
           },
         });
         for await (const finding of findings) {
