@@ -35,9 +35,6 @@ function formatVerificationResult(result) {
   if (result.evaluation?.reused) {
     lines.push(`  Retained assessment: ${result.evaluation.requestId} (not evaluated again)`);
   }
-  if (result.generation) {
-    lines.push(`  Generation: ${result.generation.id} (${result.generation.digest})`);
-  }
 
   if (result.standard) {
     lines.push(`  Standard: ${indented(result.standard.source)}`);

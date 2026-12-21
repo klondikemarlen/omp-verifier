@@ -42,8 +42,6 @@ Use a unique local commit hash (at least four hex digits). Prefix a file called 
 
 **Automatic can send source to models and spend tokens at every tier, including Budget.** `/verifier mode automatic --allow-project-tools` enables both project tools and model checks after eligible edits across your OMP profile. Tools can execute project configuration and plugins. Use `/verifier mode manual` to stop both without changing your tier. The same commands work in the CLI.
 
-Upgrading to 1.80 starts you in Manual at your saved tier. Restart OMP and explicitly enable Automatic if you want after-edit feedback. There is no separate model switch.
-
 Each matching model rule runs in turn using its configured OMP role. Budget and Balanced defer manual-only rules and slower provider scripts after edits. Quality includes those checks. See [Automatic edit feedback](docs/references/verifier-concepts-reference.md#automatic-edit-feedback) for limits and cancellation. This feedback never replaces required delivery reviews.
 
 A newer change supersedes checks still in flight. The editor widget shows progress only. Failures and blockers appear in the transcript with a short preview; use OMP's tool-output expansion (Ctrl+O by default) for the full report. Clean runs add nothing to the transcript. Automatic feedback does not satisfy project-required reviews.
@@ -64,9 +62,7 @@ node "<agent-dir>/verifier/omp-verifier.mjs" report show <report-id> --evidence 
 
 ## Preview verifier findings
 
-Run `/verifier demo` in an interactive OMP terminal to preview sample `FAIL` and `BLOCKED` findings. Press **Tab** to switch samples and **Escape** or **Enter** to close the preview and return to the editor. The preview illustrates finding content, not the exact appearance of a live advisor note.
-
-The preview runs no checks, records no verdicts, and changes no verification state. Every card is labeled as a sample, not a finding about your project.
+Run `/verifier demo` in an interactive OMP terminal to preview the automatic report. Press **Tab** for the on-demand report with the same sample results. **Escape** or **Enter** returns to the editor. No checks run or verdicts are saved.
 
 ## Commands
 

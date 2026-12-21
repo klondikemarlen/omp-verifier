@@ -54,7 +54,7 @@ The old advisor and daily model cap are gone. [File-by-file repository audits](h
 
 ---
 
-## Full feature spec — Verifier 1.80.5
+## Full feature spec — Verifier 1.80.6
 
 This inventory describes what exists, not what should change. Each bold ID identifies a separate feature decision. When proposing a change, cite the ID and optionally annotate it with **keep**, **change**, **delete**, or **move**. Annotations do not change runtime settings.
 
@@ -103,8 +103,7 @@ Example: `Change A2 — run after commits instead of edits. Delete U5 — I don'
 
 - **T1 · Global tier.** `tier` shows the saved choice. `tier budget`, `tier balanced` or `tier quality` changes the tier in either mode without starting checks. Defaults to Balanced.
 - **T2 · One-run override.** `run --tier quality` works in either mode and changes only that invocation.
-- **T6 · Upgrade.** Profiles from before 1.80 start in Manual at their saved tier. Re-enable Automatic explicitly to resume after-edit checks.
-- **T7 · After-edit selection.** Automatic uses the same tier as `run`. Budget and Balanced defer third-party manual checks, hunk-only scripts and scripts declaring more than 30 seconds. Quality includes all applicable draft checks.
+- **T7 · After-edit selection.** Budget and Balanced skip provider checks marked for manual use, scripts that need exact changed lines, and scripts with a declared timeout over 30 seconds. For example, Test Alignment can run after an edit, but TypeScript Runtime Entrypoints declares 60 seconds. Quality tries all applicable draft checks. These extra filters don't apply to `run`.
 
 ### U — Interface and output
 
@@ -112,8 +111,8 @@ Example: `Change A2 — run after commits instead of edits. Delete U5 — I don'
 - **U2 · Setup details.** `/verifier status --details` shows loaded plugin version and runtime generation. They can differ.
 - **U3 · Rule catalog.** `checks` lists installed IDs, descriptions and discovery problems without running rules. JSON exposes selection metadata.
 - **U4 · Command discovery.** OMP Tab completion for commands, targets and options. CLI `--help` also works on subcommands. Invalid combinations are rejected.
-- **U5 · Demo.** `/verifier demo` previews sample failure and blocker cards. Tab switches examples; Escape or Enter closes. No checks or saved verdicts.
-- **U6 · Human report.** `/verifier run` and interactive `run --reporter text` use color and labels for outcomes and counts. Piped text stays plain. A lone pending model request can open its first evidence page instead.
+- **U5 · Demo.** `/verifier demo` shows the same sample results in the automatic and on-demand reports. Tab switches views; Escape or Enter closes. No checks or saved verdicts.
+- **U6 · Human report.** `/verifier run` and interactive `run --reporter text` show color-coded checks, evidence and totals. Piped text stays plain. Use JSON for runtime generation IDs and digests. A lone pending model request can open its first evidence page instead.
 - **U7 · Machine report.** CLI JSON by default or `--reporter json`. Preserve check IDs, scope, evidence and next actions for automation.
 - **U8 · Failure filter.** `--failures-only` omits successes but retains failures, blockers, pending and superseded results where supported.
 - **U9 · Progressive CLI output.** `automatic --progress` sends transitions and provisional findings to stderr, including through a pipe. Interactive terminals can show progress by default.

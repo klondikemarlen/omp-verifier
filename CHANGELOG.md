@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.80.6 - 2026-12-21
+
+- Switch between automatic and on-demand sample reports with Tab in `/verifier demo`. Text reports omit runtime generation IDs and digests; JSON retains them.
+
 ## 1.80.5 - 2026-12-21
 
 - Color on-demand check results in OMP and interactive `run --reporter text` output. Piped text and JSON stay plain.

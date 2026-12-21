@@ -11,8 +11,12 @@ import createVerifierCommandUsage from "#root/omp-plugin/create-verifier-command
 import { formatSemanticDiagnostics } from "#root/omp-plugin/format-semantic-diagnostics.js";
 import { collectGlobalVerifierStatus, installGlobalVerifier } from "#root/omp-plugin/global-verifier.js";
 import { completeSlashRunArguments, splitSlashRunArguments } from "#root/omp-plugin/manual-run-arguments.js";
-import { formatVerificationResults } from "#root/omp-plugin/reporters.js";
-import { registerReportRenderers } from "#root/omp-plugin/show-automatic-report.js";
+import {
+  formatAutomaticEditReport,
+  formatOnDemandReport,
+  formatVerificationResults,
+} from "#root/omp-plugin/reporters.js";
+import { registerReportRenderers, reportSpans } from "#root/omp-plugin/show-automatic-report.js";
 import {
   registerVerifierStatusReport,
   showVerifierStatusReport,
@@ -49,7 +53,7 @@ const SUBCOMMANDS = [
     description: "Show recent durations, or explain review waits for a run ID or full commit SHA",
     advanced: true,
   },
-  { name: "demo", description: "Preview sample verifier findings without running checks" },
+  { name: "demo", description: "Preview automatic and on-demand reports without running checks" },
   {
     name: "generation",
     description: "Prepare, activate, inspect, or collect verifier artifacts",
@@ -199,21 +203,39 @@ async function showDemo(ctx) {
     return ctx.ui.notify("Verifier preview unavailable.\nUse OMP 19.4 or later.", "warning");
   }
 
-  const samples = [
+  const results = [
     {
-      id: "demo:fail",
+      id: "verifier:project-lint",
+      label: "Project lint",
+      status: "PASS",
+      summary: "No lint errors.",
+    },
+    {
+      id: "marlens-rules:test-alignment",
+      label: "Test alignment",
       status: "FAIL",
-      summary: "Sample check found a violation.",
-      evidence: "Sample: an unused variable was found in example.js.",
-      nextCheck: "Example action: remove the unused variable and rerun the check.",
+      summary: "Test structure needs attention.",
+      evidence: "test/project-format.test.js:41: Rename the test and add Arrange, Act, Assert comments.",
+      scope: {
+        changedPaths: ["test/project-format.test.js"],
+        mode: "file",
+        attribution: "whole file",
+        repositoryRoot: "example",
+      },
     },
     {
-      id: "demo:blocked",
+      id: "verifier:project-format",
+      label: "Project formatting",
       status: "BLOCKED",
-      summary: "Sample check could not run.",
-      evidence: "Sample: a required development dependency was unavailable.",
-      nextCheck: "Example action: restore the documented dependencies and retry.",
+      summary: "Prettier is missing.",
+      nextCheck: "Restore project dependencies.",
     },
+  ];
+  const options = { tier: "balanced", durationMs: 1240 };
+  const labels = new Map(results.map(({ id, label }) => [id, label]));
+  const samples = [
+    { name: "Automatic", report: formatAutomaticEditReport(results, options) },
+    { name: "On demand", report: formatOnDemandReport(results, { ...options, labels }) },
   ];
   return ctx.ui.custom((_host, _theme, _keybindings, done) => {
     const sampleIndex = signal(0);
@@ -240,7 +262,7 @@ async function showDemo(ctx) {
     const title = jsx("text", {
       spans: () => [
         {
-          t: `Verifier demo — sample ${sampleIndex() + 1}/${samples.length}: ${samples[sampleIndex()].status}`,
+          t: `Verifier demo · ${samples[sampleIndex()].name} · Sample only — no checks run`,
           s: "strong",
         },
       ],
@@ -257,18 +279,16 @@ async function showDemo(ctx) {
       wrap: "word",
     });
     const finding = jsx("text", {
-      text: () => `SAMPLE — not a project finding\n${formatVerificationResults([samples[sampleIndex()]])}`,
-      wrap: "word",
-    });
-    const notice = jsx("text", {
-      text: "PASS is normally silent, not proof of success.\nPreview only: no checks run, advice sent, or verdicts recorded.",
+      spans: () => {
+        const { text, styles } = samples[sampleIndex()].report;
+        return reportSpans(text, styles);
+      },
       wrap: "word",
     });
 
     return jsx("card", {
-      tone: () => (samples[sampleIndex()].status === "FAIL" ? "error" : "warning"),
       onKey: handleKey,
-      children: [title, controls, finding, notice],
+      children: [title, controls, finding],
     });
   });
 }

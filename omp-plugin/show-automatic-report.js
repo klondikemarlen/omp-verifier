@@ -39,7 +39,7 @@ export async function registerReportRenderers(pi) {
   pi.registerMessageRenderer("verifier-run", renderReport);
 }
 
-function reportSpans(text, styles = []) {
+export function reportSpans(text, styles = []) {
   const spans = [];
   let cursor = 0;
   for (const { start, end, color } of styles) {
