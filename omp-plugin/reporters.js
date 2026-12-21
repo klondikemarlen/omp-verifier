@@ -104,14 +104,11 @@ const checkStatuses = new Map([
   ["PASS", { icon: "✓", total: "passed", color: "success" }],
 ]);
 
-function checkRow(status, label, theme) {
-  const { icon = "?", color } = checkStatuses.get(status) ?? {};
-  const indicator = `${icon} ${status}`;
-  const styled = theme && color ? theme.fg(color, indicator) : indicator;
-  return `${styled} ${stripVTControlCharacters(label).replace(/[\r\n]+/g, " ")}`;
+function checkLabel(label) {
+  return stripVTControlCharacters(label).replace(/[\r\n]+/g, " ");
 }
 
-function appendCheckTotals(lines, results, durationMs, { theme, failuresOnly } = {}) {
+function checkTotals(results) {
   const counts = new Map();
   for (const { status } of results) counts.set(status, (counts.get(status) ?? 0) + 1);
 
@@ -119,14 +116,11 @@ function appendCheckTotals(lines, results, durationMs, { theme, failuresOnly } =
   for (const [status, { total, color }] of checkStatuses) {
     const count = counts.get(status);
     if (!count) continue;
-    const text = `${count} ${total}`;
-    totals.push(theme && color ? theme.fg(color, text) : text);
+    totals.push({ value: `${count} ${total}`, color });
     counts.delete(status);
   }
-  for (const [status, count] of counts) totals.push(`${count} ${status.toLowerCase()}`);
-
-  const caption = failuresOnly ? "   Shown" : "  Checks";
-  lines.push("", `${caption}  ${totals.join(" | ")} (${results.length})`, `Duration  ${formatDuration(durationMs)}`);
+  for (const [status, count] of counts) totals.push({ value: `${count} ${status.toLowerCase()}` });
+  return totals;
 }
 
 export function formatOnDemandReport(results, { tier, labels, durationMs, failuresOnly }) {
@@ -146,14 +140,19 @@ export function formatOnDemandReport(results, { tier, labels, durationMs, failur
   for (const result of results) {
     const label = labels.get(result.id);
     const name = label && label !== result.id ? `${label} (${result.id})` : result.id;
-    const row = checkRow(result.status, name);
+    const { icon = "?" } = checkStatuses.get(result.status) ?? {};
+    const row = `${icon} ${result.status} ${checkLabel(name)}`;
     const summary = result.status === "PASS" ? stripVTControlCharacters(result.summary).split(/\r\n?|\n/, 1)[0] : "";
     lines.push(summary ? `${row} — ${summary}` : row);
   }
 
   const details = results.filter((result) => result.status !== "PASS" || result.evaluation);
   if (details.length) lines.push("", "Check details", "", formatVerificationResults(details));
-  appendCheckTotals(lines, results, durationMs, { failuresOnly });
+  const caption = failuresOnly ? "   Shown" : "  Checks";
+  const totals = checkTotals(results)
+    .map(({ value }) => value)
+    .join(" | ");
+  lines.push("", `${caption}  ${totals} (${results.length})`, `Duration  ${formatDuration(durationMs)}`);
   return lines.join("\n");
 }
 
@@ -181,25 +180,37 @@ function appendAutomaticPreview(lines, value, lineLimit) {
   if (shortened) lines.push("  … Preview shortened");
 }
 
-export function formatAutomaticEditReport(results, { tier, durationMs, theme, expanded = false }) {
+export function formatAutomaticEditReport(results, { tier, durationMs, expanded = false }) {
   const failed = results.filter(({ status }) => status === "FAIL");
   const blocked = results.filter(({ status }) => status === "BLOCKED");
   const attention = failed.length + blocked.length;
   if (!attention) return;
 
-  const paint = (color, text) => (theme ? theme.fg(color, text) : text);
-  const verdict = failed.length ? paint("error", "FAIL") : paint("warning", "BLOCKED");
+  const verdict = failed.length ? "FAIL" : "BLOCKED";
   const heading = tier ? `${tier[0].toUpperCase()}${tier.slice(1)}` : "Automatic";
-  const lines = [`${verdict} Verifier · ${heading}`];
-  if (expanded) {
-    lines.push("", stripVTControlCharacters(formatVerificationResults([...failed, ...blocked])));
-    appendCheckTotals(lines, results, durationMs, { theme });
-    return lines;
+  const styles = [];
+  let text = "";
+  function highlight(value, color) {
+    styles.push({ start: text.length, end: text.length + value.length, color });
+    text += value;
   }
-  const visibleFailures = failed.slice(0, MAX_AUTOMATIC_SECTIONS - Number(blocked.length > 0));
-  const visibleBlockers = blocked.slice(0, MAX_AUTOMATIC_SECTIONS - visibleFailures.length);
+
+  highlight(verdict, checkStatuses.get(verdict).color);
+  highlight(" Verifier", "strong");
+  text += ` · ${heading}`;
+  const visibleFailures = expanded ? failed : failed.slice(0, MAX_AUTOMATIC_SECTIONS - Number(blocked.length > 0));
+  const visibleBlockers = expanded ? blocked : blocked.slice(0, MAX_AUTOMATIC_SECTIONS - visibleFailures.length);
   for (const result of [...visibleFailures, ...visibleBlockers]) {
-    lines.push("", checkRow(result.status, result.label ?? result.id, theme));
+    const { icon, color } = checkStatuses.get(result.status);
+    text += "\n\n";
+    if (expanded) {
+      highlight(result.status, color);
+      text += stripVTControlCharacters(formatVerificationResult(result)).slice(result.status.length);
+      continue;
+    }
+    highlight(`${icon} ${result.status}`, color);
+    highlight(` ${checkLabel(result.label ?? result.id)}`, "strong");
+    const lines = [];
     if (result.lintVerdicts) {
       appendAutomaticPreview(lines, result.lintVerdicts, 4);
     } else {
@@ -207,12 +218,19 @@ export function formatAutomaticEditReport(results, { tier, durationMs, theme, ex
       appendAutomaticPreview(lines, result.evidence, 2);
       appendAutomaticPreview(lines, result.nextCheck, 1);
     }
+    if (lines.length) text += `\n${lines.join("\n")}`;
   }
   const hidden = attention - visibleFailures.length - visibleBlockers.length;
-  if (hidden) lines.push("", `${hidden} more ${hidden === 1 ? "check needs" : "checks need"} attention`);
+  if (hidden) text += `\n\n${hidden} more ${hidden === 1 ? "check needs" : "checks need"} attention`;
 
-  appendCheckTotals(lines, results, durationMs, { theme });
-  return lines;
+  text += "\n\n  Checks  ";
+  for (const [index, { value, color }] of checkTotals(results).entries()) {
+    if (index) text += " | ";
+    if (color) highlight(value, color);
+    else text += value;
+  }
+  text += ` (${results.length})\nDuration  ${formatDuration(durationMs)}`;
+  return { text, styles };
 }
 
 export function formatVerificationInventory({ checks, blockedResults }) {

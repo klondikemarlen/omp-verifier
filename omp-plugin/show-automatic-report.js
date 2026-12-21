@@ -10,8 +10,8 @@ export function showAutomaticReport(pi, results, { tier, durationMs }) {
   pi.sendMessage(
     {
       customType: REPORT_TYPE,
-      content: preview.join("\n"),
-      details: { expanded: expanded.join("\n") },
+      content: preview.text,
+      details: { expanded: expanded.text, previewStyles: preview.styles, expandedStyles: expanded.styles },
       display: true,
     },
     { triggerTurn: false },
@@ -29,6 +29,20 @@ export async function registerAutomaticReport(pi) {
   pi.registerMessageRenderer(REPORT_TYPE, (message, { expanded }) => {
     const text = expanded ? message.details?.expanded : message.content;
     if (typeof text !== "string") return;
-    return jsx("card", { children: [jsx("text", { text, wrap: "word" })] });
+    const styles = expanded ? message.details?.expandedStyles : message.details?.previewStyles;
+    const spans = reportSpans(text, styles);
+    return jsx("card", { children: [jsx("text", { spans, wrap: "word" })] });
   });
+}
+
+function reportSpans(text, styles = []) {
+  const spans = [];
+  let cursor = 0;
+  for (const { start, end, color } of styles) {
+    if (start > cursor) spans.push({ t: text.slice(cursor, start) });
+    spans.push({ t: text.slice(start, end), s: color });
+    cursor = end;
+  }
+  spans.push({ t: text.slice(cursor) });
+  return spans;
 }
