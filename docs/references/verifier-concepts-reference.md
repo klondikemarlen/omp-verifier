@@ -20,14 +20,14 @@ All tiers honor project suppressions and run matching draft scripts with their d
 
 For automatic Configuration Intent, start your edit prompt with a line such as `Verifier intent: Remove east from regions.yaml and preserve all other entries in order.` Only the text after that prefix on the first line is shared as intent, not the rest of the prompt. The reviewer compares selected files before and after the turn, including pre-existing drafts. Missing intent, combined turns or incomplete evidence block this rule before dispatch. For a committed comparison, use explicit review with a handoff instead.
 
-Automatic checks start with 256 paths. Each model rule starts with 24,000 evidence bytes, 8,000 reply bytes and 60 seconds. Missing context or a failed worker blocks that rule rather than establishing a defect. Verifier checks the mode, tier and source before sending evidence and publishing results. New edits cancel superseded review. Progress appears in the editor; expandable findings appear in the transcript without starting another turn.
+Automatic checks start with 256 paths. Each model rule starts with 24,000 evidence bytes and 8,000 reply bytes. After one minute the editor widget shows elapsed minutes. The same review continues without interrupting typing or starting another call. Missing context or a failed worker blocks that rule rather than establishing a defect. Verifier checks the mode, tier and source before sending evidence and publishing results. New edits cancel superseded review. Expandable findings appear in the transcript without starting another turn.
 
 A limit report may offer `/verifier expand <code>`. Submit the displayed command in the same OMP terminal or RPC session and checkout after checks finish, before starting another turn. Ignoring it leaves the check blocked. Each code approves only the stated increase, once. No profile setting changes. A separate CLI process cannot access this session’s in-memory evidence.
 
 - **Paths:** Check the observed edit once, subject to the 2,000-path freshness safeguard. More files may be read and shared. If the pre-edit snapshot was missing, approval instead allows up to 2,000 paths for the next turn. Repeat the edit from a fresh baseline; include `Verifier intent:` again for configuration changes. The missed comparison cannot be recovered from HEAD.
 - **Evidence:** Send the full measured packet for that rule only. Automatic workers need the complete comparison in one call. For missing evidence or provider limits, use explicit review with evidence pages instead.
 - **Reply:** Validate the complete existing reply locally without a second model call. Invalid replies still block.
-- **Timeout:** Repeat that rule once with a 120-second deadline. This can spend additional tokens.
+- **Timeout:** After 10 minutes, Verifier stops that rule and continues with the others. If you choose to retry, a new call gets up to 20 minutes and can spend additional tokens.
 
 ## Lifecycle
 

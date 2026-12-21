@@ -54,7 +54,7 @@ The old advisor and daily model cap are gone. [File-by-file repository audits](h
 
 ---
 
-## Full feature spec — Verifier 1.81.0
+## Full feature spec — Verifier 1.81.1
 
 This inventory describes what exists, not what should change. Each bold ID identifies a separate feature decision. When proposing a change, cite the ID and optionally annotate it with **keep**, **change**, **delete**, or **move**. Annotations do not change runtime settings.
 
@@ -84,7 +84,7 @@ Example: `Change A2 — run after commits instead of edits. Delete U5 — I don'
 - **A5 · Live progress.** Show current activity in an OMP widget. Routine success stays quiet.
 - **A6 · Expandable findings.** Automatic reports use theme colors and text labels for failures, blockers and totals. Ctrl+O expands the evidence. A finding doesn't itself start a repair turn.
 - **A8 · Model checks.** Review each eligible rule in sequence without tools. Use OMP's configured `tiny`, `smol` or `advisor` role according to that rule's minimum capability.
-- **A9 · Automatic worker limits.** Start with 24,000 evidence bytes, 8,000 reply bytes and 60 seconds. `/verifier expand <code>` can send the larger packet, validate the existing reply locally or retry a timeout with 120 seconds. One increase per blocked rule; no profile change.
+- **A9 · Automatic worker limits.** Start with 24,000 evidence bytes and 8,000 reply bytes. After a minute, the widget shows elapsed minutes without restarting the review. At 10 minutes the rule stops. `/verifier expand <code>` can retry a timeout for up to 20 minutes, send a larger packet or validate an existing reply locally. One increase per blocked rule; no profile change.
 - **A10 · Freshness.** Recheck mode, tier and source before sending evidence. Cancel superseded model work and don't publish stale results as current.
 - **A11 · Configuration intent.** For M13, start the edit prompt with a line like `Verifier intent: Remove east from regions.yaml and preserve the remaining order.` Only the text after the prefix on that first line is shared as intent. Missing intent or edits combined across turns block this review before a model call.
 - **A12 · Configuration baseline.** Compare actual pre-edit contents, including drafts and checkout line endings, not Git’s stored copy. The [snapshot](../../omp-plugin/automatic-configuration-evidence.js) covers tracked and draft YAML files and root `omp-plugins.json`. Above 256 paths, approve a larger baseline before a new edit with intent, or review explicitly with a handoff.

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 
-const REVIEW_TIMEOUT_MS = 10 * 60_000;
+export const REVIEW_TIMEOUT_MS = 10 * 60_000;
 const TERMINATION_GRACE_MS = 5_000;
 
 export class ReviewerTimeout extends Error {}
