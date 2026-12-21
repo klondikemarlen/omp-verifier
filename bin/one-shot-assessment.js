@@ -27,28 +27,38 @@ export function addAssessmentOptions(command, { required = false } = {}) {
     );
 }
 
-export function assessRequest(requestPath, options) {
+export function assessRequest(requestPath, options, onDispatch) {
   return assessSemanticRequest({
     cwd: options.cwd ?? process.cwd(),
     requestPath,
     model: options.model,
     handoff: options.handoff,
+    onDispatch,
     pullRequest: options.pullRequest ?? options.githubPr,
     targetBranch: options.targetBranch,
   });
 }
 
-export async function reportSelectedChecks(results, options) {
+export async function reportSelectedChecks(results, options, progress) {
   if (!options.model) return writeResults(results, options);
 
   // Run reviewers serially. Selection and deterministic results remain unchanged.
+  let waiting = 0;
+  if (progress) {
+    for (const result of results) {
+      if (result.reviewRequest?.path) waiting++;
+    }
+  }
   for (const [index, result] of results.entries()) {
     let requestPath = result.reviewRequest?.path;
     if (!requestPath && result.evaluation?.mode === "agentic" && result.evaluation.reused) {
       requestPath = await selectedRequestPath(options.cwd ?? process.cwd(), result.id, result.evaluation.requestId);
     }
     if (requestPath) {
-      const assessed = await assessRequest(requestPath, options);
+      if (progress && result.reviewRequest?.path) waiting--;
+      const assessed = progress
+        ? await progress.assess(result.id, waiting, (onDispatch) => assessRequest(requestPath, options, onDispatch))
+        : await assessRequest(requestPath, options);
       if (result.matches) assessed.matches = result.matches;
       if (result.evaluation?.reused && result.evaluation.requestId === assessed.evaluation?.requestId) {
         assessed.evaluation.reused = true;

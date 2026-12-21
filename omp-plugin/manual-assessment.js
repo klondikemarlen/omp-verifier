@@ -22,7 +22,7 @@ import {
 import { saveRuleAttempt } from "#root/omp-plugin/timing-history.js";
 
 export async function assessSemanticRequest(
-  { cwd, requestPath, model, pullRequest, targetBranch, handoff },
+  { cwd, requestPath, model, pullRequest, targetBranch, handoff, onDispatch },
   dispatch = runOneShotReviewer,
 ) {
   let target;
@@ -92,6 +92,7 @@ export async function assessSemanticRequest(
     const reviewTarget = await claimed.confirmTarget();
     let dispatchError;
     attempt = { attemptId: randomUUID(), requestId, checkId, startedAt: Date.now(), status: "ERROR", usage: null };
+    onDispatch?.();
     const dispatchStart = performance.now();
     try {
       await dispatch({

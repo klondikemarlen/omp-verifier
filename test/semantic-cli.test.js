@@ -251,6 +251,27 @@ test("when Budget matches a tiny-capable rule, it prepares evidence for the sele
   assert.deepEqual(review.scope.changedPaths, ["src/policy.js"]);
 });
 
+test("when a reviewer exits without a verdict, progress reports the blocker after preparation", async (t) => {
+  // Arrange
+  const { root, run } = await createSemanticCliProject(t);
+  await writeFile(join(root, "omp"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const env = { PATH: `${root}:${process.env.PATH}` };
+  const args = ["automatic", "src/policy.js", "--model", "fixture/reviewer"];
+
+  // Act
+  const visible = run([...args, "--progress"], undefined, env);
+  const quiet = run(args, undefined, env);
+
+  // Assert
+  assert.equal(visible.status, 1, visible.stderr);
+  assert.equal(JSON.parse(visible.stdout)[0].status, "BLOCKED");
+  assert.match(visible.stderr, /returned PENDING[\s\S]+RUN publisher:alignment · \d+s · 0 waiting/);
+  assert.match(visible.stderr, /BLOCKED publisher:alignment .*ms review; \d+ ms run elapsed.*did not complete/);
+  assert.equal(visible.stderr.includes("\x1b"), false);
+  assert.equal(quiet.stderr, "");
+  assert.equal(JSON.parse(quiet.stdout)[0].status, "BLOCKED");
+});
+
 test("when a draft uses the default tier, it runs bounded checks and prepares matching low-cost review", async (t) => {
   // Arrange
   const { root, run } = await createSemanticCliProject(t, {

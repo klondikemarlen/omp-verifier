@@ -18,7 +18,7 @@ import { withRunTarget } from "#root/omp-plugin/run-target.js";
 import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
 import { formatRuleAttemptReport, readRuleAttemptReport } from "#root/omp-plugin/rule-attempt-report.js";
 import { validateSourceByteLimit } from "#root/omp-plugin/semantic-context.js";
-import { formatScopedFinding } from "#root/omp-plugin/verification-progress.js";
+import { formatReviewAdvice, formatScopedFinding } from "#root/omp-plugin/verification-progress.js";
 import { readTimingHistory } from "#root/omp-plugin/timing-history.js";
 import { defaultPackageDirectory, discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";
 import { withVerificationRestart } from "#root/omp-plugin/verification-restart.js";
@@ -318,7 +318,7 @@ async function verifyAutomatic(paths, options) {
   const cwd = process.cwd();
   let progress;
   if (options.progress || (process.stdout.isTTY && process.stderr.isTTY)) {
-    progress = createAutomaticProgress();
+    progress = createAutomaticProgress(options.model);
   }
   const publishResult = progress || process.env.PI_TOOL_CALL_ID ? publishVerificationFinding : undefined;
 
@@ -349,10 +349,11 @@ async function verifyAutomatic(paths, options) {
       }),
     progress,
   );
-  await reportSelectedChecks(results, options);
+  await reportSelectedChecks(results, options, progress);
 }
 
-function createAutomaticProgress() {
+function createAutomaticProgress(model) {
+  const started = performance.now();
   const stderr = process.stderr;
   const mutable = stderr.isTTY;
   let findingLine;
@@ -427,9 +428,48 @@ function createAutomaticProgress() {
       write(`Automatic verification cancelled by ${signal} (${elapsedMs} ms elapsed).`);
     },
     finished(elapsedMs, runId) {
+      if (model) {
+        write(`Selection took ${elapsedMs} ms. Inspect this run: /verifier timings ${runId}`);
+        return;
+      }
       write(
         `Automatic verification coordinator finished (${elapsedMs} ms elapsed). Inspect this run: /verifier timings ${runId}`,
       );
+    },
+    async assess(id, waiting, run) {
+      let reviewStarted;
+      let timer;
+      const elapsed = () => `${Math.round(performance.now() - started)} ms run elapsed`;
+      function update() {
+        const seconds = Math.floor((performance.now() - reviewStarted) / 1000);
+        const line = `RUN ${id} · ${seconds}s · ${waiting} waiting · ${elapsed()}`;
+        if (mutable) {
+          clearFinding();
+          findingLine = line;
+          drawFinding();
+        } else {
+          write(line);
+        }
+      }
+
+      let result;
+      try {
+        result = await run(() => {
+          reviewStarted = performance.now();
+          update();
+          timer = setInterval(update, mutable ? 1000 : 15000);
+          timer.unref();
+        });
+      } finally {
+        clearInterval(timer);
+        clearFinding();
+        findingLine = undefined;
+      }
+
+      const duration =
+        reviewStarted === undefined ? "" : `${Math.round(performance.now() - reviewStarted)} ms review; `;
+      write(`${result.status} ${id} (${duration}${elapsed()})${formatReviewAdvice(result)}`);
+      return result;
     },
   };
 }
