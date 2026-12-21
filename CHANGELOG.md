@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.80.2 - 2026-12-21
+
+- Compare configuration edits against the actual checkout, even when Git normalizes line endings or applies checkout filters.
+
 ## 1.80.1 - 2026-12-21
 
 - Automatic Configuration Intent now compares the selected files before and after the turn. Start the prompt with `Verifier intent: …` to share just that line. Missing intent or incomplete comparisons block the review before a model call.

@@ -247,6 +247,28 @@ for (const tracked of [true, false]) {
   });
 }
 
+test("when Git normalizes a clean CRLF configuration, the reviewer sees the checkout line endings", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [configurationCheck], filename: "regions.yaml" });
+  await project.activate("quality");
+  await writeFile(join(project.cwd, ".gitattributes"), "regions.yaml text eol=crlf\n");
+  await writeFile(project.file, "regions:\r\n  - east\r\n  - west\r\n");
+  const git = (...args) => execFileSync("git", args, { cwd: project.cwd, encoding: "utf8" });
+  git("add", ".gitattributes", "regions.yaml");
+  git("commit", "-qm", "Normalize region list");
+  assert.equal(git("show", "HEAD:regions.yaml"), "regions:\n  - east\n  - west\n");
+  assert.equal(git("status", "--porcelain", "--", "regions.yaml"), "");
+
+  // Act
+  await project.edit("regions:\r\n  - west\r", "Verifier intent: Remove east only.");
+  await until(() => project.reports.some((report) => report.includes(configurationCheck.id)), project.widgets);
+
+  // Assert
+  const packet = await project.packet();
+  const before = packet.context.changedCode.find((record) => record.state === "deleted");
+  assert.equal(before.content, "regions:\r\n  - east\r\n  - west\r\n");
+});
+
 test("when a line appears on both sides of an edit, only an explicit side identifies the citation", () => {
   // Arrange
   const citation = { path: "regions.yaml", line: 1, quote: "regions:" };
