@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.80.1 - 2026-12-21
+
+- Automatic Configuration Intent now compares the selected files before and after the turn. Start the prompt with `Verifier intent: …` to share just that line. Missing intent or incomplete comparisons block the review before a model call.
+
 ## 1.80.0 - 2026-12-17
 
 - Choose checks by minimum model capability. Budget includes scripts and tiny-capable rules, Balanced adds small-model rules, and Quality adds the rest.

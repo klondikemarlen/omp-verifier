@@ -54,7 +54,7 @@ The old advisor and daily model cap are gone. [File-by-file repository audits](h
 
 ---
 
-## Full feature spec — Verifier 1.80.0
+## Full feature spec — Verifier 1.80.1
 
 This inventory describes what exists, not what should change. Each bold ID identifies a separate feature decision. When proposing a change, cite the ID and optionally annotate it with **keep**, **change**, **delete**, or **move**. Annotations do not change runtime settings.
 
@@ -155,7 +155,7 @@ These are **provider decisions**, not built-in Verifier policies. IDs below omit
 - **M10 · `test-fixture-api-alignment`.** Does setup use real fixture APIs and put scenario-specific details in the right place?
 - **M11 · `module-boundary-alignment`.** Do module boundaries own meaningful responsibilities?
 - **M12 · `documentation-purpose-alignment`.** Does documentation serve its reader, belong here and agree with the code?
-- **M13 · `configuration-intent-alignment`.** Do YAML and selected JSON changes match stated intent?
+- **M13 · `configuration-intent-alignment`.** Do YAML and selected JSON changes match stated intent? Automatic review requires a `Verifier intent: …` first prompt line and the turn’s before/after evidence.
 - **M14 · `scoped-readability`.** Check ordering, object layout, evaluation and ownership of operation completion.
 
 ### S — Rule system

@@ -1,6 +1,7 @@
 import { lstat, realpath } from "node:fs/promises";
 import { join } from "node:path";
 
+import { configurationBaseline } from "#root/omp-plugin/automatic-configuration-evidence.js";
 import { runAutomaticModelReview } from "#root/omp-plugin/automatic-model-review.js";
 import { deliveryGit, gitFields } from "#root/omp-plugin/delivery-git.js";
 import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
@@ -160,6 +161,7 @@ export function registerAutomaticBudget(pi, agentDir) {
         const findings = runAutomaticModelReview({
           repositoryRoot: projectRoot,
           selections,
+          baseline: job.baseline,
           signal: review.signal,
           resolveModel,
           canShareEvidence: isCurrent,
@@ -221,6 +223,7 @@ export function registerAutomaticBudget(pi, agentDir) {
       if (!projectRoot) return;
 
       current.before = await checkoutSnapshot(projectRoot);
+      current.baseline = await configurationBaseline(projectRoot, current.before, event);
     } catch (error) {
       if (turn === current) publishAutomaticError(error, current.tier);
     }
@@ -240,8 +243,11 @@ export function registerAutomaticBudget(pi, agentDir) {
     if (turn !== current || !paths.size) return;
 
     clear();
+    let baseline = current.baseline;
     for (const job of [active, queued.get(projectRoot)]) {
       if (!job || job.discarded || job.projectRoot !== projectRoot) continue;
+      // A newer instruction cannot authorize a comparison spanning multiple turns.
+      baseline = undefined;
       for (const path of job.paths) paths.add(path);
     }
     if (active?.projectRoot === projectRoot) active.review.abort();
@@ -250,6 +256,7 @@ export function registerAutomaticBudget(pi, agentDir) {
       paths,
       ui: current.ui,
       head: after.head,
+      baseline,
       tier,
       resolveModel: current.resolveModel,
       review: new AbortController(),
