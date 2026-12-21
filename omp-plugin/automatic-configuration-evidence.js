@@ -1,40 +1,29 @@
-import { deliveryGit } from "#root/omp-plugin/delivery-git.js";
+import { deliveryGit, gitFields } from "#root/omp-plugin/delivery-git.js";
 import { MAX_FILE_EVIDENCE_BYTES, readDeliveryProjectText } from "#root/omp-plugin/semantic-project-source.js";
 
 // Only the explicitly addressed first line may leave the primary conversation.
-export async function configurationBaseline(root, before, event) {
+export async function configurationBaseline(root, before, event, maxPaths) {
   if (event.reason !== "prompt" || typeof event.prompt !== "string") return;
   const intent = /^Verifier intent:[ \t]*([^\r\n]+)/.exec(event.prompt)?.[1].trim();
   if (!intent) return;
 
-  // Clean files can be read lazily from the pinned tree. The index cannot
-  // reconstruct pre-existing staged, unstaged or untracked work after an edit.
-  const drafts = new Map();
-  for (const path of before.paths.keys()) {
-    if (!/\.ya?ml$/.test(path) && path !== "omp-plugins.json") {
-      drafts.set(path, undefined);
-      continue;
-    }
+  // Even a Git-clean checkout may differ from its blob after smudge or EOL conversion.
+  const tracked = gitFields(await deliveryGit(root, ["ls-files", "--cached", "-z"]));
+  const files = new Map();
+  for (const path of [...before.paths.keys(), ...tracked]) {
+    if (files.has(path) || !configurationPath(path)) continue;
+    if (files.size === maxPaths) return { intent, unavailable: true };
     const file = await readDeliveryProjectText(root, path, MAX_FILE_EVIDENCE_BYTES);
-    drafts.set(path, file.missing ? null : file.content);
+    files.set(path, file.missing ? null : file.content);
   }
-  return { intent, drafts, head: before.head };
+  return { intent, files };
 }
 
-async function beforeContent(root, path, { drafts, head }) {
-  if (drafts.has(path)) return drafts.get(path);
-  if (!head) return null;
-  const entry = await deliveryGit(root, ["ls-tree", "-z", head, "--", path]);
-  if (!entry) return null;
-  const blob = /^100(?:644|755) blob ([a-f0-9]+)\t/.exec(entry)?.[1];
-  if (!blob) return;
-  const size = Number(await deliveryGit(root, ["cat-file", "-s", blob]));
-  if (size > MAX_FILE_EVIDENCE_BYTES) return;
-  const content = await deliveryGit(root, ["cat-file", "blob", blob]);
-  if (!content.includes("\0")) return content;
+function configurationPath(path) {
+  return /\.ya?ml$/.test(path) || path === "omp-plugins.json";
 }
 
-export async function addConfigurationEvidence(root, payload, baseline) {
+export function addConfigurationEvidence(payload, baseline) {
   if (payload.check.id !== "marlens-rules:configuration-intent-alignment") return;
   if (!baseline) {
     payload.missingContext.push("Configuration review needs an explicit turn intent and baseline");
@@ -44,11 +33,16 @@ export async function addConfigurationEvidence(root, payload, baseline) {
   }
   const { context, missingContext } = payload;
   if (missingContext.length) return;
+  if (baseline.unavailable) {
+    missingContext.push("Configuration baseline exceeds the automatic path limit");
+    return { nextCheck: "Review the complete comparison explicitly with a handoff." };
+  }
   const comparison = [];
   for (const path of context.changedPaths) {
     const after = context.changedCode.find((record) => record.path === path);
-    const before = await beforeContent(root, path, baseline);
+    const before = baseline.files.has(path) ? baseline.files.get(path) : null;
     if (
+      !configurationPath(path) ||
       before === undefined ||
       !after ||
       after.partial ||

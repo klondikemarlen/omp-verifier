@@ -223,7 +223,7 @@ export function registerAutomaticBudget(pi, agentDir) {
       if (!projectRoot) return;
 
       current.before = await checkoutSnapshot(projectRoot);
-      current.baseline = await configurationBaseline(projectRoot, current.before, event);
+      current.baseline = await configurationBaseline(projectRoot, current.before, event, MAX_PATHS);
     } catch (error) {
       if (turn === current) publishAutomaticError(error, current.tier);
     }
