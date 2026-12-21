@@ -346,6 +346,7 @@ test("when a manual run has mixed outcomes, lists checks before evidence and cou
   // Assert
   assert.equal(full.status, 1);
   assert.match(full.stdout, /^Verifier · On demand · Quality/m);
+  assert.doesNotMatch(full.stdout, /Generation:/);
   assert.match(
     full.stdout,
     /× FAIL Alignment \(publisher:alignment\)\n✓ PASS Passing check \(publisher:pass\) — Gold met\.\n! BLOCKED Unavailable check \(publisher:blocked\)\n\nCheck details/,
