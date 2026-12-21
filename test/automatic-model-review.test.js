@@ -10,6 +10,7 @@ import { verifierModeCommand, verifierTierCommand } from "#root/omp-plugin/verif
 import { projectFixture } from "./project-lint-fixture.js";
 
 import { registerAutomaticBudget } from "#root/omp-plugin/automatic-budget.js";
+import { validateSemanticCitations } from "#root/omp-plugin/semantic-citations.js";
 
 async function until(read, widgets) {
   const end = Date.now() + 5_000;
@@ -25,6 +26,7 @@ async function automaticReviewFixture(
   t,
   {
     checks,
+    filename = "answer.txt",
     respondToPrompt = () => undefined,
     fileFinding,
     models = {
@@ -39,7 +41,7 @@ async function automaticReviewFixture(
   const agentDir = join(state, "profile");
   const packageDirectory = join(state, "plugins", "node_modules");
   const provider = join(packageDirectory, "publisher");
-  const file = join(cwd, "answer.txt");
+  const file = join(cwd, filename);
   const calls = join(state, "calls");
   const waiting = join(state, "worker-waiting");
   const release = join(state, "release-worker");
@@ -133,7 +135,8 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   }
   if (type === 'prompt') {
     const packet = JSON.parse(message.slice(message.indexOf('\\n') + 1));
-    const record = packet.context.changedCode.find(({path}) => path === 'answer.txt');
+    fs.writeFileSync(${JSON.stringify(join(state, "packet.json"))}, JSON.stringify(packet));
+    const record = packet.context.changedCode.find(({path}) => path === ${JSON.stringify(filename)});
     const quote = record.content.split('\\n')[0];
     fs.appendFileSync(calls, selector + ' ' + packet.standard.gold + '\\n');
     const response = respondToPrompt({ id, quote, gold: packet.standard.gold });
@@ -141,8 +144,8 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     if (response !== undefined) return console.log(JSON.stringify(response));
     assessment = {
       requestId: packet.requestId, status: 'FAIL', summary: quote, rationale: 'The value is unexplained.',
-      citations: [{ path: 'answer.txt', line: 1, quote }],
-      findings: [{ path: 'answer.txt', summary: 'Explain the answer.' }],
+      citations: [{ path: record.path, line: 1, quote, state: record.state }],
+      findings: [{ path: record.path, summary: 'Explain the answer.' }],
     };
     afterRelease(${JSON.stringify(resultRelease)}, () => {
       console.log(JSON.stringify({ type: 'prompt_result', id, status: 'completed', agentInvoked: true, sessionSettled: true }));
@@ -194,8 +197,9 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       await verifierTierCommand([tier], agentDir);
       await verifierModeCommand(["automatic", "--allow-project-tools"], agentDir);
     },
-    async edit(value) {
-      await events.get("before_agent_start")({ reason: "prompt" }, ctx);
+    packet: async () => JSON.parse(await readFile(join(state, "packet.json"), "utf8")),
+    async edit(value, prompt) {
+      await events.get("before_agent_start")({ reason: "prompt", prompt }, ctx);
       await writeFile(file, `${value}\n`);
       events.get("agent_end")({}, ctx);
     },
@@ -206,6 +210,99 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       }),
   };
 }
+
+const configurationCheck = {
+  id: "marlens-rules:configuration-intent-alignment",
+  cost: "high",
+  pathTriggers: ["**/*.yaml"],
+};
+
+for (const tracked of [true, false]) {
+  test(`when Quality reviews a ${tracked ? "committed" : "draft"} configuration reorder, shares both sides and only the stated intent`, async (t) => {
+    // Arrange
+    const project = await automaticReviewFixture(t, { checks: [configurationCheck], filename: "regions.yaml" });
+    await project.activate("quality");
+    await writeFile(project.file, "regions: [east, west, north]\n");
+    if (tracked) {
+      execFileSync("git", ["add", "regions.yaml"], { cwd: project.cwd });
+      execFileSync("git", ["commit", "-qm", "Initial regions"], { cwd: project.cwd });
+    }
+
+    // Act
+    await project.edit("regions: [north, west]", "Verifier intent: Remove east only.\nPrivate background");
+    await until(() => project.reports.some((report) => report.includes(configurationCheck.id)), project.widgets);
+
+    // Assert
+    assert.match(project.reports.join("\n"), /FAIL marlens-rules:configuration-intent-alignment/);
+    const packet = await project.packet();
+    assert.equal(packet.context.editComparison.intent, "Remove east only.");
+    assert.doesNotMatch(JSON.stringify(packet), /Private background/);
+    assert.deepEqual(
+      packet.context.changedCode.map(({ path, state, content }) => ({ path, state, content })),
+      [
+        { path: "regions.yaml", state: "present", content: "regions: [north, west]\n" },
+        { path: "regions.yaml", state: "deleted", content: "regions: [east, west, north]\n" },
+      ],
+    );
+  });
+}
+
+test("when a line appears on both sides of an edit, only an explicit side identifies the citation", () => {
+  // Arrange
+  const citation = { path: "regions.yaml", line: 1, quote: "regions:" };
+  const context = {
+    editComparison: { intent: "Remove east." },
+    changedCode: [
+      { path: citation.path, state: "present", content: "regions:\n  - west\n" },
+      { path: citation.path, state: "deleted", content: "regions:\n  - east\n  - west\n" },
+    ],
+  };
+
+  // Act
+  const before = validateSemanticCitations([{ ...citation, state: "deleted" }], context);
+
+  // Assert
+  assert.deepEqual(before, [{ ...citation, state: "deleted" }]);
+  assert.throws(() => validateSemanticCitations([citation], context), /requires state/);
+});
+
+test("when intent is missing, Quality blocks configuration review without sending the prompt", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [configurationCheck], filename: "regions.yaml" });
+  await project.activate("quality");
+
+  // Act
+  await project.edit("regions: [west]", "Private prompt\nVerifier intent: Quoted example");
+  await until(() => project.reports.some((report) => report.includes(configurationCheck.id)), project.widgets);
+
+  // Assert
+  assert.match(
+    project.reports.join("\n"),
+    /BLOCKED marlens-rules:configuration-intent-alignment[\s\S]*explicit turn intent/,
+  );
+  assert.equal(await project.calls(), "");
+});
+
+test("when a draft baseline is too large, Budget blocks rather than treating the edit as a new file", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [{ ...configurationCheck, cost: "low" }],
+    filename: "regions.yaml",
+  });
+  await project.activate("budget");
+  await writeFile(project.file, "region: " + "a".repeat(17000));
+
+  // Act
+  await project.edit("region: west", "Verifier intent: Rename the region.");
+  await until(() => project.reports.some((report) => report.includes(configurationCheck.id)), project.widgets);
+
+  // Assert
+  assert.match(
+    project.reports.join("\n"),
+    /BLOCKED marlens-rules:configuration-intent-alignment[\s\S]*Incomplete configuration comparison/,
+  );
+  assert.equal(await project.calls(), "");
+});
 
 test("when Budget checks an edit, sends every eligible low-cost review to a non-reasoning tiny model", async (t) => {
   // Arrange

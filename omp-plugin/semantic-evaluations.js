@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile, realpath } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 
+import { addConfigurationEvidence } from "#root/omp-plugin/automatic-configuration-evidence.js";
 import {
   currentDefinition,
   previousSourceContext,
@@ -208,11 +209,13 @@ async function captureRequest({
 }
 
 // Edit feedback is advisory and must never replace a saved manual or delivery request.
-export async function captureEditReview(check, repositoryRoot, changedPaths) {
+export async function captureEditReview(check, repositoryRoot, changedPaths, baseline) {
   const { payload, stored } = await captureRequest({ check, repositoryRoot, changedPaths, contextPaths: [] });
+  const guidance = await addConfigurationEvidence(repositoryRoot, payload, baseline);
   const verifyFreshness = () => validateFreshness({ checkId: check.id, repositoryRoot, stored });
   return {
     payload,
+    guidance,
     verifyFreshness,
     async assess(assessment) {
       await verifyFreshness();

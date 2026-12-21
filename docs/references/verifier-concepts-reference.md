@@ -18,6 +18,8 @@ Budget includes applicable scripts and low-cost model rules (`@tiny`). Balanced 
 
 All tiers honor project suppressions. Budget and Balanced run project formatting and lint with a 30-second limit and defer third-party manual checks, hunk-only scripts and scripts declaring longer timeouts. Quality includes all applicable draft checks. After-edit feedback never replaces required delivery review.
 
+For automatic Configuration Intent, start your edit prompt with a line such as `Verifier intent: Remove east from regions.yaml and preserve all other entries in order.` Only the text after that prefix on the first line is shared as intent, not the rest of the prompt. The reviewer compares selected files before and after the turn, including pre-existing drafts. Missing intent, combined turns or incomplete evidence block this rule before dispatch. For a committed comparison, use explicit review with a handoff instead.
+
 Each worker gets at most 24 KB of evidence and 60 seconds. Missing context or a failed worker blocks that rule rather than establishing a defect. Verifier checks the mode, tier and source before sending evidence and publishing results. New edits cancel superseded review. Progress appears in the editor; expandable findings appear in the transcript without starting another turn.
 
 ## Lifecycle
