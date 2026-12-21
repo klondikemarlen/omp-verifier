@@ -5,6 +5,8 @@ This package keeps its user and release guidance at the repository root, the fea
 - [README](../README.md) — product scope, installation, commands, configuration, and release QA.
 - [Committing](../COMMITTING.md) — scoped commit-message and release-branch rules.
 - [Feature Inventory](design/feature-inventory.md) — quick guide, full feature specification, and stable IDs for discussing product decisions.
+- [Model tier decision](decisions/model-tiers.md) — what the smaller-model trials established and when to reconsider.
+- Reporter designs: [Vitest-style reports](design/reporter/vitest.html) and [early alternatives](design/reporter/index.html). Open the HTML files locally to see the layouts. These are design references, not live results.
 - [Verifier Concepts Reference](references/verifier-concepts-reference.md) — runtime lifecycle, discovery and execution inputs, result/evidence semantics, ownership boundaries, and source/test proof map.
 - [Ticket priorities](references/ticket-priorities.md) — how maintainers rank blockers and speed bugs, group related work, and investigate recurring defects.
 

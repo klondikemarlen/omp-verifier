@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Verifier · Vitest-inspired reporter</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #111116;
+        --panel: #19191f;
+        --text: #efeef1;
+        --quiet: #b1aeb8;
+        --border: #3b3944;
+        --pass: #5cdb90;
+        --fail: #ff959e;
+        --block: #ffd182;
+        --active: #bdaaff;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font:
+          1rem/1.55 system-ui,
+          sans-serif;
+      }
+      main {
+        width: min(78rem, 100%);
+        margin: auto;
+        padding: clamp(1rem, 4vw, 3rem);
+      }
+      h1,
+      h2,
+      p,
+      pre {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(1.8rem, 5vw, 3.1rem);
+        line-height: 1.15;
+        margin-block: 0.2rem 0.65rem;
+      }
+      h2 {
+        font-size: 1.12rem;
+      }
+      header {
+        max-width: 70ch;
+      }
+      .muted {
+        color: var(--quiet);
+      }
+      .label {
+        color: var(--active);
+        font-size: 0.8rem;
+        text-transform: uppercase;
+        letter-spacing: 0.09em;
+        font-weight: 700;
+      }
+      .columns {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 1.2rem;
+        margin-block: 1.35rem;
+      }
+      section {
+        min-width: 0;
+      }
+      .panel {
+        margin-top: 0.65rem;
+        padding: clamp(0.7rem, 2vw, 1.15rem);
+        border: 1px solid var(--border);
+        border-radius: 0.55rem;
+        background: var(--panel);
+      }
+      .terminal {
+        font:
+          0.875rem/1.65 ui-monospace,
+          monospace;
+        overflow-wrap: anywhere;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: 1ch minmax(0, 1fr) auto;
+        gap: 0.65ch;
+      }
+      .row + .row {
+        margin-top: 0.24rem;
+      }
+      .pass {
+        color: var(--pass);
+      }
+      .fail {
+        color: var(--fail);
+      }
+      .block {
+        color: var(--block);
+      }
+      .active {
+        color: var(--active);
+      }
+      strong.badge {
+        color: #111116;
+        background: var(--active);
+        border-radius: 0.2rem;
+        padding: 0.02rem 0.38em;
+      }
+      strong.badge.fail {
+        background: var(--fail);
+      }
+      .totals {
+        margin: 0.8rem 0;
+        display: grid;
+        grid-template-columns: max-content minmax(0, 1fr);
+        gap: 0 1.2ch;
+      }
+      .totals dt {
+        color: var(--quiet);
+        text-align: right;
+      }
+      .totals dd {
+        margin: 0;
+      }
+      .rule {
+        margin-block: 0.85rem;
+        border: 0;
+        border-top: 1px solid var(--border);
+      }
+      .state {
+        margin-top: 0.75rem;
+      }
+      .state p {
+        margin-top: 0.2rem;
+      }
+      .detail {
+        margin: 0.45rem 0 0.8rem 1.65ch;
+      }
+      .report {
+        overflow-wrap: anywhere;
+      }
+      .report summary {
+        cursor: pointer;
+        padding: 0.55rem 0.25rem;
+      }
+      .report summary:focus-visible {
+        outline: 2px solid var(--active);
+        border-radius: 0.2rem;
+      }
+      .report details + details {
+        border-top: 1px solid var(--border);
+      }
+      .report details > div {
+        padding: 0 1rem 0.85rem;
+      }
+      .report ul {
+        padding-left: 1.15rem;
+      }
+      @media (max-width: 49rem) {
+        .columns {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <p class="label">Reporter design · not shipped</p>
+        <h1>Verifier, in the style of Vitest</h1>
+        <p class="muted">
+          A compact live widget, a complete terminal run, and a read-only report use the same result vocabulary. Example
+          statuses and timings are illustrative; the two visible test findings come from the supplied screenshot.
+        </p>
+      </header>
+      <div class="columns">
+        <section aria-labelledby="automatic">
+          <h2 id="automatic">Automatic · quiet while you work</h2>
+          <p class="muted">Replaces one widget. A clean rerun clears it.</p>
+          <div class="panel terminal" aria-label="Automatic in-progress example">
+            <p><strong class="badge">RUN</strong> Verifier <span class="muted">/ Balanced</span></p>
+            <p class="active">❯ Checking changed files…</p>
+          </div>
+          <div class="panel terminal" aria-label="Automatic completed example">
+            <p><strong class="badge fail">FAIL</strong> Verifier <span class="muted">/ Balanced</span></p>
+            <hr class="rule" />
+            <div class="row">
+              <span class="fail">×</span><strong>Test alignment</strong><span class="muted">5 findings</span>
+            </div>
+            <div class="detail">
+              <p>test/project-format.test.js:41</p>
+              <p class="muted">Rename this test; add Arrange, Act, Assert.</p>
+            </div>
+            <div class="row">
+              <span class="block">!</span><strong>Project formatting</strong><span class="block">BLOCKED</span>
+            </div>
+            <p class="detail muted">Prettier is missing. Restore project dependencies.</p>
+            <dl class="totals">
+              <dt>Checks</dt>
+              <dd><span class="fail">1 failed</span> | <span class="block">1 blocked</span> (3)</dd>
+              <dt>Duration</dt>
+              <dd>1.24s</dd>
+            </dl>
+          </div>
+        </section>
+        <section aria-labelledby="manual">
+          <h2 id="manual">On demand · complete terminal report</h2>
+          <p class="muted">One row per check, failure details below, then totals.</p>
+          <div class="panel terminal">
+            <p><strong class="badge">RUN</strong> Verifier <span class="muted">/ Balanced · changed files</span></p>
+            <hr class="rule" />
+            <div class="row"><span class="pass">✓</span><span>Project lint</span><span class="muted">310ms</span></div>
+            <div class="row">
+              <span class="fail">×</span><span>Test alignment (5 findings)</span><span class="muted">240ms</span>
+            </div>
+            <div class="row">
+              <span class="block">!</span><span>Project formatting</span><span class="block">BLOCKED</span>
+            </div>
+            <hr class="rule" />
+            <div class="state">
+              <strong class="fail">FAIL</strong> Test alignment
+              <p>test/project-format.test.js:41</p>
+              <p class="muted">
+                • Name the test “when [condition], [behavior]”.<br />• Add ordered Arrange, Act, and Assert comments.<br />•
+                Three other findings omitted from this mockup.
+              </p>
+            </div>
+            <div class="state">
+              <strong class="block">BLOCKED</strong> Project formatting
+              <p class="muted">Prettier is missing. Restore project dependencies.</p>
+            </div>
+            <dl class="totals">
+              <dt>Checks</dt>
+              <dd>
+                <span class="fail">1 failed</span> | <span class="block">1 blocked</span> |
+                <span class="pass">1 passed</span> (3)
+              </dd>
+              <dt>Duration</dt>
+              <dd>1.24s <span class="muted">wall time</span></dd>
+            </dl>
+          </div>
+        </section>
+      </div>
+      <section aria-labelledby="detail">
+        <h2 id="detail">Report detail · optional, read-only</h2>
+        <p class="muted">
+          Open a check to inspect what it reported. This is a design example, not a running Verifier report.
+        </p>
+        <div class="panel report">
+          <details>
+            <summary>
+              <span class="fail" aria-hidden="true">×</span> <strong>Test alignment</strong> · 5 findings
+            </summary>
+            <div>
+              <code>test/project-format.test.js:41</code>
+              <ul>
+                <li>Name the test “when [condition], [behavior]”.</li>
+                <li>Add ordered Arrange, Act, and Assert comments.</li>
+              </ul>
+              <p class="muted">Three other findings omitted from this mockup.</p>
+            </div>
+          </details>
+          <details>
+            <summary>
+              <span class="block" aria-hidden="true">!</span> <strong>Project formatting</strong> · Blocked
+            </summary>
+            <div><p>Prettier is missing. Restore project dependencies.</p></div>
+          </details>
+          <details>
+            <summary><span class="pass" aria-hidden="true">✓</span> <strong>Project lint</strong> · Passed</summary>
+            <div><p>The project’s non-fixing lint command exited 0.</p></div>
+          </details>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

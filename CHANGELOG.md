@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.80.4 - 2026-12-21
+
+- Distinguish failed, blocked and passed checks with OMP theme colors in automatic report previews and expanded evidence.
+
 ## 1.80.3 - 2026-12-21
 
 - Refresh the feature inventory with the MSSRT 5.42.6 tier assignments and explain when automatic Configuration Intent reviews can run.
