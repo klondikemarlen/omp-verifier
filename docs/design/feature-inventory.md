@@ -54,7 +54,7 @@ The old advisor and daily model cap are gone. [File-by-file repository audits](h
 
 ---
 
-## Full feature spec — Verifier 1.80.1
+## Full feature spec — Verifier 1.80.3
 
 This inventory describes what exists, not what should change. Each bold ID identifies a separate feature decision. When proposing a change, cite the ID and optionally annotate it with **keep**, **change**, **delete**, or **move**. Annotations do not change runtime settings.
 
@@ -86,6 +86,8 @@ Example: `Change A2 — run after commits instead of edits. Delete U5 — I don'
 - **A8 · Model checks.** Review each eligible rule in sequence without tools. Use OMP's configured `tiny`, `smol` or `advisor` role according to that rule's minimum capability.
 - **A9 · Automatic worker limits.** 24,000 bytes of evidence, 8,000 bytes of answer and 60 seconds. Missing evidence or an invalid response blocks the check rather than establishing a defect.
 - **A10 · Freshness.** Recheck mode, tier and source before sending evidence. Cancel superseded model work and don't publish stale results as current.
+- **A11 · Configuration intent.** For M13, start the edit prompt with a line like `Verifier intent: Remove east from regions.yaml and preserve the remaining order.` Only the text after the prefix on that first line is shared as intent. Missing intent or edits combined across turns block this review before a model call.
+- **A12 · Configuration baseline.** Compare the selected files with their actual contents before the turn, including uncommitted edits and checkout line endings, not Git’s stored copy. An incomplete comparison blocks M13. The [pre-edit snapshot](../../omp-plugin/automatic-configuration-evidence.js) covers tracked and draft YAML files and root `omp-plugins.json`. More than [256 such paths](../../omp-plugin/automatic-budget.js) blocks M13 even if only one changed. Use an explicit review with a handoff instead.
 
 ### T — Tiers
 
@@ -136,7 +138,7 @@ Example: `Change A2 — run after commits instead of edits. Delete U5 — I don'
 
 ### M — MSSRT rules
 
-These are **provider decisions**, not built-in Verifier policies. IDs below omit the `marlens-rules:` prefix. This list describes the MSSRT 5.39.3 manifest. Use `verifier checks` to see what is installed in the current profile. Listing a rule doesn't guarantee it runs on every target. For example, Test Alignment can run against one file but lacks a declared commit execution scope in that manifest.
+These are **provider decisions**, not built-in Verifier policies. IDs below omit the `marlens-rules:` prefix. The [MSSRT 5.42.6 manifest](https://github.com/klondikemarlen/marlens-skills-rules-and-tools/blob/d423c8e58860b6b90472334d02851f1a21496314/package.json) marks all six model rules **high**. With this provider alone, Budget and Balanced select the same scripts; only Quality includes M9–M14. Use `verifier checks` to see what is installed in your profile. A rule may not support every target: Test Alignment can check one file but declares no commit execution scope.
 
 **Executable — no model**
 
@@ -155,7 +157,7 @@ These are **provider decisions**, not built-in Verifier policies. IDs below omit
 - **M10 · `test-fixture-api-alignment`.** Does setup use real fixture APIs and put scenario-specific details in the right place?
 - **M11 · `module-boundary-alignment`.** Do module boundaries own meaningful responsibilities?
 - **M12 · `documentation-purpose-alignment`.** Does documentation serve its reader, belong here and agree with the code?
-- **M13 · `configuration-intent-alignment`.** Do YAML and selected JSON changes match stated intent? Automatic review requires a `Verifier intent: …` first prompt line and the turn’s before/after evidence.
+- **M13 · `configuration-intent-alignment`.** Do YAML or root `omp-plugins.json` edits preserve values and ordering outside the requested change? See [A11–A12](#a--automatic-feedback) for automatic review inputs.
 - **M14 · `scoped-readability`.** Check ordering, object layout, evaluation and ownership of operation completion.
 
 ### S — Rule system
@@ -269,6 +271,6 @@ Optional, separate from source review. Verifier observes cleanup; it never autho
 
 ### Sources and scope
 
-[README](../../README.md) · [Detailed contracts](../references/verifier-concepts-reference.md) · [CLI commands](../../bin/) · [MSSRT manifest](https://github.com/klondikemarlen/marlens-skills-rules-and-tools/blob/main/package.json)
+[README](../../README.md) · [Detailed contracts](../references/verifier-concepts-reference.md) · [CLI commands](../../bin/) · [Tier selection](../../omp-plugin/verification-tier.js) · [Provider snapshot](#m--mssrt-rules)
 
 This inventory covers product behavior, compatibility paths and operator tools, not every internal helper or development script. Examples under advanced features name controls; use `<command> --help` for required arguments.
