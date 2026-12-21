@@ -1,3 +1,5 @@
+import { styleText } from "node:util";
+
 import { composeFindingsReport, retainFindingsResults } from "#root/omp-plugin/findings-report.js";
 import { formatOnDemandReport, formatVerificationResults } from "#root/omp-plugin/reporters.js";
 import { recordSemanticReviewPage } from "#root/omp-plugin/semantic-evaluations.js";
@@ -7,6 +9,25 @@ import {
   serializeSemanticReviewResults,
 } from "#root/omp-plugin/semantic-review-pages.js";
 import { revalidateVerificationResults } from "#root/omp-plugin/verification-freshness.js";
+
+const terminalStyles = { accent: "cyan", strong: "bold", success: "green", error: "red", warning: "yellow" };
+const nativeReport = process.env.OMP_VERIFIER_NATIVE_REPORT === "1";
+delete process.env.OMP_VERIFIER_NATIVE_REPORT;
+
+function renderRunReport(report) {
+  if (!report) return "";
+  if (nativeReport) return JSON.stringify(report);
+  const { text, styles } = report;
+  if (!process.stdout.isTTY || process.env.NO_COLOR || process.env.TERM === "dumb") return text;
+
+  let output = "";
+  let cursor = 0;
+  for (const { start, end, color } of styles) {
+    output += text.slice(cursor, start) + styleText(terminalStyles[color], text.slice(start, end));
+    cursor = end;
+  }
+  return output + text.slice(cursor);
+}
 
 export function writeJson(value, { pretty = false } = {}) {
   const output = JSON.stringify(value, null, pretty ? 2 : undefined);
@@ -52,15 +73,16 @@ export async function writeResults(
     output = formatSemanticReviewPage(reviewPage, {
       resumed: result.reviewPage !== undefined,
     });
+  } else if (reporter === "text" && onDemandReport) {
+    const report = formatOnDemandReport(reported, {
+      tier: onDemandReport.tier,
+      labels: onDemandReport.labels,
+      durationMs: Math.round(performance.now() - onDemandReport.startedAt),
+      failuresOnly,
+    });
+    output = renderRunReport(report);
   } else if (reporter === "text") {
-    output = onDemandReport
-      ? formatOnDemandReport(reported, {
-          tier: onDemandReport.tier,
-          labels: onDemandReport.labels,
-          durationMs: Math.round(performance.now() - onDemandReport.startedAt),
-          failuresOnly,
-        })
-      : formatVerificationResults(reported);
+    output = formatVerificationResults(reported);
   } else {
     const publicResults = reported.map((result) => {
       if (!result.freshness) return result;

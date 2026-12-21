@@ -12,7 +12,7 @@ import { formatSemanticDiagnostics } from "#root/omp-plugin/format-semantic-diag
 import { collectGlobalVerifierStatus, installGlobalVerifier } from "#root/omp-plugin/global-verifier.js";
 import { completeSlashRunArguments, splitSlashRunArguments } from "#root/omp-plugin/manual-run-arguments.js";
 import { formatVerificationResults } from "#root/omp-plugin/reporters.js";
-import { registerAutomaticReport } from "#root/omp-plugin/show-automatic-report.js";
+import { registerReportRenderers } from "#root/omp-plugin/show-automatic-report.js";
 import {
   registerVerifierStatusReport,
   showVerifierStatusReport,
@@ -76,6 +76,7 @@ function executeRuntimeCommand(agentDir, cwd, args, packageDirectory) {
     env: {
       ...process.env,
       PI_CODING_AGENT_DIR: agentDir,
+      ...(args[0] === "run" && { OMP_VERIFIER_NATIVE_REPORT: "1" }),
       ...(packageDirectory && { OMP_VERIFIER_PACKAGE_DIRECTORY: packageDirectory }),
     },
     timeout: 600_000,
@@ -147,7 +148,7 @@ function verificationReport(output, args) {
   return "No verification checks applied. No verdict was recorded.";
 }
 
-async function runVerification(input, cwd, agentDir, ctx) {
+async function runVerification(input, cwd, agentDir, ctx, pi) {
   let args;
   try {
     args = splitSlashRunArguments(input);
@@ -159,6 +160,21 @@ async function runVerification(input, cwd, agentDir, ctx) {
   const optionEnd = separator === -1 ? args.length : separator;
   args.splice(optionEnd, 0, "--reporter", "text");
   const result = await runtimeCommand(agentDir, cwd, ["run", ...args], ctx.verificationPackageDirectory);
+  // Help, inline review pages and older pinned runtimes return plain text.
+  if (result.hasResult && result.output.startsWith("{")) {
+    const { text, styles } = JSON.parse(result.output);
+    if (!ctx.hasUI || !pi.sendMessage) return ctx.ui.notify(text, result.level);
+    return pi.sendMessage(
+      {
+        customType: "verifier-run",
+        content: text,
+        details: { previewStyles: styles },
+        display: true,
+        attribution: "user",
+      },
+      { triggerTurn: false },
+    );
+  }
   const output = result.output.replace(/^Usage: omp-verifier run\b/m, "Usage: /verifier run");
   return ctx.ui.notify(verificationReport(output, args), result.level);
 }
@@ -309,7 +325,7 @@ export default async function verifierPlugin(pi) {
 
   pi.setLabel("Verifier");
   await registerVerifierStatusReport(pi);
-  await registerAutomaticReport(pi);
+  await registerReportRenderers(pi);
   const profileDir = pi.pi.getAgentDir();
   await installGlobalVerifier({ agentDir: profileDir });
   registerAutomaticBudget(pi, profileDir);
@@ -331,7 +347,7 @@ export default async function verifierPlugin(pi) {
       }
 
       if (action === "run") {
-        return runVerification(actionArguments, cwd, agentDir, ctx);
+        return runVerification(actionArguments, cwd, agentDir, ctx, pi);
       }
 
       const rest = actionArguments.trim().split(/\s+/).filter(Boolean);

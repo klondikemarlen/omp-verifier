@@ -123,37 +123,74 @@ function checkTotals(results) {
   return totals;
 }
 
-export function formatOnDemandReport(results, { tier, labels, durationMs, failuresOnly }) {
-  if (!results.length) return "";
+function createReport() {
+  let text = "";
+  const styles = [];
 
+  function append(value, color) {
+    if (color) styles.push({ start: text.length, end: text.length + value.length, color });
+    text += value;
+  }
+
+  function row(status, label) {
+    const { icon = "?", color } = checkStatuses.get(status) ?? {};
+    append(`${icon} ${status}`, color);
+    append(` ${checkLabel(label)}`, "strong");
+  }
+
+  function detail(result) {
+    append(result.status, checkStatuses.get(result.status)?.color);
+    append(stripVTControlCharacters(formatVerificationResult(result)).slice(result.status.length));
+  }
+
+  function finish(results, durationMs, failuresOnly = false) {
+    append(failuresOnly ? "\n\n   Shown  " : "\n\n  Checks  ");
+    for (const [index, { value, color }] of checkTotals(results).entries()) {
+      if (index) append(" | ");
+      append(value, color);
+    }
+    append(` (${results.length})\nDuration  ${formatDuration(durationMs)}`);
+    return { text, styles };
+  }
+
+  return { append, row, detail, finish };
+}
+
+export function formatOnDemandReport(results, { tier, labels, durationMs, failuresOnly }) {
+  if (!results.length) return;
+
+  const report = createReport();
   const heading = tier ? `On demand · ${tier[0].toUpperCase()}${tier.slice(1)}` : "On demand";
   const commit = results.find(({ scope }) => scope?.reviewScope === "commit")?.scope.headCommit;
-  const lines = [`Verifier · ${heading}`];
+  report.append("Verifier", "accent");
+  report.append(` · ${heading}`);
   if (commit) {
-    lines.push(`Commit   ${commit.slice(0, 12)}`);
+    report.append(`\nCommit   ${commit.slice(0, 12)}`);
   } else {
     const paths = new Set(results.flatMap(({ scope }) => scope?.changedPaths ?? []));
-    if (paths.size === 1) lines.push(`File     ${stripVTControlCharacters([...paths][0])}`);
-    if (paths.size > 1) lines.push(`Files    ${paths.size} in the working tree`);
+    if (paths.size === 1) report.append(`\nFile     ${stripVTControlCharacters([...paths][0])}`);
+    if (paths.size > 1) report.append(`\nFiles    ${paths.size} in the working tree`);
   }
-  lines.push("");
+
+  report.append("\n");
   for (const result of results) {
     const label = labels.get(result.id);
     const name = label && label !== result.id ? `${label} (${result.id})` : result.id;
-    const { icon = "?" } = checkStatuses.get(result.status) ?? {};
-    const row = `${icon} ${result.status} ${checkLabel(name)}`;
-    const summary = result.status === "PASS" ? stripVTControlCharacters(result.summary).split(/\r\n?|\n/, 1)[0] : "";
-    lines.push(summary ? `${row} — ${summary}` : row);
+    report.append("\n");
+    report.row(result.status, name);
+    if (result.status === "PASS") {
+      const summary = stripVTControlCharacters(result.summary).split(/\r\n?|\n/, 1)[0];
+      if (summary) report.append(` — ${summary}`);
+    }
   }
 
   const details = results.filter((result) => result.status !== "PASS" || result.evaluation);
-  if (details.length) lines.push("", "Check details", "", formatVerificationResults(details));
-  const caption = failuresOnly ? "   Shown" : "  Checks";
-  const totals = checkTotals(results)
-    .map(({ value }) => value)
-    .join(" | ");
-  lines.push("", `${caption}  ${totals} (${results.length})`, `Duration  ${formatDuration(durationMs)}`);
-  return lines.join("\n");
+  if (details.length) report.append("\n\nCheck details", "strong");
+  for (const result of details) {
+    report.append("\n\n");
+    report.detail(result);
+  }
+  return report.finish(results, durationMs, failuresOnly);
 }
 
 const MAX_AUTOMATIC_SECTIONS = 3;
@@ -188,28 +225,19 @@ export function formatAutomaticEditReport(results, { tier, durationMs, expanded 
 
   const verdict = failed.length ? "FAIL" : "BLOCKED";
   const heading = tier ? `${tier[0].toUpperCase()}${tier.slice(1)}` : "Automatic";
-  const styles = [];
-  let text = "";
-  function highlight(value, color) {
-    styles.push({ start: text.length, end: text.length + value.length, color });
-    text += value;
-  }
-
-  highlight(verdict, checkStatuses.get(verdict).color);
-  highlight(" Verifier", "strong");
-  text += ` · ${heading}`;
+  const report = createReport();
+  report.append(verdict, checkStatuses.get(verdict).color);
+  report.append(" Verifier", "strong");
+  report.append(` · ${heading}`);
   const visibleFailures = expanded ? failed : failed.slice(0, MAX_AUTOMATIC_SECTIONS - Number(blocked.length > 0));
   const visibleBlockers = expanded ? blocked : blocked.slice(0, MAX_AUTOMATIC_SECTIONS - visibleFailures.length);
   for (const result of [...visibleFailures, ...visibleBlockers]) {
-    const { icon, color } = checkStatuses.get(result.status);
-    text += "\n\n";
+    report.append("\n\n");
     if (expanded) {
-      highlight(result.status, color);
-      text += stripVTControlCharacters(formatVerificationResult(result)).slice(result.status.length);
+      report.detail(result);
       continue;
     }
-    highlight(`${icon} ${result.status}`, color);
-    highlight(` ${checkLabel(result.label ?? result.id)}`, "strong");
+    report.row(result.status, result.label ?? result.id);
     const lines = [];
     if (result.lintVerdicts) {
       appendAutomaticPreview(lines, result.lintVerdicts, 4);
@@ -218,19 +246,11 @@ export function formatAutomaticEditReport(results, { tier, durationMs, expanded 
       appendAutomaticPreview(lines, result.evidence, 2);
       appendAutomaticPreview(lines, result.nextCheck, 1);
     }
-    if (lines.length) text += `\n${lines.join("\n")}`;
+    if (lines.length) report.append(`\n${lines.join("\n")}`);
   }
   const hidden = attention - visibleFailures.length - visibleBlockers.length;
-  if (hidden) text += `\n\n${hidden} more ${hidden === 1 ? "check needs" : "checks need"} attention`;
-
-  text += "\n\n  Checks  ";
-  for (const [index, { value, color }] of checkTotals(results).entries()) {
-    if (index) text += " | ";
-    if (color) highlight(value, color);
-    else text += value;
-  }
-  text += ` (${results.length})\nDuration  ${formatDuration(durationMs)}`;
-  return { text, styles };
+  if (hidden) report.append(`\n\n${hidden} more ${hidden === 1 ? "check needs" : "checks need"} attention`);
+  return report.finish(results, durationMs);
 }
 
 export function formatVerificationInventory({ checks, blockedResults }) {

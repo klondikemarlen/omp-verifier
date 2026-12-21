@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.80.5 - 2026-12-21
+
+- Color on-demand check results in OMP and interactive `run --reporter text` output. Piped text and JSON stay plain.
+
 ## 1.80.4 - 2026-12-21
 
 - Distinguish failed, blocked and passed checks with OMP theme colors in automatic report previews and expanded evidence.
