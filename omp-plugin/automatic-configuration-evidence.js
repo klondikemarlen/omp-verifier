@@ -12,7 +12,7 @@ export async function configurationBaseline(root, before, event, maxPaths) {
   const files = new Map();
   for (const path of [...before.paths.keys(), ...tracked]) {
     if (files.has(path) || !configurationPath(path)) continue;
-    if (files.size === maxPaths) return { intent, unavailable: true };
+    if (files.size === maxPaths) return { intent, unavailable: true, maxPaths };
     const file = await readDeliveryProjectText(root, path, MAX_FILE_EVIDENCE_BYTES);
     files.set(path, file.missing ? null : file.content);
   }
@@ -34,8 +34,10 @@ export function addConfigurationEvidence(payload, baseline) {
   const { context, missingContext } = payload;
   if (missingContext.length) return;
   if (baseline.unavailable) {
-    missingContext.push("Configuration baseline exceeds the automatic path limit");
-    return { nextCheck: "Review the complete comparison explicitly with a handoff." };
+    missingContext.push(
+      `Configuration baseline exceeds ${baseline.maxPaths} paths. A new pre-edit snapshot is required.`,
+    );
+    return { needsBaseline: true, nextCheck: "Review the complete comparison explicitly with a handoff." };
   }
   const comparison = [];
   for (const path of context.changedPaths) {

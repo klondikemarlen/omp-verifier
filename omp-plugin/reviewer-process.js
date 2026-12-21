@@ -3,6 +3,8 @@ import { spawn } from "node:child_process";
 const REVIEW_TIMEOUT_MS = 10 * 60_000;
 const TERMINATION_GRACE_MS = 5_000;
 
+export class ReviewerTimeout extends Error {}
+
 export async function runReviewerProcess({
   cwd,
   env,
@@ -69,7 +71,7 @@ export async function runReviewerProcess({
     const abort = () => stop("SIGTERM", signal.reason);
     signal?.addEventListener("abort", abort, { once: true });
     const deadline = setTimeout(() => {
-      stop("SIGTERM", new Error(`${name} timed out after ${timeoutMs / 1000} seconds`));
+      stop("SIGTERM", new ReviewerTimeout(`${name} timed out after ${timeoutMs / 1000} seconds`));
     }, timeoutMs);
     if (!signal) {
       process.on("SIGINT", cancel);

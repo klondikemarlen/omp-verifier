@@ -416,7 +416,6 @@ const automaticProjectChecks = packageManifest.omp.verifications.map((check) => 
   ...check,
   entryPath: fileURLToPath(new URL(check.entry, new URL("../", import.meta.url))),
 }));
-const automaticCheckTimeoutMs = 30_000;
 
 export async function runAutomaticEditChecks(repositoryRoot, changedPaths, { tier, packageDirectory, signal }) {
   if (changedPaths.length === 0) return { results: [], selections: [] };
@@ -431,41 +430,24 @@ export async function runAutomaticEditChecks(repositoryRoot, changedPaths, { tie
 
   const runs = [];
   const reviews = [];
-  const bounded = tier !== "quality";
   for (const selection of selections) {
     const { check, matches } = selection;
     if (!matches.length || !withinTier(check, tier)) continue;
-    const projectTool = automaticProjectChecks.some(({ id }) => id === check.id);
-    if (bounded && !projectTool && check.recommendedUse === "manual") continue;
     if (check.mode === "agentic") {
       reviews.push(selection);
       continue;
     }
-    if (
-      bounded &&
-      !projectTool &&
-      (check.executionScope === "changed-lines" || check.timeoutMs > automaticCheckTimeoutMs)
-    )
-      continue;
-
     const environment = verificationEnvironment(matches.map(({ path }) => path));
     const lint = check.id === "verifier:project-lint";
     if (lint) environment.OMP_VERIFIER_LINT_CHANGED_FILES_ONLY = "1";
-    const timeout = bounded ? Math.min(check.timeoutMs, automaticCheckTimeoutMs) : check.timeoutMs;
-    runs.push(
-      runAutomaticEditCheck(check, repositoryRoot, environment, timeout, {
-        hardTimeout: !lint,
-        lintBudgetMs: bounded && lint ? 25_000 : undefined,
-        signal,
-      }),
-    );
+    runs.push(runAutomaticEditCheck(check, repositoryRoot, environment, { hardTimeout: !lint, signal }));
   }
   const completed = await Promise.all(runs);
   return { results: [...results, ...completed.filter(Boolean)], selections: reviews };
 }
 
-async function runAutomaticEditCheck(check, repositoryRoot, environment, timeoutMs, options) {
-  const result = await executeVerificationCheck(check, repositoryRoot, environment, timeoutMs, options);
+async function runAutomaticEditCheck(check, repositoryRoot, environment, options) {
+  const result = await executeVerificationCheck(check, repositoryRoot, environment, check.timeoutMs, options);
   if (result) result.label = check.label;
   return result;
 }

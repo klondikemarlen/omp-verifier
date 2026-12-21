@@ -65,7 +65,7 @@ export default [{ rules: { 'no-undef': 'error' } }];
   if (automatic) await setMode("automatic");
   const reports = [];
   const messages = [];
-  registerAutomaticBudget(
+  const expand = registerAutomaticBudget(
     {
       on: (event, handler) => events.set(event, handler),
       sendMessage: (message, options) => {
@@ -86,6 +86,7 @@ export default [{ rules: { 'no-undef': 'error' } }];
     messages,
     agentDir,
     setMode,
+    expand: (token, overrides) => expand(token, { ...ctx, ...overrides }),
     begin: (overrides) => events.get("before_agent_start")({ reason: "prompt" }, { ...ctx, ...overrides }),
     end: (event = {}, overrides) => events.get("agent_end")(event, { ...ctx, ...overrides }),
     invocations: async () =>
@@ -235,6 +236,63 @@ test("when the profile turns Automatic on and off, the same session switches wit
   assert.equal(project.widgets.at(-1), undefined);
 });
 
+test("when a draft crosses 256 paths, requires a single approval before running checks for the edit", async (t) => {
+  // Arrange
+  const project = await fixture(t);
+  await project.begin();
+  // .gitignore, package.json, eslint.config.js and answer.js plus 252 drafts.
+  for (let index = 0; index < 252; index++) await writeFile(join(project.cwd, `${index}.txt`), "draft");
+  await writeFile(project.file, bad);
+  project.end();
+  await until(() => project.reports.length);
+  assert.equal(await project.invocations(), 1);
+
+  // Act
+  await project.begin();
+  await writeFile(project.file, "const x=3;\n");
+  await writeFile(join(project.cwd, "extra.txt"), "extra");
+  project.end();
+  const report = (await until(() => project.reports[1])).join("\n");
+  const token = report.match(/\/verifier expand (\w+)/)[1];
+  const wrongCheckout = await project.expand(token, { cwd: dirname(project.cwd) });
+  const beforeApproval = await project.invocations();
+  await project.expand(token);
+  await until(() => project.reports[2]);
+
+  // Assert
+  assert.match(report, /257 paths exceed 256/);
+  assert.match(wrongCheckout, /No matching/);
+  assert.equal(beforeApproval, 1);
+  assert.equal(await project.invocations(), 2);
+  assert.match(project.reports[2].join("\n"), /FAIL Project Formatting/);
+  assert.match(await project.expand(token), /No matching/);
+});
+
+test("when the initial snapshot is unavailable, approval covers only the next RPC edit", async (t) => {
+  // Arrange
+  const project = await fixture(t);
+  const rpc = { mode: "rpc", hasUI: false };
+  for (let index = 0; index < 257; index++) await writeFile(join(project.cwd, `${index}.txt`), "draft");
+  await project.begin(rpc);
+  await writeFile(project.file, bad);
+  project.end({}, rpc);
+  const blocked = project.reports[0].join("\n");
+
+  // Act
+  await project.expand(blocked.match(/\/verifier expand (\w+)/)[1], rpc);
+  await project.begin(rpc);
+  await writeFile(project.file, "const x=2;\n");
+  project.end({}, rpc);
+  await until(() => project.reports[1]);
+  await project.begin(rpc);
+
+  // Assert
+  assert.equal(await project.invocations(), 1);
+  assert.match(blocked, /Missing pre-edit snapshot/);
+  assert.match(project.reports[1].join("\n"), /FAIL Project Formatting/);
+  assert.match(project.reports[2].join("\n"), /Missing pre-edit snapshot/);
+});
+
 async function installSampleChecks(project) {
   const provider = join(dirname(project.agentDir), "plugins", "node_modules", "sample-verifier");
   await mkdir(provider, { recursive: true });
@@ -313,12 +371,7 @@ test("when switching from Budget to Balanced, both run eligible scripts only on 
   await project.begin();
   await writeFile(project.file, bad);
   project.end();
-  const budgetPreview = (
-    await until(() => {
-      const lines = project.reports.at(-1);
-      return lines?.some((line) => line.startsWith("× FAIL Project Formatting")) ? lines : undefined;
-    })
-  ).join("\n");
+  const budgetReport = (await until(() => project.messages[0])).message.details.expanded;
   await project.setMode("automatic", "balanced");
   await project.begin();
   await writeFile(project.file, good);
@@ -328,12 +381,18 @@ test("when switching from Budget to Balanced, both run eligible scripts only on 
   const { message, options } = project.messages.at(-1);
 
   // Assert
-  assert.match(budgetPreview, /FAIL Sample file check/);
-  assert.doesNotMatch(budgetPreview, /sample:manual|sample:slow|sample:hunk/);
+  assert.match(budgetReport, /FAIL Verifier · Budget/);
+  assert.match(budgetReport, /FAIL verifier:project-format/);
+  for (const { message } of project.messages) {
+    for (const id of ["eligible", "manual", "slow", "hunk", "high-cost"]) {
+      assert.ok(message.details.expanded.includes(`FAIL sample:${id}\n  Sample finding\n  Evidence: answer.js\n`));
+    }
+    assert.doesNotMatch(message.details.expanded, /sample:unmatched|notes\.txt/);
+  }
   assert.match(balancedPreview, /FAIL Verifier · Balanced[\s\S]*× FAIL Sample file check[\s\S]*answer\.js/);
   assert.match(balancedPreview, /x…\n {2}… Preview shortened/);
-  assert.match(balancedPreview, /Checks +2 failed \| 2 passed \(4\)/);
-  assert.doesNotMatch(balancedPreview, /notes\.txt|third detail|more checks need attention/);
+  assert.match(balancedPreview, /Checks +5 failed \| 2 passed \(7\)/);
+  assert.doesNotMatch(balancedPreview, /notes\.txt|third detail/);
   assert.equal(message.display, true);
   assert.equal(options.triggerTurn, false);
   assert.match(message.details.expanded, /x{130}[\s\S]*third detail/);

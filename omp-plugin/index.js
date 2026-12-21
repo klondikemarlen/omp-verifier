@@ -54,6 +54,7 @@ const SUBCOMMANDS = [
     advanced: true,
   },
   { name: "demo", description: "Preview automatic and on-demand reports without running checks" },
+  { name: "expand", description: "Approve one increase using the code in a blocked automatic report", advanced: true },
   {
     name: "generation",
     description: "Prepare, activate, inspect, or collect verifier artifacts",
@@ -348,7 +349,7 @@ export default async function verifierPlugin(pi) {
   await registerReportRenderers(pi);
   const profileDir = pi.pi.getAgentDir();
   await installGlobalVerifier({ agentDir: profileDir });
-  registerAutomaticBudget(pi, profileDir);
+  const expand = registerAutomaticBudget(pi, profileDir);
 
   const commandUsageSyntax = `/verifier [${SUBCOMMANDS.filter((command) => !command.advanced)
     .map((command) => command.name)
@@ -371,6 +372,14 @@ export default async function verifierPlugin(pi) {
       }
 
       const rest = actionArguments.trim().split(/\s+/).filter(Boolean);
+      if (action === "expand") {
+        if (rest.length !== 1) return ctx.ui.notify("Usage: /verifier expand <code from blocked report>", "warning");
+        try {
+          return ctx.ui.notify(await expand(rest[0], ctx), "info");
+        } catch (error) {
+          return ctx.ui.notify(error.message, "error");
+        }
+      }
       if (action === "status" && rest.length === 1 && rest[0] === "--usage") {
         const report = await commandUsage.report(agentDir, { invocationRecorded });
         return showVerifierStatusReport(pi, ctx, report);

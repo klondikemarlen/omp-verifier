@@ -54,7 +54,7 @@ The old advisor and daily model cap are gone. [File-by-file repository audits](h
 
 ---
 
-## Full feature spec — Verifier 1.80.6
+## Full feature spec — Verifier 1.81.0
 
 This inventory describes what exists, not what should change. Each bold ID identifies a separate feature decision. When proposing a change, cite the ID and optionally annotate it with **keep**, **change**, **delete**, or **move**. Annotations do not change runtime settings.
 
@@ -79,15 +79,15 @@ Example: `Change A2 — run after commits instead of edits. Delete U5 — I don'
 
 - **A1 · Global switch.** `mode automatic --allow-project-tools` enables project tools and model calls across the profile. `mode manual` stops both after edits without changing the tier.
 - **A2 · Trigger after editing.** Compare Git state before and after an eligible interactive OMP turn, including edits through Bash. Not a Git hook or a continuous file watcher.
-- **A3 · Eligibility.** Skip unsupported sessions, subagents and directories outside Git. Bound automatic selection to 256 paths. A profile setting isn't proof a particular turn was checked.
+- **A3 · Eligibility.** Skip unsupported sessions, subagents and directories outside Git. Start with 256 paths. Use the report’s `/verifier expand <code>` once for the affected edit, up to the 2,000-path freshness limit. A missing pre-edit snapshot needs a new edit.
 - **A4 · Nonblocking execution.** Let the next turn proceed, combine overlapping edits and discard obsolete work. Session changes and shutdown clear pending work.
 - **A5 · Live progress.** Show current activity in an OMP widget. Routine success stays quiet.
 - **A6 · Expandable findings.** Automatic reports use theme colors and text labels for failures, blockers and totals. Ctrl+O expands the evidence. A finding doesn't itself start a repair turn.
 - **A8 · Model checks.** Review each eligible rule in sequence without tools. Use OMP's configured `tiny`, `smol` or `advisor` role according to that rule's minimum capability.
-- **A9 · Automatic worker limits.** 24,000 bytes of evidence, 8,000 bytes of answer and 60 seconds. Missing evidence or an invalid response blocks the check rather than establishing a defect.
+- **A9 · Automatic worker limits.** Start with 24,000 evidence bytes, 8,000 reply bytes and 60 seconds. `/verifier expand <code>` can send the larger packet, validate the existing reply locally or retry a timeout with 120 seconds. One increase per blocked rule; no profile change.
 - **A10 · Freshness.** Recheck mode, tier and source before sending evidence. Cancel superseded model work and don't publish stale results as current.
 - **A11 · Configuration intent.** For M13, start the edit prompt with a line like `Verifier intent: Remove east from regions.yaml and preserve the remaining order.` Only the text after the prefix on that first line is shared as intent. Missing intent or edits combined across turns block this review before a model call.
-- **A12 · Configuration baseline.** Compare the selected files with their actual contents before the turn, including uncommitted edits and checkout line endings, not Git’s stored copy. An incomplete comparison blocks M13. The [pre-edit snapshot](../../omp-plugin/automatic-configuration-evidence.js) covers tracked and draft YAML files and root `omp-plugins.json`. More than [256 such paths](../../omp-plugin/automatic-budget.js) blocks M13 even if only one changed. Use an explicit review with a handoff instead.
+- **A12 · Configuration baseline.** Compare actual pre-edit contents, including drafts and checkout line endings, not Git’s stored copy. The [snapshot](../../omp-plugin/automatic-configuration-evidence.js) covers tracked and draft YAML files and root `omp-plugins.json`. Above 256 paths, approve a larger baseline before a new edit with intent, or review explicitly with a handoff.
 
 ### T — Tiers
 
@@ -103,7 +103,7 @@ Example: `Change A2 — run after commits instead of edits. Delete U5 — I don'
 
 - **T1 · Global tier.** `tier` shows the saved choice. `tier budget`, `tier balanced` or `tier quality` changes the tier in either mode without starting checks. Defaults to Balanced.
 - **T2 · One-run override.** `run --tier quality` works in either mode and changes only that invocation.
-- **T7 · After-edit selection.** Budget and Balanced skip provider checks marked for manual use, scripts that need exact changed lines, and scripts with a declared timeout over 30 seconds. For example, Test Alignment can run after an edit, but TypeScript Runtime Entrypoints declares 60 seconds. Quality tries all applicable draft checks. These extra filters don't apply to `run`.
+- **T7 · After-edit selection.** All tiers run applicable draft scripts with their declared timeouts. The same model tiers apply as for `run`. A draft supplies changed paths, not committed hunks.
 
 ### U — Interface and output
 
@@ -167,7 +167,7 @@ These are **provider decisions**, not built-in Verifier policies. IDs below omit
 - **S4 · Path triggers.** Project-relative globs decide when a rule applies. Matching a filename doesn't prove the provider limits its findings to that file.
 - **S5 · Execution scope.** `changed-files` receives paths; `changed-lines` receives revision and range information for committed hunks. Unsupported optional commit checks are suppressed, required ones blocked.
 - **S6 · Cost labels.** Low, medium and high describe the minimum model capability, not a required provider or a price guarantee. Script cost doesn't set a model tier.
-- **S7 · Usage hints.** `recommendedUse: manual` defers third-party after-edit checks in Budget and Balanced. `routine` doesn't bypass tier, timeout or scope restrictions.
+- **S7 · Usage hints.** `checks --reporter json` shows the provider’s `recommendedUse` hint. It does not change eligibility.
 - **S8 · Project requirements.** Require a rule on bounded paths even without a provider trigger. Missing required providers block. Automatic edit feedback doesn't settle requirements.
 - **S9 · Project suppressions.** Skip a named rule for bounded paths with a reason. Keep the skip visible and still check other applicable paths.
 - **S10 · Reference guides.** Designate project manuals for selective consultation without loading every guide into every review.

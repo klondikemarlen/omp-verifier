@@ -9,9 +9,16 @@ import {
 } from "#root/omp-plugin/reviewer-process.js";
 
 const CONFIG_PATH = fileURLToPath(new URL("./one-shot-reviewer.omp.yml", import.meta.url));
-const REVIEW_TIMEOUT_MS = 60_000;
 
-export async function runAutomaticReviewWorker({ cwd, model, instructions, message, signal, authorizeEvidence }) {
+export async function runAutomaticReviewWorker({
+  cwd,
+  model,
+  instructions,
+  message,
+  signal,
+  authorizeEvidence,
+  timeoutMs,
+}) {
   const selector = `${model.provider}/${model.id}`;
   const effort = model.reasoning === false ? "off" : "low";
   let reply;
@@ -38,7 +45,7 @@ export async function runAutomaticReviewWorker({ cwd, model, instructions, messa
     ],
     stdout: "pipe",
     signal,
-    timeoutMs: REVIEW_TIMEOUT_MS,
+    timeoutMs,
     async exchange(child) {
       const lines = createInterface({ input: child.stdout });
       const frames = lines[Symbol.asyncIterator]();

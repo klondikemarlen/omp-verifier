@@ -42,7 +42,9 @@ Use a unique local commit hash (at least four hex digits). Prefix a file called 
 
 **Automatic can send source to models and spend tokens at every tier, including Budget.** `/verifier mode automatic --allow-project-tools` enables both project tools and model checks after eligible edits across your OMP profile. Tools can execute project configuration and plugins. Use `/verifier mode manual` to stop both without changing your tier. The same commands work in the CLI.
 
-Each matching model rule runs in turn using its configured OMP role. Budget and Balanced defer manual-only rules and slower provider scripts after edits. Quality includes those checks. See [Automatic edit feedback](docs/references/verifier-concepts-reference.md#automatic-edit-feedback) for limits and cancellation. This feedback never replaces required delivery reviews.
+Every tier runs matching draft scripts with their declared timeouts. The tier selects model rules, which run in turn using their configured OMP roles. This feedback never replaces required delivery reviews.
+
+If a check hits a limit, use the `/verifier expand <code>` shown in its report to approve the stated increase once. Ignore it to leave the check blocked. The code belongs to that OMP session and checkout, not the standalone CLI. See [Automatic edit feedback](docs/references/verifier-concepts-reference.md#automatic-edit-feedback) for costs and when a fresh edit is needed.
 
 A newer change supersedes checks still in flight. The editor widget shows progress only. Failures and blockers appear in the transcript with a short preview; use OMP's tool-output expansion (Ctrl+O by default) for the full report. Clean runs add nothing to the transcript. Automatic feedback does not satisfy project-required reviews.
 
@@ -124,7 +126,7 @@ Tip reviews check committed hunks. File-wide checks such as project lint do not 
 
 Use `run --tier quality` for a deliberate deeper review, or select a rule with `--rule=provider:id`. For a final PR or automated merge, use `automatic --base <actual-PR-base> --final-review` to review the cumulative change. Neither a skipped check nor an earlier tip result satisfies that gate.
 
-`checks --reporter json` exposes provider hints. `recommendedUse: "manual"` defers third-party checks during Budget and Balanced after-edit feedback, not explicit runs. Model rules use `cost: "low"`, `"medium"` or `"high"`; other values count as unclassified. Script cost does not set a model tier. On demand, `run` prepares model requests without inference unless you pass `--model`. A deferred check is not a pass.
+`checks --reporter json` exposes provider hints. `recommendedUse` is informational. Model rules use `cost: "low"`, `"medium"` or `"high"`; other values count as unclassified. Script cost does not set a model tier. On demand, `run` prepares model requests without inference unless you pass `--model`. A deferred check is not a pass.
 
 ```text
 omp-verifier checks
