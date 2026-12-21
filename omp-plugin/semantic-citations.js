@@ -36,7 +36,7 @@ export function validateSemanticCitations(citations, context) {
       throw new Error(`citations[${index}].quote must be a non-empty excerpt no longer than 2,000 characters`);
     }
     const hunkScoped = Boolean(context.deliveryIdentity);
-    const citationState = hunkScoped || context.editIntent ? citation.state : undefined;
+    const citationState = hunkScoped || context.editComparison ? citation.state : undefined;
     if (citationState !== undefined && citationState !== "present" && citationState !== "deleted") {
       throw new Error(`citations[${index}].state must be "present" or "deleted"`);
     }
@@ -52,6 +52,11 @@ export function validateSemanticCitations(citations, context) {
       const actualLines = excerpt.content.split(/\r?\n/).slice(capturedLine, capturedLine + quoteLines.length);
       return actualLines.length === quoteLines.length && actualLines.join("\n").includes(quote);
     });
+    if (context.editComparison && matches.some((match) => match.state !== matches[0].state)) {
+      throw new Error(
+        `citation ${path}:${citation.line} requires state "present" or "deleted" to identify the captured side`,
+      );
+    }
     let hunk;
     if (hunkScoped) {
       const hunks = matches.filter(

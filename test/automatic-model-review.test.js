@@ -10,6 +10,7 @@ import { verifierModeCommand, verifierTierCommand } from "#root/omp-plugin/verif
 import { projectFixture } from "./project-lint-fixture.js";
 
 import { registerAutomaticBudget } from "#root/omp-plugin/automatic-budget.js";
+import { validateSemanticCitations } from "#root/omp-plugin/semantic-citations.js";
 
 async function until(read, widgets) {
   const end = Date.now() + 5_000;
@@ -234,7 +235,7 @@ for (const tracked of [true, false]) {
     // Assert
     assert.match(project.reports.join("\n"), /FAIL marlens-rules:configuration-intent-alignment/);
     const packet = await project.packet();
-    assert.equal(packet.context.editIntent, "Remove east only.");
+    assert.equal(packet.context.editComparison.intent, "Remove east only.");
     assert.doesNotMatch(JSON.stringify(packet), /Private background/);
     assert.deepEqual(
       packet.context.changedCode.map(({ path, state, content }) => ({ path, state, content })),
@@ -245,6 +246,25 @@ for (const tracked of [true, false]) {
     );
   });
 }
+
+test("when a line appears on both sides of an edit, only an explicit side identifies the citation", () => {
+  // Arrange
+  const citation = { path: "regions.yaml", line: 1, quote: "regions:" };
+  const context = {
+    editComparison: { intent: "Remove east." },
+    changedCode: [
+      { path: citation.path, state: "present", content: "regions:\n  - west\n" },
+      { path: citation.path, state: "deleted", content: "regions:\n  - east\n  - west\n" },
+    ],
+  };
+
+  // Act
+  const before = validateSemanticCitations([{ ...citation, state: "deleted" }], context);
+
+  // Assert
+  assert.deepEqual(before, [{ ...citation, state: "deleted" }]);
+  assert.throws(() => validateSemanticCitations([citation], context), /requires state/);
+});
 
 test("when intent is missing, Quality blocks configuration review without sending the prompt", async (t) => {
   // Arrange

@@ -38,7 +38,9 @@ export async function addConfigurationEvidence(root, payload, baseline) {
   if (payload.check.id !== "marlens-rules:configuration-intent-alignment") return;
   if (!baseline) {
     payload.missingContext.push("Configuration review needs an explicit turn intent and baseline");
-    return;
+    return {
+      nextCheck: "Start the edit prompt with 'Verifier intent: …' or review the comparison explicitly with a handoff.",
+    };
   }
   const { context, missingContext } = payload;
   if (missingContext.length) return;
@@ -54,7 +56,7 @@ export async function addConfigurationEvidence(root, payload, baseline) {
       (after.state === "deleted" && before !== after.content)
     ) {
       missingContext.push(`Incomplete configuration comparison for ${path}`);
-      return;
+      return { nextCheck: "Review the complete comparison explicitly with a handoff." };
     }
     if (after.state === "present") {
       if (before === null) comparison.push({ path, state: "absent" });
@@ -63,6 +65,10 @@ export async function addConfigurationEvidence(root, payload, baseline) {
       comparison.push({ path, state: "absent-after" });
     }
   }
-  context.editIntent = baseline.intent;
+  context.editComparison = { intent: baseline.intent };
   context.changedCode.push(...comparison);
+  return {
+    instructions:
+      "Compare changedCode before (deleted) and after (present) against editComparison.intent. Absent means a new file; absent-after means removal. Include state in each source citation. Block if intent is unclear.",
+  };
 }

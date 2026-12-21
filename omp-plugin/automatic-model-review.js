@@ -45,15 +45,15 @@ export async function* runAutomaticModelReview({
 async function assessEdit({ check, repositoryRoot, paths, baseline, resolveModel, canShareEvidence, signal, onStart }) {
   const blocked = (summary, nextCheck) => ({ id: check.id, status: "BLOCKED", summary, nextCheck });
   try {
-    const { payload, verifyFreshness, assess } = await captureEditReview(check, repositoryRoot, paths, baseline);
+    const { payload, guidance, verifyFreshness, assess } = await captureEditReview(
+      check,
+      repositoryRoot,
+      paths,
+      baseline,
+    );
     const { requestId, standard, context, missingContext } = payload;
     if (missingContext.length) {
-      if (check.id === "marlens-rules:configuration-intent-alignment") {
-        return blocked(
-          missingContext[0],
-          "Start the edit prompt with 'Verifier intent: …' or review the comparison explicitly with a handoff.",
-        );
-      }
+      if (guidance?.nextCheck) return blocked(missingContext[0], guidance.nextCheck);
       return blocked("Automatic review needs more evidence", "Run the named check explicitly to supply more context.");
     }
     const { gold, rubric, requiredContext, sourceDetails } = standard;
@@ -84,9 +84,7 @@ async function assessEdit({ check, repositoryRoot, paths, baseline, resolveModel
     const reply = await runAutomaticReviewWorker({
       cwd: repositoryRoot,
       model,
-      instructions: context.editIntent
-        ? `${INSTRUCTIONS}\nCompare changedCode before (deleted) and after (present) against editIntent. Absent means a new file; absent-after means removal. Include state in each source citation. Block if intent is unclear.`
-        : INSTRUCTIONS,
+      instructions: guidance?.instructions ? `${INSTRUCTIONS}\n${guidance.instructions}` : INSTRUCTIONS,
       message: `Assess this evidence:\n${packet}`,
       signal,
       async authorizeEvidence() {
