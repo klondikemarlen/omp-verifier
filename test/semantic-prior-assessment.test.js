@@ -13,7 +13,7 @@ const PROVIDER = "marlens-skills-rules-and-tools";
 const VERSION = "1.0.0";
 const CHECK_ID = "marlens-rules:test-assertion-focus";
 const TEST_PATH = "check.test.js";
-const CITED_LINE = 'assert.equal(calculateTotal(order), 30);';
+const CITED_LINE = "assert.equal(calculateTotal(order), 30);";
 const PRIOR_TARGET = { url: "https://github.com/example/shop/pull/1", targetBranch: "main" };
 const cache = await mkdtemp(join(tmpdir(), "omp-verifier-prior-assessment-cache-"));
 after(() => rm(cache, { recursive: true, force: true }));
@@ -22,7 +22,9 @@ const originalEnvironment = {
   OMP_VERIFIER_SEMANTIC_CACHE: process.env.OMP_VERIFIER_SEMANTIC_CACHE,
 };
 process.env.OMP_VERIFIER_GENERATION = JSON.stringify({
-  id: randomUUID(), digest: "a".repeat(64), packages: [{ package: PROVIDER, version: VERSION }],
+  id: randomUUID(),
+  digest: "a".repeat(64),
+  packages: [{ package: PROVIDER, version: VERSION }],
 });
 process.env.OMP_VERIFIER_SEMANTIC_CACHE = cache;
 const { completeSemanticEvaluation, prepareSemanticEvaluation, readSemanticEvaluation } =
@@ -43,23 +45,48 @@ async function priorAssessmentFixture(t) {
   const packagePath = join(packageDirectory, PROVIDER);
   await mkdir(root);
   await mkdir(packagePath, { recursive: true });
-  await writeFile(join(packagePath, "package.json"), JSON.stringify({
-    name: PROVIDER, version: VERSION,
-    omp: { extensions: ["./index.js"], verifications: [{
-      id: CHECK_ID, label: "Assertion focus", description: "Assess test assertions.", mode: "agentic",
-      contract: "./contract.json", pathTriggers: [TEST_PATH],
-    }] },
-  }));
-  await writeFile(join(packagePath, "contract.json"), JSON.stringify({
-    version: 1, standardId: CHECK_ID, source: "./standard.md", gold: "Assert the observed result.",
-    requiredContext: ["changed-code"], rubric: [{ id: "result", question: "Does the test assert the result?" }],
-  }));
-  await writeFile(join(packagePath, "standard.md"), "# Assertion focus\n\nAssert the result that the caller observes.\n");
+  await writeFile(
+    join(packagePath, "package.json"),
+    JSON.stringify({
+      name: PROVIDER,
+      version: VERSION,
+      omp: {
+        extensions: ["./index.js"],
+        verifications: [
+          {
+            id: CHECK_ID,
+            label: "Assertion focus",
+            description: "Assess test assertions.",
+            mode: "agentic",
+            contract: "./contract.json",
+            pathTriggers: [TEST_PATH],
+          },
+        ],
+      },
+    }),
+  );
+  await writeFile(
+    join(packagePath, "contract.json"),
+    JSON.stringify({
+      version: 1,
+      standardId: CHECK_ID,
+      source: "./standard.md",
+      gold: "Assert the observed result.",
+      requiredContext: ["changed-code"],
+      rubric: [{ id: "result", question: "Does the test assert the result?" }],
+    }),
+  );
+  await writeFile(
+    join(packagePath, "standard.md"),
+    "# Assertion focus\n\nAssert the result that the caller observes.\n",
+  );
   const { checks } = await discoverVerificationChecks({ packageDirectory });
-  const check = checks.find(candidate => candidate.id === CHECK_ID);
-  const git = (...args) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], {
-    cwd: root, encoding: "utf8",
-  }).trim();
+  const check = checks.find((candidate) => candidate.id === CHECK_ID);
+  const git = (...args) =>
+    execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], {
+      cwd: root,
+      encoding: "utf8",
+    }).trim();
   git("init", "--quiet", "--initial-branch=main");
   git("config", "user.name", "Prior assessment tests");
   git("config", "user.email", "prior-assessment@example.invalid");
@@ -78,17 +105,23 @@ async function priorAssessmentFixture(t) {
   async function prepare(contextPaths) {
     const delivery = await captureDeliveryScope({ repositoryRoot: root, baseRef, reviewScope: "final" });
     return prepareSemanticEvaluation({
-      cwd: root, check, changedPaths: [TEST_PATH], contextPaths,
+      cwd: root,
+      check,
+      changedPaths: [TEST_PATH],
+      contextPaths,
       automaticScope: { packageDirectory, delivery, priorEvidenceTarget: PRIOR_TARGET },
     });
   }
 
   async function accept({ reviewRequest }) {
     return completeSemanticEvaluation({
-      cwd: root, requestPath: reviewRequest.path,
+      cwd: root,
+      requestPath: reviewRequest.path,
       assessment: {
         requestId: reviewRequest.requestId,
-        status: "PASS", summary: "Checks the observed total", rationale: "The assertion checks the calculated total.",
+        status: "PASS",
+        summary: "Checks the observed total",
+        rationale: "The assertion checks the calculated total.",
         citations: [{ path: TEST_PATH, line: 1, quote: CITED_LINE }],
       },
     });
@@ -109,7 +142,8 @@ async function priorAssessmentFixture(t) {
 }
 
 for (const forged of [{ line: 2 }, { quote: "assert.ok(order);" }]) {
-  test(`a changed accepted citation (${Object.keys(forged)[0]}) invalidates prior evidence`, async t => {
+  test(`when an accepted citation's ${Object.keys(forged)[0]} is changed, review does not reuse the prior assessment`, async (t) => {
+    // Arrange
     const fixture = await priorAssessmentFixture(t);
     const previous = await fixture.prepare();
     const accepted = await fixture.accept(previous);
@@ -121,15 +155,18 @@ for (const forged of [{ line: 2 }, { quote: "assert.ok(order);" }]) {
     await writeFile(statePath, JSON.stringify(state));
     await fixture.changelogFixup("Document the tax change.");
 
+    // Act
     const pending = await fixture.prepare();
 
+    // Assert
     assert.equal(pending.status, "PENDING");
     assert.equal(pending.reviewRequest.priorAssessment, undefined);
     assert.equal(pending.reviewRequest.context.changedCode[0].content, CITED_LINE);
   });
 }
 
-test("a newer unassessed request prevents reuse of an older accepted result", async t => {
+test("when a newer request has not been assessed, review does not reuse an older accepted result", async (t) => {
+  // Arrange
   const fixture = await priorAssessmentFixture(t);
   const previous = await fixture.prepare();
   assert.equal((await fixture.accept(previous)).status, "PASS");
@@ -139,40 +176,49 @@ test("a newer unassessed request prevents reuse of an older accepted result", as
   assert.equal(unassessed.reviewRequest.priorAssessment.requestId, previous.reviewRequest.requestId);
   await fixture.changelogFixup("Document why tax applies.");
 
+  // Act
   const pending = await fixture.prepare();
 
+  // Assert
   assert.equal(pending.status, "PENDING");
   assert.equal(pending.reviewRequest.priorAssessment, undefined);
   assert.notEqual(pending.reviewRequest.requestId, unassessed.reviewRequest.requestId);
 });
 
-test("a newly enrolled supporting hunk requires ordinary review after a changelog fixup", async t => {
+test("when review enrolls a new supporting hunk after a changelog fixup, it does not reuse the prior assessment", async (t) => {
+  // Arrange
   const fixture = await priorAssessmentFixture(t);
   const previous = await fixture.prepare();
   assert.equal((await fixture.accept(previous)).status, "PASS");
   await fixture.changelogFixup("Document the tax change.");
 
+  // Act
   const pending = await fixture.prepare(["calculator.js"]);
 
+  // Assert
   assert.equal(pending.status, "PENDING");
   assert.equal(pending.reviewRequest.priorAssessment, undefined);
-  assert.ok(pending.reviewRequest.context.targetedContext.some(record => record.content === "export const tax = 5;"));
+  assert.ok(pending.reviewRequest.context.targetedContext.some((record) => record.content === "export const tax = 5;"));
 });
 
-test("a fixup to an unselected file cannot hide behind identical test inputs", async t => {
+test("when a fixup changes an unselected file but leaves the selected test unchanged, review does not reuse the prior assessment", async (t) => {
+  // Arrange
   const fixture = await priorAssessmentFixture(t);
   const previous = await fixture.prepare();
   assert.equal((await fixture.accept(previous)).status, "PASS");
   await fixture.changelogFixup("Adjust the tax.", { "calculator.js": "export const tax = 8;\n" });
 
+  // Act
   const pending = await fixture.prepare();
 
+  // Assert
   assert.equal(pending.status, "PENDING");
   assert.equal(pending.reviewRequest.priorAssessment, undefined);
   assert.equal(pending.reviewRequest.context.changedCode[0].content, CITED_LINE);
 });
 
-test("renewing a compact request with supporting context drops the prior assessment", async t => {
+test("when supporting context renews a compact request, the renewed request drops the prior assessment", async (t) => {
+  // Arrange
   const fixture = await priorAssessmentFixture(t);
   const previous = await fixture.prepare();
   assert.equal((await fixture.accept(previous)).status, "PASS");
@@ -180,12 +226,16 @@ test("renewing a compact request with supporting context drops the prior assessm
   const compact = await fixture.prepare();
   assert.equal(compact.reviewRequest.priorAssessment.requestId, previous.reviewRequest.requestId);
 
+  // Act
   const renewed = await readSemanticEvaluation({
-    cwd: fixture.root, requestPath: compact.reviewRequest.path, contextPaths: ["calculator.js"],
+    cwd: fixture.root,
+    requestPath: compact.reviewRequest.path,
+    contextPaths: ["calculator.js"],
   });
 
+  // Assert
   assert.equal(renewed.status, "PENDING");
   assert.notEqual(renewed.reviewRequest.requestId, compact.reviewRequest.requestId);
   assert.equal(renewed.reviewRequest.priorAssessment, undefined);
-  assert.ok(renewed.reviewRequest.context.targetedContext.some(record => record.content === "export const tax = 5;"));
+  assert.ok(renewed.reviewRequest.context.targetedContext.some((record) => record.content === "export const tax = 5;"));
 });

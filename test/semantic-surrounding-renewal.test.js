@@ -16,7 +16,14 @@ const CHECK_ID = "publisher:heading-placement";
 const SOURCE = "src/job.js";
 const HEADING = "// Job policy";
 const POLICY = "export const attempts = 3;";
-const BEFORE = ["export const job = {};", "// Old policy", POLICY, "// Old scheduling", "export const delay = 1;", ""].join("\n");
+const BEFORE = [
+  "export const job = {};",
+  "// Old policy",
+  POLICY,
+  "// Old scheduling",
+  "export const delay = 1;",
+  "",
+].join("\n");
 const AFTER = BEFORE.replace("// Old policy", HEADING).replace("// Old scheduling", "// Scheduling policy");
 const HEADING_CITATION = { path: SOURCE, line: 2, quote: HEADING };
 const POLICY_CITATION = { path: SOURCE, line: 3, quote: POLICY };
@@ -31,34 +38,43 @@ async function createDelivery(t, { before = BEFORE, after = AFTER, maxSourceByte
   const standardPath = join(provider, "standard.md");
   await mkdir(provider, { recursive: true });
   await mkdir(join(root, "src"));
-  await writeFile(join(provider, "package.json"), JSON.stringify({
-    name: "publisher",
-    version: "1.0.0",
-    omp: {
-      extensions: ["./index.js"],
-      verifications: [{
-        id: CHECK_ID,
-        mode: "agentic",
-        label: "Heading placement",
-        description: "Check that headings label the declarations that follow them.",
-        contract: "./contract.json",
-        pathTriggers: ["src/*.js"],
-      }],
-    },
-  }));
+  await writeFile(
+    join(provider, "package.json"),
+    JSON.stringify({
+      name: "publisher",
+      version: "1.0.0",
+      omp: {
+        extensions: ["./index.js"],
+        verifications: [
+          {
+            id: CHECK_ID,
+            mode: "agentic",
+            label: "Heading placement",
+            description: "Check that headings label the declarations that follow them.",
+            contract: "./contract.json",
+            pathTriggers: ["src/*.js"],
+          },
+        ],
+      },
+    }),
+  );
   await writeFile(standardPath, "Headings label the declarations that immediately follow them.\n");
-  await writeFile(join(provider, "contract.json"), JSON.stringify({
-    version: 1,
-    standardId: CHECK_ID,
-    source: "./standard.md",
-    gold: "Headings accurately describe the declarations they introduce.",
-    requiredContext: ["changed-code"],
-    rubric: [{ id: "placement", question: "Does the heading describe the declaration immediately below it?" }],
-  }));
+  await writeFile(
+    join(provider, "contract.json"),
+    JSON.stringify({
+      version: 1,
+      standardId: CHECK_ID,
+      source: "./standard.md",
+      gold: "Headings accurately describe the declarations they introduce.",
+      requiredContext: ["changed-code"],
+      rubric: [{ id: "placement", question: "Does the heading describe the declaration immediately below it?" }],
+    }),
+  );
 
-  const git = (...args) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-C", root, ...args], {
-    encoding: "utf8",
-  }).trim();
+  const git = (...args) =>
+    execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-C", root, ...args], {
+      encoding: "utf8",
+    }).trim();
   git("init", "--quiet", "--initial-branch=main");
   git("config", "user.name", "Surrounding renewal tests");
   git("config", "user.email", "surrounding-renewal@example.invalid");
@@ -66,7 +82,7 @@ async function createDelivery(t, { before = BEFORE, after = AFTER, maxSourceByte
   git("add", ".");
   git("commit", "--quiet", "-m", "record base files");
   const baseRef = git("rev-parse", "HEAD");
-  const commitSource = async content => {
+  const commitSource = async (content) => {
     await writeFile(join(root, SOURCE), content);
     git("add", "--", SOURCE);
     git("commit", "--quiet", "-m", "update headings");
@@ -75,10 +91,14 @@ async function createDelivery(t, { before = BEFORE, after = AFTER, maxSourceByte
 
   const prepare = async () => {
     const results = await runAutomaticVerificationForPaths({
-      cwd: root, packageDirectory, baseRef, reviewScope: "commit", maxSourceBytes,
+      cwd: root,
+      packageDirectory,
+      baseRef,
+      reviewScope: "commit",
+      maxSourceBytes,
       reuseExisting: true,
     });
-    const result = results.find(entry => entry.id === CHECK_ID);
+    const result = results.find((entry) => entry.id === CHECK_ID);
     assert.ok(result, JSON.stringify(results));
     return result;
   };
@@ -103,7 +123,8 @@ function assess({ root }, request, options) {
   });
 }
 
-test("new surrounding source reopens a completed BLOCKED request without replacing its historical result", async t => {
+test("when new surrounding source is available for a completed BLOCKED review, renewal opens a new request and retains the historical result", async (t) => {
+  // Arrange
   const fixture = await createDelivery(t);
   const { reviewRequest: original } = await fixture.prepare();
   assert.deepEqual(original.context.targetedContext, []);
@@ -111,10 +132,15 @@ test("new surrounding source reopens a completed BLOCKED request without replaci
   assert.equal(priorResult.status, "BLOCKED");
   assert.deepEqual(await review(fixture, original), priorResult);
 
+  // Act
   const renewed = await review(fixture, original, { surroundingPaths: [SELECTOR] });
+
+  // Assert
   assert.equal(renewed.status, "PENDING", renewed.evidence);
   assert.deepEqual(renewed.evaluation, {
-    mode: "agentic", requestId: original.requestId, supersededBy: renewed.reviewRequest.requestId,
+    mode: "agentic",
+    requestId: original.requestId,
+    supersededBy: renewed.reviewRequest.requestId,
   });
   assert.notEqual(renewed.reviewRequest.requestId, original.requestId);
   assert.equal((await fixture.prepare()).reviewRequest.requestId, renewed.reviewRequest.requestId);
@@ -122,12 +148,15 @@ test("new surrounding source reopens a completed BLOCKED request without replaci
   assert.equal(staleAssessment.status, "PENDING");
   assert.equal(staleAssessment.reviewRequest.requestId, renewed.reviewRequest.requestId);
 
+  // Act
   const accepted = await assess(fixture, renewed.reviewRequest, {
     status: "PASS",
     summary: "The heading describes the job policy.",
     rationale: "The heading introduces the policy declaration for retry attempts.",
     citations: [HEADING_CITATION, POLICY_CITATION],
   });
+
+  // Assert
   assert.equal(accepted.status, "PASS", accepted.evidence);
   assert.equal(accepted.citations[1].source, "supporting-hunk");
   const repeated = await fixture.prepare();
@@ -142,7 +171,8 @@ test("new surrounding source reopens a completed BLOCKED request without replaci
   assert.equal(diagnostics.renewal.previousRequestId, original.requestId);
 });
 
-test("rejected assessments leave a pending request eligible for ordinary surrounding enrichment", async t => {
+test("when an assessment is rejected, review can still enrich the pending request with surrounding evidence", async (t) => {
+  // Arrange
   const fixture = await createDelivery(t);
   const { reviewRequest: original } = await fixture.prepare();
   const rejected = await assess(fixture, original, { status: "PASS", citations: [POLICY_CITATION] });
@@ -150,7 +180,10 @@ test("rejected assessments leave a pending request eligible for ordinary surroun
   assert.match(rejected.summary, /invalid/);
   assert.equal((await review(fixture, original)).status, "PENDING");
 
+  // Act
   const renewed = await review(fixture, original, { surroundingPaths: [SELECTOR] });
+
+  // Assert
   assert.equal(renewed.status, "PENDING", renewed.evidence);
   const obsolete = await review(fixture, original);
   assert.equal(obsolete.reviewRequest.requestId, renewed.reviewRequest.requestId);
@@ -158,7 +191,8 @@ test("rejected assessments leave a pending request eligible for ordinary surroun
 });
 
 for (const status of ["PASS", "FAIL"]) {
-  test(`an accepted ${status} is not reopened by surrounding evidence`, async t => {
+  test(`when a review has an accepted ${status} result, requesting surrounding evidence does not reopen it`, async (t) => {
+    // Arrange
     const fixture = await createDelivery(t);
     const { reviewRequest: original } = await fixture.prepare();
     const findings = status === "FAIL" ? [{ path: SOURCE, line: 2, summary: "Name the retry policy explicitly." }] : [];
@@ -170,6 +204,8 @@ for (const status of ["PASS", "FAIL"]) {
       findings,
     });
     assert.equal(completed.status, status, completed.evidence);
+
+    // Act and Assert
     assert.deepEqual(await review(fixture, original, { surroundingPaths: [SELECTOR] }), completed);
     const repeated = await fixture.prepare();
     assert.equal(repeated.status, status);
@@ -177,7 +213,8 @@ for (const status of ["PASS", "FAIL"]) {
   });
 }
 
-test("an obsolete or stale request cannot apply surrounding selectors to a new delivery head", async t => {
+test("when a delivery advances to a new head, stale and superseded requests cannot apply surrounding selectors", async (t) => {
+  // Arrange
   const fixture = await createDelivery(t);
   const { reviewRequest: original } = await fixture.prepare();
   await assess(fixture, original);
@@ -187,12 +224,21 @@ test("an obsolete or stale request cannot apply surrounding selectors to a new d
   await assess(fixture, current);
   await fixture.commitSource(AFTER.replace(HEADING, "// Current job policy"));
 
+  // Act
   const stale = await review(fixture, current, { surroundingPaths: [SELECTOR] });
+
+  // Assert
   assert.equal(stale.status, "BLOCKED");
   assert.match(stale.evidence, /pinned revisions/);
-  assert.equal((await readSemanticDiagnostics({ cwd: fixture.root, requestPath: current.path })).currentId, current.requestId);
+  assert.equal(
+    (await readSemanticDiagnostics({ cwd: fixture.root, requestPath: current.path })).currentId,
+    current.requestId,
+  );
 
+  // Act
   const fresh = await fixture.prepare();
+
+  // Assert
   assert.equal(fresh.status, "PENDING", fresh.evidence);
   assert.notEqual(fresh.reviewRequest.requestId, current.requestId);
   assert.deepEqual(fresh.reviewRequest.context.targetedContext, []);
@@ -201,7 +247,8 @@ test("an obsolete or stale request cannot apply surrounding selectors to a new d
   assert.equal((await fixture.prepare()).reviewRequest.requestId, fresh.reviewRequest.requestId);
 });
 
-test("malformed, unchanged, and byte-exhausted surrounding selectors do not renew a completed review", async t => {
+test("when surrounding selectors are malformed or cannot add evidence, review leaves the completed result unchanged", async (t) => {
+  // Arrange
   const adjacent = `// ${"x".repeat(20_000)}`;
   const fixture = await createDelivery(t, {
     before: `// Old policy\n${adjacent}\n`,
@@ -212,7 +259,10 @@ test("malformed, unchanged, and byte-exhausted surrounding selectors do not rene
   const priorResult = await assess(fixture, original);
 
   for (const selector of [SOURCE, `present:${SOURCE}#L2`, `present:${SOURCE}#L1`]) {
+    // Act
     const attempt = await review(fixture, original, { surroundingPaths: [selector] });
+
+    // Assert
     assert.equal(attempt.status, "BLOCKED", selector);
     assert.equal(attempt.reviewRequest, undefined);
     assert.notEqual(attempt.summary, priorResult.summary);
@@ -220,7 +270,8 @@ test("malformed, unchanged, and byte-exhausted surrounding selectors do not rene
   }
 });
 
-test("repeated and overlapping selectors cannot renew on already captured lines", async t => {
+test("when repeated or overlapping selectors add no surrounding lines, review does not renew the request", async (t) => {
+  // Arrange
   const fixture = await createDelivery(t);
   const { reviewRequest: original } = await fixture.prepare();
   const renewed = await review(fixture, original, { surroundingPaths: [SELECTOR] });
@@ -228,27 +279,45 @@ test("repeated and overlapping selectors cannot renew on already captured lines"
   const request = renewed.reviewRequest;
   const priorResult = await assess(fixture, request);
 
+  // Act and Assert
   assert.deepEqual(await review(fixture, request, { surroundingPaths: [SELECTOR] }), priorResult);
+
+  // Act
   const overlapping = await review(fixture, request, { surroundingPaths: [OVERLAPPING_SELECTOR] });
+
+  // Assert
   assert.equal(overlapping.status, "BLOCKED");
   assert.match(overlapping.evidence, /No new surrounding source lines/);
   assert.deepEqual(await review(fixture, request), priorResult);
 });
 
-test("surrounding evidence survives continuation and same-revision source reconciliation", async t => {
+test("when a review continues and source is reconciled at the same revision, the request retains its surrounding evidence", async (t) => {
+  // Arrange
   const fixture = await createDelivery(t);
   const { reviewRequest: original } = await fixture.prepare();
   const renewed = await review(fixture, original, { surroundingPaths: [SELECTOR] });
   assert.equal(renewed.status, "PENDING", renewed.evidence);
 
+  // Act
   const continued = await review(fixture, renewed.reviewRequest, { continuation: true });
+
+  // Assert
   assert.equal(continued.status, "PENDING", continued.evidence);
+
+  // Act
   const resumed = await review(fixture, continued.reviewRequest, { resume: true });
+
+  // Assert
   assert.equal(resumed.reviewRequest.requestId, continued.reviewRequest.requestId);
   assert.equal(resumed.reviewRequest.context.targetedContext[0].selector, SELECTOR);
 
+  // Arrange
   await writeFile(fixture.standardPath, "Section headings must describe the first declaration in that section.\n");
+
+  // Act
   const reconciled = await review(fixture, continued.reviewRequest);
+
+  // Assert
   assert.equal(reconciled.status, "PENDING", reconciled.evidence);
   assert.notEqual(reconciled.reviewRequest.requestId, continued.reviewRequest.requestId);
   assert.equal(reconciled.reviewRequest.context.targetedContext[0].selector, SELECTOR);

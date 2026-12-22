@@ -57,10 +57,20 @@ async function waitFixture(t) {
       return join(namespace, section, `${checkKey}.${requestId}.json`);
     }
 
-    async function capture(requestId, {
-      headCommit = HEAD, target = TARGET, reason = "initial", previousRequestId, createdAt = 100,
-      current = false, finalResult, completedAt, predecessors,
-    } = {}) {
+    async function capture(
+      requestId,
+      {
+        headCommit = HEAD,
+        target = TARGET,
+        reason = "initial",
+        previousRequestId,
+        createdAt = 100,
+        current = false,
+        finalResult,
+        completedAt,
+        predecessors,
+      } = {},
+    ) {
       const diagnostics = { renewalReason: reason, previousRequestId, createdAt, captureMs: 55.5 };
       const requestHash = await privateRecord(requestPath(requestId), {
         payload: {
@@ -100,7 +110,8 @@ function result(requestId, status) {
   return { id: CHECK_ID, status, evaluation: { requestId }, summary: "ASSESSMENT MUST NOT LEAK" };
 }
 
-test("reads an archived assessment and its exact renewal without attributing the later head's verdict to either", async t => {
+test("when a renewal precedes a new head, only the new head receives its verdict", async (t) => {
+  // Arrange
   const { cwd, cache } = await waitFixture(t);
   const old = cache(OLD_GENERATION);
   await old.capture(INITIAL);
@@ -122,79 +133,95 @@ test("reads an archived assessment and its exact renewal without attributing the
   await saveTimingAssessment({ requestId: INITIAL, status: "BLOCKED", completedAt: 200 });
   await cache(NEW_GENERATION).capture(OTHER_GENERATION_REQUEST, { target: null, current: true });
 
+  // Act
   const read = await createWaitObservationReader(cwd);
   const observations = await read({ generation: OLD_GENERATION, checkId: CHECK_ID, requestId: INITIAL });
-  assert.deepEqual(observations, [{
-    requestId: INITIAL,
-    previousRequestId: null,
-    reason: "initial",
-    generation: OLD_GENERATION,
-    headCommit: HEAD,
-    baseCommit: BASE,
-    comparisonCommit: BASE,
-    reviewScope: "commit",
-    target: TARGET,
-    createdAt: 100,
-    captureMs: 55.5,
-    lastOperationAt: null,
-    completedAt: 200,
-    status: "BLOCKED",
-  }, {
-    requestId: RENEWED,
-    previousRequestId: INITIAL,
-    reason: "supporting-range-evidence",
-    generation: OLD_GENERATION,
-    headCommit: HEAD,
-    baseCommit: BASE,
-    comparisonCommit: BASE,
-    reviewScope: "commit",
-    target: TARGET,
-    createdAt: 300,
-    captureMs: 55.5,
-    lastOperationAt: null,
-    completedAt: null,
-    status: null,
-  }, {
-    requestId: LATER,
-    previousRequestId: RENEWED,
-    reason: "delivery-scope-changed",
-    generation: OLD_GENERATION,
-    headCommit: LATER_HEAD,
-    baseCommit: BASE,
-    comparisonCommit: BASE,
-    reviewScope: "commit",
-    target: null,
-    createdAt: 500,
-    captureMs: 55.5,
-    lastOperationAt: 510,
-    completedAt: 700,
-    status: "PASS",
-  }]);
+
+  // Assert
+  assert.deepEqual(observations, [
+    {
+      requestId: INITIAL,
+      previousRequestId: null,
+      reason: "initial",
+      generation: OLD_GENERATION,
+      headCommit: HEAD,
+      baseCommit: BASE,
+      comparisonCommit: BASE,
+      reviewScope: "commit",
+      target: TARGET,
+      createdAt: 100,
+      captureMs: 55.5,
+      lastOperationAt: null,
+      completedAt: 200,
+      status: "BLOCKED",
+    },
+    {
+      requestId: RENEWED,
+      previousRequestId: INITIAL,
+      reason: "supporting-range-evidence",
+      generation: OLD_GENERATION,
+      headCommit: HEAD,
+      baseCommit: BASE,
+      comparisonCommit: BASE,
+      reviewScope: "commit",
+      target: TARGET,
+      createdAt: 300,
+      captureMs: 55.5,
+      lastOperationAt: null,
+      completedAt: null,
+      status: null,
+    },
+    {
+      requestId: LATER,
+      previousRequestId: RENEWED,
+      reason: "delivery-scope-changed",
+      generation: OLD_GENERATION,
+      headCommit: LATER_HEAD,
+      baseCommit: BASE,
+      comparisonCommit: BASE,
+      reviewScope: "commit",
+      target: null,
+      createdAt: 500,
+      captureMs: 55.5,
+      lastOperationAt: 510,
+      completedAt: 700,
+      status: "PASS",
+    },
+  ]);
   const fromRenewal = await read({ generation: OLD_GENERATION, checkId: CHECK_ID, requestId: RENEWED });
-  assert.deepEqual(fromRenewal.map(({ requestId }) => requestId), [RENEWED, INITIAL, LATER]);
+  assert.deepEqual(
+    fromRenewal.map(({ requestId }) => requestId),
+    [RENEWED, INITIAL, LATER],
+  );
   assert.deepEqual(await read({ generation: NEW_GENERATION, checkId: CHECK_ID, requestId: INITIAL }), []);
 });
 
-test("reads a retained predecessor snapshot when its request file is gone and excludes a fresh preparation", async t => {
+test("when the request file is gone, its snapshot excludes the fresh preparation", async (t) => {
+  // Arrange
   const { cwd, cache } = await waitFixture(t);
   const old = cache(OLD_GENERATION);
   await old.capture(INITIAL, {
     current: true,
     reason: "fresh-preparation",
     previousRequestId: RENEWED,
-    predecessors: [{
-      requestId: RENEWED,
-      previousRequestId: null,
-      reason: "initial",
-      runtimeGenerationId: OLD_GENERATION,
-      scope: { headCommit: HEAD, baseCommit: BASE, reviewScope: "commit" },
-      timing: { captureMs: 63, wallAgeMs: 90_000 },
-    }],
+    predecessors: [
+      {
+        requestId: RENEWED,
+        previousRequestId: null,
+        reason: "initial",
+        runtimeGenerationId: OLD_GENERATION,
+        scope: { headCommit: HEAD, baseCommit: BASE, reviewScope: "commit" },
+        timing: { captureMs: 63, wallAgeMs: 90_000 },
+      },
+    ],
   });
   await saveTimingAssessment({ requestId: RENEWED, status: "FAIL", completedAt: 250 });
 
+  // Act
   const read = await createWaitObservationReader(cwd);
   const [historical, ...other] = await read({ generation: OLD_GENERATION, checkId: CHECK_ID, requestId: RENEWED });
+
+  // Assert
   assert.deepEqual(other, []);
   assert.deepEqual(historical, {
     requestId: RENEWED,
@@ -214,13 +241,17 @@ test("reads a retained predecessor snapshot when its request file is gone and ex
   });
 });
 
-test("does not attach unrelated current state to an unknown or redirected request", async t => {
+test("when a request is unknown or redirected, the reader returns no unrelated state", async (t) => {
+  // Arrange
   const { cwd, cache, runtimeRoot } = await waitFixture(t);
   const old = cache(OLD_GENERATION);
   await old.capture(LATER, { headCommit: LATER_HEAD, current: true });
   await symlink(old.requestPath(LATER), old.requestPath(INITIAL));
 
+  // Act
   const read = await createWaitObservationReader(cwd);
+
+  // Assert
   assert.deepEqual(await read({ generation: OLD_GENERATION, checkId: CHECK_ID, requestId: INITIAL }), []);
   assert.deepEqual(await read({ generation: NEW_GENERATION, checkId: CHECK_ID, requestId: LATER }), []);
   assert.deepEqual(await read({ generation: "../../outside", checkId: CHECK_ID, requestId: LATER }), []);

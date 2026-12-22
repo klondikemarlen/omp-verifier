@@ -127,7 +127,8 @@ function submitVerdict(
   return JSON.parse(stdout);
 }
 
-test("only the exact lease owner can submit a verdict and it is retained once the reviewer exits", async (t) => {
+test("when a leased request receives submissions from competing reviewers, only the owner's first verdict is retained after exit", async (t) => {
+  // Arrange
   const fixture = await makeFixture(t);
   const { cwd } = fixture;
   const request = await prepareRequest(fixture);
@@ -138,8 +139,11 @@ test("only the exact lease owner can submit a verdict and it is retained once th
     status: "BLOCKED",
     summary: "Not the lease owner's assessment",
   };
+
+  // Act and Assert
   assert.equal((await readSemanticDiagnostics(options)).pickup, "unconfirmed");
 
+  // Act
   const result = await assessSemanticRequest(options, async (dispatch) => {
     const duplicate = await assessSemanticRequest(options, duplicateDispatch);
     const ordinary = await completeSemanticEvaluation({ cwd, requestPath: request.path, assessment: wrongAssessment });
@@ -163,6 +167,7 @@ test("only the exact lease owner can submit a verdict and it is retained once th
   });
   const retained = await assessSemanticRequest(options, duplicateDispatch);
 
+  // Assert
   assert.equal(result.status, "PASS");
   assert.equal(result.evaluation.requestId, request.requestId);
   assert.equal(result.summary, "The exported value satisfies the standard.");
@@ -171,7 +176,8 @@ test("only the exact lease owner can submit a verdict and it is retained once th
   assert.equal(duplicateDispatch.mock.callCount(), 0);
 });
 
-test("a missing advisor binding leaves the same request available for the configured model and effort", async (t) => {
+test("when an advisor binding is added after a blocked dispatch, the same request settles with the configured model and effort", async (t) => {
+  // Arrange
   const fixture = await makeFixture(t);
   const { cwd } = fixture;
   const request = await prepareRequest(fixture);
@@ -192,35 +198,46 @@ test("a missing advisor binding leaves the same request available for the config
   await writeFile(roleSettings, JSON.stringify({ value: { default: "provider/primary" } }));
   const mockReviewerDispatch = t.mock.fn((worker) => submitVerdict(worker, request.requestId));
 
+  // Act
   const unavailable = await assessSemanticRequest(options, mockReviewerDispatch);
+
+  // Assert
   assert.equal(unavailable.status, "BLOCKED");
   assert.match(unavailable.evidence, /modelRoles\.advisor/);
   assert.equal(mockReviewerDispatch.mock.callCount(), 0);
 
+  // Arrange
   await writeFile(roleSettings, JSON.stringify({ value: { advisor: "provider/reviewer:high" } }));
+
+  // Act
   const result = await assessSemanticRequest(options, mockReviewerDispatch);
 
+  // Assert
   assert.equal(result.status, "PASS");
   assert.equal(mockReviewerDispatch.mock.calls[0].arguments[0].model, "provider/reviewer:high");
   assert.equal(result.evaluation.requestId, request.requestId);
   assert.equal((await readSemanticDiagnostics(options)).modelSource, "modelRoles.advisor");
 });
 
-test("an explicitly selected worker is reported as explicit in the settled request", async (t) => {
+test("when the selected worker settles a request, diagnostics report the model source as explicit", async (t) => {
+  // Arrange
   const fixture = await makeFixture(t);
   const request = await prepareRequest(fixture);
   const options = { cwd: fixture.cwd, requestPath: request.path, model: "provider/selected:low" };
   const mockReviewerDispatch = t.mock.fn((worker) => submitVerdict(worker, request.requestId));
 
+  // Act
   const result = await assessSemanticRequest(options, mockReviewerDispatch);
-  const diagnostics = await readSemanticDiagnostics(options);
 
+  // Assert
+  const diagnostics = await readSemanticDiagnostics(options);
   assert.equal(result.status, "PASS", result.evidence);
   assert.equal(mockReviewerDispatch.mock.calls[0].arguments[0].model, "provider/selected:low");
   assert.equal(diagnostics.modelSource, "explicit");
 });
 
-test("rule history counts a failed dispatch and its successful retry but not verdict reuse", async (t) => {
+test("when a failed dispatch succeeds on retry and its verdict is reused, rule history counts only the two dispatches", async (t) => {
+  // Arrange
   const fixture = await makeFixture(t);
   const previousDirectory = process.env.PI_CODING_AGENT_DIR;
   const agentDirectory = await mkdtemp(join(tmpdir(), "omp-attempt-profile-"));
@@ -234,6 +251,7 @@ test("rule history counts a failed dispatch and its successful retry but not ver
   const options = assessOptions(fixture.cwd, request);
   const usage = { input: 37, output: 13, cacheRead: 7, cacheWrite: 3 };
 
+  // Act
   await assessSemanticRequest(options, () => {
     throw new Error("reviewer disconnected");
   });
@@ -241,11 +259,20 @@ test("rule history counts a failed dispatch and its successful retry but not ver
     dispatch.onUsage(usage);
     submitVerdict(dispatch, request.requestId);
   });
+
+  // Assert
   assert.equal(retry.status, "PASS");
+
+  // Act
   const retained = await assessSemanticRequest(options, () => assert.fail("retained verdict was dispatched"));
+
+  // Assert
   assert.deepEqual(retained, retry);
 
+  // Act
   const output = execFileSync(process.execPath, [CLI, "timings", "--rules"], { cwd: fixture.cwd, encoding: "utf8" });
+
+  // Assert
   const report = JSON.parse(output);
   assert.equal(report.observedAttempts, 2);
   const [rule] = report.rules;
@@ -257,7 +284,8 @@ test("rule history counts a failed dispatch and its successful retry but not ver
   assert.deepEqual(rule.usage.totals, usage);
 });
 
-test("an unavailable analytics database does not invalidate a settled verdict", async (t) => {
+test("when the analytics database is unavailable, the verdict still settles and is reused without redispatch", async (t) => {
+  // Arrange
   const fixture = await makeFixture(t);
   const previousDirectory = process.env.PI_CODING_AGENT_DIR;
   const profile = await mkdtemp(join(tmpdir(), "omp-unavailable-analytics-"));
@@ -272,16 +300,22 @@ test("an unavailable analytics database does not invalidate a settled verdict", 
   await mkdir(join(directory, "rule-attempts.sqlite"));
   const request = await prepareRequest(fixture);
   const options = assessOptions(fixture.cwd, request);
+
+  // Act
   const result = await assessSemanticRequest(options, (dispatch) => submitVerdict(dispatch, request.requestId));
+
+  // Assert
   assert.equal(result.status, "PASS");
   assert.deepEqual(await assessSemanticRequest(options, () => assert.fail("verdict was redispatched")), result);
 });
 
-test("a missing verdict and a dispatch failure leave the exact request unassessed", async (t) => {
+test("when a reviewer exits without a verdict or is interrupted, the same request stays pending until a successful retry", async (t) => {
+  // Arrange
   const fixture = await makeFixture(t);
   const request = await prepareRequest(fixture);
   const options = assessOptions(fixture.cwd, request);
 
+  // Act
   const empty = await assessSemanticRequest(options, () => {});
   const interrupted = await assessSemanticRequest(options, (dispatch) => {
     const candidate = submitVerdict(dispatch, request.requestId);
@@ -293,6 +327,7 @@ test("a missing verdict and a dispatch failure leave the exact request unassesse
     submitVerdict(dispatch, request.requestId, "The retry observed the value is two.");
   });
 
+  // Assert
   assert.equal(empty.status, "BLOCKED");
   assert.match(empty.summary, /exited without settling/);
   assert.equal(interrupted.status, "BLOCKED");
@@ -303,16 +338,19 @@ test("a missing verdict and a dispatch failure leave the exact request unassesse
   assert.equal(retry.summary, "The retry observed the value is two.");
 });
 
-test("an exact request from another checkout or stale capture does not dispatch", async (t) => {
+test("when the checkout does not own the request or its captured source changes, dispatch is blocked", async (t) => {
+  // Arrange
   const fixture = await makeFixture(t);
   const otherCheckout = await makeFixture(t);
   const request = await prepareRequest(fixture);
   const dispatch = t.mock.fn();
   await writeFile(join(fixture.cwd, FILE), "export const value = -2;\n");
 
+  // Act
   const wrongCheckout = await assessSemanticRequest(assessOptions(otherCheckout.cwd, request), dispatch);
   const stale = await assessSemanticRequest(assessOptions(fixture.cwd, request), dispatch);
 
+  // Assert
   assert.equal(wrongCheckout.status, "BLOCKED");
   assert.match(wrongCheckout.evidence, /outside this project's private semantic request cache/);
   assert.equal(stale.status, "BLOCKED");
@@ -320,11 +358,13 @@ test("an exact request from another checkout or stale capture does not dispatch"
   assert.equal(dispatch.mock.callCount(), 0);
 });
 
-test("a replacement arriving during dispatch is not assessed using the predecessor's capability", async (t) => {
+test("when a replacement arrives during dispatch, the predecessor is superseded and its lease cannot settle the replacement", async (t) => {
+  // Arrange
   const fixture = await makeFixture(t);
   const request = await prepareRequest(fixture);
   let replacement;
 
+  // Act
   const obsolete = await assessSemanticRequest(assessOptions(fixture.cwd, request), async (dispatch) => {
     replacement = await prepareRequest(fixture);
     const attempted = submitVerdict({ ...dispatch, requestPath: replacement.path }, replacement.requestId);
@@ -332,8 +372,9 @@ test("a replacement arriving during dispatch is not assessed using the predecess
     assert.equal(attempted.status, "BLOCKED");
     assert.match(attempted.evidence, /does not hold this exact request/);
   });
-  const current = await readSemanticDiagnostics(assessOptions(fixture.cwd, replacement));
 
+  // Assert
+  const current = await readSemanticDiagnostics(assessOptions(fixture.cwd, replacement));
   assert.equal(obsolete.status, "SUPERSEDED");
   assert.equal(obsolete.evaluation.requestId, request.requestId);
   assert.equal(obsolete.evaluation.supersededBy, replacement.requestId);
@@ -492,6 +533,8 @@ test("when a reviewer follows a launch script and unchanged source, only the ori
     );
     assert.equal(verdict.status, "PASS", verdict.evidence);
   });
+
+  // Assert
   assert.equal(result.status, "PASS", result.evidence);
   assert.deepEqual(result.scope.changedPaths, [FILE]);
 });
@@ -543,6 +586,7 @@ test("when the same reviewer reads two supporting renewals, only the latest comp
     assert.equal(candidate.status, "PASS", candidate.evidence);
   });
 
+  // Assert
   assert.equal(result.status, "PASS", result.evidence ?? result.summary);
   assert.equal(result.evaluation.requestId, latestRequest.requestId);
 });
@@ -568,14 +612,17 @@ test("when a worker has no complete page receipt, renewal delivers the full pack
   assert.ok(renewedRequest.context.projectGuidance.length > 0);
 });
 
-test("a captured delivery cannot dispatch for a different or no longer open pull request", async (t) => {
+test("when the requested delivery target differs or the pull request is closed, dispatch is blocked", async (t) => {
+  // Arrange
   const { options, setPullRequest } = await prepareDelivery(t);
   const dispatch = t.mock.fn();
   await setPullRequest("closed");
 
+  // Act
   const wrongTarget = await assessSemanticRequest({ ...options, targetBranch: "other" }, dispatch);
   const closed = await assessSemanticRequest(options, dispatch);
 
+  // Assert
   assert.equal(wrongTarget.status, "BLOCKED");
   assert.match(wrongTarget.evidence, /do not match the request's captured delivery target/);
   assert.equal(closed.status, "BLOCKED");
@@ -583,10 +630,12 @@ test("a captured delivery cannot dispatch for a different or no longer open pull
   assert.equal(dispatch.mock.callCount(), 0);
 });
 
-test("a pull request closed after a candidate verdict cannot leave an accepted result", async (t) => {
+test("when a pull request closes after a candidate verdict, the request stays pending without an accepted result", async (t) => {
+  // Arrange
   const { options, request, setPullRequest } = await prepareDelivery(t);
   await setPullRequest("open");
 
+  // Act
   const result = await assessSemanticRequest(options, async (dispatch) => {
     const ordinary = await completeSemanticEvaluation({
       cwd: options.cwd,
@@ -604,8 +653,9 @@ test("a pull request closed after a candidate verdict cannot leave an accepted r
     assert.equal(dispatch.reviewTarget.targetBranch, "main");
     await setPullRequest("closed");
   });
-  const current = await readSemanticDiagnostics(options);
 
+  // Assert
+  const current = await readSemanticDiagnostics(options);
   assert.equal(result.status, "BLOCKED");
   assert.match(result.evidence, /no longer open/);
   assert.equal(current.status, "PENDING");
