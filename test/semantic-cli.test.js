@@ -513,13 +513,13 @@ test("when a local commit needs a reviewer, it reaches model selection without a
   assert.equal(result.summary, "One-shot reviewer did not complete", result.evidence);
 });
 
-test("when independent reviewers overlap, a failed worker frees one slot and preserves report order", async (t) => {
-  // Arrange
-  const { root, run } = await createSemanticCliProject(t);
+async function multipleReviewProject(t, names) {
+  const project = await createSemanticCliProject(t);
+  const { root } = project;
   const manifestPath = join(root, "plugins/node_modules/publisher/package.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   const [rule] = manifest.omp.verifications;
-  for (const name of ["second", "third"]) {
+  for (const name of names) {
     const id = `publisher:${name}`;
     const contract = JSON.parse(await readFile(join(root, "plugins/node_modules/publisher/alignment.json"), "utf8"));
     await writeFile(
@@ -529,11 +529,84 @@ test("when independent reviewers overlap, a failed worker frees one slot and pre
     manifest.omp.verifications.push({ ...rule, id, contract: `./${name}.json` });
   }
   await writeFile(manifestPath, JSON.stringify(manifest));
+  return project;
+}
+
+test("when the live head changes before delivery, progress withdraws provisional passes and JSON blocks both checks", async (t) => {
+  // Arrange
+  const { root, run } = await multipleReviewProject(t, ["second"]);
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  const base = git("rev-parse", "HEAD");
+  git("remote", "add", "origin", "https://github.com/upstream/project.git");
+  await writeFile(join(root, "src/policy.js"), `// Guard the input.\n${policySource}`);
+  git("-c", "user.name=Verifier Tests", "-c", "user.email=test@example.com", "commit", "-qam", "guard");
+  const head = git("rev-parse", "HEAD");
+  const args = ["automatic", "--base", base];
+  const prepared = run(args);
+  for (const { reviewRequest } of JSON.parse(prepared.stdout)) {
+    const verdict = run(
+      ["evaluate", reviewRequest.path, "--assessment", "-"],
+      JSON.stringify({
+        requestId: reviewRequest.requestId,
+        status: "PASS",
+        summary: "The guard still rejects non-positive inputs.",
+        rationale: "The added comment documents the existing guard.",
+        citations: [{ path: "src/policy.js", line: 1, quote: "// Guard the input." }],
+      }),
+    );
+    assert.equal(verdict.status, 0, verdict.stdout);
+  }
+  const url = "https://github.com/upstream/project/pull/42";
+  const response = (sha) =>
+    JSON.stringify({
+      number: 42,
+      html_url: url,
+      state: "open",
+      base: { ref: "main", sha: base, repo: { full_name: "upstream/project" } },
+      head: { sha },
+    });
+  // Both initial reads see the reviewed head. Every subsequent read sees the replacement.
+  await writeFile(
+    join(root, "gh"),
+    `#!/bin/sh
+if mkdir first 2>/dev/null || mkdir second 2>/dev/null; then
+  echo '${response(head)}'
+else
+  echo '${response(base)}'
+fi
+`,
+    { mode: 0o755 },
+  );
+
+  // Act
+  const report = run(
+    [...args, "--progress", "--model", "fixture/review", "--pull-request", url, "--target-branch", "main"],
+    undefined,
+    { PATH: `${root}:${process.env.PATH}` },
+  );
+
+  // Assert
+  assert.equal(report.status, 1, report.stderr);
+  assert.deepEqual(
+    JSON.parse(report.stdout).map((row) => row.status),
+    ["BLOCKED", "BLOCKED"],
+  );
+  for (const id of ["publisher:alignment", "publisher:second"]) {
+    assert.match(
+      report.stderr,
+      new RegExp(`Provisional PASS ${id}[\\s\\S]+BLOCKED ${id} · provisional PASS withdrawn`),
+    );
+  }
+});
+
+test("when independent reviewers overlap, a failed worker frees one slot and preserves report order", async (t) => {
+  // Arrange
+  const { root, run } = await multipleReviewProject(t, ["second", "third"]);
   await writeFile(
     join(root, "omp"),
     `#!/bin/sh
 case "$(basename "$OMP_VERIFIER_ONE_SHOT_REQUEST")" in
-  ${Buffer.from(rule.id).toString("base64url")}.*) touch first; peer=third ;;
+  ${Buffer.from("publisher:alignment").toString("base64url")}.*) touch first; peer=third ;;
   ${Buffer.from("publisher:second").toString("base64url")}.*) touch second; peer=first ;;
   *) touch third; peer=second ;;
 esac

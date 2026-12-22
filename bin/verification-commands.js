@@ -440,7 +440,10 @@ function createAutomaticProgress(model) {
     interrupted(signal) {
       write(`Review interrupted by ${signal}; unfinished checks are not verdicts.`);
     },
-    async assess(id, waiting, run) {
+    withdrawPass(id, result) {
+      write(`${result.status} ${id} · provisional PASS withdrawn${formatReviewAdvice(result)}`);
+    },
+    async assess(id, { waiting, recheck }, run) {
       const review = { phase: "activity unknown" };
       let timer;
       const elapsed = () => `${Math.round(performance.now() - started)} ms run elapsed`;
@@ -492,7 +495,8 @@ function createAutomaticProgress(model) {
 
       const duration =
         review.started === undefined ? "" : `${Math.round(performance.now() - review.started)} ms review; `;
-      write(`${result.status} ${id} (${duration}${elapsed()})${formatReviewAdvice(result)}`);
+      const status = recheck && result.status === "PASS" ? "Provisional PASS" : result.status;
+      write(`${status} ${id} (${duration}${elapsed()})${formatReviewAdvice(result)}`);
       return result;
     },
   };

@@ -68,7 +68,9 @@ export async function reportSelectedChecks(results, options, progress) {
           if (interrupted) throw new Error(`Review cancelled by ${interrupted}`);
           observe?.(readProgress);
         });
-      const assessed = progress ? await progress.assess(result.id, () => queue.length - next, run) : await run();
+      const assessed = progress
+        ? await progress.assess(result.id, { waiting: () => queue.length - next, recheck: queue.length > 1 }, run)
+        : await run();
       if (result.matches) assessed.matches = result.matches;
       if (result.evaluation?.reused && result.evaluation.requestId === assessed.evaluation?.requestId) {
         assessed.evaluation.reused = true;
@@ -89,7 +91,10 @@ export async function reportSelectedChecks(results, options, progress) {
           if (result.status !== "PASS") continue;
           const path = await selectedRequestPath(cwd, result.id, result.evaluation.requestId);
           const current = await assessRequest(path, { ...options, retainedOnly: true });
-          if (current.status !== "PASS") results[index] = current;
+          if (current.status !== "PASS") {
+            results[index] = current;
+            progress?.withdrawPass(result.id, current);
+          }
         }
       }
     } finally {
