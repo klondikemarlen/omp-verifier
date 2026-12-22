@@ -22,7 +22,7 @@ import {
 import { saveRuleAttempt } from "#root/omp-plugin/timing-history.js";
 
 export async function assessSemanticRequest(
-  { cwd, requestPath, model, pullRequest, targetBranch, handoff, onDispatch },
+  { cwd, requestPath, model, pullRequest, targetBranch, handoff, onDispatch, retainedOnly },
   dispatch = runOneShotReviewer,
 ) {
   let target;
@@ -51,6 +51,8 @@ export async function assessSemanticRequest(
         await confirmTarget();
         return { result };
       }
+
+      if (retainedOnly) return { result: blocked(checkId, "The reviewed verdict is no longer available") };
 
       const previousAssessment = currentState.oneShotAssessment;
       const leaseRequestId = previousAssessment?.leaseRequestId ?? requestId;
@@ -92,7 +94,18 @@ export async function assessSemanticRequest(
     const reviewTarget = await claimed.confirmTarget();
     let dispatchError;
     attempt = { attemptId: randomUUID(), requestId, checkId, startedAt: Date.now(), status: "ERROR", usage: null };
-    onDispatch?.();
+    onDispatch?.(async () => {
+      const state = await readCurrentState(cacheDirectory, checkId);
+      const assessment = state?.oneShotAssessment;
+      if (assessment?.ownerHash !== owner.ownerHash) return;
+      const receipt = state.pagePresentation;
+      return {
+        renewals: assessment.renewals ?? 0,
+        delivered: receipt?.ownerHash === owner.ownerHash ? receipt.deliveredPages.length : 0,
+        pages: receipt?.ownerHash === owner.ownerHash ? receipt.count : undefined,
+        submitted: Boolean(assessment.settlement),
+      };
+    });
     const dispatchStart = performance.now();
     try {
       await dispatch({

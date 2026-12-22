@@ -513,6 +513,59 @@ test("when a local commit needs a reviewer, it reaches model selection without a
   assert.equal(result.summary, "One-shot reviewer did not complete", result.evidence);
 });
 
+test("when independent reviewers overlap, a failed worker frees one slot and preserves report order", async (t) => {
+  // Arrange
+  const { root, run } = await createSemanticCliProject(t);
+  const manifestPath = join(root, "plugins/node_modules/publisher/package.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  const [rule] = manifest.omp.verifications;
+  for (const name of ["second", "third"]) {
+    const id = `publisher:${name}`;
+    const contract = JSON.parse(await readFile(join(root, "plugins/node_modules/publisher/alignment.json"), "utf8"));
+    await writeFile(
+      join(root, `plugins/node_modules/publisher/${name}.json`),
+      JSON.stringify({ ...contract, standardId: id }),
+    );
+    manifest.omp.verifications.push({ ...rule, id, contract: `./${name}.json` });
+  }
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  await writeFile(
+    join(root, "omp"),
+    `#!/bin/sh
+case "$(basename "$OMP_VERIFIER_ONE_SHOT_REQUEST")" in
+  ${Buffer.from(rule.id).toString("base64url")}.*) touch first; peer=third ;;
+  ${Buffer.from("publisher:second").toString("base64url")}.*) touch second; peer=first ;;
+  *) touch third; peer=second ;;
+esac
+for i in $(seq 1 200); do
+  if test -f "$peer"; then exit 1; fi
+  sleep .01
+done
+touch stalled
+exit 1
+`,
+    { mode: 0o755 },
+  );
+
+  // Act
+  const result = run(["automatic", "src/policy.js", "--model", "fixture/reviewer", "--progress"], undefined, {
+    PATH: `${root}:${process.env.PATH}`,
+  });
+
+  // Assert
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal((await readdir(root)).includes("stalled"), false);
+  assert.match(result.stderr, /BLOCKED publisher:second [^\n]*\n.*RUN publisher:third/);
+  assert.deepEqual(
+    JSON.parse(result.stdout).map(({ id, status }) => [id, status]),
+    [
+      ["publisher:alignment", "BLOCKED"],
+      ["publisher:second", "BLOCKED"],
+      ["publisher:third", "BLOCKED"],
+    ],
+  );
+});
+
 test("when a reviewer exits without a verdict, progress reports the blocker after preparation", async (t) => {
   // Arrange
   const { root, run } = await createSemanticCliProject(t);
@@ -742,6 +795,7 @@ test("when a review is prepared afresh, only its own request reports the final v
   assert.ok(pendingText.stdout.includes(`Head: ${headCommit}`));
   assert.ok(pendingText.stdout.includes(`Current request: ${renewedRequest.requestId}`));
   assert.match(pendingText.stdout, /Pickup: unconfirmed/);
+  assert.match(pendingText.stdout, /pages delivered · last operation \d{4}-\d\d-\d\dT/);
   const review = fixture.run(["review", renewedRequest.path, "--resume", "--reporter", "text"]);
   assert.equal(review.status, 0, review.stderr);
 

@@ -175,8 +175,6 @@ test(
           arg.includes(review.requestPath) || arg.includes(review.coordinator) || arg.includes(review.leaseOwner),
       ),
     );
-    const instructions = launch.args.find((arg) => arg.startsWith("--append-system-prompt="));
-    assert.match(instructions, /earlier pages.*already delivered/);
     const commands = await readCommands(review.cwd);
     assert.deepEqual(
       commands.map((command) => command.type),

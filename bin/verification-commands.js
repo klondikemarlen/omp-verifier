@@ -358,6 +358,7 @@ function createAutomaticProgress(model) {
   const mutable = stderr.isTTY;
   let findingLine;
   let renderedRows = 0;
+  const active = new Map();
 
   function clearFinding() {
     if (!renderedRows) return;
@@ -436,42 +437,75 @@ function createAutomaticProgress(model) {
         `Automatic verification coordinator finished (${elapsedMs} ms elapsed). Inspect this run: /verifier timings ${runId}`,
       );
     },
+    interrupted(signal) {
+      write(`Review interrupted by ${signal}; unfinished checks are not verdicts.`);
+    },
     async assess(id, waiting, run) {
-      let reviewStarted;
+      const review = { phase: "activity unknown" };
       let timer;
       const elapsed = () => `${Math.round(performance.now() - started)} ms run elapsed`;
-      function update() {
-        const seconds = Math.floor((performance.now() - reviewStarted) / 1000);
-        const line = `RUN ${id} · ${seconds}s · ${waiting} waiting · ${elapsed()}`;
-        if (mutable) {
-          clearFinding();
-          findingLine = line;
-          drawFinding();
-        } else {
-          write(line);
+      function render() {
+        const rows = [];
+        for (const [check, entry] of active) {
+          const seconds = Math.floor((performance.now() - entry.started) / 1000);
+          rows.push(`RUN ${check} · ${seconds}s · ${waiting()} waiting · ${entry.phase}`);
         }
+        clearFinding();
+        findingLine = rows.length ? `${rows.join(" | ")} · ${elapsed()}` : undefined;
+        drawFinding();
+      }
+
+      async function update(readProgress) {
+        const snapshot = await readProgress().catch(() => undefined);
+        if (!active.has(id)) return;
+        const phase = reviewPhase(snapshot);
+        const now = performance.now();
+        if (mutable || phase !== review.phase || now - review.lastShown >= 15000) {
+          review.phase = phase;
+          review.lastShown = now;
+          if (mutable) render();
+          else
+            write(
+              `RUN ${id} · ${Math.floor((now - review.started) / 1000)}s · ${waiting()} waiting · ${phase} · ${elapsed()}`,
+            );
+        }
+        timer = setTimeout(update, 1000, readProgress);
+        timer.unref();
       }
 
       let result;
       try {
-        result = await run(() => {
-          reviewStarted = performance.now();
-          update();
-          timer = setInterval(update, mutable ? 1000 : 15000);
+        result = await run((readProgress) => {
+          review.started = performance.now();
+          review.lastShown = review.started;
+          active.set(id, review);
+          if (mutable) render();
+          else write(`RUN ${id} · 0s · ${waiting()} waiting · ${review.phase} · ${elapsed()}`);
+          timer = setTimeout(update, 1000, readProgress);
           timer.unref();
         });
       } finally {
-        clearInterval(timer);
-        clearFinding();
-        findingLine = undefined;
+        clearTimeout(timer);
+        active.delete(id);
+        if (mutable) render();
       }
 
       const duration =
-        reviewStarted === undefined ? "" : `${Math.round(performance.now() - reviewStarted)} ms review; `;
+        review.started === undefined ? "" : `${Math.round(performance.now() - review.started)} ms review; `;
       write(`${result.status} ${id} (${duration}${elapsed()})${formatReviewAdvice(result)}`);
       return result;
     },
   };
+}
+
+function reviewPhase(snapshot) {
+  if (!snapshot) return "activity unknown";
+  if (snapshot.submitted) return "confirming verdict";
+  const { renewals, delivered, pages } = snapshot;
+  const prefix = renewals ? `evidence renewed ${renewals} · ` : "";
+  if (!pages) return `${prefix}activity unknown`;
+  const phase = delivered === pages ? "awaiting verdict" : "reading";
+  return `${prefix}${delivered}/${pages} pages delivered · ${phase}`;
 }
 
 // Path/whole-file selectors on a direct invocation are a manual audit, not published review.
