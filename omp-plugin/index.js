@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import { executeCollection } from "#root/omp-plugin/collection-transport.js";
+import { executeNativeRun } from "#root/omp-plugin/collection-transport.js";
 import {
   automaticBudgetCheckout,
   registerAutomaticBudget,
@@ -11,11 +11,7 @@ import {
 import createVerifierCommandUsage from "#root/omp-plugin/create-verifier-command-usage.js";
 import { formatSemanticDiagnostics } from "#root/omp-plugin/format-semantic-diagnostics.js";
 import { collectGlobalVerifierStatus, installGlobalVerifier } from "#root/omp-plugin/global-verifier.js";
-import {
-  completeSlashRunArguments,
-  isCollectionRun,
-  splitSlashRunArguments,
-} from "#root/omp-plugin/manual-run-arguments.js";
+import { completeSlashRunArguments, splitSlashRunArguments } from "#root/omp-plugin/manual-run-arguments.js";
 import {
   formatAutomaticEditReport,
   formatOnDemandReport,
@@ -83,14 +79,13 @@ const bundledCli = fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.u
 async function executeRuntimeCommand(agentDir, cwd, args, packageDirectory, controls) {
   const entry = packageDirectory ? bundledCli : runtimePaths(agentDir).launcher;
   const isRun = args[0] === "run";
-  const collection = isRun && (await isCollectionRun(cwd, args.slice(1)));
   const env = {
     ...process.env,
     PI_CODING_AGENT_DIR: agentDir,
     ...(isRun && { OMP_VERIFIER_NATIVE_REPORT: "1" }),
     ...(packageDirectory && { OMP_VERIFIER_PACKAGE_DIRECTORY: packageDirectory }),
   };
-  if (collection) return executeCollection([entry, ...args], cwd, env, controls);
+  if (isRun) return executeNativeRun([entry, ...args], cwd, env, controls);
   return execute("node", [entry, ...args], { cwd, env, timeout: 600_000, maxBuffer: 1_000_000 });
 }
 
@@ -393,13 +388,14 @@ export default async function verifierPlugin(pi) {
       const action = submittedAction ?? "status";
       const cwd = ctx.cwd || process.cwd();
       const agentDir = ctx.agentDir || pi.pi.getAgentDir();
+      const { signal } = session;
       let invocationRecorded;
       if (ctx.hasUI) {
         invocationRecorded = await commandUsage.record(agentDir, submittedAction);
       }
 
       if (action === "run") {
-        return runVerification(actionArguments, cwd, agentDir, ctx, pi, session.signal);
+        return runVerification(actionArguments, cwd, agentDir, ctx, pi, signal);
       }
 
       const rest = actionArguments.trim().split(/\s+/).filter(Boolean);

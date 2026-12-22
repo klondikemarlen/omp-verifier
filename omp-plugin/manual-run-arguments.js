@@ -1,4 +1,3 @@
-import { isDirectoryTarget } from "#root/omp-plugin/run-target.js";
 import { verifierTiers } from "#root/omp-plugin/verifier-mode.js";
 
 const RULE_ID = /^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$/;
@@ -11,17 +10,6 @@ export function isVerificationRuleId(value) {
 
 export function splitSlashRunArguments(input) {
   return tokenizeRunArguments(input).args;
-}
-
-export async function isCollectionRun(cwd, args) {
-  for (let index = 0; index < args.length; index++) {
-    const arg = args[index];
-    if (arg === "--repo") return true;
-    if (arg === "--") return isDirectoryTarget(cwd, args[index + 1]);
-    if (!arg.startsWith("-")) return isDirectoryTarget(cwd, arg);
-    if (optionsWithValue.has(arg)) index++;
-  }
-  return false;
 }
 
 export function completeSlashRunArguments(input) {

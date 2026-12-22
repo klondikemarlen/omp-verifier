@@ -151,6 +151,7 @@ async function reusableResult({
   supportHeadCommit,
   restartId,
   reuseExisting,
+  retryBlocked,
 }) {
   try {
     const state = await readCurrentState(cacheDirectory, stateKey);
@@ -161,7 +162,7 @@ async function reusableResult({
 
     const result = state.finalResult;
     if (state.consumed && !matchesRetainedVerdict(result, check.id, state.requestId)) return undefined;
-    if (stateKey !== check.id && state.consumed && result.status === "BLOCKED") return undefined;
+    if (retryBlocked && state.consumed && result.status === "BLOCKED") return undefined;
 
     const { stored, requestPath } = await readStoredRequest(cacheDirectory, check.id, state.requestId, {
       requireCurrent: false,
@@ -266,6 +267,7 @@ export async function prepareSemanticEvaluation({
           supportHeadCommit,
           restartId,
           reuseExisting,
+          retryBlocked: repositoryFile,
         });
         if (accepted) {
           if (accepted.reviewRequest) {

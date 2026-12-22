@@ -10,7 +10,7 @@ export function collectionRelay() {
     process.stderr.write(`${COLLECTION_PROGRESS_PREFIX}${JSON.stringify({ lines, advanced })}\n`);
 }
 
-export async function executeCollection(args, cwd, env, { onProgress, signal: session }) {
+export async function executeNativeRun(args, cwd, env, { onProgress, signal: session }) {
   session.throwIfAborted();
   env.OMP_VERIFIER_COLLECTION_PROGRESS = "1";
   const grouped = process.platform !== "win32";
@@ -32,10 +32,12 @@ export async function executeCollection(args, cwd, env, { onProgress, signal: se
     terminate("SIGTERM");
     force = setTimeout(() => terminate("SIGKILL"), 5000);
   }
-  // A full review can take ten minutes. Bound inactivity, not the number of files.
-  const idle = setTimeout(stop, 20 * 60_000);
+  // Only the CLI knows whether its parsed target is a collection.
+  let collection = false;
+  let idle = setTimeout(stop, 600_000);
   session.addEventListener("abort", stop, { once: true });
   const maxReportBytes = 16 * 1024 * 1024;
+  let diagnosticBytes = 0;
   let bytes = 0;
   let stdout = "";
   let stderr = "";
@@ -47,7 +49,8 @@ export async function executeCollection(args, cwd, env, { onProgress, signal: se
   // Consume widget snapshots immediately. Only diagnostics belong in captured stderr.
   createInterface({ input: child.stderr }).on("line", (line) => {
     if (!line.startsWith(COLLECTION_PROGRESS_PREFIX)) {
-      if (stderr.length < 64_000) stderr += `${line.slice(0, 64_000 - stderr.length)}\n`;
+      diagnosticBytes += Buffer.byteLength(line) + 1;
+      if (diagnosticBytes <= 1_000_000) stderr += `${line}\n`;
       return;
     }
     if (stopping) return;
@@ -59,21 +62,32 @@ export async function executeCollection(args, cwd, env, { onProgress, signal: se
     }
     const lines = frame?.lines;
     if (!Array.isArray(lines) || !lines.every((value) => typeof value === "string")) return;
-    if (frame.advanced) idle.refresh();
+    if (!collection) {
+      collection = true;
+      clearTimeout(idle);
+      idle = setTimeout(stop, 20 * 60_000);
+    } else if (frame.advanced) idle.refresh();
     onProgress?.(lines);
   });
 
   try {
     const [code, signal] = await once(child, "close");
     if (session.aborted) throw Object.assign(new Error("Session ended"), { signal: "SIGTERM" });
-    if (stopping) throw new Error("No check advanced for 20 minutes. Rerun the same command to resume.");
+    if (stopping) {
+      const reason = collection ? "No check advanced for 20 minutes." : "Verification exceeded 10 minutes.";
+      throw new Error(`${reason} Rerun the same command to resume.`);
+    }
     if (signal) throw Object.assign(new Error(`Verification stopped by ${signal}`), { signal });
-    if (bytes > maxReportBytes) throw new Error("Report exceeds 16 MiB. Rerun in the CLI for the complete report.");
+    if (bytes > (collection ? maxReportBytes : 1_000_000) || diagnosticBytes > 1_000_000) {
+      throw new Error("Output exceeds the OMP report limit. Rerun in the CLI for the complete report.");
+    }
     if (code !== 0) throw Object.assign(new Error(`Verification exited with code ${code}`), { code, stdout, stderr });
     return { stdout };
   } finally {
     clearTimeout(idle);
     clearTimeout(force);
+    // The leader can exit on TERM while a descendant with independent stdio survives.
+    if (stopping && grouped) terminate("SIGKILL");
     session.removeEventListener("abort", stop);
   }
 }
