@@ -6,9 +6,6 @@ import { isCommitRunTarget } from "#root/omp-plugin/run-target.js";
 import { discoverAutomaticVerification, projectPath } from "#root/omp-plugin/verification-catalog.js";
 import { withinTier } from "#root/omp-plugin/verification-tier.js";
 
-// A files provider receives its complete selection in one environment variable.
-const MAX_PATH_ENV_BYTES = 64 * 1024;
-
 export async function collectionPlan({ cwd, target, repo, rule, tier, packageDirectory }) {
   if (repo && target !== undefined) throw new Error("Use either --repo or a run target, not both");
   if (!repo && !(await isDirectoryTarget(cwd, target))) return undefined;
@@ -220,23 +217,7 @@ function appendRuleUnits(plan, check, { matches, requiredPaths }, options) {
     for (const path of runnablePaths.sort()) {
       plan.units.push({ check, paths: [path], unit, hasRequiredMatch: requiredPaths?.has(path) ?? false });
     }
-  } else if (pathEnvironmentFits(runnablePaths)) {
-    plan.units.push({ check, paths: runnablePaths.sort(), unit, hasRequiredMatch });
   } else {
-    plan.results.push({
-      id: check.id,
-      status: "BLOCKED",
-      summary: "Provider's complete path selection exceeds the executable environment limit",
-      evidence: `${runnablePaths.length} selected files exceed the ${MAX_PATH_ENV_BYTES} byte path budget. Select a smaller directory.`,
-    });
+    plan.units.push({ check, paths: runnablePaths.sort(), unit, hasRequiredMatch });
   }
-}
-
-function pathEnvironmentFits(paths) {
-  let bytes = 2;
-  for (const path of paths) {
-    bytes += Buffer.byteLength(JSON.stringify(path)) + 1;
-    if (bytes > MAX_PATH_ENV_BYTES) return false;
-  }
-  return true;
 }

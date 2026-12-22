@@ -64,6 +64,7 @@ async function finalizeInventory(plan, selection, results) {
   let current;
   try {
     current = await collectionPlan(selection);
+    if (!current) throw new Error(`Selected directory is no longer available: ${plan.target}`);
   } catch (error) {
     verificationCancellationSignal()?.throwIfAborted();
     results.push({

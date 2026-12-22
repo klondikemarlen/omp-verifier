@@ -297,29 +297,6 @@ test("when tracked files are missing or unsafe, planning distinguishes blockers 
   );
 });
 
-test("when the selected set exceeds the environment budget, the provider never receives a partial set", async (t) => {
-  // Arrange
-  const { git, plan, write } = await projectFixture(t, [executable("scoped", { executionScope: "changed-files" })]);
-  const directory = ["a", "b", "c", "d"].map((letter) => letter.repeat(225)).join("/");
-  const files = Array.from({ length: 74 }, (_, index) => `${directory}/file-${index}.js`);
-  for (const path of files) await write(path);
-  git("add", "--", directory);
-
-  // Act
-  const { units, results } = await plan({ repo: true });
-
-  // Assert
-  assert.deepEqual(units, []);
-  assert.deepEqual(results, [
-    {
-      id: "publisher:scoped",
-      status: "BLOCKED",
-      summary: "Provider's complete path selection exceeds the executable environment limit",
-      evidence: "74 selected files exceed the 65536 byte path budget. Select a smaller directory.",
-    },
-  ]);
-});
-
 test("when a target is not a collection, the ordinary run selector retains ownership", async (t) => {
   // Arrange
   const { plan, write } = await projectFixture(t, []);

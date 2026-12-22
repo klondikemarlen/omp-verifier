@@ -36,6 +36,7 @@ import { currentVerificationRestart } from "#root/omp-plugin/verification-restar
 
 const execFileAsync = promisify(execFile);
 const MAX_OUTPUT_BYTES = 64_000;
+const MAX_COLLECTION_PATH_BYTES = 64 * 1024;
 const MAX_FIELD_LENGTH = 4_000;
 const STATUSES = new Set(["PASS", "FAIL", "BLOCKED"]);
 const NODE_RUNTIME = "node";
@@ -190,6 +191,11 @@ function verificationEnvironment(changedPaths, delivery, lintRestartDirectory, f
   }
 
   environment.OMP_VERIFIER_CHANGED_PATHS = JSON.stringify(changedPaths);
+  if (freshness?.collection && Buffer.byteLength(environment.OMP_VERIFIER_CHANGED_PATHS) > MAX_COLLECTION_PATH_BYTES) {
+    throw new Error(
+      `${changedPaths.length} selected files exceed the ${MAX_COLLECTION_PATH_BYTES} byte path budget. Select a smaller directory.`,
+    );
+  }
   if (delivery) {
     const eligibility = deliveryFindingEligibility(delivery, changedPaths);
     environment.OMP_VERIFIER_PR_SCOPE = JSON.stringify({
