@@ -1,6 +1,6 @@
 import { styleText, stripVTControlCharacters } from "node:util";
 
-import { collectionRelay } from "#root/omp-plugin/collection-transport.js";
+import { collectionRelay } from "#root/omp-plugin/collection-messages.js";
 
 function oneLine(value) {
   return stripVTControlCharacters(value).replace(/\p{Cc}/gu, " ");
