@@ -680,6 +680,63 @@ await test(
   },
 );
 
+await test(
+  "when overlapping runs finish out of order, the active run keeps its progress",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    // Arrange
+    const agentDir = await mkdtemp(join(tmpdir(), "verifier-overlap-"));
+    t.after(() => rm(agentDir, { recursive: true, force: true }));
+    await mkdir(join(agentDir, "verifier"));
+    await writeFile(
+      join(agentDir, "verifier", "omp-verifier.mjs"),
+      `
+      const timer = setTimeout(() => process.exit(1), 10000);
+      process.once("SIGUSR2", () => clearTimeout(timer));
+      console.error("omp-verifier-progress " + JSON.stringify({ lines: [String(process.pid)], advanced: true }));
+    `,
+    );
+    const widgets = [];
+    async function start() {
+      const ready = Promise.withResolvers();
+      const done = verifier.handler("run --repo", {
+        ...ctx,
+        agentDir,
+        cwd: scopedCheckout,
+        hasUI: true,
+        mode: "tui",
+        ui: {
+          ...ctx.ui,
+          setWidget(_, lines) {
+            widgets.push(lines);
+            if (lines) ready.resolve(lines);
+          },
+        },
+      });
+      const lines = await Promise.race([ready.promise, done]);
+      if (!lines) throw new Error("No progress received");
+      return {
+        lines,
+        finish() {
+          process.kill(Number(lines[0]), "SIGUSR2");
+          return done;
+        },
+      };
+    }
+
+    // Act
+    const first = await start();
+    const second = await start();
+    await first.finish();
+    const visible = widgets.at(-1);
+    await second.finish();
+
+    // Assert
+    assert.deepEqual(visible, second.lines);
+    assert.equal(widgets.at(-1), undefined);
+  },
+);
+
 await test("when slash run receives a positional check ID, it asks for --rule", async () => {
   // Arrange
   const input = "run publisher-scoped:check";

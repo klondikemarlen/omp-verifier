@@ -153,7 +153,40 @@ function verificationReport(output, args) {
   return "No verification checks applied. No verdict was recorded.";
 }
 
-async function runVerification(input, cwd, agentDir, ctx, pi, signal) {
+function createRunSession() {
+  const controller = new AbortController();
+  // One widget per session. Restore the preceding run if the newest one finishes first.
+  const active = [];
+  return {
+    signal: controller.signal,
+    end() {
+      controller.abort();
+      active.at(-1)?.ui.setWidget(RUN_WIDGET, undefined);
+      active.length = 0;
+    },
+    progress(ctx) {
+      if (!ctx.hasUI || ctx.mode === "rpc" || !ctx.ui.setWidget) return;
+      const run = { ui: ctx.ui };
+      return (lines) => {
+        if (controller.signal.aborted) return;
+        if (lines.length) {
+          if (!run.lines) active.push(run);
+          run.lines = lines;
+          if (active.at(-1) === run) run.ui.setWidget(RUN_WIDGET, lines);
+          return;
+        }
+
+        if (!run.lines) return;
+        run.lines = undefined;
+        const index = active.indexOf(run);
+        active.splice(index, 1);
+        if (index === active.length) run.ui.setWidget(RUN_WIDGET, active.at(-1)?.lines);
+      };
+    },
+  };
+}
+
+async function runVerification(input, cwd, agentDir, ctx, pi, session) {
   let args;
   try {
     args = splitSlashRunArguments(input);
@@ -164,24 +197,9 @@ async function runVerification(input, cwd, agentDir, ctx, pi, signal) {
   const separator = args.indexOf("--");
   const optionEnd = separator === -1 ? args.length : separator;
   args.splice(optionEnd, 0, "--reporter", "text");
+  const { signal } = session;
   if (signal.aborted) return;
-  let showProgress;
-  let widgetVisible = false;
-  function clearProgress() {
-    if (!widgetVisible) return;
-    widgetVisible = false;
-    ctx.ui.setWidget(RUN_WIDGET, undefined);
-  }
-  if (ctx.hasUI && ctx.mode !== "rpc" && ctx.ui.setWidget) {
-    signal.addEventListener("abort", clearProgress, { once: true });
-    showProgress = (lines) => {
-      if (signal.aborted) return;
-      if (!lines.length) return clearProgress();
-      widgetVisible = true;
-      ctx.ui.setWidget(RUN_WIDGET, lines);
-    };
-  }
-
+  const showProgress = session.progress(ctx);
   let result;
   try {
     result = await runtimeCommand(agentDir, cwd, ["run", ...args], ctx.verificationPackageDirectory, {
@@ -189,8 +207,7 @@ async function runVerification(input, cwd, agentDir, ctx, pi, signal) {
       signal,
     });
   } finally {
-    signal.removeEventListener("abort", clearProgress);
-    clearProgress();
+    showProgress?.([]);
   }
   if (signal.aborted) return;
 
@@ -379,11 +396,11 @@ export default async function verifierPlugin(pi) {
   const profileDir = pi.pi.getAgentDir();
   await installGlobalVerifier({ agentDir: profileDir });
   const expand = registerAutomaticBudget(pi, profileDir);
-  let session = new AbortController();
+  let session = createRunSession();
   for (const event of ["session_switch", "session_clear", "session_branch", "session_tree", "session_shutdown"]) {
     pi.on(event, () => {
-      session.abort();
-      session = new AbortController();
+      session.end();
+      session = createRunSession();
     });
   }
 
@@ -398,14 +415,14 @@ export default async function verifierPlugin(pi) {
       const action = submittedAction ?? "status";
       const cwd = ctx.cwd || process.cwd();
       const agentDir = ctx.agentDir || pi.pi.getAgentDir();
-      const { signal } = session;
+      const runSession = session;
       let invocationRecorded;
       if (ctx.hasUI) {
         invocationRecorded = await commandUsage.record(agentDir, submittedAction);
       }
 
       if (action === "run") {
-        return runVerification(actionArguments, cwd, agentDir, ctx, pi, signal);
+        return runVerification(actionArguments, cwd, agentDir, ctx, pi, runSession);
       }
 
       const rest = actionArguments.trim().split(/\s+/).filter(Boolean);

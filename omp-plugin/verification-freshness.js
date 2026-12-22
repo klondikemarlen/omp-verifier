@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 
+import { validRelativePath } from "#root/omp-plugin/checkout-path.js";
 import { changedEntries, deliveryGit } from "#root/omp-plugin/delivery-git.js";
 import { capturedDeliverySource } from "#root/omp-plugin/delivery-scope.js";
 
@@ -70,12 +71,7 @@ export async function revalidateVerificationResult(result) {
   } catch {
     // A checkout or source that cannot be observed no longer proves freshness.
   }
-  const obsolete = obsoleteVerificationResult(result.id);
-  if (result.collection) {
-    obsolete.collection = result.collection;
-    obsolete.scope = result.scope;
-  }
-  return obsolete;
+  return obsoleteVerificationResult(result.id);
 }
 
 export async function revalidateVerificationResults(results) {
@@ -86,16 +82,6 @@ export async function revalidateVerificationResults(results) {
     current.push(await revalidateVerificationResult(result));
   }
   return current;
-}
-
-function validRelativePath(path) {
-  return (
-    typeof path === "string" &&
-    !path.includes("\0") &&
-    !path.includes("\\") &&
-    !/^[a-z]:/i.test(path) &&
-    path.split("/").every((part) => part && part !== "." && part !== ".." && part.toLowerCase() !== ".git")
-  );
 }
 
 function validateInputs({ repositoryRoot, headCommit, baseCommit }, { version, paths, baseRef, collection }) {

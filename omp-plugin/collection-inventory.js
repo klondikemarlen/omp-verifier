@@ -3,9 +3,9 @@ import { once } from "node:events";
 import { lstat, realpath } from "node:fs/promises";
 import { relative, resolve, sep } from "node:path";
 
+import { validRelativePath } from "#root/omp-plugin/checkout-path.js";
 import { deliveryGit, gitOptions } from "#root/omp-plugin/delivery-git.js";
 import { isDirectoryTarget } from "#root/omp-plugin/run-target.js";
-import { projectPath } from "#root/omp-plugin/verification-catalog.js";
 
 export async function collectionInventory({ cwd, target, repo }) {
   if (repo && target !== undefined) throw new Error("Use either --repo or a run target, not both");
@@ -17,11 +17,7 @@ export async function collectionInventory({ cwd, target, repo }) {
   let label = "Repository";
   if (directory) {
     directoryPath = relative(repositoryRoot, directory).split(sep).join("/");
-    if (
-      (directoryPath && projectPath(directoryPath, "Directory target") !== directoryPath) ||
-      directoryPath.split("/").includes(".git") ||
-      (await realpath(directory)) !== directory
-    ) {
+    if ((directoryPath && !validRelativePath(directoryPath)) || (await realpath(directory)) !== directory) {
       throw new Error("Choose a directory inside this checkout, without symbolic links");
     }
 
@@ -106,12 +102,7 @@ async function trackedPathIssue(root, path, mode) {
 
   const file = resolve(root, path);
   try {
-    if (
-      projectPath(path, "Tracked path") !== path ||
-      path.split("/").includes(".git") ||
-      !(await lstat(file)).isFile() ||
-      (await realpath(file)) !== file
-    ) {
+    if (!validRelativePath(path) || !(await lstat(file)).isFile() || (await realpath(file)) !== file) {
       return { status: "BLOCKED", summary: "Tracked path is not a regular working file without symbolic links" };
     }
   } catch (error) {

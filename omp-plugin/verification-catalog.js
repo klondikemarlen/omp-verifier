@@ -487,8 +487,9 @@ export async function discoverAutomaticVerification({
     if (reviewScope !== undefined && reviewScope !== "commit" && reviewScope !== "final") {
       throw new Error("Unknown delivery review scope");
     }
-    const normalizedPaths = changedPaths.map((path) => projectPath(path, "changed path"));
-    paths = [...new Set(normalizedPaths)];
+    // The tracked inventory already supplies unique, validated literal checkout paths.
+    const normalizedPaths = collection ? changedPaths : changedPaths.map((path) => projectPath(path, "changed path"));
+    paths = collection ? normalizedPaths : [...new Set(normalizedPaths)];
     if (
       reviewScope === "commit" &&
       viewedPaths?.size &&

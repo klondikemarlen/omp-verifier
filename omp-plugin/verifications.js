@@ -174,7 +174,7 @@ function selectedReviewHunks(delivery, changedPaths, renames = []) {
   };
 }
 
-function verificationEnvironment(changedPaths, delivery, lintRestartDirectory, freshness) {
+function verificationEnvironment(changedPaths, delivery, lintRestartDirectory, freshness, pathBudget) {
   const environment = { ...process.env };
   delete environment.OMP_VERIFIER_CHANGED_PATHS;
   delete environment.OMP_VERIFIER_PR_SCOPE;
@@ -191,9 +191,9 @@ function verificationEnvironment(changedPaths, delivery, lintRestartDirectory, f
   }
 
   environment.OMP_VERIFIER_CHANGED_PATHS = JSON.stringify(changedPaths);
-  if (freshness?.collection && Buffer.byteLength(environment.OMP_VERIFIER_CHANGED_PATHS) > MAX_COLLECTION_PATH_BYTES) {
+  if (pathBudget !== undefined && Buffer.byteLength(environment.OMP_VERIFIER_CHANGED_PATHS) > pathBudget) {
     throw new Error(
-      `${changedPaths.length} selected files exceed the ${MAX_COLLECTION_PATH_BYTES} byte path budget. Select a smaller directory.`,
+      `${changedPaths.length} selected files exceed the ${pathBudget} byte path budget. Select a smaller directory.`,
     );
   }
   if (delivery) {
@@ -366,6 +366,7 @@ async function runVerificationCheckWithRoot(check, cwd, changedPaths, repository
       delivery,
       isProjectLint ? restart?.directory : undefined,
       executableScope?.freshness,
+      options.pathBudget,
     );
     if (isProjectLint && commitFiles) environment.OMP_VERIFIER_LINT_CHANGED_FILES_ONLY = "1";
   } catch (error) {
@@ -432,6 +433,7 @@ export async function runCollectionUnit({ check, paths, unit, hasRequiredMatch }
     {
       executableScope,
       commitFiles: true,
+      pathBudget: MAX_COLLECTION_PATH_BYTES,
       reportNotApplicable: true,
       hardTimeout: options.tier !== "quality" && !hasRequiredMatch,
       selectedFile: semantic,

@@ -92,6 +92,20 @@ function plannedUnits(units) {
   return units.map(({ check, paths, unit, hasRequiredMatch }) => [check.id, unit, paths, hasRequiredMatch]);
 }
 
+test("when a tracked filename is a space, repository checks receive the literal path", async (t) => {
+  // Arrange
+  const { git, plan, write } = await projectFixture(t, [executable("project")]);
+  await write(" ");
+  git("add", "--", " ");
+
+  // Act
+  const { units, results } = await plan({ repo: true });
+
+  // Assert
+  assert.deepEqual(results, []);
+  assert.deepEqual(plannedUnits(units), [["publisher:project", "repository", [" "], false]]);
+});
+
 test("when rules share a repository, executable checks precede sorted file reviews", async (t) => {
   // Arrange
   const { git, plan, write } = await projectFixture(t, [
