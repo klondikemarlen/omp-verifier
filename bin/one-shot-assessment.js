@@ -34,6 +34,7 @@ export function assessRequest(requestPath, options, onDispatch) {
     model: options.model,
     handoff: options.handoff,
     onDispatch,
+    retainedOnly: options.retainedOnly,
     pullRequest: options.pullRequest ?? options.githubPr,
     targetBranch: options.targetBranch,
   });
@@ -42,23 +43,32 @@ export function assessRequest(requestPath, options, onDispatch) {
 export async function reportSelectedChecks(results, options, progress) {
   if (!options.model) return writeResults(results, options);
 
-  // Run reviewers serially. Selection and deterministic results remain unchanged.
-  let waiting = 0;
-  if (progress) {
-    for (const result of results) {
-      if (result.reviewRequest?.path) waiting++;
+  const queue = [];
+  for (const [index, result] of results.entries()) {
+    if (result.reviewRequest?.path || (result.evaluation?.mode === "agentic" && result.evaluation.reused)) {
+      queue.push(index);
     }
   }
-  for (const [index, result] of results.entries()) {
-    let requestPath = result.reviewRequest?.path;
-    if (!requestPath && result.evaluation?.mode === "agentic" && result.evaluation.reused) {
-      requestPath = await selectedRequestPath(options.cwd ?? process.cwd(), result.id, result.evaluation.requestId);
-    }
-    if (requestPath) {
-      if (progress && result.reviewRequest?.path) waiting--;
-      const assessed = progress
-        ? await progress.assess(result.id, waiting, (onDispatch) => assessRequest(requestPath, options, onDispatch))
-        : await assessRequest(requestPath, options);
+
+  const cwd = options.cwd ?? process.cwd();
+  let next = 0;
+  let interrupted;
+  function cancel(signal) {
+    interrupted = signal;
+  }
+
+  async function worker() {
+    while (!interrupted && next < queue.length) {
+      const index = queue[next++];
+      const result = results[index];
+      const path =
+        result.reviewRequest?.path ?? (await selectedRequestPath(cwd, result.id, result.evaluation.requestId));
+      const run = (observe) =>
+        assessRequest(path, options, (readProgress) => {
+          if (interrupted) throw new Error(`Review cancelled by ${interrupted}`);
+          observe?.(readProgress);
+        });
+      const assessed = progress ? await progress.assess(result.id, () => queue.length - next, run) : await run();
       if (result.matches) assessed.matches = result.matches;
       if (result.evaluation?.reused && result.evaluation.requestId === assessed.evaluation?.requestId) {
         assessed.evaluation.reused = true;
@@ -66,7 +76,30 @@ export async function reportSelectedChecks(results, options, progress) {
       results[index] = assessed;
     }
   }
-  return reportOneShotResults(results, options);
+
+  if (queue.length) {
+    process.on("SIGINT", cancel);
+    process.on("SIGTERM", cancel);
+    try {
+      await Promise.all(Array.from({ length: Math.min(2, queue.length) }, worker));
+      // A sibling may have outlived the head or evidence that an earlier PASS covered.
+      if (queue.length > 1) {
+        for (const index of queue) {
+          const result = results[index];
+          if (result.status !== "PASS") continue;
+          const path = await selectedRequestPath(cwd, result.id, result.evaluation.requestId);
+          const current = await assessRequest(path, { ...options, retainedOnly: true });
+          if (current.status !== "PASS") results[index] = current;
+        }
+      }
+    } finally {
+      process.off("SIGINT", cancel);
+      process.off("SIGTERM", cancel);
+    }
+  }
+  if (interrupted) progress?.interrupted(interrupted);
+  await reportOneShotResults(results, options);
+  if (interrupted) process.exitCode = 1;
 }
 
 export async function reportOneShotResults(results, options) {

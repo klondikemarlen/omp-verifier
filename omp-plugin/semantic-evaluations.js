@@ -772,6 +772,7 @@ export async function readSemanticDiagnostics({ cwd, requestPath, includeCheckLa
         }
       : null,
     phase,
+    lastOperationAt: diagnostics?.lastOperationAt ? new Date(diagnostics.lastOperationAt).toISOString() : null,
     nextAction,
     freshness: "not-checked",
     selection: {
