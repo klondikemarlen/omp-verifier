@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { collectionPlan } from "#root/omp-plugin/collection-plan.js";
 import { assessSemanticRequest } from "#root/omp-plugin/manual-assessment.js";
 import { verificationCancellationSignal } from "#root/omp-plugin/run-timings.js";
-import { readSemanticDiagnostics } from "#root/omp-plugin/semantic-evaluations.js";
+import { confirmSemanticRequest } from "#root/omp-plugin/semantic-request-lifecycle.js";
 import { requestBlock } from "#root/omp-plugin/semantic-request-errors.js";
 import { selectedRequestPath } from "#root/omp-plugin/semantic-request-store.js";
 import { obsoleteVerificationResult } from "#root/omp-plugin/verification-freshness.js";
@@ -44,15 +44,12 @@ async function confirmReviews(results, cwd) {
     verificationCancellationSignal()?.throwIfAborted();
     const { id, collection, reviewRequest, evaluation } = result;
     try {
-      if (reviewRequest) {
-        const state = await readSemanticDiagnostics({ cwd, requestPath: reviewRequest.path });
-        if (state.currentId !== reviewRequest.requestId || state.status !== "PENDING") {
-          results[index] = { ...obsoleteVerificationResult(id), collection };
-        }
-      } else if (evaluation?.mode === "agentic" && ["PASS", "FAIL"].includes(result.status)) {
-        const requestPath = await selectedRequestPath(cwd, id, evaluation.requestId, collection.paths[0]);
-        const current = await assessSemanticRequest({ cwd, requestPath, retainedOnly: true });
-        if (current.status !== result.status) results[index] = { ...current, collection };
+      if (!reviewRequest && !(evaluation?.mode === "agentic" && ["PASS", "FAIL"].includes(result.status))) continue;
+      const requestPath =
+        reviewRequest?.path ?? (await selectedRequestPath(cwd, id, evaluation.requestId, collection.paths[0]));
+      const current = await confirmSemanticRequest({ cwd, requestPath });
+      if (current.status !== result.status) {
+        results[index] = { ...(current.status === "PENDING" ? obsoleteVerificationResult(id) : current), collection };
       }
     } catch (error) {
       results[index] = { ...requestBlock(id, error), collection };

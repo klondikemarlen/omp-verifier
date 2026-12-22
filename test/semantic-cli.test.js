@@ -405,6 +405,35 @@ function passRepositoryPolicy(run, request) {
   assert.equal(JSON.parse(evaluated.stdout)[0].status, "PASS");
 }
 
+test("when a later file changes an earlier pending source, the report withdraws its stale handle", async (t) => {
+  // Arrange
+  const { root, cacheDirectory } = await createSemanticCliProject(t);
+  const script = `
+    import { writeFileSync } from "node:fs";
+    import { collectionPlan } from "#root/omp-plugin/collection-plan.js";
+    import { runCollection } from "#root/omp-plugin/collection-run.js";
+    const selection = { cwd: process.env.PROJECT, repo: true, tier: "quality", rule: "publisher:alignment",
+      packageDirectory: process.env.PROJECT + "/plugins/node_modules" };
+    const progress = { start() {}, finish() {}, result() {}, step({ index }) {
+      if (index === 2) writeFileSync(selection.cwd + "/src/first.js", "export const first = false;\\n");
+    }};
+    console.log(JSON.stringify(await runCollection(await collectionPlan(selection), selection, selection, progress)));
+  `;
+
+  // Act
+  const output = execFileSync(process.execPath, ["--input-type=module", "-e", script], {
+    cwd: new URL("../", import.meta.url),
+    env: { ...process.env, PROJECT: root, OMP_VERIFIER_SEMANTIC_CACHE: cacheDirectory },
+  });
+
+  // Assert
+  const [first, policy] = JSON.parse(output);
+  assert.equal(first.status, "BLOCKED");
+  assert.match(first.evidence, /captured source or project context changed/);
+  assert.equal(first.reviewRequest, undefined);
+  assert.equal(policy.status, "PENDING");
+});
+
 test("when one file is assessed, sibling and ordinary requests remain independently reviewable", async (t) => {
   // Arrange
   const { run, request: ordinary } = await semanticCliFixture(t);

@@ -21,10 +21,12 @@ import { paginateSemanticReview } from "#root/omp-plugin/semantic-review-pages.j
 import { MissingSemanticRequestState } from "#root/omp-plugin/semantic-request-errors.js";
 import {
   GENERATION,
+  loadRequestForOperation,
   persistRequest,
   readCurrentState,
   readHistoricalRequest,
   readStoredRequest,
+  withCheckLock,
 } from "#root/omp-plugin/semantic-request-store.js";
 
 const SELECTION_REASONS = new Set([
@@ -411,6 +413,15 @@ async function reconcileAutomaticScope(target, current, { explicitSupport, exact
     ...requestEnvelope(captured.payload, requestPath),
     evaluation: { mode: "agentic", requestId: target.requestId, supersededBy: captured.requestId },
   };
+}
+
+// Only an exact, current request with fresh evidence can remain pending.
+export async function confirmSemanticRequest({ cwd, requestPath }) {
+  const target = await loadRequestForOperation({ cwd, requestPath });
+  return withCheckLock(target.cacheDirectory, target.stateKey, async () => {
+    const { result } = await reconcileRequest(target, { exact: true });
+    return result ?? { id: target.checkId, status: "PENDING" };
+  });
 }
 
 export async function reconcileRequest(
