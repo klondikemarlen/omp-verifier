@@ -31,7 +31,7 @@ program.hook("preAction", async (_program, command) => {
     options.continue ||
     options.request ||
     options.maxContextPaths !== undefined ||
-    options.context?.length ||
+    (options.context?.length && !process.env.OMP_VERIFIER_ASSESSMENT_OWNER) ||
     options.callerContext?.length ||
     options.externalContext?.length ||
     (requestPath !== boundRequest &&

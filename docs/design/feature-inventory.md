@@ -54,7 +54,7 @@ The old advisor and daily model cap are gone. [File-by-file repository audits](h
 
 ---
 
-## Full feature spec — Verifier 1.81.2
+## Full feature spec — Verifier 1.82.0
 
 This inventory describes what exists, not what should change. Each bold ID identifies a separate feature decision. When proposing a change, cite the ID and optionally annotate it with **keep**, **change**, **delete**, or **move**. Annotations do not change runtime settings.
 
@@ -79,7 +79,7 @@ Example: `Change A2 — run after commits instead of edits. Delete U5 — I don'
 
 - **A1 · Global switch.** `mode automatic --allow-project-tools` enables project tools and model calls across the profile. `mode manual` stops both after edits without changing the tier.
 - **A2 · Trigger after editing.** Compare Git state before and after an eligible interactive OMP turn, including edits through Bash. Not a Git hook or a continuous file watcher.
-- **A3 · Eligibility.** Skip unsupported sessions, subagents and directories outside Git. Start with 256 paths. Use the report’s `/verifier expand <code>` once for the affected edit, up to the 2,000-path freshness limit. A missing pre-edit snapshot needs a new edit.
+- **A3 · Eligibility.** Skip unsupported sessions, subagents and directories outside Git. Only edits count toward 256 paths, not pre-existing drafts. Use `/verifier expand <code>` once for up to 2,000 edited paths. Local snapshots separately require at most 2,000 dirty paths.
 - **A4 · Nonblocking execution.** Let the next turn proceed, combine overlapping edits and discard obsolete work. Session changes and shutdown clear pending work.
 - **A5 · Live progress.** Show current activity in an OMP widget. Routine success stays quiet.
 - **A6 · Expandable findings.** Automatic reports use theme colors and text labels for failures, blockers and totals. Ctrl+O expands the evidence. A finding doesn't itself start a repair turn.
@@ -205,7 +205,7 @@ The CLI command `automatic` selects checks by change scope. It is separate from 
 - **E3 · Additional files.** `review --context` adds a file or range in manual review, or related pinned changed hunks in delivery review.
 - **E4 · Caller evidence.** `--caller-context` supplies known runtime entrypoints that discovery missed where supported.
 - **E5 · Nearby lines.** `--surrounding` retrieves up to three unchanged lines on either side of a selected changed or deleted line.
-- **E6 · Distant lines.** `--supporting-range` retrieves exact lines from a tracked file at the pinned head, even if the file didn't change.
+- **E6 · Distant lines.** In commit, final and explicit file reviews, `--find-support` locates tracked paths and text at the pinned head. `--supporting-range` retrieves citable lines. Neither adds finding targets.
 - **E7 · Public dependencies.** `--external-context` admits explicit commit-pinned raw GitHub evidence. Delivery reviews require line ranges.
 - **E8 · Private dependencies.** Manual audits can use pinned committed files in an existing local Git repository via `git+file`. Local retrieval doesn't guarantee local inference.
 - **E9 · Replace evidence.** `--remove-context` drops a retained selector. Renewing context replaces the request; old page receipts don't cover new inputs.

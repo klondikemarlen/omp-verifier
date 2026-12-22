@@ -1,5 +1,8 @@
 import { isUtf8 } from "node:buffer";
 import { execFile } from "node:child_process";
+import { constants } from "node:fs";
+import { open, realpath } from "node:fs/promises";
+import { resolve } from "node:path";
 import { promisify } from "node:util";
 
 import { deliveryGit, gitFields } from "#root/omp-plugin/delivery-git.js";
@@ -19,6 +22,121 @@ export class InvalidSupportingRange extends Error {
     super(`--supporting-range ${JSON.stringify(selector)} ${reason}.`);
     this.selector = selector;
   }
+}
+
+export async function fileSupportHeadCommit(root) {
+  try {
+    const revision = (await deliveryGit(root, ["rev-parse", "--show-toplevel", "HEAD^{commit}"])).replace(/\n$/, "");
+    const separator = revision.lastIndexOf("\n");
+    if (separator < 0 || (await realpath(revision.slice(0, separator))) !== (await realpath(root))) return undefined;
+
+    const headCommit = revision.slice(separator + 1);
+    if (GIT_OBJECT_ID.test(headCommit)) return headCommit;
+  } catch {
+    // Whole-file verification also works without a Git checkout or an initial commit.
+  }
+}
+
+export async function prepareFileSupportingRanges(root, selectors, headCommit) {
+  const headBlobs = await readRevisionBlobs(root, headCommit, new Set(selectors.map(({ path }) => path)));
+  const readSupportBlob = pinnedBlobReader(root);
+  let validatedPath;
+
+  return async (selection, maxBytes) => {
+    const { path, selector } = selection;
+    try {
+      const object = selectedBlob(headBlobs, path);
+      if (!object) throw new Error("path is not tracked at the pinned head");
+
+      const blob = await readSupportBlob(object);
+      if (validatedPath !== path) {
+        if (!(await matchesWorkingFile(root, path, blob))) {
+          throw new Error(
+            "working file differs from the pinned head or is unavailable; restore its pinned contents or choose another support path",
+          );
+        }
+        validatedPath = path;
+      }
+      return readExactSupportingRange(selection, headCommit, blob, maxBytes);
+    } catch (error) {
+      if (error instanceof InvalidSupportingRange) throw error;
+
+      throw new InvalidSupportingRange(selector, `is unavailable: ${error.message}`);
+    }
+  };
+}
+
+async function matchesWorkingFile(root, path, blob) {
+  const absolutePath = resolve(root, path);
+  try {
+    if ((await realpath(absolutePath)) !== absolutePath) return false;
+
+    // Do not rely on Git's index flags or stat cache to detect draft edits.
+    const file = await open(absolutePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const state = await file.stat();
+      if (!state.isFile() || state.size !== blob.length) return false;
+
+      const buffer = Buffer.allocUnsafe(Math.min(blob.length + 1, 64 * 1024));
+      let position = 0;
+      while (position < blob.length) {
+        const length = Math.min(buffer.length, blob.length - position);
+        const { bytesRead } = await file.read(buffer, 0, length, position);
+        if (!bytesRead || !buffer.subarray(0, bytesRead).equals(blob.subarray(position, position + bytesRead))) {
+          return false;
+        }
+        position += bytesRead;
+      }
+
+      const { bytesRead } = await file.read(buffer, 0, 1, position);
+      return bytesRead === 0;
+    } finally {
+      await file.close();
+    }
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code)) return false;
+
+    throw error;
+  }
+}
+
+function pinnedBlobReader(root) {
+  let lastBlob;
+  let lastObject;
+
+  return async (object) => {
+    if (object !== lastObject) {
+      lastBlob = await textBlob(root, object);
+      lastObject = object;
+    }
+    return lastBlob;
+  };
+}
+
+function readExactSupportingRange({ path, startLine, endLine, selector }, headCommit, blob, maxBytes) {
+  const records = [];
+  appendExcerptRecords(
+    records,
+    blob,
+    [[startLine, endLine]],
+    {
+      path,
+      state: "present",
+      reference: `${headCommit}:${path}`,
+      source: "supporting-hunk",
+      selector,
+    },
+    {
+      remainingBytes: maxBytes,
+      exceeded: `supporting range exceeds the remaining ${maxBytes}-byte pinned evidence allowance`,
+      outOfBounds: (lastLine) =>
+        new InvalidSupportingRange(
+          selector,
+          `is outside the committed source (line count at the pinned head: ${lastLine})`,
+        ),
+    },
+  );
+  return records;
 }
 
 export async function prepareDeliveryHunks(root, { changedPaths, supportingPaths, pinnedSupport, delivery }) {
@@ -47,7 +165,9 @@ export async function prepareDeliveryHunks(root, { changedPaths, supportingPaths
       if (changed.has(path) && renameDestinations.has(path) && !Object.hasOwn(lineRanges, path) && !deleted.has(path)) {
         const renamedTo = renameDestinations.get(path);
         if (!changed.has(renamedTo)) {
-          throw new Error(`rename destination ${renamedTo} is outside this check's selected paths; its hunks cannot be reviewed under the old name`);
+          throw new Error(
+            `rename destination ${renamedTo} is outside this check's selected paths; its hunks cannot be reviewed under the old name`,
+          );
         }
         selections.set(path, { renamedTo });
         continue;
@@ -60,8 +180,10 @@ export async function prepareDeliveryHunks(root, { changedPaths, supportingPaths
       }
 
       const sourcePath = renameSources.get(path) ?? path;
-      if (sourcePath !== path
-        && (normalizedProjectPath(sourcePath, "rename source") !== sourcePath || !hasExactGitPathSegments(sourcePath))) {
+      if (
+        sourcePath !== path &&
+        (normalizedProjectPath(sourcePath, "rename source") !== sourcePath || !hasExactGitPathSegments(sourcePath))
+      ) {
         throw new Error("unsupported Git rename source path");
       }
 
@@ -89,16 +211,7 @@ export async function prepareDeliveryHunks(root, { changedPaths, supportingPaths
   const comparisonBlobs = await readRevisionBlobs(root, comparisonCommit, comparisonPaths);
   const headBlobs = await readRevisionBlobs(root, headCommit, headPaths);
 
-  let lastSupportBlob;
-  let lastSupportObject;
-
-  async function readSupportBlob(object) {
-    if (object !== lastSupportObject) {
-      lastSupportBlob = await textBlob(root, object);
-      lastSupportObject = object;
-    }
-    return lastSupportBlob;
-  }
+  const readSupportBlob = pinnedBlobReader(root);
 
   async function readHunks(path, maxBytes) {
     const selection = selections.get(path);
@@ -127,27 +240,11 @@ export async function prepareDeliveryHunks(root, { changedPaths, supportingPaths
       return readSurrounding(selection, maxBytes, admitted);
     }
 
-    const { path, startLine, endLine, selector } = selection;
-    const object = selectedBlob(headBlobs, path);
+    const object = selectedBlob(headBlobs, selection.path);
     if (!object) {
       throw new Error("path is not tracked at the pinned delivery head");
     }
-    const blob = await readSupportBlob(object);
-    const records = [];
-    appendExcerptRecords(records, blob, [[startLine, endLine]], {
-      path,
-      state: "present",
-      reference: `${headCommit}:${path}`,
-      source: "supporting-hunk",
-      selector,
-    }, {
-      remainingBytes: maxBytes,
-      exceeded: `supporting range exceeds the remaining ${maxBytes}-byte pinned evidence allowance`,
-      outOfBounds: lastLine => new InvalidSupportingRange(
-        selector, `is outside the committed source (line count at the pinned head: ${lastLine})`,
-      ),
-    });
-    return records;
+    return readExactSupportingRange(selection, headCommit, await readSupportBlob(object), maxBytes);
   }
 
   async function readSurrounding({ path, state, line, selector }, maxBytes, admitted) {
@@ -166,21 +263,28 @@ export async function prepareDeliveryHunks(root, { changedPaths, supportingPaths
       reference = `${comparisonCommit}:${sourcePath}`;
     }
     const blob = await readSupportBlob(object);
-    const alreadyCaptured = admitted.filter(record =>
-      record.selector && record.reference === reference && record.path === path && record.state === state);
+    const alreadyCaptured = admitted.filter(
+      (record) => record.selector && record.reference === reference && record.path === path && record.state === state,
+    );
     const ranges = surroundingRanges(blob, line, changedRanges, alreadyCaptured);
     const records = [];
-    appendExcerptRecords(records, blob, ranges, {
-      path,
-      state,
-      reference,
-      source: "supporting-hunk",
-      selector,
-    }, {
-      remainingBytes: maxBytes,
-      exceeded: `surrounding lines exceed the remaining ${maxBytes}-byte surrounding evidence allowance`,
-    });
-    return records.filter(record => record.content.trim());
+    appendExcerptRecords(
+      records,
+      blob,
+      ranges,
+      {
+        path,
+        state,
+        reference,
+        source: "supporting-hunk",
+        selector,
+      },
+      {
+        remainingBytes: maxBytes,
+        exceeded: `surrounding lines exceed the remaining ${maxBytes}-byte surrounding evidence allowance`,
+      },
+    );
+    return records.filter((record) => record.content.trim());
   }
 
   return { readHunks, readPinnedSupport };
@@ -188,7 +292,7 @@ export async function prepareDeliveryHunks(root, { changedPaths, supportingPaths
 
 // Callers use normalizedProjectPath to enforce the project boundary first.
 export function hasExactGitPathSegments(path) {
-  return path.isWellFormed() && !path.includes("\0") && !path.split("/").some(part => !part || part === ".");
+  return path.isWellFormed() && !path.includes("\0") && !path.split("/").some((part) => !part || part === ".");
 }
 
 export async function classifyPinnedContextPaths(root, paths, { comparisonCommit, headCommit }) {
@@ -242,8 +346,10 @@ function surroundingRanges(blob, anchor, changedRanges, admitted) {
 
   const ranges = [];
   for (let line = Math.max(1, anchor - SURROUNDING_RADIUS); line <= lastLine; line += 1) {
-    if (changedRanges.some(([start, end]) => start <= line && line <= end)
-      || admitted.some(record => record.startLine <= line && line <= record.endLine)) {
+    if (
+      changedRanges.some(([start, end]) => start <= line && line <= end) ||
+      admitted.some((record) => record.startLine <= line && line <= record.endLine)
+    ) {
       continue;
     }
     const lastRange = ranges.at(-1);
@@ -263,8 +369,12 @@ async function readDeliveryHunks(root, { path, selection, delivery, deleted, bef
 
   const after = afterObject ? await textBlob(root, afterObject) : null;
   const before = beforeObject === afterObject ? after : beforeObject ? await textBlob(root, beforeObject) : null;
-  if (!beforeRanges.length && !afterRanges.length && beforeObject !== afterObject
-    && ((before?.length ?? 0) > 0 || (after?.length ?? 0) > 0)) {
+  if (
+    !beforeRanges.length &&
+    !afterRanges.length &&
+    beforeObject !== afterObject &&
+    ((before?.length ?? 0) > 0 || (after?.length ?? 0) > 0)
+  ) {
     throw new Error("changed source has no supported text hunk coordinates");
   }
 
@@ -295,9 +405,13 @@ async function readDeliveryHunks(root, { path, selection, delivery, deleted, bef
 
 function validateHunkBlobs({ path, selection, delivery, deleted, beforeObject, afterObject }) {
   const { sourcePath, beforeRanges, afterRanges } = selection;
-  if (deleted !== !afterObject || ((!afterObject || sourcePath !== path) && !beforeObject)
-    || (beforeRanges.length && !beforeObject) || (afterRanges.length && !afterObject)
-    || (afterObject && !Object.hasOwn(delivery.lineRanges, path))) {
+  if (
+    deleted !== !afterObject ||
+    ((!afterObject || sourcePath !== path) && !beforeObject) ||
+    (beforeRanges.length && !beforeObject) ||
+    (afterRanges.length && !afterObject) ||
+    (afterObject && !Object.hasOwn(delivery.lineRanges, path))
+  ) {
     throw new Error("changed hunk metadata does not match the committed source paths");
   }
   if (beforeObject === afterObject && (beforeRanges.length || afterRanges.length)) {
@@ -316,8 +430,13 @@ function scopedRanges(ranges, path) {
 
   let last = 0;
   for (const range of selected) {
-    if (!Array.isArray(range) || range.length !== 2 || !range.every(Number.isSafeInteger)
-      || range[0] <= last || range[1] < range[0]) {
+    if (
+      !Array.isArray(range) ||
+      range.length !== 2 ||
+      !range.every(Number.isSafeInteger) ||
+      range[0] <= last ||
+      range[1] < range[0]
+    ) {
       throw new Error("invalid changed hunk range coordinates");
     }
     last = range[1];
@@ -355,7 +474,10 @@ async function readRevisionBlobs(root, revision, paths) {
     for (const path of separatePaths) {
       const argumentBytes = Buffer.byteLength(path) + 1;
       if (argumentBytes > MAX_TREE_PATH_ARGUMENT_BYTES) {
-        blobs.set(path, new Error(`changed hunk path exceeds the ${MAX_TREE_PATH_ARGUMENT_BYTES}-byte Git tree lookup limit`));
+        blobs.set(
+          path,
+          new Error(`changed hunk path exceeds the ${MAX_TREE_PATH_ARGUMENT_BYTES}-byte Git tree lookup limit`),
+        );
         continue;
       }
       if (batchBytes + argumentBytes > MAX_TREE_PATH_ARGUMENT_BYTES || batch.size === MAX_TREE_BATCH_PATHS) {

@@ -344,7 +344,7 @@ function git(cwd, ...args) {
   return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 }
 
-async function prepareDelivery(t, { cumulative = false } = {}) {
+async function prepareDelivery(t, { cumulative = false, launchScript = false } = {}) {
   const fixture = await makeFixture(t);
   const { cwd, packageDirectory } = fixture;
   await writeFile(join(cwd, FILE), "export const value = -1;\n");
@@ -357,6 +357,7 @@ async function prepareDelivery(t, { cumulative = false } = {}) {
       await writeFile(join(cwd, file), "Stable project guidance.\n".repeat(550));
     }
   }
+  if (launchScript) await writeFile(join(cwd, "package.json"), '{"scripts":{"start":"node old.js"}}\n');
   git(cwd, "init", "--quiet");
   git(cwd, "add", ".");
   git(
@@ -371,6 +372,7 @@ async function prepareDelivery(t, { cumulative = false } = {}) {
     "baseline",
   );
   const baseCommit = git(cwd, "rev-parse", "HEAD");
+  if (launchScript) await writeFile(join(cwd, "package.json"), '{"scripts":{"start":"node value.js"}}\n');
   await writeFile(join(cwd, FILE), `${SOURCE}\n`);
   git(
     cwd,
@@ -445,6 +447,54 @@ function readReviewPacket({ cwd, leaseOwner, requestPath: initialPath }, path, .
   const [{ reviewRequest }] = JSON.parse(contents);
   return { request: reviewRequest, pages: Number(count), bytes: Buffer.byteLength(contents) };
 }
+
+test("when a reviewer follows a launch script and unchanged source, only the original file is reviewed", async (t) => {
+  // Arrange
+  const { options, request, setPullRequest } = await prepareDelivery(t, { cumulative: true, launchScript: true });
+  await setPullRequest("open");
+
+  // Act
+  const result = await assessSemanticRequest(options, async (dispatch) => {
+    readReviewPacket(dispatch, request.path);
+    function locate(literal) {
+      const output = execFileSync(process.execPath, [CLI, "review", request.path, "--find-support", literal], {
+        cwd: dispatch.cwd,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          OMP_VERIFIER_ASSESSMENT_OWNER: dispatch.leaseOwner,
+          OMP_VERIFIER_ONE_SHOT_REQUEST: request.path,
+        },
+      });
+      return JSON.parse(output)[0].locations;
+    }
+    const [script] = locate("node value.js");
+    const [implementation] = locate("const lower");
+    const selector = `${implementation.path}#L${implementation.line}-L${implementation.line}`;
+    const { request: renewed } = readReviewPacket(
+      dispatch,
+      request.path,
+      "--context",
+      script.path,
+      "--supporting-range",
+      selector,
+    );
+
+    // Assert
+    assert.deepEqual(implementation, { path: "support.js", line: 4 });
+    const records = JSON.stringify(renewed.context.targetedContext);
+    assert.match(records, /node old\.js/);
+    assert.match(records, /node value\.js/);
+    assert.match(records, /const lower = 0/);
+    const verdict = submitVerdict(
+      { ...dispatch, initialPath: request.path, requestPath: renewed.path },
+      renewed.requestId,
+    );
+    assert.equal(verdict.status, "PASS", verdict.evidence);
+  });
+  assert.equal(result.status, "PASS", result.evidence);
+  assert.deepEqual(result.scope.changedPaths, [FILE]);
+});
 
 test("when the same reviewer reads two supporting renewals, only the latest complete evidence can settle", async (t) => {
   // Arrange

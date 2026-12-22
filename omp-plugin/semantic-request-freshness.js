@@ -23,7 +23,7 @@ export async function currentDefinition(check) {
     throw new Error(`plugin manifest is not valid JSON: ${error.message}`, { cause: error });
   }
   const entries = manifest?.omp?.verifications;
-  const entry = Array.isArray(entries) ? entries.find(candidate => candidate?.id === check.id) : undefined;
+  const entry = Array.isArray(entries) ? entries.find((candidate) => candidate?.id === check.id) : undefined;
   if (!entry || entry.mode !== "agentic") throw new Error("plugin manifest no longer declares this agentic check");
 
   const packageName = typeof manifest.name === "string" && manifest.name ? manifest.name : check.packageName;
@@ -49,8 +49,8 @@ export function previousSourceContext(payload) {
   if (!payload?.continuation) return payload?.context;
   return {
     ...payload.context,
-    changedCode: payload.continuation.batches.flatMap(batch => batch.context.changedCode),
-    changedCodeCoverage: payload.continuation.batches.flatMap(batch => batch.context.changedCodeCoverage ?? []),
+    changedCode: payload.continuation.batches.flatMap((batch) => batch.context.changedCode),
+    changedCodeCoverage: payload.continuation.batches.flatMap((batch) => batch.context.changedCodeCoverage ?? []),
   };
 }
 
@@ -58,12 +58,15 @@ export async function validateFreshness({ checkId, repositoryRoot, stored }) {
   const { payload, runtime } = stored;
   const delivery = payload.scope.automatic?.delivery;
   if (payload.scope.findingMode !== deliveryFindingMode(delivery, payload.scope.changedPaths)) {
-    throw new Error("request predates current finding attribution; prepare fresh verification with the complete current scope");
+    throw new Error(
+      "request predates current finding attribution; prepare fresh verification with the complete current scope",
+    );
   }
   // Older stored requests have no source cap and retain their original fingerprint shape.
   const usesLegacySourceLimit = payload.scope.maxSourceBytes === undefined;
   const sourceByteLimit = validateSourceByteLimit(payload.scope.maxSourceBytes);
-  if (payload.scope.repositoryRoot !== repositoryRoot) throw new Error("request project root no longer matches the active project");
+  if (payload.scope.repositoryRoot !== repositoryRoot)
+    throw new Error("request project root no longer matches the active project");
   const check = {
     id: checkId,
     packageName: payload.standard.sourceDetails.package,
@@ -71,9 +74,11 @@ export async function validateFreshness({ checkId, repositoryRoot, stored }) {
     manifestPath: runtime.manifestPath,
   };
   const definition = await currentDefinition(check);
-  if (definition.manifestHash !== runtime.manifestHash
-    || definition.contract.contractHash !== runtime.contractHash
-    || definition.contract.sourceHash !== runtime.sourceHash) {
+  if (
+    definition.manifestHash !== runtime.manifestHash ||
+    definition.contract.contractHash !== runtime.contractHash ||
+    definition.contract.sourceHash !== runtime.sourceHash
+  ) {
     throw new Error("supplied standard or provider manifest changed after the request was prepared");
   }
 
@@ -84,6 +89,7 @@ export async function validateFreshness({ checkId, repositoryRoot, stored }) {
     callerContextPaths: payload.scope.callerContextPaths,
     externalContextPaths: payload.scope.externalContextPaths,
     pinnedSupportSelectors: retainedPinnedSupport(payload.scope),
+    supportHeadCommit: payload.scope.supportHeadCommit,
     externalSnapshot: payload.context.externalContext,
     previousContext: previousSourceContext(payload),
     maxSourceBytes: sourceByteLimit,

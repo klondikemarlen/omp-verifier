@@ -145,8 +145,8 @@ export function validateFindings(assessment, { changedPaths, automatic }, citati
 function validatePathFinding(finding, changedPaths, citations) {
   const path = findingText(finding.path, "finding path");
   const summary = findingText(finding.summary, "finding summary");
-  if (!citations.some((citation) => citation.path === path)) {
-    throw new Error(`finding requires a captured source citation: ${path}`);
+  if (!citations.some((citation) => citation.path === path && citation.source !== "supporting-hunk")) {
+    throw new Error(`finding requires a captured source citation outside supporting ranges: ${path}`);
   }
   if (changedPaths.includes(path)) {
     if (finding.introducedBy !== undefined || finding.regression !== undefined) {

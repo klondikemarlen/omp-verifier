@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.82.0 - 2026-12-22
+
+- Let commit, PR and single-file reviewers locate tracked paths and text with `review --find-support` and read the relevant pinned lines without adding finding targets.
+- Count only paths edited during the turn toward Automatic’s 256-path allowance, not unrelated drafts already in the checkout.
+
 ## 1.81.2 - 2026-12-21
 
 - Follow `automatic --progress --model advisor` past selection. See the active rule, waiting count, elapsed time and each result before the next review starts.

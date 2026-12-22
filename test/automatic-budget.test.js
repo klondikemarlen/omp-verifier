@@ -5,9 +5,11 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import { registerAutomaticBudget } from "#root/omp-plugin/automatic-budget.js";
 import { verifierModeCommand, verifierTierCommand } from "#root/omp-plugin/verifier-mode.js";
+
 import { installProjectEslint, projectFixture } from "./project-lint-fixture.js";
+
+import { registerAutomaticBudget } from "#root/omp-plugin/automatic-budget.js";
 
 const bad = "export const answer=42;\n";
 const good = "export const answer = 42;\n";
@@ -236,61 +238,89 @@ test("when the profile turns Automatic on and off, the same session switches wit
   assert.equal(project.widgets.at(-1), undefined);
 });
 
-test("when a draft crosses 256 paths, requires a single approval before running checks for the edit", async (t) => {
+async function writeDrafts(cwd, count) {
+  for (let index = 0; index < count; index++) {
+    await writeFile(join(cwd, `${index}.txt`), "draft");
+  }
+}
+
+test("when a read-only Balanced turn starts with 671 dirty files, reports nothing", async (t) => {
   // Arrange
-  const project = await fixture(t);
-  await project.begin();
-  // .gitignore, package.json, eslint.config.js and answer.js plus 252 drafts.
-  for (let index = 0; index < 252; index++) await writeFile(join(project.cwd, `${index}.txt`), "draft");
-  await writeFile(project.file, bad);
-  project.end();
-  await until(() => project.reports.length);
-  assert.equal(await project.invocations(), 1);
+  const project = await fixture(t, { automatic: false });
+  await project.setMode("automatic", "balanced");
+  // The fixture already has three untracked setup files.
+  await writeDrafts(project.cwd, 668);
 
   // Act
   await project.begin();
-  await writeFile(project.file, "const x=3;\n");
-  await writeFile(join(project.cwd, "extra.txt"), "extra");
   project.end();
-  const report = (await until(() => project.reports[1])).join("\n");
+  await project.begin();
+
+  // Assert
+  assert.deepEqual(project.reports, []);
+  assert.equal(await project.invocations(), 0);
+});
+
+test("when Balanced edits one of 671 dirty files, checks only that file without approval", async (t) => {
+  // Arrange
+  const project = await fixture(t, { automatic: false });
+  await project.setMode("automatic", "balanced");
+  await writeFile(project.file, good);
+  await writeFile(join(project.cwd, "unrelated.js"), "unrelatedUndefined();\n");
+  await writeDrafts(project.cwd, 666);
+  const rpc = { mode: "rpc", hasUI: false };
+
+  // Act
+  await project.begin(rpc);
+  await writeFile(project.file, bad);
+  project.end({}, rpc);
+  const report = (await until(() => project.reports[0])).join("\n");
+
+  // Assert
+  assert.match(report, /FAIL Verifier · Balanced[\s\S]*× FAIL Project Formatting[\s\S]*answer\.js/);
+  assert.doesNotMatch(report, /BLOCKED|\/verifier expand|unrelated/);
+  assert.equal(await project.invocations(), 1);
+});
+
+test("when a turn edits 257 paths, requires approval to check only that edit", async (t) => {
+  // Arrange
+  const project = await fixture(t);
+
+  // Act
+  await project.begin();
+  await writeDrafts(project.cwd, 256);
+  await writeFile(project.file, "export const answer = unknownValue;\n");
+  project.end();
+  const report = (await until(() => project.reports[0])).join("\n");
   const token = report.match(/\/verifier expand (\w+)/)[1];
   const wrongCheckout = await project.expand(token, { cwd: dirname(project.cwd) });
   const beforeApproval = await project.invocations();
   await project.expand(token);
-  await until(() => project.reports[2]);
+  const expandedReport = (await until(() => project.reports[1])).join("\n");
 
   // Assert
   assert.match(report, /257 paths exceed 256/);
   assert.match(wrongCheckout, /No matching/);
-  assert.equal(beforeApproval, 1);
-  assert.equal(await project.invocations(), 2);
-  assert.match(project.reports[2].join("\n"), /FAIL Project Formatting/);
+  assert.equal(beforeApproval, 0);
+  assert.equal(await project.invocations(), 1);
+  assert.match(expandedReport, /FAIL Project Lint[\s\S]*'unknownValue' is not defined/);
+  assert.match(expandedReport, /Format check is limited to 256 selected paths/);
   assert.match(await project.expand(token), /No matching/);
 });
 
-test("when the initial snapshot is unavailable, approval covers only the next RPC edit", async (t) => {
+test("when more than 2000 dirty paths prevent a pre-edit snapshot, cannot expand the missing snapshot", async (t) => {
   // Arrange
   const project = await fixture(t);
-  const rpc = { mode: "rpc", hasUI: false };
-  for (let index = 0; index < 257; index++) await writeFile(join(project.cwd, `${index}.txt`), "draft");
-  await project.begin(rpc);
-  await writeFile(project.file, bad);
-  project.end({}, rpc);
-  const blocked = project.reports[0].join("\n");
+  await writeDrafts(project.cwd, 1998);
 
   // Act
-  await project.expand(blocked.match(/\/verifier expand (\w+)/)[1], rpc);
-  await project.begin(rpc);
-  await writeFile(project.file, "const x=2;\n");
-  project.end({}, rpc);
-  await until(() => project.reports[1]);
-  await project.begin(rpc);
+  await project.begin();
+  const report = (await until(() => project.reports[0])).join("\n");
 
   // Assert
-  assert.equal(await project.invocations(), 1);
-  assert.match(blocked, /Missing pre-edit snapshot/);
-  assert.match(project.reports[1].join("\n"), /FAIL Project Formatting/);
-  assert.match(project.reports[2].join("\n"), /Missing pre-edit snapshot/);
+  assert.match(report, /2001 dirty paths exceed the 2000-path limit\. Missing pre-edit snapshot\./);
+  assert.match(report, /Reduce the number of dirty paths before starting a new edit/);
+  assert.doesNotMatch(report, /\/verifier expand/);
 });
 
 async function installSampleChecks(project) {
