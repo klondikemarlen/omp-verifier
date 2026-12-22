@@ -231,7 +231,7 @@ async function prepareSemanticCheck(
   changedPaths,
   repositoryRoot,
   maxSourceBytes,
-  { automaticScope, sourceRecovery, reuseExisting, fresh, selectionReason },
+  { automaticScope, sourceRecovery, reuseExisting, fresh, selectionReason, selectedFile },
 ) {
   let scopePaths = changedPaths;
   let scopeRoot = repositoryRoot;
@@ -251,6 +251,7 @@ async function prepareSemanticCheck(
     check,
     cwd,
     changedPaths: scopePaths,
+    selectedFile,
     repositoryRoot: scopeRoot,
     maxSourceBytes,
     sourceRecovery,
@@ -559,6 +560,7 @@ export async function runInstalledVerificationChecks({
             hardTimeout: tier !== "quality" && !hasRequiredMatch,
             fresh,
             selectionReason: "manual-automatic",
+            selectedFile: typeof target === "string",
           },
         );
         return result ? [...skippedResults, { ...result, scope: result.scope ?? scope }] : skippedResults;

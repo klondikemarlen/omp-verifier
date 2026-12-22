@@ -70,15 +70,20 @@ export function validateSemanticCitations(citations, context) {
         );
       }
     }
-    const record = hunk ?? matches[0];
+    const pinnedExcerpt =
+      context.supportHeadCommit &&
+      matches.find(
+        (match) => match.source === "supporting-hunk" && match.reference === `${context.supportHeadCommit}:${path}`,
+      );
+    const record = hunk ?? pinnedExcerpt ?? matches[0];
     if (!record) throw new Error(`citation ${path}:${citation.line} does not match the captured source excerpt`);
     return {
       path,
       line: citation.line,
       quote: citation.quote,
       ...(record.state === "deleted" ? { state: "deleted" } : {}),
-      ...(hunk ? { reference: hunk.reference } : {}),
-      ...(hunk?.source === "supporting-hunk" ? { source: hunk.source } : {}),
+      ...(hunk || pinnedExcerpt ? { reference: record.reference } : {}),
+      ...(record.source === "supporting-hunk" ? { source: record.source } : {}),
     };
   });
 }

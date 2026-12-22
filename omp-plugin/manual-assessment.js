@@ -173,6 +173,14 @@ function deliveryConfirmation({ repositoryRoot, stored, currentState, pullReques
   const automatic = stored.payload.scope.automatic;
   const capturedTarget =
     currentState.oneShotReviewTarget ?? automatic?.tipReviewTarget ?? automatic?.priorEvidenceTarget;
+  const delivery = automatic?.delivery;
+  // A standalone run uses committed hunks but has no live PR. Exact reconciliation checks HEAD.
+  const localCommit =
+    stored.diagnostics?.selectionReason === "manual-automatic" &&
+    delivery?.reviewScope === "commit" &&
+    delivery.baseRef === "HEAD" &&
+    delivery.baseCommit === delivery.headCommit &&
+    !capturedTarget;
   if (
     capturedTarget &&
     ((pullRequest !== undefined && pullRequest !== capturedTarget.url) ||
@@ -184,7 +192,7 @@ function deliveryConfirmation({ repositoryRoot, stored, currentState, pullReques
   return () =>
     confirmFreshReviewerTarget({
       cwd: repositoryRoot,
-      delivery: automatic?.delivery,
+      delivery: localCommit ? undefined : delivery,
       pullRequest: pullRequest ?? capturedTarget?.url,
       targetBranch: targetBranch ?? capturedTarget?.targetBranch,
     });

@@ -17,11 +17,11 @@ export function requestedPinnedSupport(surroundingPaths, supportingRanges) {
   }
 
   return [
-    ...surroundingPaths.map(selector => ({
+    ...surroundingPaths.map((selector) => ({
       kind: "surrounding",
       selector,
     })),
-    ...supportingRanges.map(selector => ({
+    ...supportingRanges.map((selector) => ({
       kind: "range",
       selector,
     })),
@@ -47,7 +47,7 @@ export function pinnedSupportScope(selectors = []) {
   return {};
 }
 
-export function selectPinnedSupport(selectors, changedPaths, hunkScoped) {
+export function selectPinnedSupport(selectors, changedPaths, { hunkScoped, supportHeadCommit }) {
   const counts = {
     surrounding: 0,
     range: 0,
@@ -64,8 +64,11 @@ export function selectPinnedSupport(selectors, changedPaths, hunkScoped) {
     if (++counts[kind] > limit) {
       throw new Error(`${flag} allows at most ${limit} selectors`);
     }
-    if (!hunkScoped) {
+    if (!hunkScoped && kind !== "range") {
       throw new Error(`${flag} requires a pinned commit or final hunk review`);
+    }
+    if (!hunkScoped && !supportHeadCommit) {
+      throw new Error(`${flag} requires a pinned file, commit or final hunk review`);
     }
 
     const seenSelectors = seen[kind];
@@ -76,6 +79,9 @@ export function selectPinnedSupport(selectors, changedPaths, hunkScoped) {
     let selection;
     if (kind === "range") {
       selection = exactSupportingRange(selector);
+      if (supportHeadCommit && changedPaths.includes(selection.path)) {
+        throw new InvalidSupportingRange(selector, "selects the reviewed file itself; cite its captured draft instead");
+      }
     } else {
       selection = surroundingAnchor(selector, changedPaths);
     }
@@ -91,8 +97,11 @@ function surroundingAnchor(selector, changedPaths) {
   }
 
   const [, state, path, line] = match;
-  if (normalizedProjectPath(path, "surrounding path") !== path
-    || !hasExactGitPathSegments(path) || !changedPaths.includes(path)) {
+  if (
+    normalizedProjectPath(path, "surrounding path") !== path ||
+    !hasExactGitPathSegments(path) ||
+    !changedPaths.includes(path)
+  ) {
     throw new Error(`--surrounding requires an exact selected changed path: ${selector}`);
   }
   return {
@@ -131,7 +140,10 @@ function exactSupportingRange(selector) {
   };
 }
 
-export async function capturePinnedSupport({ selectors, readPinnedSupport, sourceByteLimit, targetedContext, missingContextPaths }, budget) {
+export async function capturePinnedSupport(
+  { selectors, readPinnedSupport, sourceByteLimit, targetedContext, missingContextPaths },
+  budget,
+) {
   let remainingBytes = MAX_PINNED_SUPPORT_BYTES;
   const bytesByPath = new Map();
   for (const selection of selectors) {
