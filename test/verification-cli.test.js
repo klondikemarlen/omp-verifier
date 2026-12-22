@@ -23,6 +23,95 @@ function runVerifier(root, ...args) {
   });
 }
 
+async function collectionFixture(t, entry) {
+  const root = await mkdtemp(join(tmpdir(), "verifier-collection-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeVerificationTarget(root);
+  const provider = join(root, "plugins", "node_modules", "publisher");
+  await mkdir(provider, { recursive: true });
+  await writeFile(
+    join(root, "plugins", "package.json"),
+    JSON.stringify({ name: "omp-plugins", dependencies: { publisher: "1.0.0" } }),
+  );
+  const check = {
+    id: "publisher:source",
+    label: "Source",
+    description: "Inspect a tracked source file",
+    entry: "./source.mjs",
+    repositoryScope: "file",
+    pathTriggers: ["**/*.js"],
+  };
+  await writeFile(
+    join(provider, "package.json"),
+    JSON.stringify({
+      name: "publisher",
+      omp: { extensions: ["./index.js"], verifications: [check] },
+    }),
+  );
+  await writeFile(join(provider, "source.mjs"), entry);
+  await mkdir(join(root, "lib"));
+  for (const name of ["a", "b", "c", "d"]) {
+    await writeFile(join(root, "lib", `${name}.js`), "PASS");
+  }
+  execFileSync("git", ["add", "fixture.js", "lib"], { cwd: root });
+  return root;
+}
+
+test("when a directory has mixed outcomes, every tracked working file keeps its own result", async (t) => {
+  // Arrange
+  const root = await collectionFixture(
+    t,
+    `
+    import { readFileSync } from "node:fs";
+    const [path] = JSON.parse(process.env.OMP_VERIFIER_CHANGED_PATHS);
+    const status = readFileSync(path, "utf8");
+    console.log(JSON.stringify({status, summary: path}));
+  `,
+  );
+  await writeFile(join(root, "lib", "a.js"), "FAIL");
+  await writeFile(join(root, "lib", "b.js"), "BLOCKED");
+  await writeFile(join(root, "lib", "c.js"), "N/A");
+  await writeFile(join(root, "lib", "untracked.js"), "FAIL");
+
+  // Act
+  const result = runVerifier(root, "run", "lib/", "--rule=publisher:source");
+
+  // Assert
+  assert.equal(result.status, 1, result.stderr);
+  assert.deepEqual(
+    JSON.parse(result.stdout).map((row) => [row.collection.paths, row.status]),
+    [
+      [["lib/a.js"], "FAIL"],
+      [["lib/b.js"], "BLOCKED"],
+      [["lib/c.js"], "N/A"],
+      [["lib/d.js"], "PASS"],
+    ],
+  );
+});
+
+test("when a later file invalidates a repository pass, the report withdraws that file's verdict", async (t) => {
+  // Arrange
+  const root = await collectionFixture(
+    t,
+    `
+    import { writeFileSync } from "node:fs";
+    const [path] = JSON.parse(process.env.OMP_VERIFIER_CHANGED_PATHS);
+    if (path === "lib/d.js") writeFileSync("lib/a.js", "changed");
+    console.log(JSON.stringify({status: "PASS", summary: path}));
+  `,
+  );
+
+  // Act
+  const result = runVerifier(root, "run", "--repo", "--failures-only");
+
+  // Assert
+  assert.equal(result.status, 1, result.stderr);
+  assert.deepEqual(
+    JSON.parse(result.stdout).map((row) => [row.collection.paths, row.status]),
+    [[["lib/a.js"], "SUPERSEDED"]],
+  );
+});
+
 test("when one named check applies, CLI verification excludes an unrelated failing check", async () => {
   // Arrange
   const root = await mkdtemp(join(tmpdir(), "omp-verifier-named-cli-"));

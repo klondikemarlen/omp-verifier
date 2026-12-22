@@ -1,7 +1,7 @@
 import { styleText } from "node:util";
 
 import { composeFindingsReport, retainFindingsResults } from "#root/omp-plugin/findings-report.js";
-import { formatOnDemandReport, formatVerificationResults } from "#root/omp-plugin/reporters.js";
+import { formatOnDemandReport, formatVerificationResults, isFailureReportResult } from "#root/omp-plugin/reporters.js";
 import { recordSemanticReviewPage } from "#root/omp-plugin/semantic-evaluations.js";
 import {
   buildSemanticReviewPage,
@@ -46,7 +46,17 @@ export async function writeResults(
     onDemandReport,
   } = {},
 ) {
-  results = await revalidateVerificationResults(results);
+  const currentResults = await revalidateVerificationResults(results);
+  if (currentResults !== results) {
+    for (const [index, current] of currentResults.entries()) {
+      const original = results[index];
+      if (current === original || !original.collection) continue;
+
+      current.collection = original.collection;
+      current.scope = original.scope;
+    }
+  }
+  results = currentResults;
   if (process.env.OMP_VERIFIER_GENERATION) {
     const generation = JSON.parse(process.env.OMP_VERIFIER_GENERATION);
     results = results.map((result) => ({
@@ -58,7 +68,7 @@ export async function writeResults(
   const hasFailures = results.some((result) => result.stale || result.status === "FAIL" || result.status === "BLOCKED");
   let reported = results;
   if (failuresOnly) {
-    reported = results.filter((result) => ["FAIL", "BLOCKED", "PENDING", "SUPERSEDED"].includes(result.status));
+    reported = results.filter(isFailureReportResult);
   }
 
   let output;
@@ -74,11 +84,12 @@ export async function writeResults(
       resumed: result.reviewPage !== undefined,
     });
   } else if (reporter === "text" && onDemandReport) {
-    const report = formatOnDemandReport(reported, {
+    const report = formatOnDemandReport(onDemandReport.collection ? results : reported, {
       tier: onDemandReport.tier,
       labels: onDemandReport.labels,
       durationMs: Math.round(performance.now() - onDemandReport.startedAt),
       failuresOnly,
+      collection: onDemandReport.collection,
     });
     output = renderRunReport(report);
   } else if (reporter === "text") {

@@ -2,6 +2,9 @@ import { InvalidArgumentError, Option } from "commander";
 
 import { addReportingOptions, parseLintBudget, parseWholeNumber } from "#root/bin/cli-options.js";
 import { writeJson, writeResults } from "#root/bin/cli-output.js";
+import { collectionProgress } from "#root/bin/collection-progress.js";
+import { collectionPlan } from "#root/omp-plugin/collection-plan.js";
+import { runCollection } from "#root/omp-plugin/collection-run.js";
 import { addAssessmentOptions, reportSelectedChecks } from "#root/bin/one-shot-assessment.js";
 import { formatRunTimings, formatVerificationInventory } from "#root/omp-plugin/reporters.js";
 import { explainReviewWait, formatReviewWait } from "#root/omp-plugin/review-wait-report.js";
@@ -85,8 +88,9 @@ export function registerVerificationCommands(program) {
 
   const run = program
     .command("run [target...]")
-    .usage("[latest|hash|file] [options]")
-    .description("Verify worktree changes, the latest commit, an exact commit hash, or one file")
+    .usage("[latest|hash|file|directory|--repo] [options]")
+    .description("Verify worktree changes, a commit, one file, or tracked files under a directory")
+    .option("--repo", "check tracked working files across the repository, one rule at a time")
     .option("--rule <provider:id>", "select one verification rule for the target", parseRunRule)
     .addHelpText("after", "\nWithout a target, verify draft changes if present, otherwise the latest commit.");
   addManualVerificationOptions(run).action(runChecks);
@@ -182,13 +186,14 @@ function parseSourceByteLimit(value) {
 async function listChecks(options) {
   const { checks, blockedResults } = await discoverVerificationChecks();
   const inventory = {
-    checks: checks.map(({ id, label, description, cost, recommendedUse, pathTriggers, mode }) => ({
+    checks: checks.map(({ id, label, description, cost, recommendedUse, pathTriggers, mode, repositoryScope }) => ({
       id,
       label,
       description,
       ...(cost && { cost }),
       ...(recommendedUse && { recommendedUse }),
       ...(pathTriggers ? { pathTriggers } : {}),
+      ...(repositoryScope && { repositoryScope }),
       ...(mode === "agentic" ? { mode } : {}),
     })),
     blockedResults,
@@ -218,9 +223,11 @@ function runRestartableCommand(command, scope, options, execute, progress) {
   return timeVerificationRun(cwd, command, run, progress);
 }
 
-async function runChecks(selectors, options) {
+async function runChecks(selectors, options, command) {
   if (selectors.some(isVerificationRuleId)) throw new Error("Use --rule=provider:id instead of a positional check ID");
-  if (selectors.length > 1) throw new Error("Run accepts one target: latest, a commit hash, or a quoted file path");
+  if (selectors.length > 1 || (options.repo && selectors.length)) {
+    throw new Error("Run accepts one target: latest, a commit hash, a file, a directory, or --repo");
+  }
   const [target] = selectors;
   if (target === "") throw new Error("Run target cannot be empty");
 
@@ -229,6 +236,31 @@ async function runChecks(selectors, options) {
   const tier = options.tier ?? (await readVerifierMode()).tier;
   const maxSourceBytes = options.maxSourceBytes ?? (tier === "quality" ? 64_000 : undefined);
 
+  const selection = { cwd: process.cwd(), target, repo: options.repo, tier, rule: options.rule };
+  const plan = await collectionPlan(selection);
+  if (plan) {
+    const interactive = process.stdout.isTTY && command.getOptionValueSource("reporter") !== "cli";
+    const reporter = interactive ? "text" : options.reporter;
+    const labels = new Map(plan.units.map(({ check }) => [check.id, check.label]));
+    const collection = { target: plan.target, tracked: plan.tracked };
+    const progress = reporter === "text" ? collectionProgress() : undefined;
+    const results = await runRestartableCommand(
+      "run",
+      { ...selection, model: options.model, maxSourceBytes },
+      options,
+      () => runCollection(plan, selection, { ...options, tier, maxSourceBytes }, progress),
+    );
+    await writeResults(results, {
+      ...options,
+      reporter,
+      inlineReviewPage: false,
+      onDemandReport: { tier, startedAt, labels, collection },
+    });
+    if (results.some(({ status }) => status === "SUPERSEDED" || (options.model && status === "PENDING"))) {
+      process.exitCode = 1;
+    }
+    return;
+  }
   const onDemandReport = options.reporter === "text" ? { tier, startedAt, labels: new Map() } : undefined;
   const reportOptions = onDemandReport ? { ...options, onDemandReport } : options;
   async function execute(cwd, resolvedTarget) {
