@@ -1,7 +1,9 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { lstat, realpath } from "node:fs/promises";
 import { relative, resolve, sep } from "node:path";
 
-import { deliveryGit, gitFields } from "#root/omp-plugin/delivery-git.js";
+import { deliveryGit, gitOptions } from "#root/omp-plugin/delivery-git.js";
 import { isCommitRunTarget } from "#root/omp-plugin/run-target.js";
 import { discoverAutomaticVerification, projectPath } from "#root/omp-plugin/verification-catalog.js";
 import { withinTier } from "#root/omp-plugin/verification-tier.js";
@@ -27,15 +29,21 @@ export async function collectionPlan({ cwd, target, repo, rule, tier, packageDir
     label = directoryPath || ".";
   }
 
-  const { tracked, paths, results } = await trackedInventory(repositoryRoot, directoryPath);
-  const plan = {
-    repositoryRoot,
-    target: label,
-    tracked,
-    paths,
-    results,
-    units: [],
-  };
+  let inventory;
+  try {
+    inventory = await trackedInventory(repositoryRoot, directoryPath);
+  } catch (error) {
+    const blocker = {
+      id: "verifier:target",
+      status: "BLOCKED",
+      summary: "Could not read the tracked inventory",
+      evidence: error.message,
+      nextCheck: "Restore access to the Git index and rerun the same command.",
+    };
+    return { repositoryRoot, target: label, tracked: 0, paths: [], results: [blocker], units: [] };
+  }
+  const { paths, results } = inventory;
+  const plan = { repositoryRoot, target: label, ...inventory, units: [] };
 
   const incompleteInventory = results.some(({ status }) => status === "BLOCKED");
   const {
@@ -90,21 +98,35 @@ export async function isDirectoryTarget(cwd, target) {
   }
 }
 
-async function trackedInventory(root, directoryPath) {
-  const args = ["ls-files", "--cached", "--stage", "-z", "--"];
-  if (directoryPath) args.push(directoryPath);
-
-  const indexByPath = new Map();
-  for (const record of gitFields(await deliveryGit(root, args))) {
-    const tab = record.indexOf("\t");
-    const [mode, , stage] = record.slice(0, tab).split(" ");
-    const path = record.slice(tab + 1);
-    if (stage !== "0") {
-      indexByPath.set(path, "unmerged");
-    } else if (!indexByPath.has(path)) {
-      indexByPath.set(path, mode);
+async function readIndexEntries(stream) {
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const entries = new Map();
+  let remainder = "";
+  for await (const chunk of stream) {
+    const records = (remainder + decoder.decode(chunk, { stream: true })).split("\0");
+    remainder = records.pop();
+    for (const record of records) {
+      const tab = record.indexOf("\t");
+      const [mode, , stage] = record.slice(0, tab).split(" ");
+      const path = record.slice(tab + 1);
+      entries.set(path, stage === "0" ? mode : "unmerged");
     }
   }
+  if (remainder + decoder.decode()) throw new Error("Incomplete Git index listing");
+  return entries;
+}
+
+async function trackedInventory(root, directoryPath) {
+  const args = ["--literal-pathspecs", "ls-files", "--cached", "--stage", "-z", "--"];
+  if (directoryPath) args.push(directoryPath);
+
+  const git = spawn("git", args, { ...gitOptions(root), stdio: ["ignore", "pipe", "pipe"] });
+  let diagnostic = "";
+  git.stderr.setEncoding("utf8").on("data", (chunk) => {
+    if (diagnostic.length < 4000) diagnostic += chunk.slice(0, 4000 - diagnostic.length);
+  });
+  const [[code, signal], indexByPath] = await Promise.all([once(git, "close"), readIndexEntries(git.stdout)]);
+  if (code !== 0 || diagnostic) throw new Error(diagnostic.trim() || `git ls-files stopped: ${signal ?? code}`);
 
   const paths = [];
   const results = [];

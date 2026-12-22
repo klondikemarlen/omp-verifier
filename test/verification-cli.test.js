@@ -173,6 +173,22 @@ test("when a tracked file disappears during a run, finalization names the missin
   assert.match(blocker.nextCheck, /rerun/);
 });
 
+test("when the initial Git index is unreadable, repository verification reports how to recover", async (t) => {
+  // Arrange
+  const root = await collectionFixture(t, "process.exit(1)");
+  await writeFile(join(root, ".git/index"), "invalid index");
+
+  // Act
+  const result = runVerifier(root, "run", "--repo");
+
+  // Assert
+  assert.equal(result.status, 1, result.stderr);
+  const [blocker] = JSON.parse(result.stdout);
+  assert.equal(blocker.status, "BLOCKED");
+  assert.match(blocker.evidence, /index/i);
+  assert.match(blocker.nextCheck, /Git index and rerun/);
+});
+
 test("when the Git index becomes unreadable, the report withdraws passes and explains recovery", async (t) => {
   // Arrange
   const root = await collectionFixture(
