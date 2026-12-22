@@ -12,7 +12,11 @@ import {
 import createVerifierCommandUsage from "#root/omp-plugin/create-verifier-command-usage.js";
 import { formatSemanticDiagnostics } from "#root/omp-plugin/format-semantic-diagnostics.js";
 import { collectGlobalVerifierStatus, installGlobalVerifier } from "#root/omp-plugin/global-verifier.js";
-import { completeSlashRunArguments, splitSlashRunArguments } from "#root/omp-plugin/manual-run-arguments.js";
+import {
+  completeSlashRunArguments,
+  isCollectionRun,
+  splitSlashRunArguments,
+} from "#root/omp-plugin/manual-run-arguments.js";
 import {
   formatAutomaticEditReport,
   formatOnDemandReport,
@@ -77,23 +81,24 @@ const commandUsage = createVerifierCommandUsage(SUBCOMMANDS.map((command) => com
 const execute = promisify(execFile);
 const bundledCli = fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
 
-function executeRuntimeCommand(agentDir, cwd, args, packageDirectory, onProgress) {
+async function executeRuntimeCommand(agentDir, cwd, args, packageDirectory, onProgress) {
   const entry = packageDirectory ? bundledCli : runtimePaths(agentDir).launcher;
   const isRun = args[0] === "run";
+  const collection = isRun && (await isCollectionRun(cwd, args.slice(1)));
   const command = execute("node", [entry, ...args], {
     cwd,
     env: {
       ...process.env,
       PI_CODING_AGENT_DIR: agentDir,
       ...(isRun && { OMP_VERIFIER_NATIVE_REPORT: "1" }),
-      ...(onProgress && { OMP_VERIFIER_COLLECTION_PROGRESS: "1" }),
+      ...(collection && onProgress && { OMP_VERIFIER_COLLECTION_PROGRESS: "1" }),
       ...(packageDirectory && { OMP_VERIFIER_PACKAGE_DIRECTORY: packageDirectory }),
     },
-    timeout: isRun ? 0 : 600_000,
-    maxBuffer: isRun ? 16 * 1024 * 1024 : 1_000_000,
+    timeout: collection ? 0 : 600_000,
+    maxBuffer: collection ? 16 * 1024 * 1024 : 1_000_000,
   });
 
-  if (onProgress && command.child.stderr) {
+  if (collection && onProgress && command.child.stderr) {
     const progress = createInterface({ input: command.child.stderr });
     progress.on("line", (line) => {
       if (!line.startsWith(COLLECTION_PROGRESS_PREFIX)) return;

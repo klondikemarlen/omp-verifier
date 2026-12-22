@@ -60,6 +60,30 @@ async function confirmReviews(results, cwd) {
   }
 }
 
+async function finalizeInventory(plan, selection, results) {
+  let current;
+  try {
+    current = await collectionPlan(selection);
+  } catch (error) {
+    verificationCancellationSignal()?.throwIfAborted();
+    results.push({
+      id: "verifier:target",
+      status: "BLOCKED",
+      summary: "Could not recheck the tracked inventory",
+      evidence: error.message,
+      nextCheck: "Restore access to the checkout and rerun the same command.",
+      collection: { target: plan.target, tracked: plan.tracked, unit: "unsupported", paths: [] },
+    });
+  }
+  if (isDeepStrictEqual(plan, current)) return results;
+
+  return results.map((result) => {
+    if (result.status === "BLOCKED") return result;
+    const { id, collection, reviewRequest } = result;
+    return { ...obsoleteVerificationResult(id), collection, reviewRequest };
+  });
+}
+
 export async function runCollection(plan, selection, options, progress) {
   const { repositoryRoot, units, tracked, target } = plan;
   const results = plan.results.map((result) => ({
@@ -91,10 +115,7 @@ export async function runCollection(plan, selection, options, progress) {
 
     // A later rule can outlive an earlier verdict or a change in the selected inventory.
     if (reviews) await confirmReviews(results, repositoryRoot);
-    if (units.length && !isDeepStrictEqual(plan, await collectionPlan(selection))) {
-      return results.map(({ id, collection }) => ({ ...obsoleteVerificationResult(id), collection }));
-    }
-    return results;
+    return units.length ? await finalizeInventory(plan, selection, results) : results;
   } finally {
     progress?.finish();
   }

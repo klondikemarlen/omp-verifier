@@ -11,13 +11,8 @@ const MAX_PATH_ENV_BYTES = 64 * 1024;
 
 export async function collectionPlan({ cwd, target, repo, rule, tier, packageDirectory }) {
   if (repo && target !== undefined) throw new Error("Use either --repo or a run target, not both");
-  if (!repo && (typeof target !== "string" || isCommitRunTarget(target))) return undefined;
-
-  let directory;
-  if (!repo) {
-    directory = resolve(cwd, target);
-    if (!(await isDirectory(directory))) return undefined;
-  }
+  if (!repo && !(await isDirectoryTarget(cwd, target))) return undefined;
+  const directory = repo ? undefined : resolve(cwd, target);
 
   const repositoryRoot = await realpath((await deliveryGit(cwd, ["rev-parse", "--show-toplevel"])).replace(/\n$/, ""));
   let directoryPath;
@@ -88,9 +83,10 @@ export async function collectionPlan({ cwd, target, repo, rule, tier, packageDir
   return plan;
 }
 
-async function isDirectory(path) {
+export async function isDirectoryTarget(cwd, target) {
+  if (typeof target !== "string" || !target || isCommitRunTarget(target)) return false;
   try {
-    return (await lstat(path)).isDirectory();
+    return (await lstat(resolve(cwd, target))).isDirectory();
   } catch (error) {
     if (error.code === "ENOENT" || error.code === "ENOTDIR") return false;
     throw error;

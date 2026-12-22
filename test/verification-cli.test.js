@@ -89,6 +89,34 @@ test("when a directory has mixed outcomes, every tracked working file keeps its 
   );
 });
 
+test("when the Git index becomes unreadable, the report withdraws passes and explains recovery", async (t) => {
+  // Arrange
+  const root = await collectionFixture(
+    t,
+    `
+    import { writeFileSync } from "node:fs";
+    const [path] = JSON.parse(process.env.OMP_VERIFIER_CHANGED_PATHS);
+    if (path === "lib/d.js") writeFileSync(".git/index", "invalid index");
+    console.log(JSON.stringify({status: "PASS", summary: path}));
+  `,
+  );
+
+  // Act
+  const result = runVerifier(root, "run", "lib", "--rule=publisher:source");
+
+  // Assert
+  assert.equal(result.status, 1, result.stderr);
+  const rows = JSON.parse(result.stdout);
+  const blocker = rows.pop();
+  assert.equal(blocker.status, "BLOCKED");
+  assert.match(blocker.summary, /tracked inventory/);
+  assert.match(blocker.nextCheck, /rerun/);
+  assert.deepEqual(
+    rows.map((row) => row.status),
+    Array(4).fill("SUPERSEDED"),
+  );
+});
+
 test("when a later file invalidates a repository pass, the report withdraws that file's verdict", async (t) => {
   // Arrange
   const root = await collectionFixture(
