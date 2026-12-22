@@ -414,7 +414,9 @@ function settleExecutableResult(result, executableScope) {
 export async function runCollectionUnit({ check, paths, unit, hasRequiredMatch }, repositoryRoot, options) {
   const semantic = check.mode === "agentic";
   const scope = verificationScope(repositoryRoot, paths, undefined, semantic ? "semantic-findings" : "provider-owned");
-  const executableScope = semantic ? undefined : { scope, freshness: await captureVerificationFreshness(scope) };
+  const executableScope = semantic
+    ? undefined
+    : { scope, freshness: await captureVerificationFreshness(scope, { collection: true }) };
   const result = await runVerificationCheckWithRoot(
     check,
     repositoryRoot,

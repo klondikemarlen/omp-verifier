@@ -77,6 +77,14 @@ async function finalizeInventory(plan, selection, results) {
   }
   if (isDeepStrictEqual(plan, current)) return results;
 
+  for (const blocker of current?.results ?? []) {
+    if (blocker.status !== "BLOCKED" || plan.results.some((previous) => isDeepStrictEqual(previous, blocker))) continue;
+    results.push({
+      ...blocker,
+      nextCheck: blocker.nextCheck ?? "Restore the selected inputs and rerun the same command.",
+      collection: { target: plan.target, tracked: current.tracked, unit: "unsupported", paths: [] },
+    });
+  }
   return results.map((result) => {
     if (result.status === "BLOCKED") return result;
     const { id, collection, reviewRequest } = result;

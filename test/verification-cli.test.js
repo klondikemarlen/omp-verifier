@@ -89,6 +89,31 @@ test("when a directory has mixed outcomes, every tracked working file keeps its 
   );
 });
 
+test("when a tracked file disappears during a run, finalization names the missing path", async (t) => {
+  // Arrange
+  const root = await collectionFixture(
+    t,
+    `
+    import { unlinkSync } from "node:fs";
+    const [path] = JSON.parse(process.env.OMP_VERIFIER_CHANGED_PATHS);
+    if (path === "lib/d.js") unlinkSync("lib/a.js");
+    console.log(JSON.stringify({status: "PASS", summary: path}));
+  `,
+  );
+
+  // Act
+  const result = runVerifier(root, "run", "lib");
+
+  // Assert
+  assert.equal(result.status, 1, result.stderr);
+  const rows = JSON.parse(result.stdout);
+  assert.ok(rows.every((row) => row.status !== "PASS"));
+  const blocker = rows.find((row) => row.status === "BLOCKED");
+  assert.match(blocker.summary, /missing/);
+  assert.equal(blocker.evidence, '"lib/a.js"');
+  assert.match(blocker.nextCheck, /rerun/);
+});
+
 test("when the Git index becomes unreadable, the report withdraws passes and explains recovery", async (t) => {
   // Arrange
   const root = await collectionFixture(
