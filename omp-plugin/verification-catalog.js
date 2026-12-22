@@ -520,9 +520,9 @@ export async function discoverAutomaticVerification({
     blockedResults: policyBlocks,
   } = await discoverProjectPolicy(repositoryRoot, paths, { collection });
   let selectionChecks = checks;
-  if (collection || includePathlessFileChecks) {
+  if (includePathlessFileChecks && !collection) {
     selectionChecks = checks.map((check) => {
-      if (!check.pathTriggers && (collection || check.executionScope === "changed-files" || check.id === rule)) {
+      if (!check.pathTriggers && (check.executionScope === "changed-files" || check.id === rule)) {
         return { ...check, pathTriggers: ["**/*"] };
       }
       return check;

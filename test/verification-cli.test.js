@@ -170,6 +170,7 @@ test("when a tracked file disappears during a run, finalization names the missin
   const blocker = rows.find((row) => row.status === "BLOCKED");
   assert.match(blocker.summary, /missing/);
   assert.equal(blocker.evidence, '"lib/a.js"');
+  assert.deepEqual(blocker.collection.paths, ["lib/a.js"]);
   assert.match(blocker.nextCheck, /rerun/);
 });
 

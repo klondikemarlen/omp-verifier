@@ -54,6 +54,11 @@ async function confirmReviews(results, cwd) {
   }
 }
 
+function unexecutedScope({ target, tracked }, result) {
+  const paths = result.scope?.changedPaths ?? result.matches?.map((match) => match.path) ?? [];
+  return { target, tracked, unit: "unsupported", paths };
+}
+
 async function finalizeInventory(plan, selection, results) {
   let current;
   try {
@@ -77,7 +82,7 @@ async function finalizeInventory(plan, selection, results) {
     results.push({
       ...blocker,
       nextCheck: blocker.nextCheck ?? "Restore the selected inputs and rerun the same command.",
-      collection: { target: plan.target, tracked: current.tracked, unit: "unsupported", paths: [] },
+      collection: unexecutedScope(current, blocker),
     });
   }
   return results.map((result) => {
@@ -90,12 +95,7 @@ export async function runCollection(plan, selection, options, progress) {
   const { repositoryRoot, units, tracked, target } = plan;
   const results = plan.results.map((result) => ({
     ...result,
-    collection: {
-      target,
-      tracked,
-      unit: "unsupported",
-      paths: result.scope?.changedPaths ?? result.matches?.map((match) => match.path) ?? [],
-    },
+    collection: unexecutedScope(plan, result),
   }));
   const reviews = units.filter(({ check }) => check.mode === "agentic").length;
   progress?.start({ target, tracked, units: units.length, reviews, model: options.model });

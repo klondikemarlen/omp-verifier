@@ -159,7 +159,12 @@ export function planAutomaticVerification({
   };
 
   for (const check of checks) {
-    if (!check.pathTriggers) continue;
+    if (!check.pathTriggers) {
+      if (collection) {
+        for (const path of changedPaths) addSelection(check, { path });
+      }
+      continue;
+    }
     for (const path of changedPaths) {
       const trigger = check.pathTriggers.find((pattern) => matchesGlob(path, pattern));
       if (trigger) addSelection(check, { path, trigger });

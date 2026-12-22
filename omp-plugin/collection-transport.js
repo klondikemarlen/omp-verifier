@@ -4,6 +4,12 @@ import { createInterface } from "node:readline";
 
 const COLLECTION_PROGRESS_PREFIX = "omp-verifier-progress ";
 
+export function announceCollection() {
+  if (process.env.OMP_VERIFIER_COLLECTION_PROGRESS === "1") {
+    process.stderr.write(`${COLLECTION_PROGRESS_PREFIX}{"type":"collection"}\n`);
+  }
+}
+
 export function collectionRelay() {
   if (process.env.OMP_VERIFIER_COLLECTION_PROGRESS !== "1") return;
   return (lines, advanced = true) =>
@@ -60,13 +66,15 @@ export async function executeNativeRun(args, cwd, env, { onProgress, signal: ses
     } catch {
       return;
     }
-    const lines = frame?.lines;
-    if (!Array.isArray(lines) || !lines.every((value) => typeof value === "string")) return;
-    if (!collection) {
+    if (!collection && frame?.type === "collection") {
       collection = true;
       clearTimeout(idle);
       idle = setTimeout(stop, 20 * 60_000);
-    } else if (frame.advanced) idle.refresh();
+      return;
+    }
+    const lines = frame?.lines;
+    if (!Array.isArray(lines) || !lines.every((value) => typeof value === "string")) return;
+    if (collection && frame.advanced) idle.refresh();
     onProgress?.(lines);
   });
 

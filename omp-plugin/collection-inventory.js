@@ -7,9 +7,10 @@ import { validRelativePath } from "#root/omp-plugin/checkout-path.js";
 import { deliveryGit, gitOptions } from "#root/omp-plugin/delivery-git.js";
 import { isDirectoryTarget } from "#root/omp-plugin/run-target.js";
 
-export async function collectionInventory({ cwd, target, repo }) {
+export async function collectionInventory({ cwd, target, repo }, onCollection) {
   if (repo && target !== undefined) throw new Error("Use either --repo or a run target, not both");
   if (!repo && !(await isDirectoryTarget(cwd, target))) return undefined;
+  onCollection?.();
   const directory = repo ? undefined : resolve(cwd, target);
 
   const repositoryRoot = await realpath((await deliveryGit(cwd, ["rev-parse", "--show-toplevel"])).replace(/\n$/, ""));
@@ -85,6 +86,7 @@ async function trackedInventory(root, directoryPath) {
       results.push({
         id: "verifier:target",
         ...issue,
+        matches: [{ path }],
         evidence: JSON.stringify(path),
       });
     } else {

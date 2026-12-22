@@ -298,6 +298,8 @@ test("when tracked files are missing or unsafe, planning distinguishes blockers 
 
   assert.equal(tracked, 5);
   assert.deepEqual(paths, ["keep.js"]);
+  assert.deepEqual(results[1].matches, [{ path: "missing.js" }]);
+  assert.deepEqual(results.at(-1).matches, [{ path: "keep.js" }]);
   assert.deepEqual(plannedUnits(units), [["publisher:scoped", "files", ["keep.js"], false]]);
   assert.deepEqual(
     results.map(({ status, summary }) => [status, summary]),

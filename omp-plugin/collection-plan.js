@@ -2,8 +2,8 @@ import { collectionInventory } from "#root/omp-plugin/collection-inventory.js";
 import { discoverAutomaticVerification } from "#root/omp-plugin/verification-catalog.js";
 import { withinTier } from "#root/omp-plugin/verification-tier.js";
 
-export async function collectionPlan({ cwd, target, repo, rule, tier, packageDirectory }) {
-  const inventory = await collectionInventory({ cwd, target, repo });
+export async function collectionPlan({ cwd, target, repo, rule, tier, packageDirectory }, onCollection) {
+  const inventory = await collectionInventory({ cwd, target, repo }, onCollection);
   if (!inventory) return undefined;
 
   const plan = { ...inventory, units: [] };
