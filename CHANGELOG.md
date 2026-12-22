@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.83.2 - 2026-12-22
+
+- Clarify reviewer test reports by naming the condition and expected outcome for each case. No runtime changes.
+
 ## 1.83.1 - 2026-12-22
 
 - Mark early passes as provisional and withdraw them in live progress if the final check invalidates them.

@@ -143,52 +143,47 @@ async function readCommands(cwd) {
     .map((line) => JSON.parse(line));
 }
 
-test(
-  "one-shot review checks the route before giving one protected OMP process its exact request",
-  SHELL_STUB_OPTIONS,
-  async (t) => {
-    // Arrange
-    const review = await arrangeReviewer(t);
+test("when the route matches, one isolated reviewer receives the exact request", SHELL_STUB_OPTIONS, async (t) => {
+  // Arrange
+  const review = await arrangeReviewer(t);
 
-    // Act
-    const result = await runOneShotReviewer({ ...review, model: `${review.model}:medium` });
+  // Act
+  const result = await runOneShotReviewer({ ...review, model: `${review.model}:medium` });
 
-    // Assert
-    assert.equal(result, undefined, "the child transcript is not a verdict");
-    const launch = JSON.parse(await readFile(join(review.cwd, "launch.json"), "utf8"));
-    assert.equal(launch.request, review.requestPath);
-    assert.equal(launch.coordinator, review.coordinator);
-    assert.equal(launch.owner, review.leaseOwner);
-    assert.equal(launch.checkpoint, undefined);
-    assert.equal(launch.session, undefined);
-    assert.ok(launch.args.includes(`--model=${SELECTOR}:medium`));
-    assert.ok(launch.args.includes(`--verifier-exact-model=${SELECTOR}`));
-    assert.ok(launch.args.includes("--no-session"));
-    assert.ok(launch.args.includes("--tools=bash"));
-    assert.ok(launch.args.includes("--no-prewalk"));
-    assert.ok(
-      !launch.args.some((arg) => /^--(?:advisor|no-tools|no-extensions|auto-approve|approval-mode)(?:=|$)/.test(arg)),
-    );
-    assert.ok(
-      !launch.args.some(
-        (arg) =>
-          arg.includes(review.requestPath) || arg.includes(review.coordinator) || arg.includes(review.leaseOwner),
-      ),
-    );
-    const commands = await readCommands(review.cwd);
-    assert.deepEqual(
-      commands.map((command) => command.type),
-      ["get_state", "set_event_filter", "prompt"],
-    );
-    assert.deepEqual(commands[1].events, []);
-    assert.deepEqual(JSON.parse(commands[2].message.split("\n")[1]), {
-      reviewTarget: review.reviewTarget,
-      taskContext: review.handoff,
-    });
-  },
-);
+  // Assert
+  assert.equal(result, undefined, "the child transcript is not a verdict");
+  const launch = JSON.parse(await readFile(join(review.cwd, "launch.json"), "utf8"));
+  assert.equal(launch.request, review.requestPath);
+  assert.equal(launch.coordinator, review.coordinator);
+  assert.equal(launch.owner, review.leaseOwner);
+  assert.equal(launch.checkpoint, undefined);
+  assert.equal(launch.session, undefined);
+  assert.ok(launch.args.includes(`--model=${SELECTOR}:medium`));
+  assert.ok(launch.args.includes(`--verifier-exact-model=${SELECTOR}`));
+  assert.ok(launch.args.includes("--no-session"));
+  assert.ok(launch.args.includes("--tools=bash"));
+  assert.ok(launch.args.includes("--no-prewalk"));
+  assert.ok(
+    !launch.args.some((arg) => /^--(?:advisor|no-tools|no-extensions|auto-approve|approval-mode)(?:=|$)/.test(arg)),
+  );
+  assert.ok(
+    !launch.args.some(
+      (arg) => arg.includes(review.requestPath) || arg.includes(review.coordinator) || arg.includes(review.leaseOwner),
+    ),
+  );
+  const commands = await readCommands(review.cwd);
+  assert.deepEqual(
+    commands.map((command) => command.type),
+    ["get_state", "set_event_filter", "prompt"],
+  );
+  assert.deepEqual(commands[1].events, []);
+  assert.deepEqual(JSON.parse(commands[2].message.split("\n")[1]), {
+    reviewTarget: review.reviewTarget,
+    taskContext: review.handoff,
+  });
+});
 
-test("one-shot review reports only the matched cumulative session token counters", SHELL_STUB_OPTIONS, async (t) => {
+test("when stats replies overlap, only matching session counters are reported", SHELL_STUB_OPTIONS, async (t) => {
   // Arrange
   const review = await arrangeReviewer(t);
   const usage = [];
@@ -221,7 +216,7 @@ for (const [scenario, statsResponse] of [
     { ...SESSION_STATS, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
   ],
 ]) {
-  test(`one-shot review leaves usage unknown with ${scenario}`, SHELL_STUB_OPTIONS, async (t) => {
+  test(`when session stats return ${scenario}, usage stays unknown`, SHELL_STUB_OPTIONS, async (t) => {
     // Arrange
     const review = await arrangeReviewer(t, { statsResponse });
     const usage = [];
@@ -235,33 +230,29 @@ for (const [scenario, statsResponse] of [
   });
 }
 
-test(
-  "one-shot review leaves usage unknown when the prompt result reports unfinished session work",
-  SHELL_STUB_OPTIONS,
-  async (t) => {
-    // Arrange
-    const review = await arrangeReviewer(t, { sessionSettled: false });
-    const usage = [];
+test("when the session has unfinished work, the reviewer skips usage collection", SHELL_STUB_OPTIONS, async (t) => {
+  // Arrange
+  const review = await arrangeReviewer(t, { sessionSettled: false });
+  const usage = [];
 
-    // Act
-    const result = await runOneShotReviewer({ ...review, onUsage: (counts) => usage.push(counts) });
+  // Act
+  const result = await runOneShotReviewer({ ...review, onUsage: (counts) => usage.push(counts) });
 
-    // Assert
-    assert.equal(result, undefined);
-    assert.deepEqual(usage, []);
-    assert.equal((await readCommands(review.cwd)).at(-1).type, "prompt");
-  },
-);
+  // Assert
+  assert.equal(result, undefined);
+  assert.deepEqual(usage, []);
+  assert.equal((await readCommands(review.cwd)).at(-1).type, "prompt");
+});
 
 test(
-  "one-shot review reports a dispatch error when optional stats prevent a clean OMP exit",
+  "when optional stats prevent a clean exit, the reviewer reports a dispatch error",
   SHELL_STUB_OPTIONS,
   async (t) => {
     // Arrange
     const review = await arrangeReviewer(t, { statsResponse: "unresponsive" });
     const usage = [];
 
-    // Act and assert
+    // Act and Assert
     await assert.rejects(
       runOneShotReviewer({ ...review, onUsage: (counts) => usage.push(counts) }),
       /^Error: One-shot verifier did not exit after requesting optional session stats$/,
@@ -271,17 +262,19 @@ test(
   },
 );
 
-test("one-shot review completes when the optional usage observer rejects", SHELL_STUB_OPTIONS, async (t) => {
+test("when the usage observer rejects, the review still completes", SHELL_STUB_OPTIONS, async (t) => {
   // Arrange
   const review = await arrangeReviewer(t);
 
-  // Act and assert
+  // Act
   const result = await runOneShotReviewer({
     ...review,
     onUsage: async () => {
       throw new Error("Observer failed");
     },
   });
+
+  // Assert
   assert.equal(result, undefined);
 });
 
@@ -289,21 +282,25 @@ for (const resolved of [
   { ...RESOLVED_MODEL, id: "organization/review-model.v2-newer" },
   { ...RESOLVED_MODEL, provider: "another-provider" },
 ]) {
-  test(`one-shot review supplies no evidence to ${resolved.provider}/${resolved.id}`, SHELL_STUB_OPTIONS, async (t) => {
-    // Arrange
-    const review = await arrangeReviewer(t, { resolved });
+  test(
+    `when OMP resolves ${resolved.provider}/${resolved.id}, the reviewer withholds evidence`,
+    SHELL_STUB_OPTIONS,
+    async (t) => {
+      // Arrange
+      const review = await arrangeReviewer(t, { resolved });
 
-    // Act and assert
-    await assert.rejects(
-      runOneShotReviewer(review),
-      /^Error: One-shot verifier could not confirm the exact selected provider\/model$/,
-    );
-    assert.deepEqual(await readCommands(review.cwd), [{ type: "get_state" }]);
-  });
+      // Act and Assert
+      await assert.rejects(
+        runOneShotReviewer(review),
+        /^Error: One-shot verifier could not confirm the exact selected provider\/model$/,
+      );
+      assert.deepEqual(await readCommands(review.cwd), [{ type: "get_state" }]);
+    },
+  );
 }
 
 test(
-  "one-shot review pins OMP's existing effective effort instead of running the automatic classifier",
+  "when effort is automatic, the reviewer pins the effective level before prompting",
   SHELL_STUB_OPTIONS,
   async (t) => {
     // Arrange
@@ -324,13 +321,13 @@ test(
 );
 
 test(
-  "one-shot review refuses a model whose effective effort differs from the caller's explicit effort",
+  "when effective effort differs from the requested level, the reviewer refuses dispatch",
   SHELL_STUB_OPTIONS,
   async (t) => {
     // Arrange
     const review = await arrangeReviewer(t, { configuredThinkingLevel: "medium" });
 
-    // Act and assert
+    // Act and Assert
     await assert.rejects(
       runOneShotReviewer({ ...review, model: `${review.model}:high` }),
       /^Error: One-shot verifier could not confirm the exact selected effort$/,
@@ -339,28 +336,24 @@ test(
   },
 );
 
-test(
-  "one-shot review refuses a session with writable extension tools in its active roster",
-  SHELL_STUB_OPTIONS,
-  async (t) => {
-    // Arrange
-    const review = await arrangeReviewer(t, { tools: ["bash", "extension-write"] });
+test("when a writable extension tool is active, the reviewer refuses dispatch", SHELL_STUB_OPTIONS, async (t) => {
+  // Arrange
+  const review = await arrangeReviewer(t, { tools: ["bash", "extension-write"] });
 
-    // Act and assert
-    await assert.rejects(
-      runOneShotReviewer(review),
-      /^Error: One-shot verifier could not confirm an idle Bash-only session$/,
-    );
-    assert.deepEqual(await readCommands(review.cwd), [{ type: "get_state" }]);
-  },
-);
+  // Act and Assert
+  await assert.rejects(
+    runOneShotReviewer(review),
+    /^Error: One-shot verifier could not confirm an idle Bash-only session$/,
+  );
+  assert.deepEqual(await readCommands(review.cwd), [{ type: "get_state" }]);
+});
 
-test("one-shot review reports usage but discards content from a failed OMP prompt", SHELL_STUB_OPTIONS, async (t) => {
+test("when the prompt fails, the reviewer reports usage without private content", SHELL_STUB_OPTIONS, async (t) => {
   // Arrange
   const review = await arrangeReviewer(t, { status: "error" });
   const usage = [];
 
-  // Act and assert
+  // Act and Assert
   await assert.rejects(
     runOneShotReviewer({ ...review, onUsage: (counts) => usage.push(counts) }),
     /^Error: One-shot verifier prompt did not complete$/,
@@ -370,14 +363,14 @@ test("one-shot review reports usage but discards content from a failed OMP promp
 });
 
 test(
-  "one-shot review does not collect usage when OMP rejects the prompt before a result frame",
+  "when OMP rejects the prompt before a result, the reviewer skips usage collection",
   SHELL_STUB_OPTIONS,
   async (t) => {
     // Arrange
     const review = await arrangeReviewer(t, { promptAccepted: false });
     const usage = [];
 
-    // Act and assert
+    // Act and Assert
     await assert.rejects(
       runOneShotReviewer({ ...review, onUsage: (counts) => usage.push(counts) }),
       /^Error: One-shot verifier prompt did not complete$/,
@@ -388,14 +381,14 @@ test(
 );
 
 test(
-  "one-shot review treats exit failure after a completed turn as infrastructure failure",
+  "when OMP exits unsuccessfully after a completed turn, the reviewer reports the exit code and usage",
   SHELL_STUB_OPTIONS,
   async (t) => {
     // Arrange
     const review = await arrangeReviewer(t, { exitCode: 7 });
     const usage = [];
 
-    // Act and assert
+    // Act and Assert
     await assert.rejects(
       runOneShotReviewer({ ...review, onUsage: (counts) => usage.push(counts) }),
       /^Error: One-shot verifier exited with status 7$/,
