@@ -80,7 +80,7 @@ const commandUsage = createVerifierCommandUsage(SUBCOMMANDS.map((command) => com
 const execute = promisify(execFile);
 const bundledCli = fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
 
-async function executeRuntimeCommand(agentDir, cwd, args, packageDirectory, onProgress) {
+async function executeRuntimeCommand(agentDir, cwd, args, packageDirectory, controls) {
   const entry = packageDirectory ? bundledCli : runtimePaths(agentDir).launcher;
   const isRun = args[0] === "run";
   const collection = isRun && (await isCollectionRun(cwd, args.slice(1)));
@@ -90,13 +90,13 @@ async function executeRuntimeCommand(agentDir, cwd, args, packageDirectory, onPr
     ...(isRun && { OMP_VERIFIER_NATIVE_REPORT: "1" }),
     ...(packageDirectory && { OMP_VERIFIER_PACKAGE_DIRECTORY: packageDirectory }),
   };
-  if (collection) return executeCollection([entry, ...args], cwd, env, onProgress);
+  if (collection) return executeCollection([entry, ...args], cwd, env, controls);
   return execute("node", [entry, ...args], { cwd, env, timeout: 600_000, maxBuffer: 1_000_000 });
 }
 
-async function runtimeCommand(agentDir, cwd, args, packageDirectory, onProgress) {
+async function runtimeCommand(agentDir, cwd, args, packageDirectory, controls) {
   try {
-    const { stdout } = await executeRuntimeCommand(agentDir, cwd, args, packageDirectory, onProgress);
+    const { stdout } = await executeRuntimeCommand(agentDir, cwd, args, packageDirectory, controls);
     return { output: stdout.trimEnd(), level: "info", hasResult: true };
   } catch (error) {
     if (args[0] === "run" && ["SIGINT", "SIGTERM"].includes(error.signal)) {
@@ -158,7 +158,7 @@ function verificationReport(output, args) {
   return "No verification checks applied. No verdict was recorded.";
 }
 
-async function runVerification(input, cwd, agentDir, ctx, pi) {
+async function runVerification(input, cwd, agentDir, ctx, pi, signal) {
   let args;
   try {
     args = splitSlashRunArguments(input);
@@ -180,10 +180,15 @@ async function runVerification(input, cwd, agentDir, ctx, pi) {
 
   let result;
   try {
-    result = await runtimeCommand(agentDir, cwd, ["run", ...args], ctx.verificationPackageDirectory, showProgress);
+    result = await runtimeCommand(agentDir, cwd, ["run", ...args], ctx.verificationPackageDirectory, {
+      onProgress: showProgress,
+      signal,
+    });
   } finally {
     if (widgetVisible) showProgress([]);
   }
+  if (signal.aborted) return;
+
   // Help, inline review pages and older pinned runtimes return plain text.
   if (result.hasResult && result.output.startsWith("{")) {
     const { text, styles } = JSON.parse(result.output);
@@ -369,6 +374,13 @@ export default async function verifierPlugin(pi) {
   const profileDir = pi.pi.getAgentDir();
   await installGlobalVerifier({ agentDir: profileDir });
   const expand = registerAutomaticBudget(pi, profileDir);
+  let session = new AbortController();
+  for (const event of ["session_switch", "session_clear", "session_branch", "session_tree", "session_shutdown"]) {
+    pi.on(event, () => {
+      session.abort();
+      session = new AbortController();
+    });
+  }
 
   const commandUsageSyntax = `/verifier [${SUBCOMMANDS.filter((command) => !command.advanced)
     .map((command) => command.name)
@@ -387,7 +399,7 @@ export default async function verifierPlugin(pi) {
       }
 
       if (action === "run") {
-        return runVerification(actionArguments, cwd, agentDir, ctx, pi);
+        return runVerification(actionArguments, cwd, agentDir, ctx, pi, session.signal);
       }
 
       const rest = actionArguments.trim().split(/\s+/).filter(Boolean);

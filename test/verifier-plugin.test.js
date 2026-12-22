@@ -607,7 +607,7 @@ await test("when widget traffic exceeds 16 MiB, the final repository report stil
     join(agentDir, "verifier", "omp-verifier.mjs"),
     `
     import { once } from "node:events";
-    const line = "omp-verifier-progress " + JSON.stringify(["x".repeat(4096)]) + "\\n";
+    const line = "omp-verifier-progress " + JSON.stringify({lines: ["x".repeat(4096)], advanced: true}) + "\\n";
     for (let i = 0; i < 4096; i++) {
       if (!process.stderr.write(line)) await once(process.stderr, "drain");
     }
@@ -635,6 +635,47 @@ await test("when widget traffic exceeds 16 MiB, the final repository report stil
   assert.equal(received, 16 * 1024 * 1024);
   assert.equal(registrations.messages.at(-1).message.content, "Repository complete");
 });
+
+await test(
+  "when the session switches during a collection, the child exits and the widget clears",
+  { timeout: 15000 },
+  async (t) => {
+    // Arrange
+    const agentDir = await mkdtemp(join(tmpdir(), "verifier-switch-"));
+    t.after(() => rm(agentDir, { recursive: true, force: true }));
+    await mkdir(join(agentDir, "verifier"));
+    await writeFile(
+      join(agentDir, "verifier", "omp-verifier.mjs"),
+      `
+    setInterval(() => {}, 1000);
+    console.error("omp-verifier-progress " + JSON.stringify({lines: [String(process.pid)], advanced: true}));
+  `,
+    );
+    const widgets = [];
+    const notices = registrations.notices.length;
+
+    // Act
+    await verifier.handler("run --repo", {
+      ...ctx,
+      agentDir,
+      cwd: scopedCheckout,
+      hasUI: true,
+      mode: "tui",
+      ui: {
+        ...ctx.ui,
+        setWidget: (_, lines) => {
+          widgets.push(lines);
+          if (lines) registrations.events.get("session_switch")();
+        },
+      },
+    });
+
+    // Assert
+    assert.throws(() => process.kill(Number(widgets[0][0]), 0), { code: "ESRCH" });
+    assert.equal(widgets.at(-1), undefined);
+    assert.equal(registrations.notices.length, notices);
+  },
+);
 
 await test("when slash run receives a positional check ID, it asks for --rule", async () => {
   // Arrange

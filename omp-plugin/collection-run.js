@@ -73,8 +73,7 @@ async function finalizeInventory(plan, selection, results) {
   }
   return results.map((result) => {
     if (result.status === "BLOCKED") return result;
-    const { id, collection, reviewRequest } = result;
-    return { ...obsoleteVerificationResult(id), collection, reviewRequest };
+    return { ...obsoleteVerificationResult(result.id), collection: result.collection };
   });
 }
 
