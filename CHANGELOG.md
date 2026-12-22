@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.83.0 - 2026-12-22
+
+- Run up to two independent on-demand model reviews together. Follow evidence delivery and individual results with `automatic --progress`; inspect the last coordinator operation with `diagnostics`.
+
 ## 1.82.0 - 2026-12-22
 
 - Let commit, PR and single-file reviewers locate tracked paths and text with `review --find-support` and read the relevant pinned lines without adding finding targets.

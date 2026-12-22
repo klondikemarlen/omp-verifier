@@ -54,7 +54,7 @@ The old advisor and daily model cap are gone. [File-by-file repository audits](h
 
 ---
 
-## Full feature spec — Verifier 1.82.0
+## Full feature spec — Verifier 1.83.0
 
 This inventory describes what exists, not what should change. Each bold ID identifies a separate feature decision. When proposing a change, cite the ID and optionally annotate it with **keep**, **change**, **delete**, or **move**. Annotations do not change runtime settings.
 
@@ -115,7 +115,7 @@ Example: `Change A2 — run after commits instead of edits. Delete U5 — I don'
 - **U6 · Human report.** `/verifier run` and interactive `run --reporter text` show color-coded checks, evidence and totals. Piped text stays plain. Use JSON for runtime generation IDs and digests. A lone pending model request can open its first evidence page instead.
 - **U7 · Machine report.** CLI JSON by default or `--reporter json`. Preserve check IDs, scope, evidence and next actions for automation.
 - **U8 · Failure filter.** `--failures-only` omits successes but retains failures, blockers, pending and superseded results where supported.
-- **U9 · Progressive CLI output.** `automatic --progress` sends transitions and provisional findings to stderr, including through a pipe. With `--model`, see the active rule, waiting count, elapsed time and individual results. Interactive terminals show progress by default.
+- **U9 · Progressive CLI output.** `automatic --progress` sends transitions and provisional findings to stderr, including through a pipe. With `--model`, follow up to two concurrent reviews, page delivery, queue size, elapsed time and individual results. Interactive terminals show progress by default.
 - **U10 · Verdicts.** PASS means the check succeeded, FAIL means a demonstrated violation, BLOCKED means missing evidence or a failed prerequisite.
 - **U11 · Non-verdict states.** PENDING awaits assessment; SUPERSEDED means obsolete; SUPPRESSED means skipped; N/A means inapplicable. None is approval.
 - **U12 · Exit codes.** Invocation errors use 2; final failures, blockers and invalidated executable results use 1. Exit 0 can mean successful preparation or retrieval, not just PASS.
