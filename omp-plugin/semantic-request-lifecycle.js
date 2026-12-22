@@ -18,7 +18,8 @@ import { captureSemanticContinuation } from "#root/omp-plugin/semantic-continuat
 import { continuationReviewPayload } from "#root/omp-plugin/semantic-continuation-review.js";
 import { retainReviewPredecessor } from "#root/omp-plugin/semantic-review-diagnostics.js";
 import { paginateSemanticReview } from "#root/omp-plugin/semantic-review-pages.js";
-import { MissingSemanticRequestState } from "#root/omp-plugin/semantic-request-errors.js";
+import { MissingSemanticRequestState, requestBlock } from "#root/omp-plugin/semantic-request-errors.js";
+import { obsoleteVerificationResult } from "#root/omp-plugin/verification-freshness.js";
 import {
   GENERATION,
   loadRequestForOperation,
@@ -26,6 +27,7 @@ import {
   readCurrentState,
   readHistoricalRequest,
   readStoredRequest,
+  selectedRequestPath,
   withCheckLock,
 } from "#root/omp-plugin/semantic-request-store.js";
 
@@ -416,12 +418,25 @@ async function reconcileAutomaticScope(target, current, { explicitSupport, exact
 }
 
 // Only an exact, current request with fresh evidence can remain pending.
-export async function confirmSemanticRequest({ cwd, requestPath }) {
-  const target = await loadRequestForOperation({ cwd, requestPath });
-  return withCheckLock(target.cacheDirectory, target.stateKey, async () => {
-    const { result } = await reconcileRequest(target, { exact: true });
-    return result ?? { id: target.checkId, status: "PENDING" };
-  });
+export async function confirmRepositoryReview(cwd, review) {
+  const { id, status, evaluation, reviewRequest, scope } = review;
+  const pending = status === "PENDING" && reviewRequest;
+  const settled = evaluation?.mode === "agentic" && (status === "PASS" || status === "FAIL");
+  if (!pending && !settled) return review;
+
+  try {
+    const requestPath = pending
+      ? reviewRequest.path
+      : await selectedRequestPath(cwd, id, evaluation.requestId, scope.changedPaths[0]);
+    const target = await loadRequestForOperation({ cwd, requestPath });
+    return await withCheckLock(target.cacheDirectory, target.stateKey, async () => {
+      const { result } = await reconcileRequest(target, { exact: true });
+      if (!result) return pending ? review : obsoleteVerificationResult(id);
+      return result.status === status ? review : result;
+    });
+  } catch (error) {
+    return requestBlock(id, error);
+  }
 }
 
 export async function reconcileRequest(

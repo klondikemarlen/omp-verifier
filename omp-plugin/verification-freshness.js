@@ -70,7 +70,12 @@ export async function revalidateVerificationResult(result) {
   } catch {
     // A checkout or source that cannot be observed no longer proves freshness.
   }
-  return obsoleteVerificationResult(result.id);
+  const obsolete = obsoleteVerificationResult(result.id);
+  if (result.collection) {
+    obsolete.collection = result.collection;
+    obsolete.scope = result.scope;
+  }
+  return obsolete;
 }
 
 export async function revalidateVerificationResults(results) {

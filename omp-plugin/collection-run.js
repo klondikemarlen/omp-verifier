@@ -3,9 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { collectionPlan } from "#root/omp-plugin/collection-plan.js";
 import { assessSemanticRequest } from "#root/omp-plugin/manual-assessment.js";
 import { verificationCancellationSignal } from "#root/omp-plugin/run-timings.js";
-import { confirmSemanticRequest } from "#root/omp-plugin/semantic-request-lifecycle.js";
-import { requestBlock } from "#root/omp-plugin/semantic-request-errors.js";
-import { selectedRequestPath } from "#root/omp-plugin/semantic-request-store.js";
+import { confirmRepositoryReview } from "#root/omp-plugin/semantic-request-lifecycle.js";
 import { obsoleteVerificationResult } from "#root/omp-plugin/verification-freshness.js";
 import { runCollectionUnit } from "#root/omp-plugin/verifications.js";
 
@@ -42,19 +40,8 @@ async function checkUnit(unit, cwd, options) {
 async function confirmReviews(results, cwd) {
   for (const [index, result] of results.entries()) {
     verificationCancellationSignal()?.throwIfAborted();
-    const { id, collection, reviewRequest, evaluation } = result;
-    try {
-      if (result.status === "SUPERSEDED") continue;
-      if (!reviewRequest && !(evaluation?.mode === "agentic" && ["PASS", "FAIL"].includes(result.status))) continue;
-      const requestPath =
-        reviewRequest?.path ?? (await selectedRequestPath(cwd, id, evaluation.requestId, collection.paths[0]));
-      const current = await confirmSemanticRequest({ cwd, requestPath });
-      if (current.status !== result.status) {
-        results[index] = { ...(current.status === "PENDING" ? obsoleteVerificationResult(id) : current), collection };
-      }
-    } catch (error) {
-      results[index] = { ...requestBlock(id, error), collection };
-    }
+    const current = await confirmRepositoryReview(cwd, result);
+    if (current !== result) results[index] = { ...current, collection: result.collection };
   }
 }
 
