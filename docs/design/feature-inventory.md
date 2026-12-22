@@ -10,6 +10,8 @@ verifier run latest                  # Ignore drafts and check HEAD
 verifier run 0544a39                 # Example: check this commit if present locally
 verifier run test/request-selection.test.js
 verifier run --rule=marlens-rules:test-alignment test/request-selection.test.js
+verifier run test/ --rule=marlens-rules:test-alignment
+verifier run --repo --rule=marlens-rules:final-newlines
 ```
 
 ```text
@@ -50,11 +52,11 @@ Verifier supplies the runner and project tools. [MSSRT](https://github.com/klond
 - **Setup:** `status`, `checks`, `demo` and `status --usage` show configuration, installed rules, sample output and usage counts. OMP owns plugin install and uninstall.
 - **Advanced:** Preserve active reviews across upgrades, hand off a checkout or verify declared resource cleanup.
 
-The old advisor and daily model cap are gone. [File-by-file repository audits](https://github.com/klondikemarlen/omp-verifier/issues/538) are proposed, not shipped.
+The old advisor and daily model cap are gone.
 
 ---
 
-## Full feature spec — Verifier 1.83.1
+## Full feature spec — Verifier 1.84.0
 
 This inventory describes what exists, not what should change. Each bold ID identifies a separate feature decision. When proposing a change, cite the ID and optionally annotate it with **keep**, **change**, **delete**, or **move**. Annotations do not change runtime settings.
 
@@ -74,6 +76,9 @@ Example: `Change A2 — run after commits instead of edits. Delete U5 — I don'
 - **R7 · All applicable rules.** With no rule named, match installed checks to the target, tier and project policy. This isn't an audit of every file.
 - **R8 · One rule.** `run --rule=verifier:project-format README.md` narrows selection. A missing rule is blocked; a rule that doesn't apply isn't a pass.
 - **R10 · Shared entrypoints.** `verifier` and `omp-verifier` are CLI names. `/verifier run` delegates to the same command. The installed Node launcher works without either name on PATH. Maintenance menus differ.
+- **R11 · Repository.** `run --repo` checks tracked working files, scripts first. Use `--rule` to work through one standard at a time. This isn't approval of a commit or PR.
+- **R12 · Directory.** `run test/` selects tracked files recursively. A repository-only rule cannot be narrowed to a directory.
+- **R13 · Collection progress.** Follow the current rule and file in OMP or an interactive terminal. Rerun to reuse matching work. Each file review has a separate request; `--model` can start many reviews.
 
 ### A — Automatic feedback
 
@@ -171,6 +176,7 @@ These are **provider decisions**, not built-in Verifier policies. IDs below omit
 - **S8 · Project requirements.** Require a rule on bounded paths even without a provider trigger. Missing required providers block. Automatic edit feedback doesn't settle requirements.
 - **S9 · Project suppressions.** Skip a named rule for bounded paths with a reason. Keep the skip visible and still check other applicable paths.
 - **S10 · Reference guides.** Designate project manuals for selective consultation without loading every guide into every review.
+- **S13 · Repository scope.** Providers can declare one file, a set of files, the repository or a required comparison. Passing a file check doesn't establish a cross-file result.
 
 ### D — Delivery review
 

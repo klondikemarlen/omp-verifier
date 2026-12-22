@@ -159,6 +159,15 @@ Captures and reports are retained locally in the active OMP profile under `verif
 
 For PR tip and final review, an executable must declare `"executionScope": "changed-lines"`. It promises to check only the ranges delivered in `OMP_VERIFIER_PR_SCOPE` (also when invoking subprocesses), not to check entire files and filter diagnostics afterward. `lineRanges` are head-side lines; `removedLineRanges` are comparison-side lines. Both use inclusive, one-based coordinates. Use `comparisonCommit`, `headCommit` and `renames` to locate the two sources. A file-only or undeclared executable is suppressed if optional and blocked if required. Neither is a pass. These are contracts for trusted providers, not an operating-system sandbox. A local `run` against a commit also accepts `"changed-files"` for checks such as formatting and lint.
 
+For `run --repo` and directory runs, optional `repositoryScope` describes the unit of execution independently of commit `executionScope`:
+
+- `file`: one tracked working file at a time. Model rules default to this; supporting evidence does not expand the finding target.
+- `files`: one executable invocation with matching paths in `OMP_VERIFIER_CHANGED_PATHS`. This is the default for scripts with path triggers or `changed-files` scope. The provider owns actual inspection. An oversized selection blocks rather than silently splitting it.
+- `repository`: run the script once at the root without a path filter. This is the default for scripts without triggers or execution scope. Use `--repo`, not a directory. Path suppressions cannot narrow a repository-only check.
+- `diff`: requires a comparison. This is the default for `changed-lines` scripts. Unsupported comparisons are skipped when optional and blocked when named or required.
+
+Declare `diff` for a rubric that needs a before/after comparison. Multi-file and repository model judgments are not inferred from file passes. Collection results include `collection.target`, `tracked`, `unit` and `paths`. A provider's `N/A` remains visible for coverage. Pending rows carry a compact request path and ID; use `review` for the evidence. Interactive collection output defaults to text; explicit reporter choices take precedence.
+
 An installed plugin package may declare:
 
 ```json
@@ -193,7 +202,7 @@ An entry without `mode` is a package-relative `.mjs` module. The verifier execut
 
 “All checks” means all valid checks explicitly declared by installed plugin manifests. It does not mean scanning remote repositories, guessing from tool names, or running package-maintainer `scripts/verify-*.mjs` files. Verification entries are trusted installed code, not a sandbox; the verifier accepts no model-supplied command or executable path.
 
-Use `/verifier checks` to list installed checks. Select a target and optionally one exact rule ID with `/verifier run [latest|<commit-hash>|<file>] [--rule=<provider:id>]`. The CLI uses the same arguments with `omp-verifier run`. For example:
+Use `/verifier checks` to list installed checks. Select a target and optionally one exact rule ID with `/verifier run [latest|<commit-hash>|<file>|<directory>|--repo] [--rule=<provider:id>]`. The CLI uses the same arguments with `omp-verifier run`. For example:
 
 ```text
 /verifier run latest
