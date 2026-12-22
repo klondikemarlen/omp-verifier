@@ -4,7 +4,7 @@ import { addReportingOptions, parseLintBudget, parseWholeNumber } from "#root/bi
 import { writeFinalResults, writeJson, writeResults } from "#root/bin/cli-output.js";
 import { collectionProgress } from "#root/bin/collection-progress.js";
 import { collectionPlan } from "#root/omp-plugin/collection-plan.js";
-import { announceCollection } from "#root/omp-plugin/collection-transport.js";
+import { announceCollection, collectionObserver } from "#root/omp-plugin/collection-transport.js";
 import { runCollection } from "#root/omp-plugin/collection-run.js";
 import { addAssessmentOptions, reportSelectedChecks } from "#root/bin/one-shot-assessment.js";
 import { formatRunTimings, formatVerificationInventory } from "#root/omp-plugin/reporters.js";
@@ -244,7 +244,7 @@ async function runChecks(selectors, options, command) {
     const reporter = interactive ? "text" : options.reporter;
     const labels = new Map(plan.units.map(({ check }) => [check.id, check.label]));
     const collection = { target: plan.target, tracked: plan.tracked };
-    const progress = reporter === "text" ? collectionProgress() : undefined;
+    const progress = collectionObserver(reporter === "text" ? collectionProgress() : undefined);
     const results = await runRestartableCommand(
       "run",
       { ...selection, model: options.model, maxSourceBytes },
