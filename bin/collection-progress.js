@@ -49,15 +49,15 @@ export function collectionProgress() {
   let total;
   let latestIssue;
 
-  function update() {
+  function update(advanced = true) {
     const seconds = ((performance.now() - started) / 1000).toFixed(1);
     const line = `${completed}/${total} · ${seconds}s · ${active}`;
     if (terminal) {
       terminal.update(line);
     } else if (latestIssue) {
-      publish([heading, workload, line, latestIssue]);
+      publish([heading, workload, line, latestIssue], advanced);
     } else {
-      publish([heading, workload, line]);
+      publish([heading, workload, line], advanced);
     }
   }
 
@@ -71,7 +71,7 @@ export function collectionProgress() {
     started = performance.now();
     terminal?.persist(`${heading}\n${workload}`);
     update();
-    timer = setInterval(update, 1000);
+    timer = setInterval(() => update(false), 1000);
     timer.unref();
   }
 
