@@ -637,7 +637,7 @@ await test("when widget traffic exceeds 16 MiB, the final repository report stil
 });
 
 await test(
-  "when the session switches during a collection, the child exits and the widget clears",
+  "when sessions switch before the child exits, cleanup preserves the new session's progress",
   { timeout: 15000 },
   async (t) => {
     // Arrange
@@ -665,14 +665,17 @@ await test(
         ...ctx.ui,
         setWidget: (_, lines) => {
           widgets.push(lines);
-          if (lines) registrations.events.get("session_switch")();
+          if (lines) {
+            registrations.events.get("session_switch")();
+            widgets.push(["New session progress"]);
+          }
         },
       },
     });
 
     // Assert
     assert.throws(() => process.kill(Number(widgets[0][0]), 0), { code: "ESRCH" });
-    assert.equal(widgets.at(-1), undefined);
+    assert.deepEqual(widgets.slice(1), [undefined, ["New session progress"]]);
     assert.equal(registrations.notices.length, notices);
   },
 );

@@ -164,12 +164,21 @@ async function runVerification(input, cwd, agentDir, ctx, pi, signal) {
   const separator = args.indexOf("--");
   const optionEnd = separator === -1 ? args.length : separator;
   args.splice(optionEnd, 0, "--reporter", "text");
+  if (signal.aborted) return;
   let showProgress;
   let widgetVisible = false;
+  function clearProgress() {
+    if (!widgetVisible) return;
+    widgetVisible = false;
+    ctx.ui.setWidget(RUN_WIDGET, undefined);
+  }
   if (ctx.hasUI && ctx.mode !== "rpc" && ctx.ui.setWidget) {
+    signal.addEventListener("abort", clearProgress, { once: true });
     showProgress = (lines) => {
-      widgetVisible = lines.length > 0;
-      ctx.ui.setWidget(RUN_WIDGET, widgetVisible ? lines : undefined);
+      if (signal.aborted) return;
+      if (!lines.length) return clearProgress();
+      widgetVisible = true;
+      ctx.ui.setWidget(RUN_WIDGET, lines);
     };
   }
 
@@ -180,7 +189,8 @@ async function runVerification(input, cwd, agentDir, ctx, pi, signal) {
       signal,
     });
   } finally {
-    if (widgetVisible) showProgress([]);
+    signal.removeEventListener("abort", clearProgress);
+    clearProgress();
   }
   if (signal.aborted) return;
 
