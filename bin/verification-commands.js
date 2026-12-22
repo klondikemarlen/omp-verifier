@@ -1,7 +1,7 @@
 import { InvalidArgumentError, Option } from "commander";
 
 import { addReportingOptions, parseLintBudget, parseWholeNumber } from "#root/bin/cli-options.js";
-import { writeJson, writeResults } from "#root/bin/cli-output.js";
+import { writeFinalResults, writeJson, writeResults } from "#root/bin/cli-output.js";
 import { collectionProgress } from "#root/bin/collection-progress.js";
 import { collectionPlan } from "#root/omp-plugin/collection-plan.js";
 import { runCollection } from "#root/omp-plugin/collection-run.js";
@@ -250,7 +250,7 @@ async function runChecks(selectors, options, command) {
       options,
       () => runCollection(plan, selection, { ...options, tier, maxSourceBytes }, progress),
     );
-    await writeResults(results, {
+    await writeFinalResults(results, {
       ...options,
       reporter,
       inlineReviewPage: false,

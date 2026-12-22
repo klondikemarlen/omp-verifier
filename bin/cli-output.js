@@ -34,7 +34,11 @@ export function writeJson(value, { pretty = false } = {}) {
   process.stdout.write(`${output}\n`);
 }
 
-export async function writeResults(
+export async function writeResults(results, options) {
+  return writeFinalResults(await revalidateVerificationResults(results), options);
+}
+
+export async function writeFinalResults(
   results,
   {
     reporter = "json",
@@ -46,7 +50,6 @@ export async function writeResults(
     onDemandReport,
   } = {},
 ) {
-  results = await revalidateVerificationResults(results);
   if (process.env.OMP_VERIFIER_GENERATION) {
     const generation = JSON.parse(process.env.OMP_VERIFIER_GENERATION);
     results = results.map((result) => ({
