@@ -1,6 +1,6 @@
 import { styleText, stripVTControlCharacters } from "node:util";
 
-export const COLLECTION_PROGRESS_PREFIX = "omp-verifier-progress ";
+import { collectionRelay } from "#root/omp-plugin/collection-transport.js";
 
 function oneLine(value) {
   return stripVTControlCharacters(value).replace(/\p{Cc}/gu, " ");
@@ -35,11 +35,11 @@ function terminalProgress() {
 }
 
 export function collectionProgress() {
-  const relay = process.env.OMP_VERIFIER_COLLECTION_PROGRESS === "1";
+  const publish = collectionRelay();
   const tty = process.stdout.isTTY && process.stderr.isTTY && process.env.TERM !== "dumb";
-  if (!relay && !tty) return undefined;
+  if (!publish && !tty) return undefined;
 
-  const terminal = tty && !relay ? terminalProgress() : undefined;
+  const terminal = publish ? undefined : terminalProgress();
   let heading;
   let workload;
   let active;
@@ -48,10 +48,6 @@ export function collectionProgress() {
   let completed = 0;
   let total;
   let latestIssue;
-
-  function publish(lines) {
-    process.stderr.write(`${COLLECTION_PROGRESS_PREFIX}${JSON.stringify(lines)}\n`);
-  }
 
   function update() {
     const seconds = ((performance.now() - started) / 1000).toFixed(1);
