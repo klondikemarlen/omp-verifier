@@ -199,6 +199,27 @@ test("when a rule exceeds the tier, only required files bypass the limit", async
   ]);
 });
 
+test("when one match requires a repository check, no other path is reported as skipped by tier", async (t) => {
+  // Arrange
+  const { git, plan, write } = await projectFixture(t, [
+    executable("global", { repositoryScope: "repository", cost: "high" }),
+  ]);
+  await write("required.js");
+  await write("optional.js");
+  await write(
+    ".omp-verifier.json",
+    JSON.stringify({ requirements: [{ id: "publisher:global", path: "required.js" }] }),
+  );
+  git("add", "--", "required.js", "optional.js");
+
+  // Act
+  const { units, results } = await plan({ repo: true, tier: "budget" });
+
+  // Assert
+  assert.deepEqual(plannedUnits(units), [["publisher:global", "repository", ["optional.js", "required.js"], true]]);
+  assert.deepEqual(results, []);
+});
+
 test("when a suppression falls outside the triggers, repository execution still respects it", async (t) => {
   // Arrange
   const { git, plan, write } = await projectFixture(t, [

@@ -98,6 +98,19 @@ function appendRuleUnits(plan, check, { matches, requiredPaths }, options) {
   }
 
   const withinConfiguredTier = withinTier(check, options.tier);
+  if (unit === "repository") {
+    if (withinConfiguredTier || hasRequiredMatch) {
+      plan.units.push({ check, paths: plan.paths, unit, hasRequiredMatch });
+    } else {
+      plan.results.push({
+        id: check.id,
+        status: "SUPPRESSED",
+        summary: `Not run at the ${options.tier} tier`,
+        matches,
+      });
+    }
+    return;
+  }
   const runnablePaths = [];
   const tierSkips = [];
   for (const match of matches) {
@@ -117,9 +130,7 @@ function appendRuleUnits(plan, check, { matches, requiredPaths }, options) {
   }
   if (!runnablePaths.length) return;
 
-  if (unit === "repository") {
-    plan.units.push({ check, paths: plan.paths, unit, hasRequiredMatch });
-  } else if (unit === "file") {
+  if (unit === "file") {
     for (const path of runnablePaths.sort()) {
       plan.units.push({ check, paths: [path], unit, hasRequiredMatch: requiredPaths?.has(path) ?? false });
     }

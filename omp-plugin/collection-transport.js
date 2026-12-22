@@ -12,8 +12,26 @@ export function announceCollection() {
 
 export function collectionRelay() {
   if (process.env.OMP_VERIFIER_COLLECTION_PROGRESS !== "1") return;
-  return (lines, advanced = true) =>
-    process.stderr.write(`${COLLECTION_PROGRESS_PREFIX}${JSON.stringify({ lines, advanced })}\n`);
+  return (lines) => process.stderr.write(`${COLLECTION_PROGRESS_PREFIX}${JSON.stringify({ lines })}\n`);
+}
+
+export function collectionObserver(display) {
+  if (process.env.OMP_VERIFIER_COLLECTION_PROGRESS !== "1") return display;
+  function advance() {
+    process.stderr.write(`${COLLECTION_PROGRESS_PREFIX}{"type":"advance"}\n`);
+  }
+  return {
+    start: (plan) => display?.start(plan),
+    step(unit) {
+      advance();
+      display?.step(unit);
+    },
+    result(result) {
+      advance();
+      display?.result(result);
+    },
+    finish: () => display?.finish(),
+  };
 }
 
 export async function executeNativeRun(args, cwd, env, { onProgress, signal: session }) {
@@ -72,9 +90,12 @@ export async function executeNativeRun(args, cwd, env, { onProgress, signal: ses
       idle = setTimeout(stop, 20 * 60_000);
       return;
     }
+    if (collection && frame?.type === "advance") {
+      idle.refresh();
+      return;
+    }
     const lines = frame?.lines;
     if (!Array.isArray(lines) || !lines.every((value) => typeof value === "string")) return;
-    if (collection && frame.advanced) idle.refresh();
     onProgress?.(lines);
   });
 

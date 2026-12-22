@@ -157,30 +157,31 @@ function createRunSession() {
   const controller = new AbortController();
   // One widget per session. Restore the preceding run if the newest one finishes first.
   const active = [];
+  const visible = () => active.findLast((run) => run.lines);
   return {
     signal: controller.signal,
     end() {
       controller.abort();
-      active.at(-1)?.ui.setWidget(RUN_WIDGET, undefined);
+      visible()?.ui.setWidget(RUN_WIDGET, undefined);
       active.length = 0;
     },
     progress(ctx) {
       if (!ctx.hasUI || ctx.mode === "rpc" || !ctx.ui.setWidget) return;
       const run = { ui: ctx.ui };
+      active.push(run);
       return (lines) => {
         if (controller.signal.aborted) return;
         if (lines.length) {
-          if (!run.lines) active.push(run);
           run.lines = lines;
-          if (active.at(-1) === run) run.ui.setWidget(RUN_WIDGET, lines);
+          if (visible() === run) run.ui.setWidget(RUN_WIDGET, lines);
           return;
         }
 
-        if (!run.lines) return;
-        run.lines = undefined;
         const index = active.indexOf(run);
+        if (index < 0) return;
+        const wasVisible = visible() === run;
         active.splice(index, 1);
-        if (index === active.length) run.ui.setWidget(RUN_WIDGET, active.at(-1)?.lines);
+        if (wasVisible) run.ui.setWidget(RUN_WIDGET, visible()?.lines);
       };
     },
   };
