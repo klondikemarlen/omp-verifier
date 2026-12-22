@@ -55,7 +55,7 @@ async function finalizeInventory(plan, selection, results) {
     results.push({
       id: "verifier:target",
       status: "BLOCKED",
-      summary: "Could not recheck the tracked inventory",
+      summary: "Could not recheck the collection target and rule selection",
       evidence: error.message,
       nextCheck: "Restore access to the checkout and rerun the same command.",
       collection: { target: plan.target, tracked: plan.tracked, unit: "unsupported", paths: [] },
