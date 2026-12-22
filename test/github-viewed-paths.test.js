@@ -40,7 +40,9 @@ async function fixture(t, remote = "git@github.com:Upstream/Project.git") {
   const calls = join(tools, "calls.jsonl");
   await mkdir(tools);
   await writeFile(calls, "");
-  await writeFile(join(tools, "gh"), `#!${process.execPath}
+  await writeFile(
+    join(tools, "gh"),
+    `#!${process.execPath}
 const { execFileSync } = require("node:child_process");
 const { appendFileSync, readFileSync } = require("node:fs");
 const { join } = require("node:path");
@@ -55,7 +57,9 @@ const { fixtureCheckout, fixtureExitCode, fixtureStdout, ...body } = response;
 if (fixtureCheckout) execFileSync("git", ["switch", "--quiet", fixtureCheckout]);
 process.stdout.write(fixtureStdout ?? JSON.stringify(body));
 process.exitCode = fixtureExitCode ?? 0;
-`, { mode: 0o755 });
+`,
+    { mode: 0o755 },
+  );
   process.env.PATH = [tools, PATH].join(delimiter);
   process.env.GH_HOST = "unrelated.invalid";
   process.env.GH_REPO = "unrelated.invalid/other/project";
@@ -115,12 +119,17 @@ function respond(cwd, ...responses) {
 
 async function cliCalls(cwd) {
   const calls = await readFile(join(cwd, "tools", "calls.jsonl"), "utf8");
-  return calls.split("\n").filter(Boolean).map(line => JSON.parse(line));
+  return calls
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
 }
 
-test("returns only exact VIEWED paths after receiving every page for the authenticated viewer", async t => {
+test("when GitHub returns every file page for the authenticated viewer, returns only exact VIEWED paths", async (t) => {
+  // Arrange
   const { cwd, delivery } = await fixture(t);
-  await respond(cwd,
+  await respond(
+    cwd,
     page(delivery, [file("src/naïve File.js"), file("src/unread.js", "UNVIEWED")], {
       changedFiles: 4,
       endCursor: "page-2 {owner} @not-a-file",
@@ -128,14 +137,24 @@ test("returns only exact VIEWED paths after receiving every page for the authent
     page(delivery, [file("src/Dismissed.js", "DISMISSED"), file("src/file name.js")], { changedFiles: 4 }),
   );
 
+  // Act
   const paths = await readViewedPaths(cwd, PR, delivery);
 
+  // Assert
   assert.deepEqual(paths, ["src/naïve File.js", "src/file name.js"]);
   const calls = await cliCalls(cwd);
   assert.equal(calls.length, 2);
   const [first, second] = calls;
   for (const args of calls) {
-    assert.deepEqual(args.slice(0, 7), ["api", "graphql", "--hostname", "github.com", "--method", "POST", "--raw-field"]);
+    assert.deepEqual(args.slice(0, 7), [
+      "api",
+      "graphql",
+      "--hostname",
+      "github.com",
+      "--method",
+      "POST",
+      "--raw-field",
+    ]);
     assert.match(args[7], /^query=query\s/);
   }
   const fields = ["--raw-field", "owner=upstream", "--raw-field", "name=project", "--field", "number=42"];
@@ -143,7 +162,8 @@ test("returns only exact VIEWED paths after receiving every page for the authent
   assert.deepEqual(second.slice(8), [...fields, "--raw-field", "after=page-2 {owner} @not-a-file"]);
 });
 
-test("recognizes a matching live head fork remote and derives the slash-containing base branch", async t => {
+test("when the fetch remote matches the GitHub PR's head fork and the base branch contains a slash, returns viewed paths", async (t) => {
+  // Arrange
   const { cwd, delivery } = await fixture(t, "ssh://git@github.com/fork/project.git");
   delivery.baseRef = "refs/remotes/origin/stack/base";
   git(cwd, "update-ref", delivery.baseRef, delivery.baseCommit);
@@ -151,36 +171,46 @@ test("recognizes a matching live head fork remote and derives the slash-containi
   response.data.repository.pullRequest.baseRefName = "stack/base";
   await respond(cwd, response);
 
+  // Act and Assert
   assert.deepEqual(await readViewedPaths(cwd, PR, delivery), ["src/viewed.js"]);
 });
 
-test("accepts a pinned commit as the base when no branch name can be derived", async t => {
+test("when the local base ref is pinned to the GitHub PR's base commit rather than a branch, returns viewed paths", async (t) => {
+  // Arrange
   const { cwd, delivery } = await fixture(t, "https://github.com/upstream/project");
   delivery.baseRef = delivery.baseCommit;
   const response = page(delivery, [file("src/viewed.js")]);
   response.data.repository.pullRequest.baseRefName = "stack/base";
   await respond(cwd, response);
 
+  // Act and Assert
   assert.deepEqual(await readViewedPaths(cwd, PR, delivery), ["src/viewed.js"]);
 });
 
-test("keeps rename and copy paths reviewable without transferring viewed state across names", async t => {
+test("when viewed files include local rename pairs or GitHub-reported renames and copies, keeps those paths reviewable", async (t) => {
+  // Arrange
   const { cwd, delivery } = await fixture(t);
   delivery.renames = [{ from: "src/old.js", to: "src/new.js" }];
-  await respond(cwd, page(delivery, [
-    file("src/old.js", "VIEWED", "DELETED"),
-    file("src/new.js", "VIEWED", "ADDED"),
-    file("src/host-rename.js", "VIEWED", "RENAMED"),
-    file("src/host-copy.js", "VIEWED", "COPIED"),
-    file("src/safe.js"),
-  ]));
+  await respond(
+    cwd,
+    page(delivery, [
+      file("src/old.js", "VIEWED", "DELETED"),
+      file("src/new.js", "VIEWED", "ADDED"),
+      file("src/host-rename.js", "VIEWED", "RENAMED"),
+      file("src/host-copy.js", "VIEWED", "COPIED"),
+      file("src/safe.js"),
+    ]),
+  );
 
+  // Act and Assert
   assert.deepEqual(await readViewedPaths(cwd, PR, delivery), ["src/safe.js"]);
 });
 
-test("never sends credentials for non-canonical or non-GitHub PR links", async t => {
+test("when a PR link is not a canonical GitHub URL, returns no viewed paths without invoking gh", async (t) => {
+  // Arrange
   const { cwd, delivery } = await fixture(t);
 
+  // Act and Assert
   for (const url of [
     "https://github.example/upstream/project/pull/42",
     "https://github.com.evil.invalid/upstream/project/pull/42",
@@ -197,18 +227,22 @@ test("never sends credentials for non-canonical or non-GitHub PR links", async t
   assert.deepEqual(await cliCalls(cwd), []);
 });
 
-test("does not authenticate or query a checkout without a GitHub fetch URL", async t => {
+test("when only the push URL points to GitHub, returns no viewed paths without invoking gh", async (t) => {
+  // Arrange
   const { cwd, delivery } = await fixture(t, "https://github.com/other@evil.invalid/upstream/project.git");
   git(cwd, "remote", "set-url", "--push", "origin", "git@github.com:upstream/project.git");
 
+  // Act and Assert
   assert.deepEqual(await readViewedPaths(cwd, PR, delivery), []);
   assert.deepEqual(await cliCalls(cwd), []);
 });
 
-test("does not trust an open PR in a checkout unrelated to either its base or head repository", async t => {
+test("when the fetch remote matches neither the base nor the head repository of an open GitHub PR, returns no viewed paths", async (t) => {
+  // Arrange
   const { cwd, delivery } = await fixture(t, "git@github.com:another/project.git");
   await respond(cwd, page(delivery, [file("src/viewed.js")]));
 
+  // Act and Assert
   assert.deepEqual(await readViewedPaths(cwd, PR, delivery), []);
 });
 
@@ -220,99 +254,124 @@ for (const [field, value] of [
   ["baseRefOid", "a".repeat(40)],
   ["headRefOid", "b".repeat(40)],
 ]) {
-  test(`keeps all paths when the live pull request reports ${field}=${value}`, async t => {
+  test(`when the live GitHub PR conflicts with the expected PR at ${field}=${value}, returns no viewed paths`, async (t) => {
+    // Arrange
     const { cwd, delivery } = await fixture(t);
     const response = page(delivery, [file("src/viewed.js")]);
     response.data.repository.pullRequest[field] = value;
     await respond(cwd, response);
 
+    // Act and Assert
     assert.deepEqual(await readViewedPaths(cwd, PR, delivery), []);
   });
 }
 
-test("does not use viewed states when GitHub does not identify the authenticated viewer", async t => {
+test("when GitHub does not identify the authenticated viewer, returns no viewed paths", async (t) => {
+  // Arrange
   const { cwd, delivery } = await fixture(t);
   const response = page(delivery, [file("src/viewed.js")]);
   response.data.viewer = null;
   await respond(cwd, response);
 
+  // Act and Assert
   assert.deepEqual(await readViewedPaths(cwd, PR, delivery), []);
 });
 
-test("discards earlier VIEWED paths when the viewer changes mid-pagination", async t => {
+test("when GitHub reports a different viewer ID on a later file page, discards earlier viewed paths", async (t) => {
+  // Arrange
   const { cwd, delivery } = await fixture(t);
   const first = page(delivery, [file("src/first.js")], { changedFiles: 2, endCursor: "page-2" });
   const second = page(delivery, [file("src/second.js")], { changedFiles: 2 });
   second.data.viewer.id = "viewer-2";
   await respond(cwd, first, second);
 
+  // Act and Assert
   assert.deepEqual(await readViewedPaths(cwd, PR, delivery), []);
 });
 
-test("discards earlier VIEWED paths when PR revisions move mid-pagination", async t => {
+test("when GitHub reports a different PR head commit on a later file page, discards earlier viewed paths", async (t) => {
+  // Arrange
   const { cwd, delivery } = await fixture(t);
-  await respond(cwd,
+  await respond(
+    cwd,
     page(delivery, [file("src/first.js")], { changedFiles: 2, endCursor: "page-2" }),
     page({ ...delivery, headCommit: "b".repeat(40) }, [file("src/second.js")], { changedFiles: 2 }),
   );
 
+  // Act and Assert
   assert.deepEqual(await readViewedPaths(cwd, PR, delivery), []);
 });
 
-test("discards viewed paths if the local checkout moves while GitHub responds", async t => {
+test("when the local checkout moves to another commit while GitHub responds, discards viewed paths", async (t) => {
+  // Arrange
   const { cwd, delivery } = await fixture(t);
   const response = page(delivery, [file("src/viewed.js")]);
   response.fixtureCheckout = "main";
   await respond(cwd, response);
 
+  // Act and Assert
   assert.deepEqual(await readViewedPaths(cwd, PR, delivery), []);
 });
 
-test("does not use a terminal page that accounts for fewer files than GitHub says changed", async t => {
+test("when the final GitHub file page leaves reported changes unaccounted for, returns no viewed paths", async (t) => {
+  // Arrange
   const { cwd, delivery } = await fixture(t);
   await respond(cwd, page(delivery, [file("src/viewed.js")], { changedFiles: 2 }));
 
+  // Act and Assert
   assert.deepEqual(await readViewedPaths(cwd, PR, delivery), []);
 });
 
-test("does not use a capped file connection even if all of its nodes were returned", async t => {
+test("when GitHub returns every file node but the connection count is below the PR's changed-file count, returns no viewed paths", async (t) => {
+  // Arrange
   const { cwd, delivery } = await fixture(t);
   const response = page(delivery, [file("src/viewed.js")]);
   response.data.repository.pullRequest.changedFiles = 2;
   await respond(cwd, response);
 
+  // Act and Assert
   assert.deepEqual(await readViewedPaths(cwd, PR, delivery), []);
 });
 
-test("duplicate paths do not count toward pagination completeness", async t => {
+test("when duplicate paths leave fewer unique files than GitHub reports changed, returns no viewed paths", async (t) => {
+  // Arrange
   const { cwd, delivery } = await fixture(t);
-  await respond(cwd,
+  await respond(
+    cwd,
     page(delivery, [file("src/duplicate.js")], { changedFiles: 2, endCursor: "page-2" }),
     page(delivery, [file("src/duplicate.js")], { changedFiles: 2 }),
   );
 
+  // Act and Assert
   assert.deepEqual(await readViewedPaths(cwd, PR, delivery), []);
 });
 
-test("repeated cursors stop pagination without trusting any previous pages", async t => {
+test("when GitHub repeats a file pagination cursor, stops requesting pages and discards viewed paths", async (t) => {
+  // Arrange
   const { cwd, delivery } = await fixture(t);
-  await respond(cwd,
+  await respond(
+    cwd,
     page(delivery, [file("src/first.js")], { changedFiles: 3, endCursor: "page-2" }),
     page(delivery, [file("src/second.js")], { changedFiles: 3, endCursor: "page-2" }),
   );
 
+  // Act and Assert
   assert.deepEqual(await readViewedPaths(cwd, PR, delivery), []);
   assert.equal((await cliCalls(cwd)).length, 2);
 });
 
-test("bounds pagination even when GitHub keeps returning new cursors and files", async t => {
+test("when GitHub still returns new cursors and files at page 30, stops pagination and discards viewed paths", async (t) => {
+  // Arrange
   const { cwd, delivery } = await fixture(t);
-  const pages = Array.from({ length: 31 }, (_, index) => page(delivery, [file(`src/page-${index}.js`)], {
-    changedFiles: 31,
-    endCursor: `cursor-${index}`,
-  }));
+  const pages = Array.from({ length: 31 }, (_, index) =>
+    page(delivery, [file(`src/page-${index}.js`)], {
+      changedFiles: 31,
+      endCursor: `cursor-${index}`,
+    }),
+  );
   await respond(cwd, ...pages);
 
+  // Act and Assert
   assert.deepEqual(await readViewedPaths(cwd, PR, delivery), []);
   assert.equal((await cliCalls(cwd)).length, 30);
 });
@@ -322,52 +381,64 @@ for (const [label, malformedNode] of [
   ["unrecognized state", file("src/ambiguous.js", "UNKNOWN")],
   ["null node", null],
 ]) {
-  test(`keeps all paths when the file connection contains a ${label}`, async t => {
+  test(`when GitHub's file connection contains a node with this defect: ${label}, returns no viewed paths`, async (t) => {
+    // Arrange
     const { cwd, delivery } = await fixture(t);
     await respond(cwd, page(delivery, [file("src/viewed.js"), malformedNode]));
 
+    // Act and Assert
     assert.deepEqual(await readViewedPaths(cwd, PR, delivery), []);
   });
 }
 
-test("GraphQL errors invalidate data even when they accompany a complete response", async t => {
+test("when GitHub includes GraphQL errors alongside complete file data, discards viewed paths", async (t) => {
+  // Arrange
   const { cwd, delivery } = await fixture(t);
   const response = page(delivery, [file("src/viewed.js")]);
   response.errors = [{ message: "GraphQL returned partial data" }];
   await respond(cwd, response);
 
+  // Act and Assert
   assert.deepEqual(await readViewedPaths(cwd, PR, delivery), []);
 });
 
-test("an authentication failure cannot yield a viewed snapshot", async t => {
+test("when gh reports an authentication failure, returns no viewed paths", async (t) => {
+  // Arrange
   const { cwd, delivery } = await fixture(t);
   await respond(cwd, { fixtureExitCode: 4, fixtureStdout: "" });
 
+  // Act and Assert
   assert.deepEqual(await readViewedPaths(cwd, PR, delivery), []);
 });
 
-test("a later HTTP error invalidates any paths already read", async t => {
+test("when GitHub rate-limits a later file page request, discards earlier viewed paths", async (t) => {
+  // Arrange
   const { cwd, delivery } = await fixture(t);
-  await respond(cwd,
-    page(delivery, [file("src/first.js")], { changedFiles: 2, endCursor: "page-2" }),
-    { fixtureExitCode: 1, fixtureStdout: '{"message":"API rate limit exceeded"}' },
-  );
+  await respond(cwd, page(delivery, [file("src/first.js")], { changedFiles: 2, endCursor: "page-2" }), {
+    fixtureExitCode: 1,
+    fixtureStdout: '{"message":"API rate limit exceeded"}',
+  });
 
+  // Act and Assert
   assert.deepEqual(await readViewedPaths(cwd, PR, delivery), []);
 });
 
-test("malformed JSON leaves viewed suppression disabled", async t => {
+test("when gh returns malformed JSON for a GitHub file page, returns no viewed paths", async (t) => {
+  // Arrange
   const { cwd, delivery } = await fixture(t);
   await respond(cwd, { fixtureStdout: "{ not JSON" });
 
+  // Act and Assert
   assert.deepEqual(await readViewedPaths(cwd, PR, delivery), []);
 });
 
-test("stops reading GraphQL pages that exceed the response size bound", async t => {
+test("when a GitHub GraphQL file page exceeds the response size limit, returns no viewed paths", async (t) => {
+  // Arrange
   const { cwd, delivery } = await fixture(t);
   const response = page(delivery, [file("src/viewed.js")]);
   response.extensions = { padding: "x".repeat(1_000_000) };
   await respond(cwd, response);
 
+  // Act and Assert
   assert.deepEqual(await readViewedPaths(cwd, PR, delivery), []);
 });

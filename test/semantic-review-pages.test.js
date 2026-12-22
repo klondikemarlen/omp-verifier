@@ -7,7 +7,12 @@ import {
   serializeSemanticReviewResults,
 } from "#root/omp-plugin/semantic-review-pages.js";
 
-function reviewResult({ requestId = "request-123", path = "/tmp/semantic-review.json", sourceContent, startLine = 1 } = {}) {
+function reviewResult({
+  requestId = "request-123",
+  path = "/tmp/semantic-review.json",
+  sourceContent,
+  startLine = 1,
+} = {}) {
   return {
     id: "publisher:alignment",
     status: "PENDING",
@@ -58,11 +63,13 @@ function reviewResult({ requestId = "request-123", path = "/tmp/semantic-review.
         targetedContext: [],
         sourceInventory: {
           complete: true,
-          files: [{
-            path: "src/policy.js",
-            size: Buffer.byteLength(sourceContent),
-            sha256: "a".repeat(64),
-          }],
+          files: [
+            {
+              path: "src/policy.js",
+              size: Buffer.byteLength(sourceContent),
+              sha256: "a".repeat(64),
+            },
+          ],
         },
         siblingInventory: [],
         callerContextPaths: [],
@@ -104,8 +111,11 @@ test("when captured source is serialized for review, original citation coordinat
 
 test("when review evidence spans pages, the projected request is reconstructed without loss", () => {
   // Arrange
-  const sourceLines = Array.from({ length: 500 }, (_, index) =>
-    `export function applyPolicy${index + 1}(event) { return event.enabled && event.type === "policy-${index + 1}"; }`);
+  const sourceLines = Array.from(
+    { length: 500 },
+    (_, index) =>
+      `export function applyPolicy${index + 1}(event) { return event.enabled && event.type === "policy-${index + 1}"; }`,
+  );
   const sourceContent = sourceLines.join("\n");
   const result = reviewResult({ sourceContent, startLine: 31 });
   const expectedView = JSON.parse(serializeSemanticReviewResults([result]));
@@ -113,7 +123,7 @@ test("when review evidence spans pages, the projected request is reconstructed w
 
   // Act
   const pages = collectPages(result);
-  const fragments = pages.map(page => page.content);
+  const fragments = pages.map((page) => page.content);
   const reconstructed = fragments.join("");
   const formatted = pages.map(formatSemanticReviewPage);
 
@@ -123,12 +133,14 @@ test("when review evidence spans pages, the projected request is reconstructed w
   assert.doesNotMatch(formatted[0], /Unchanged test source is omitted/);
   assert.equal(pages[0].startByte, 0);
   assert.equal(pages.at(-1).endByte, pages[0].totalBytes);
-  assert.equal(pages.every((page, index) => page.endByte === pages[index + 1]?.startByte
-    || index === pages.length - 1), true);
-  assert.ok(formatted.every(page => Buffer.byteLength(page, "utf8") <= 24_000));
+  assert.equal(
+    pages.every((page, index) => page.endByte === pages[index + 1]?.startByte || index === pages.length - 1),
+    true,
+  );
+  assert.ok(formatted.every((page) => Buffer.byteLength(page, "utf8") <= 24_000));
 });
 
-test("the ordinary final page distinguishes rationale and citations from an optional PASS next action", () => {
+test("when an ordinary review reaches its final page, the instructions distinguish rationale and citations from an optional PASS next action", () => {
   // Arrange
   const sourceContent = "export const policy = true;\n".repeat(1_000);
   const result = reviewResult({ sourceContent });
@@ -154,8 +166,10 @@ test("the ordinary final page distinguishes rationale and citations from an opti
 
 test("when a prior assessment is attached, compact pages preserve current review authority and omit only the matched changed source", () => {
   // Arrange
-  const sourceContent = Array.from({ length: 1_000 }, (_, index) =>
-    `test("policy ${index} is applied", () => assert.equal(applyPolicy(${index}), true));`).join("\n");
+  const sourceContent = Array.from(
+    { length: 1_000 },
+    (_, index) => `test("policy ${index} is applied", () => assert.equal(applyPolicy(${index}), true));`,
+  ).join("\n");
   const result = reviewResult({ sourceContent, startLine: 31 });
   const request = result.reviewRequest;
   const path = "test/policy.test.js";
@@ -183,7 +197,7 @@ test("when a prior assessment is attached, compact pages preserve current review
 
   // Act
   const compactPages = collectPages(result);
-  const [compactView] = JSON.parse(compactPages.map(page => page.content).join(""));
+  const [compactView] = JSON.parse(compactPages.map((page) => page.content).join(""));
   const [fullView] = JSON.parse(serializeSemanticReviewResults([result]));
   const rendered = formatSemanticReviewPage(compactPages[0]);
 
@@ -265,7 +279,7 @@ test("when the inventory is large, bounded review omits successful integrity met
 
   // Act
   const pages = collectPages(result);
-  const reconstructed = JSON.parse(pages.map(page => page.content).join(""));
+  const reconstructed = JSON.parse(pages.map((page) => page.content).join(""));
   const fullExport = serializeSemanticReviewResults([result], { compact: true });
 
   // Assert
@@ -273,12 +287,12 @@ test("when the inventory is large, bounded review omits successful integrity met
     complete: false,
     omittedFiles: 2,
     note: "Inventory read limit reached.",
-    files: [...capturedFiles.map(file => file.path), unreadableFile, unclassifiedFile, incompleteFile],
+    files: [...capturedFiles.map((file) => file.path), unreadableFile, unclassifiedFile, incompleteFile],
   });
   assert.deepEqual(JSON.parse(fullExport)[0].reviewRequest.context.sourceInventory, sourceInventory);
   assert.equal(result.reviewRequest.context.sourceInventory.files[0].sha256, "f".repeat(64));
   assert.ok(pages[0].totalBytes < Buffer.byteLength(fullExport) / 2);
-  assert.ok(pages.every(page => Buffer.byteLength(formatSemanticReviewPage(page)) <= 24_000));
+  assert.ok(pages.every((page) => Buffer.byteLength(formatSemanticReviewPage(page)) <= 24_000));
 });
 
 test("when a long review line contains multibyte characters, page boundaries preserve UTF-8", () => {
@@ -291,15 +305,18 @@ test("when a long review line contains multibyte characters, page boundaries pre
 
   // Act
   const pages = collectPages(result);
-  const fragments = pages.map(page => page.content);
+  const fragments = pages.map((page) => page.content);
   const reconstructed = fragments.join("");
 
   // Assert
   assert.ok(pages.length > 1);
   assert.equal(reconstructed, expectedJson);
-  assert.equal(Buffer.concat(fragments.map(fragment => Buffer.from(fragment, "utf8"))).toString("utf8"), expectedJson);
-  assert.ok(fragments.every(fragment => !fragment.includes("�")));
-  assert.ok(pages.every(page => Buffer.byteLength(formatSemanticReviewPage(page), "utf8") <= 24_000));
+  assert.equal(
+    Buffer.concat(fragments.map((fragment) => Buffer.from(fragment, "utf8"))).toString("utf8"),
+    expectedJson,
+  );
+  assert.ok(fragments.every((fragment) => !fragment.includes("�")));
+  assert.ok(pages.every((page) => Buffer.byteLength(formatSemanticReviewPage(page), "utf8") <= 24_000));
 });
 
 test("when rendered source exceeds tool column limits, display continuations preserve every character", () => {
@@ -315,7 +332,7 @@ test("when rendered source exceeds tool column limits, display continuations pre
 
   // Assert
   assert.equal(decoded[0].reviewRequest.context.changedCode[0].content[1], sourceContent);
-  assert.ok(rendered.split("\n").every(line => Buffer.byteLength(line) <= 601));
+  assert.ok(rendered.split("\n").every((line) => Buffer.byteLength(line) <= 601));
   assert.ok(Buffer.byteLength(rendered) <= 24_000);
 });
 
@@ -330,13 +347,19 @@ test("when a page index is invalid, review rejects it rather than returning part
   assert.throws(() => buildSemanticReviewPage(result, 1.5), RangeError);
   assert.throws(() => buildSemanticReviewPage(multiPageResult, pageCount), RangeError);
   assert.throws(() => buildSemanticReviewPage({ status: "BLOCKED" }), TypeError);
-  assert.throws(() => buildSemanticReviewPage(reviewResult({
-    path: "x".repeat(25_000),
-    sourceContent: "export const policy = true;",
-  })), RangeError);
+  assert.throws(
+    () =>
+      buildSemanticReviewPage(
+        reviewResult({
+          path: "x".repeat(25_000),
+          sourceContent: "export const policy = true;",
+        }),
+      ),
+    RangeError,
+  );
 });
 
-test("when exact request IDs are enabled, batch page and checkpoint commands use the full UUID without changing receipts", t => {
+test("when exact request IDs are enabled, batch page and checkpoint commands use the full UUID without changing receipts", (t) => {
   // Arrange
   const previousCapability = process.env.OMP_VERIFIER_REQUEST_ID_ARGUMENT;
   t.after(() => {
@@ -372,5 +395,5 @@ test("when exact request IDs are enabled, batch page and checkpoint commands use
   assert.ok(last.includes("batchIndex: 2"));
   assert.match(last, /crossBatchNotes \(at most 4000 characters\)/);
   assert.doesNotMatch(last, /omit nextCheck/);
-  assert.ok([first, last].every(page => Buffer.byteLength(page) <= 24_000));
+  assert.ok([first, last].every((page) => Buffer.byteLength(page) <= 24_000));
 });

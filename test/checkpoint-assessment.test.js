@@ -94,7 +94,7 @@ async function installedCheck(cwd, id) {
   return checks.find((check) => check.id === id);
 }
 
-test("an explicit reviewer can settle a saved checkpoint while other reviewers cannot submit", async (t) => {
+test("when an explicit reviewer takes over a saved checkpoint, only that reviewer can settle it", async (t) => {
   // Arrange
   const cwd = await commitBaseline(t, {
     "plugins/publisher/package.json": JSON.stringify(VALUE_CHECK_MANIFEST),

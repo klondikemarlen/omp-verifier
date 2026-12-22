@@ -49,9 +49,17 @@ async function waitFixture(t) {
     await mkdir(join(cacheDirectory, "states"), { mode: 0o700 });
 
     async function prepare({
-      checkId = CHECK, headCommit = HEAD, reviewScope = "commit", target = TARGET,
-      previous, reason = "initial", createdAt = 1100, captureMs = 42,
-      lastOperationAt, completedAt, status,
+      checkId = CHECK,
+      headCommit = HEAD,
+      reviewScope = "commit",
+      target = TARGET,
+      previous,
+      reason = "initial",
+      createdAt = 1100,
+      captureMs = 42,
+      lastOperationAt,
+      completedAt,
+      status,
     } = {}) {
       const requestId = randomUUID();
       const stored = {
@@ -102,7 +110,12 @@ async function waitFixture(t) {
         startedAt,
         coordinatorMs,
         generation: id,
-        checks: requests.map(({ checkId, requestId }) => ({ id: checkId, requestId, status: "PENDING", durationMs: null })),
+        checks: requests.map(({ checkId, requestId }) => ({
+          id: checkId,
+          requestId,
+          status: "PENDING",
+          durationMs: null,
+        })),
       });
       return runId;
     }
@@ -113,7 +126,7 @@ async function waitFixture(t) {
   return { cwd, agentDirectory, generation };
 }
 
-test("a coordinator invocation with independent checks is shown once, without treating its handles as restarts", async t => {
+test("when one invocation runs independent checks, the report counts it once", async (t) => {
   // Arrange
   const { cwd, generation } = await waitFixture(t);
   const runtime = await generation();
@@ -126,21 +139,33 @@ test("a coordinator invocation with independent checks is shown once, without tr
   const text = formatReviewWait(report);
 
   // Assert
-  assert.deepEqual(report.runs.map(run => [run.id, run.coordinatorMs]), [[runId, 2352]]);
-  assert.deepEqual(report.checks.map(({ checkId, requests }) => [
-    checkId,
-    ...requests.map(request => [request.requestId, request.relationship, request.captureMs, request.lastOperationAt, request.elapsedToAssessmentMs]),
-  ]), [
-    [CHECK, [boundary.requestId, "initial", 42, 5020, null]],
-    ["publisher:readability", [readability.requestId, "initial", 63, 5300, null]],
-  ]);
+  assert.deepEqual(
+    report.runs.map((run) => [run.id, run.coordinatorMs]),
+    [[runId, 2352]],
+  );
+  assert.deepEqual(
+    report.checks.map(({ checkId, requests }) => [
+      checkId,
+      ...requests.map((request) => [
+        request.requestId,
+        request.relationship,
+        request.captureMs,
+        request.lastOperationAt,
+        request.elapsedToAssessmentMs,
+      ]),
+    ]),
+    [
+      [CHECK, [boundary.requestId, "initial", 42, 5020, null]],
+      ["publisher:readability", [readability.requestId, "initial", 63, 5300, null]],
+    ],
+  );
   assert.match(text, /coordinator 2\.352 s/);
   assert.match(text, /last recorded operation 1970-01-01T00:00:05\.300Z; recorded status PENDING/);
   assert.match(text, /Live owner, dispatch, queue and provider waits: unknown/);
   assert.doesNotMatch(text, /renewed from|same handle reused/);
 });
 
-test("run selection joins repeated handles, explicit evidence renewals, and separate initial preparations without combining their clocks", async t => {
+test("when a run includes renewals and separate preparations, the report keeps their clocks distinct", async (t) => {
   // Arrange
   const { cwd, generation } = await waitFixture(t);
   const original = await generation();
@@ -148,8 +173,13 @@ test("run selection joins repeated handles, explicit evidence renewals, and sepa
   const initialRun = await original.run(1000, 2606, initial);
   const repeatedRun = await original.run(4000, 2164, initial);
   const renewed = await original.prepare({
-    previous: initial, reason: "evidence-or-provider-changed", createdAt: 7000, captureMs: 53,
-    completedAt: 145100, lastOperationAt: 145100, status: "PASS",
+    previous: initial,
+    reason: "evidence-or-provider-changed",
+    createdAt: 7000,
+    captureMs: 53,
+    completedAt: 145100,
+    lastOperationAt: 145100,
+    status: "PASS",
   });
   const replacement = await generation();
   const separate = await replacement.prepare({ target: null, createdAt: 160100, captureMs: 61 });
@@ -160,33 +190,69 @@ test("run selection joins repeated handles, explicit evidence renewals, and sepa
   const [check] = report.checks;
 
   // Assert
-  assert.deepEqual(report.runs.map(run => [run.id, run.coordinatorMs]), [
-    [separateRun, 2471], [repeatedRun, 2164], [initialRun, 2606],
-  ]);
-  assert.deepEqual(check.invocations.map(invocation => [invocation.runId, invocation.requestId, invocation.repeated]), [
-    [separateRun, separate.requestId, false], [repeatedRun, initial.requestId, true], [initialRun, initial.requestId, false],
-  ]);
-  assert.deepEqual(check.requests.map(request => [
-    request.requestId, request.previousRequestId, request.reason, request.generation, request.target,
-    request.status, request.captureMs, request.completedAt, request.elapsedToAssessmentMs,
-  ]), [
-    [separate.requestId, null, "initial", replacement.id, null, "PENDING", 61, null, null],
-    [initial.requestId, null, "initial", original.id, TARGET, null, 42, null, null],
-    [renewed.requestId, initial.requestId, "evidence-or-provider-changed", original.id, TARGET, "PASS", 53, 145100, 144000],
-  ]);
+  assert.deepEqual(
+    report.runs.map((run) => [run.id, run.coordinatorMs]),
+    [
+      [separateRun, 2471],
+      [repeatedRun, 2164],
+      [initialRun, 2606],
+    ],
+  );
+  assert.deepEqual(
+    check.invocations.map((invocation) => [invocation.runId, invocation.requestId, invocation.repeated]),
+    [
+      [separateRun, separate.requestId, false],
+      [repeatedRun, initial.requestId, true],
+      [initialRun, initial.requestId, false],
+    ],
+  );
+  assert.deepEqual(
+    check.requests.map((request) => [
+      request.requestId,
+      request.previousRequestId,
+      request.reason,
+      request.generation,
+      request.target,
+      request.status,
+      request.captureMs,
+      request.completedAt,
+      request.elapsedToAssessmentMs,
+    ]),
+    [
+      [separate.requestId, null, "initial", replacement.id, null, "PENDING", 61, null, null],
+      [initial.requestId, null, "initial", original.id, TARGET, null, 42, null, null],
+      [
+        renewed.requestId,
+        initial.requestId,
+        "evidence-or-provider-changed",
+        original.id,
+        TARGET,
+        "PASS",
+        53,
+        145100,
+        144000,
+      ],
+    ],
+  );
   assert.deepEqual(check.boundaries, []);
   assert.doesNotMatch(JSON.stringify(report), /privateSource|not report data/);
 });
 
-test("a later verdict on a different head is boundary evidence, not a match for the original coordinator invocation", async t => {
+test("when a verdict belongs to a later head, the report excludes it from the original invocation", async (t) => {
   // Arrange
   const { cwd, generation } = await waitFixture(t);
   const runtime = await generation();
   const initial = await runtime.prepare();
   const initialRun = await runtime.run(1000, 2300, initial);
   const later = await runtime.prepare({
-    previous: initial, reason: "delivery-scope-changed", headCommit: LATER_HEAD,
-    createdAt: 7000, captureMs: 99, completedAt: 7100, lastOperationAt: 7100, status: "FAIL",
+    previous: initial,
+    reason: "delivery-scope-changed",
+    headCommit: LATER_HEAD,
+    createdAt: 7000,
+    captureMs: 99,
+    completedAt: 7100,
+    lastOperationAt: 7100,
+    status: "FAIL",
   });
   const laterRun = await runtime.run(6900, 2130, later);
 
@@ -195,32 +261,54 @@ test("a later verdict on a different head is boundary evidence, not a match for 
   const newer = await explainReviewWait(cwd, LATER_HEAD);
 
   // Assert
-  assert.deepEqual(historical.runs.map(run => run.id), [initialRun]);
+  assert.deepEqual(
+    historical.runs.map((run) => run.id),
+    [initialRun],
+  );
   const [historicalCheck] = historical.checks;
-  assert.deepEqual(historicalCheck.requests.map(request => [request.requestId, request.status, request.elapsedToAssessmentMs]), [
-    [initial.requestId, null, null],
-  ]);
+  assert.deepEqual(
+    historicalCheck.requests.map((request) => [request.requestId, request.status, request.elapsedToAssessmentMs]),
+    [[initial.requestId, null, null]],
+  );
   const [boundary] = historicalCheck.boundaries;
-  assert.deepEqual([boundary.from.requestId, boundary.to.requestId, boundary.to.headCommit, boundary.reason, boundary.changes], [
-    initial.requestId, later.requestId, LATER_HEAD, "delivery-scope-changed", ["headCommit"],
+  assert.deepEqual(
+    [boundary.from.requestId, boundary.to.requestId, boundary.to.headCommit, boundary.reason, boundary.changes],
+    [initial.requestId, later.requestId, LATER_HEAD, "delivery-scope-changed", ["headCommit"]],
+  );
+  assert.deepEqual(Object.keys(boundary.to).sort(), [
+    "baseCommit",
+    "comparisonCommit",
+    "generation",
+    "headCommit",
+    "requestId",
+    "reviewScope",
+    "target",
   ]);
-  assert.deepEqual(Object.keys(boundary.to).sort(), ["baseCommit", "comparisonCommit", "generation", "headCommit", "requestId", "reviewScope", "target"]);
   assert.doesNotMatch(formatReviewWait(historical), /FAIL|99 ms/);
-  assert.deepEqual(newer.runs.map(run => run.id), [laterRun]);
-  assert.deepEqual(newer.checks[0].requests.map(request => [request.requestId, request.status, request.elapsedToAssessmentMs]), [
-    [later.requestId, "FAIL", 100],
-  ]);
+  assert.deepEqual(
+    newer.runs.map((run) => run.id),
+    [laterRun],
+  );
+  assert.deepEqual(
+    newer.checks[0].requests.map((request) => [request.requestId, request.status, request.elapsedToAssessmentMs]),
+    [[later.requestId, "FAIL", 100]],
+  );
 });
 
-test("a changed target stops attribution even if the head and base did not move", async t => {
+test("when the target changes without a revision change, attribution stops", async (t) => {
   // Arrange
   const { cwd, generation } = await waitFixture(t);
   const runtime = await generation();
   const initial = await runtime.prepare();
   const runId = await runtime.run(1000, 2180, initial);
   const renewed = await runtime.prepare({
-    previous: initial, reason: "evidence-scope-provider-or-policy-changed", target: null,
-    createdAt: 5000, captureMs: 77, completedAt: 5500, status: "BLOCKED",
+    previous: initial,
+    reason: "evidence-scope-provider-or-policy-changed",
+    target: null,
+    createdAt: 5000,
+    captureMs: 77,
+    completedAt: 5500,
+    status: "BLOCKED",
   });
 
   // Act
@@ -228,27 +316,32 @@ test("a changed target stops attribution even if the head and base did not move"
   const [check] = report.checks;
 
   // Assert
-  assert.deepEqual(check.requests.map(request => [request.requestId, request.status, request.elapsedToAssessmentMs]), [
-    [initial.requestId, null, null],
-  ]);
+  assert.deepEqual(
+    check.requests.map((request) => [request.requestId, request.status, request.elapsedToAssessmentMs]),
+    [[initial.requestId, null, null]],
+  );
   const [boundary] = check.boundaries;
-  assert.deepEqual([boundary.from.target, boundary.to.target, boundary.to.requestId, boundary.changes], [
-    TARGET, null, renewed.requestId, ["target"],
-  ]);
+  assert.deepEqual(
+    [boundary.from.target, boundary.to.target, boundary.to.requestId, boundary.changes],
+    [TARGET, null, renewed.requestId, ["target"]],
+  );
   const text = formatReviewWait(report);
   assert.match(text, /target unconfirmed/);
   assert.doesNotMatch(text, /BLOCKED|77 ms/);
 });
 
-test("a retained renewal with unavailable target identity exposes the edge without borrowing the successor's assessment", async t => {
+test("when a renewal lacks target identity, the report shows the link but not the successor's assessment", async (t) => {
   // Arrange
   const { cwd, generation } = await waitFixture(t);
   const runtime = await generation();
   const initial = await runtime.prepare();
   await runtime.run(1000, 2000, initial);
   const renewed = await runtime.prepare({
-    previous: initial, reason: "evidence-or-provider-changed",
-    createdAt: 5000, completedAt: 5500, status: "PASS",
+    previous: initial,
+    reason: "evidence-or-provider-changed",
+    createdAt: 5000,
+    completedAt: 5500,
+    status: "PASS",
   });
   await rm(initial.requestPath);
 
@@ -257,7 +350,10 @@ test("a retained renewal with unavailable target identity exposes the edge witho
   const [check] = report.checks;
 
   // Assert
-  assert.deepEqual(check.requests.map(request => [request.requestId, request.elapsedToAssessmentMs]), [[initial.requestId, null]]);
+  assert.deepEqual(
+    check.requests.map((request) => [request.requestId, request.elapsedToAssessmentMs]),
+    [[initial.requestId, null]],
+  );
   const [boundary] = check.boundaries;
   assert.equal(boundary.from.target, undefined);
   assert.equal(boundary.to.requestId, renewed.requestId);
@@ -266,15 +362,19 @@ test("a retained renewal with unavailable target identity exposes the edge witho
   assert.doesNotMatch(formatReviewWait(report), /recorded status PASS/);
 });
 
-test("a final-review invocation with the same revision has its own assessment clock, separate from the tip scope", async t => {
+test("when final and tip reviews share a revision, the report times them separately", async (t) => {
   // Arrange
   const { cwd, generation } = await waitFixture(t);
   const runtime = await generation();
   const tip = await runtime.prepare();
   await runtime.run(1000, 2000, tip);
   const final = await runtime.prepare({
-    previous: tip, reason: "delivery-scope-changed", reviewScope: "final",
-    createdAt: 5000, completedAt: 5520, status: "PASS",
+    previous: tip,
+    reason: "delivery-scope-changed",
+    reviewScope: "final",
+    createdAt: 5000,
+    completedAt: 5520,
+    status: "PASS",
   });
   await runtime.run(4900, 2100, final);
 
@@ -283,17 +383,26 @@ test("a final-review invocation with the same revision has its own assessment cl
   const [check] = report.checks;
 
   // Assert
-  assert.deepEqual(check.requests.map(request => [request.requestId, request.reviewScope, request.status, request.elapsedToAssessmentMs]), [
-    [final.requestId, "final", "PASS", 520],
-    [tip.requestId, "commit", null, null],
-  ]);
+  assert.deepEqual(
+    check.requests.map((request) => [
+      request.requestId,
+      request.reviewScope,
+      request.status,
+      request.elapsedToAssessmentMs,
+    ]),
+    [
+      [final.requestId, "final", "PASS", 520],
+      [tip.requestId, "commit", null, null],
+    ],
+  );
   const [boundary] = check.boundaries;
-  assert.deepEqual([boundary.from.requestId, boundary.to.requestId, boundary.changes], [
-    tip.requestId, final.requestId, ["reviewScope"],
-  ]);
+  assert.deepEqual(
+    [boundary.from.requestId, boundary.to.requestId, boundary.changes],
+    [tip.requestId, final.requestId, ["reviewScope"]],
+  );
 });
 
-test("a run without its original request does not adopt an unrelated current handle", async t => {
+test("when the original request is missing, the run does not adopt an unrelated handle", async (t) => {
   // Arrange
   const { cwd, generation } = await waitFixture(t);
   const runtime = await generation();
@@ -307,15 +416,25 @@ test("a run without its original request does not adopt an unrelated current han
   const text = formatReviewWait(report);
 
   // Assert
-  assert.deepEqual(report.runs.map(run => run.id), [runId]);
-  assert.deepEqual(report.checks[0].requests.map(request => [
-    request.requestId, request.headCommit, request.status, request.lastOperationAt, request.elapsedToAssessmentMs,
-  ]), [[missingRequestId, null, null, null, null]]);
+  assert.deepEqual(
+    report.runs.map((run) => run.id),
+    [runId],
+  );
+  assert.deepEqual(
+    report.checks[0].requests.map((request) => [
+      request.requestId,
+      request.headCommit,
+      request.status,
+      request.lastOperationAt,
+      request.elapsedToAssessmentMs,
+    ]),
+    [[missingRequestId, null, null, null, null]],
+  );
   assert.match(text, /last recorded operation unknown; recorded status unknown/);
   assert.ok(!text.includes(current.requestId));
 });
 
-test("when another head has a malformed assessment, the requested wait still reports its recorded completion", async t => {
+test("when another head has a malformed assessment, the requested wait still reports its recorded completion", async (t) => {
   // Arrange
   const { cwd, agentDirectory, generation } = await waitFixture(t);
   const selectedRuntime = await generation();
@@ -335,7 +454,13 @@ test("when another head has a malformed assessment, the requested wait still rep
     createdAt: 5200,
   });
   await unrelatedRuntime.run(5000, 1500, unrelated);
-  const markerPath = join(agentDirectory, "verifier", "timings", "assessments", `0000000000007000-${unrelated.requestId}.json`);
+  const markerPath = join(
+    agentDirectory,
+    "verifier",
+    "timings",
+    "assessments",
+    `0000000000007000-${unrelated.requestId}.json`,
+  );
   await writeFile(markerPath, "{", {
     mode: 0o600,
   });
@@ -344,13 +469,22 @@ test("when another head has a malformed assessment, the requested wait still rep
   const report = await explainReviewWait(cwd, HEAD);
 
   // Assert
-  assert.deepEqual(report.runs.map(run => run.id), [selectedRunId]);
-  assert.deepEqual(report.checks[0].requests.map(request => [
-    request.requestId, request.status, request.completedAt, request.elapsedToAssessmentMs,
-  ]), [[selected.requestId, "PASS", 4000, 2800]]);
+  assert.deepEqual(
+    report.runs.map((run) => run.id),
+    [selectedRunId],
+  );
+  assert.deepEqual(
+    report.checks[0].requests.map((request) => [
+      request.requestId,
+      request.status,
+      request.completedAt,
+      request.elapsedToAssessmentMs,
+    ]),
+    [[selected.requestId, "PASS", 4000, 2800]],
+  );
 });
 
-test("a missing exact selector reports retention limits; abbreviated heads and refs are rejected", async t => {
+test("when an exact selector is missing, the report explains retention and rejects abbreviated selectors", async (t) => {
   // Arrange
   const { cwd } = await waitFixture(t);
 

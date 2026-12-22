@@ -38,7 +38,7 @@ async function checkoutWithPrettier(t) {
   return root;
 }
 
-test("fails on a formatting mismatch without rewriting the file and passes when it is corrected", async (t) => {
+test("when formatting is corrected, the check changes from FAIL to PASS without rewriting files", async (t) => {
   // Arrange
   const root = await checkoutWithPrettier(t);
   const path = "changed report.js";
@@ -48,7 +48,7 @@ test("fails on a formatting mismatch without rewriting the file and passes when 
   await writeFile(join(root, "unselected.js"), misformatted);
   await writeFile(file, misformatted);
 
-  // Act and assert
+  // Act and Assert
   const mismatch = await checkProjectFormat(root, [path]);
   assert.equal(mismatch.status, "FAIL", mismatch.summary);
   assert.equal(await readFile(file, "utf8"), misformatted);
@@ -152,7 +152,7 @@ test("when Prettier discovers a config above the checkout, does not load it", as
   assert.equal(result.status, "PASS", result.evidence);
 });
 
-test("reports N/A when the checkout does not declare Prettier", async (t) => {
+test("when the checkout does not declare Prettier, formatting reports N/A", async (t) => {
   // Arrange
   const root = await checkoutFixture(t);
   await writeFile(join(root, "package.json"), '{"private":true}\n');
@@ -165,7 +165,7 @@ test("reports N/A when the checkout does not declare Prettier", async (t) => {
   assert.equal(result.status, "N/A", result.summary);
 });
 
-test("reports N/A when selected files are ignored by Prettier or have no supported parser", async (t) => {
+test("when all selected files are ignored or lack a parser, formatting reports N/A", async (t) => {
   // Arrange
   const root = await checkoutWithPrettier(t);
   await writeFile(join(root, ".prettierignore"), "ignored.js\n");
@@ -198,7 +198,7 @@ test("when an applicable nested Prettier config is present without a declaration
   assert.equal(unrelated.status, "N/A");
 });
 
-test("reports BLOCKED when the checkout declares Prettier but has not installed it", async (t) => {
+test("when declared Prettier is not installed, formatting reports BLOCKED", async (t) => {
   // Arrange
   const root = await checkoutFixture(t);
   await declarePrettier(root);

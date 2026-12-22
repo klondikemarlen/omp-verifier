@@ -21,7 +21,10 @@ const SLOW_CHECK = "publisher:slow";
 const INITIAL_SOURCE = "initial broken source\n";
 const DIAGNOSTIC = "source.js:1:8: fix the broken value";
 
-async function fixture(t, { holdFast = false, slowSibling = false, holdPass = false, executionScope = "changed-files" } = {}) {
+async function fixture(
+  t,
+  { holdFast = false, slowSibling = false, holdPass = false, executionScope = "changed-files" } = {},
+) {
   const directory = await mkdtemp(join(tmpdir(), "verifier-source-freshness-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const cwd = join(directory, "checkout");
@@ -29,21 +32,30 @@ async function fixture(t, { holdFast = false, slowSibling = false, holdPass = fa
   const provider = join(packageDirectory, "publisher");
   const markers = join(directory, "markers");
   await Promise.all([mkdir(cwd), mkdir(markers), mkdir(provider, { recursive: true })]);
-  await writeFile(join(packageDirectory, "..", "package.json"), JSON.stringify({ dependencies: { publisher: "1.0.0" } }));
+  await writeFile(
+    join(packageDirectory, "..", "package.json"),
+    JSON.stringify({ dependencies: { publisher: "1.0.0" } }),
+  );
   const checks = [{ id: FAST_CHECK, entry: "./fast.mjs" }];
   if (slowSibling) checks.push({ id: SLOW_CHECK, entry: "./slow.mjs" });
 
-  await writeFile(join(provider, "package.json"), JSON.stringify({
-    name: "publisher",
-    omp: { extensions: ["./index.js"], verifications: checks.map(check => ({
-      label: check.id,
-      description: "Inspect the scoped source before returning the offline verdict",
-      pathTriggers: [SOURCE],
-      executionScope,
-      timeoutMs: 4_000,
-      ...check,
-    })) },
-  }));
+  await writeFile(
+    join(provider, "package.json"),
+    JSON.stringify({
+      name: "publisher",
+      omp: {
+        extensions: ["./index.js"],
+        verifications: checks.map((check) => ({
+          label: check.id,
+          description: "Inspect the scoped source before returning the offline verdict",
+          pathTriggers: [SOURCE],
+          executionScope,
+          timeoutMs: 4_000,
+          ...check,
+        })),
+      },
+    }),
+  );
   const gate = `
 import { access, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -60,7 +72,9 @@ async function waitForRelease(name) {
   }
 }
 `;
-  await writeFile(join(provider, "fast.mjs"), `${gate}
+  await writeFile(
+    join(provider, "fast.mjs"),
+    `${gate}
 const source = await readFile(${JSON.stringify(SOURCE)}, "utf8").catch(error => {
   if (error.code === "ENOENT") return "";
   throw error;
@@ -73,13 +87,17 @@ console.log(JSON.stringify(failed ? {
   status: "FAIL", summary: "Broken source value", evidence: ${JSON.stringify(DIAGNOSTIC)}, nextCheck: "Replace the broken value",
   freshness: { repositoryRoot: "/not-the-checkout", paths: ["forged"] },
 } : { status: "PASS", summary: "No broken value" }));
-`);
+`,
+  );
   if (slowSibling) {
-    await writeFile(join(provider, "slow.mjs"), `${gate}
+    await writeFile(
+      join(provider, "slow.mjs"),
+      `${gate}
 await record("slow-started", "");
 await waitForRelease("release-slow");
 console.log(JSON.stringify({ status: "PASS", summary: "Slow sibling finished" }));
-`);
+`,
+    );
   }
 
   const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -114,11 +132,15 @@ function assertSuperseded(result, id = FAST_CHECK) {
   assert.doesNotMatch(JSON.stringify(result), /fix the broken value|Replace the broken value|No broken value/);
 }
 
-test("when three edits and a current PASS overtake an old FAIL, the old invocation cannot publish advice", async t => {
+test("when three edits and a current PASS overtake an old FAIL, the old invocation cannot publish advice", async (t) => {
   // Arrange
   const { cwd, packageDirectory, sourcePath, markers } = await fixture(t, { holdFast: true });
   const published = [];
-  const older = runCurrentAutomaticVerification({ cwd, packageDirectory, publishResult: async result => published.push(result) });
+  const older = runCurrentAutomaticVerification({
+    cwd,
+    packageDirectory,
+    publishResult: async (result) => published.push(result),
+  });
   await waitForMarker(markers, "fast-fail-read");
   assert.equal(await readFile(join(markers, "fast-fail-read"), "utf8"), INITIAL_SOURCE);
 
@@ -136,7 +158,7 @@ test("when three edits and a current PASS overtake an old FAIL, the old invocati
   assert.deepEqual(published, []);
 });
 
-test("when a fast finding is published before a sibling starts, a later selected edit removes it from aggregate output", async t => {
+test("when a fast finding is published before a sibling starts, a later selected edit removes it from aggregate output", async (t) => {
   // Arrange
   const { cwd, packageDirectory, sourcePath, markers } = await fixture(t, { slowSibling: true });
   let published;
@@ -146,7 +168,7 @@ test("when a fast finding is published before a sibling starts, a later selected
     cwd,
     packageDirectory,
     changedPaths: [SOURCE],
-    publishResult: async result => {
+    publishResult: async (result) => {
       await assert.rejects(access(join(markers, "slow-started")), { code: "ENOENT" });
       published = result;
     },
@@ -167,7 +189,7 @@ test("when a fast finding is published before a sibling starts, a later selected
   assertSuperseded(slow, SLOW_CHECK);
 });
 
-test("when selected source changes after settlement, the CLI writer does not print the previous finding", async t => {
+test("when selected source changes after settlement, the CLI writer does not print the previous finding", async (t) => {
   // Arrange
   const { cwd, packageDirectory, sourcePath } = await fixture(t);
   const settled = await runAutomaticVerificationForPaths({ cwd, packageDirectory, changedPaths: [SOURCE] });
@@ -176,11 +198,19 @@ test("when selected source changes after settlement, the CLI writer does not pri
 
   // Act
   const outputModule = new URL("../bin/cli-output.js", import.meta.url);
-  const output = spawnSync(process.execPath, ["--input-type=module", "-e", `
+  const output = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
     import { readFileSync } from "node:fs";
     import { writeResults } from ${JSON.stringify(outputModule.href)};
     await writeResults(JSON.parse(readFileSync(0, "utf8")), { reporter: "json", failuresOnly: true });
-  `], { cwd, input: JSON.stringify(settled), encoding: "utf8" });
+  `,
+    ],
+    { cwd, input: JSON.stringify(settled), encoding: "utf8" },
+  );
 
   // Assert
   assert.equal(output.status, 1, output.stderr);
@@ -188,7 +218,7 @@ test("when selected source changes after settlement, the CLI writer does not pri
   assertSuperseded(reported);
 });
 
-test("when an old provider reads valid source, its late PASS cannot approve newly broken source", async t => {
+test("when an old provider reads valid source, its late PASS cannot approve newly broken source", async (t) => {
   // Arrange
   const { cwd, packageDirectory, sourcePath, markers } = await fixture(t, { holdPass: true });
   await writeFile(sourcePath, "valid source\n");
@@ -197,22 +227,35 @@ test("when an old provider reads valid source, its late PASS cannot approve newl
 
   // Act
   await writeFile(sourcePath, "now broken\n");
+  const [current] = await runAutomaticVerificationForPaths({ cwd, packageDirectory, changedPaths: [SOURCE] });
   await writeFile(join(markers, "release-fast-pass"), "");
-  const [result] = await pending;
+  const [late] = await pending;
 
   // Assert
-  assertSuperseded(result);
+  assert.equal(current.status, "FAIL");
+  assert.equal(current.evidence, DIAGNOSTIC);
+  assertSuperseded(late);
 });
 
-test("when a dirty overlay changes without moving its hunk, older delivery selection cannot certify it", async t => {
+test("when a dirty overlay changes without moving its hunk, older delivery selection cannot certify it", async (t) => {
   // Arrange
   const { cwd, packageDirectory, sourcePath, markers } = await fixture(t);
   const delivery = await captureDeliveryScope({ repositoryRoot: cwd, baseRef: "target", candidatePaths: [SOURCE] });
   await writeFile(sourcePath, "edited broken overlay\n");
 
   // Act
-  const [obsolete] = await runAutomaticVerification({ cwd, packageDirectory, changedPaths: delivery.changedPaths, delivery });
-  const [fresh] = await runAutomaticVerificationForPaths({ cwd, packageDirectory, baseRef: "target", changedPaths: [SOURCE] });
+  const [obsolete] = await runAutomaticVerification({
+    cwd,
+    packageDirectory,
+    changedPaths: delivery.changedPaths,
+    delivery,
+  });
+  const [fresh] = await runAutomaticVerificationForPaths({
+    cwd,
+    packageDirectory,
+    baseRef: "target",
+    changedPaths: [SOURCE],
+  });
 
   // Assert
   assertSuperseded(obsolete);
@@ -221,7 +264,7 @@ test("when a dirty overlay changes without moving its hunk, older delivery selec
 });
 
 for (const reviewScope of ["commit", "final"]) {
-  test(`when the selected index changes or the base moves, a captured ${reviewScope} finding stops being current`, async t => {
+  test(`when the selected index changes or the base moves, a captured ${reviewScope} finding stops being current`, async (t) => {
     // Arrange
     const { cwd, packageDirectory, sourcePath, git } = await fixture(t, { executionScope: "changed-lines" });
     git("add", SOURCE);
@@ -246,7 +289,7 @@ for (const reviewScope of ["commit", "final"]) {
   });
 }
 
-test("when a path absent after a staged rename is recreated, the destination finding is no longer current", async t => {
+test("when a path absent after a staged rename is recreated, the destination finding is no longer current", async (t) => {
   // Arrange
   const { cwd, packageDirectory, sourcePath, git } = await fixture(t);
   const original = join(cwd, "old.js");
@@ -264,7 +307,7 @@ test("when a path absent after a staged rename is recreated, the destination fin
   assertSuperseded(await revalidateVerificationResult(result));
 });
 
-test("when selected source becomes a link outside the checkout, it cannot run or publish", async t => {
+test("when selected source becomes a link outside the checkout, it cannot run or publish", async (t) => {
   // Arrange
   const { cwd, packageDirectory, sourcePath, directory, markers } = await fixture(t);
   const outside = join(directory, "outside.js");
@@ -281,7 +324,7 @@ test("when selected source becomes a link outside the checkout, it cannot run or
   await assert.rejects(access(join(markers, "fast-fail-read")), { code: "ENOENT" });
 });
 
-test("when selected inputs change inside an active restart attempt, a saved PASS is not used for the new source", async t => {
+test("when selected inputs change inside an active restart attempt, a saved PASS is not used for the new source", async (t) => {
   // Arrange
   const { cwd, packageDirectory, sourcePath, directory, markers } = await fixture(t);
   const originalAgent = process.env.PI_CODING_AGENT_DIR;
@@ -294,20 +337,23 @@ test("when selected inputs change inside an active restart attempt, a saved PASS
   const run = () => runAutomaticVerificationForPaths({ cwd, packageDirectory, changedPaths: [SOURCE] });
 
   // Act
-  await withVerificationRestart({ cwd, packageDirectory, command: "automatic", scope: { changedPaths: [SOURCE] } }, async () => {
-    const [first] = await run();
-    assert.equal(first.status, "PASS");
-    const passMarker = join(markers, "fast-pass-read");
-    await rm(passMarker);
-    const [restored] = await run();
-    assert.equal(restored.status, "PASS");
-    await assert.rejects(access(passMarker), { code: "ENOENT" });
+  await withVerificationRestart(
+    { cwd, packageDirectory, command: "automatic", scope: { changedPaths: [SOURCE] } },
+    async () => {
+      const [first] = await run();
+      assert.equal(first.status, "PASS");
+      const passMarker = join(markers, "fast-pass-read");
+      await rm(passMarker);
+      const [restored] = await run();
+      assert.equal(restored.status, "PASS");
+      await assert.rejects(access(passMarker), { code: "ENOENT" });
 
-    await writeFile(sourcePath, "broken source\n");
-    const [current] = await run();
+      await writeFile(sourcePath, "broken source\n");
+      const [current] = await run();
 
-    // Assert
-    assert.equal(current.status, "FAIL");
-    assert.equal(current.evidence, DIAGNOSTIC);
-  });
+      // Assert
+      assert.equal(current.status, "FAIL");
+      assert.equal(current.evidence, DIAGNOSTIC);
+    },
+  );
 });
