@@ -4,6 +4,7 @@ import { addReportingOptions, parseLintBudget, parseWholeNumber } from "#root/bi
 import { writeFinalResults, writeJson, writeResults } from "#root/bin/cli-output.js";
 import { collectionProgress } from "#root/bin/collection-progress.js";
 import { collectionPlan } from "#root/omp-plugin/collection-plan.js";
+import { announceCollection } from "#root/omp-plugin/collection-transport.js";
 import { runCollection } from "#root/omp-plugin/collection-run.js";
 import { addAssessmentOptions, reportSelectedChecks } from "#root/bin/one-shot-assessment.js";
 import { formatRunTimings, formatVerificationInventory } from "#root/omp-plugin/reporters.js";
@@ -237,7 +238,7 @@ async function runChecks(selectors, options, command) {
   const maxSourceBytes = options.maxSourceBytes ?? (tier === "quality" ? 64_000 : undefined);
 
   const selection = { cwd: process.cwd(), target, repo: options.repo, tier, rule: options.rule };
-  const plan = await collectionPlan(selection);
+  const plan = await collectionPlan(selection, announceCollection);
   if (plan) {
     const interactive = process.stdout.isTTY && command.getOptionValueSource("reporter") !== "cli";
     const reporter = interactive ? "text" : options.reporter;
