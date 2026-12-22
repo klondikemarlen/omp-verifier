@@ -4,7 +4,7 @@ import { collectionPlan } from "#root/omp-plugin/collection-plan.js";
 import { assessSemanticRequest } from "#root/omp-plugin/manual-assessment.js";
 import { verificationCancellationSignal } from "#root/omp-plugin/run-timings.js";
 import { confirmRepositoryReview } from "#root/omp-plugin/semantic-request-lifecycle.js";
-import { obsoleteVerificationResult } from "#root/omp-plugin/verification-freshness.js";
+import { obsoleteVerificationResult, revalidateVerificationResults } from "#root/omp-plugin/verification-freshness.js";
 import { runCollectionUnit } from "#root/omp-plugin/verifications.js";
 
 async function checkUnit(unit, cwd, options) {
@@ -107,7 +107,8 @@ export async function runCollection(plan, selection, options, progress) {
     }
 
     // A later rule can outlive an earlier verdict or a change in the selected inventory.
-    const finalized = units.length ? await finalizeInventory(plan, selection, results) : results;
+    const current = await revalidateVerificationResults(results);
+    const finalized = units.length ? await finalizeInventory(plan, selection, current) : current;
     if (reviews) await confirmReviews(finalized, repositoryRoot);
     return finalized;
   } finally {
