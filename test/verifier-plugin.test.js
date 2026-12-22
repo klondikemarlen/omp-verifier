@@ -55,6 +55,11 @@ assert.deepEqual(
 );
 assert.deepEqual(verifier.getArgumentCompletions("run latest la"), []);
 assert.deepEqual(
+  verifier.getArgumentCompletions("run --rep").map((item) => item.value),
+  ["run --repo"],
+);
+assert.deepEqual(verifier.getArgumentCompletions("run --repo la"), []);
+assert.deepEqual(
   verifier.getArgumentCompletions("run latest --tier=q").map((item) => item.value),
   ["run latest --tier=quality"],
 );
@@ -568,7 +573,30 @@ await verifier.handler("run --worktree", scopedCtx);
 assert.match(registrations.notices.at(-1).message, /unknown option '--worktree'/);
 
 await verifier.handler("run --help", scopedCtx);
-assert.match(registrations.notices.at(-1).message, /^Usage: \/verifier run \[latest\|hash\|file\]/);
+assert.match(registrations.notices.at(-1).message, /^Usage: \/verifier run \[latest\|hash\|file\|directory\|--repo\]/);
+
+await test("when a repository rule runs in OMP, replaces the live widget with the final aggregate report", async () => {
+  // Arrange
+  const widgets = [];
+
+  // Act
+  await verifier.handler("run --repo --rule=publisher-scoped:check", {
+    ...scopedCtx,
+    hasUI: true,
+    mode: "tui",
+    ui: {
+      ...ctx.ui,
+      setWidget: (key, lines) => widgets.push({ key, lines }),
+    },
+  });
+
+  // Assert
+  assert.match(widgets[0].lines[0], /Repository · 3 tracked files/);
+  assert.match(widgets[0].lines[1], /Planned checks: 1 · Semantic reviews: 0/);
+  assert.ok(widgets.some(({ lines }) => lines?.some((line) => line.includes("❯ 1. Scoped check"))));
+  assert.deepEqual(widgets.at(-1), { key: "verifier-run-progress", lines: undefined });
+  assert.match(registrations.messages.at(-1).message.content, /Scoped check \(publisher-scoped:check\) · 1 passed/);
+});
 
 await test("when slash run receives a positional check ID, it asks for --rule", async () => {
   // Arrange

@@ -1,7 +1,9 @@
 import { execFile } from "node:child_process";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
+import { COLLECTION_PROGRESS_PREFIX } from "#root/bin/collection-progress.js";
 import {
   automaticBudgetCheckout,
   registerAutomaticBudget,
@@ -42,9 +44,10 @@ import {
 import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
 
 const STATUS_USAGE = "/verifier status [<request>|--details|--usage]";
+const RUN_WIDGET = "verifier-run-progress";
 const SUBCOMMANDS = [
   { name: "status", description: "Show what verification applies here" },
-  { name: "run", description: "Verify draft changes, a commit, or one file" },
+  { name: "run", description: "Verify draft changes, a commit, a file, a directory, or the repository (--repo)" },
   { name: "checks", description: "List available checks" },
   { name: "mode", description: "Choose when verification runs" },
   { name: "tier", description: "Choose how much verification runs" },
@@ -74,24 +77,42 @@ const commandUsage = createVerifierCommandUsage(SUBCOMMANDS.map((command) => com
 const execute = promisify(execFile);
 const bundledCli = fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
 
-function executeRuntimeCommand(agentDir, cwd, args, packageDirectory) {
+function executeRuntimeCommand(agentDir, cwd, args, packageDirectory, onProgress) {
   const entry = packageDirectory ? bundledCli : runtimePaths(agentDir).launcher;
-  return execute("node", [entry, ...args], {
+  const isRun = args[0] === "run";
+  const command = execute("node", [entry, ...args], {
     cwd,
     env: {
       ...process.env,
       PI_CODING_AGENT_DIR: agentDir,
-      ...(args[0] === "run" && { OMP_VERIFIER_NATIVE_REPORT: "1" }),
+      ...(isRun && { OMP_VERIFIER_NATIVE_REPORT: "1" }),
+      ...(onProgress && { OMP_VERIFIER_COLLECTION_PROGRESS: "1" }),
       ...(packageDirectory && { OMP_VERIFIER_PACKAGE_DIRECTORY: packageDirectory }),
     },
-    timeout: 600_000,
-    maxBuffer: 1_000_000,
+    timeout: isRun ? 0 : 600_000,
+    maxBuffer: isRun ? 16 * 1024 * 1024 : 1_000_000,
   });
+
+  if (onProgress && command.child.stderr) {
+    const progress = createInterface({ input: command.child.stderr });
+    progress.on("line", (line) => {
+      if (!line.startsWith(COLLECTION_PROGRESS_PREFIX)) return;
+      let lines;
+      try {
+        lines = JSON.parse(line.slice(COLLECTION_PROGRESS_PREFIX.length));
+      } catch {
+        return;
+      }
+      if (Array.isArray(lines) && lines.every((value) => typeof value === "string")) onProgress(lines);
+    });
+  }
+
+  return command;
 }
 
-async function runtimeCommand(agentDir, cwd, args, packageDirectory) {
+async function runtimeCommand(agentDir, cwd, args, packageDirectory, onProgress) {
   try {
-    const { stdout } = await executeRuntimeCommand(agentDir, cwd, args, packageDirectory);
+    const { stdout } = await executeRuntimeCommand(agentDir, cwd, args, packageDirectory, onProgress);
     return { output: stdout.trimEnd(), level: "info", hasResult: true };
   } catch (error) {
     if (args[0] === "run" && ["SIGINT", "SIGTERM"].includes(error.signal)) {
@@ -108,8 +129,9 @@ async function runtimeCommand(agentDir, cwd, args, packageDirectory) {
       };
     }
 
+    const diagnostics = error.stderr?.split("\n").filter((line) => !line.startsWith(COLLECTION_PROGRESS_PREFIX));
     return {
-      output: `Verifier ${args[0]} could not complete.\n${error.stderr?.trimEnd() || error.message}`,
+      output: `Verifier ${args[0]} could not complete.\n${diagnostics?.join("\n").trimEnd() || error.message}`,
       level: "error",
     };
   }
@@ -164,7 +186,21 @@ async function runVerification(input, cwd, agentDir, ctx, pi) {
   const separator = args.indexOf("--");
   const optionEnd = separator === -1 ? args.length : separator;
   args.splice(optionEnd, 0, "--reporter", "text");
-  const result = await runtimeCommand(agentDir, cwd, ["run", ...args], ctx.verificationPackageDirectory);
+  let showProgress;
+  let widgetVisible = false;
+  if (ctx.hasUI && ctx.mode !== "rpc" && ctx.ui.setWidget) {
+    showProgress = (lines) => {
+      widgetVisible = lines.length > 0;
+      ctx.ui.setWidget(RUN_WIDGET, widgetVisible ? lines : undefined);
+    };
+  }
+
+  let result;
+  try {
+    result = await runtimeCommand(agentDir, cwd, ["run", ...args], ctx.verificationPackageDirectory, showProgress);
+  } finally {
+    if (widgetVisible) showProgress([]);
+  }
   // Help, inline review pages and older pinned runtimes return plain text.
   if (result.hasResult && result.output.startsWith("{")) {
     const { text, styles } = JSON.parse(result.output);

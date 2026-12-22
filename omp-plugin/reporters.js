@@ -30,18 +30,18 @@ function findingLocation(path, line, state) {
   return location;
 }
 
-function formatVerificationResult(result) {
-  const lines = [`${result.status} ${result.id}`, `  ${indented(result.summary)}`];
+function formatVerificationResult(result, { compact = false, label = result.id } = {}) {
+  const lines = [`${result.status} ${label}`, `  ${indented(result.summary)}`];
   if (result.evaluation?.reused) {
     lines.push(`  Retained assessment: ${result.evaluation.requestId} (not evaluated again)`);
   }
 
-  if (result.standard) {
+  if (!compact && result.standard) {
     lines.push(`  Standard: ${indented(result.standard.source)}`);
     lines.push(`  Quality standard: ${indented(result.standard.gold)}`);
   }
 
-  if (result.scope) {
+  if (!compact && result.scope) {
     const scope = result.scope;
     lines.push(`  Scope: ${scope.mode}; ${scope.attribution}; checkout ${scope.repositoryRoot}`);
     if (scope.baseRef) {
@@ -88,7 +88,7 @@ function formatVerificationResult(result) {
 }
 
 export function formatVerificationResults(results) {
-  return results.map(formatVerificationResult).join("\n\n");
+  return results.map((result) => formatVerificationResult(result)).join("\n\n");
 }
 
 const checkStatuses = new Map([
@@ -135,9 +135,9 @@ function createReport() {
     append(` ${checkLabel(label)}`, "strong");
   }
 
-  function detail(result) {
+  function detail(result, options) {
     append(result.status, checkStatuses.get(result.status)?.color);
-    append(stripVTControlCharacters(formatVerificationResult(result)).slice(result.status.length));
+    append(stripVTControlCharacters(formatVerificationResult(result, options)).slice(result.status.length));
   }
 
   function finish(results, durationMs, failuresOnly = false) {
@@ -153,7 +153,77 @@ function createReport() {
   return { append, row, detail, finish };
 }
 
-export function formatOnDemandReport(results, { tier, labels, durationMs, failuresOnly }) {
+export function isFailureReportResult({ status }) {
+  return status === "FAIL" || status === "BLOCKED" || status === "PENDING" || status === "SUPERSEDED";
+}
+
+function collectionCoverage(results) {
+  const paths = new Set();
+  for (const { collection, scope } of results) {
+    if (collection?.unit !== "file" && collection?.unit !== "files") continue;
+
+    for (const path of collection.paths.length ? collection.paths : (scope?.changedPaths ?? [])) paths.add(path);
+  }
+  return paths.size;
+}
+
+function collectionResultLabel({ id, collection, scope }) {
+  const paths = collection?.paths ?? scope?.changedPaths ?? [];
+  if (paths.length === 1) return `${id} · ${checkLabel(paths[0])}`;
+  if (paths.length > 1) return `${id} · ${paths.length} files`;
+
+  return id;
+}
+
+function formatCollectionReport(results, { tier, labels, durationMs, failuresOnly, collection }) {
+  const report = createReport();
+  const heading = tier ? ` · ${tier[0].toUpperCase()}${tier.slice(1)}` : "";
+  report.append("Verifier", "accent");
+  report.append(`${heading} · ${checkLabel(collection.target)}`);
+
+  const groups = new Map();
+  for (const result of results) {
+    if (failuresOnly && !isFailureReportResult(result)) continue;
+
+    const group = groups.get(result.id);
+    if (group) group.push(result);
+    else groups.set(result.id, [result]);
+  }
+
+  for (const [id, group] of groups) {
+    const label = labels.get(id);
+    const name = label && label !== id ? `${label} (${id})` : id;
+    report.append("\n");
+    report.append(checkLabel(name), "strong");
+    for (const { value, color } of checkTotals(group)) {
+      report.append(" · ");
+      report.append(value, color);
+    }
+  }
+
+  const details = results.filter(isFailureReportResult);
+  if (details.length) report.append("\n\nCheck details", "strong");
+
+  for (const result of details) {
+    report.append("\n\n");
+    report.detail(result, {
+      compact: true,
+      label: collectionResultLabel(result),
+    });
+  }
+
+  if (!groups.size) {
+    if (failuresOnly) report.append("\nNo results matched the failure-only filter.");
+    else report.append("\nNo verification checks applied. No verdict was recorded.");
+  }
+
+  const covered = collectionCoverage(results);
+  report.append(`\n\nCoverage  ${covered} of ${collection.tracked} tracked files in file-scoped checks`);
+  return report.finish(failuresOnly ? details : results, durationMs, failuresOnly);
+}
+
+export function formatOnDemandReport(results, { tier, labels, durationMs, failuresOnly, collection }) {
+  if (collection) return formatCollectionReport(results, { tier, labels, durationMs, failuresOnly, collection });
   if (!results.length) return;
 
   const report = createReport();

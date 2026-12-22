@@ -231,7 +231,7 @@ async function prepareSemanticCheck(
   changedPaths,
   repositoryRoot,
   maxSourceBytes,
-  { automaticScope, sourceRecovery, reuseExisting, fresh, selectionReason, selectedFile },
+  { automaticScope, sourceRecovery, reuseExisting, fresh, selectionReason, selectedFile, repositoryFile },
 ) {
   let scopePaths = changedPaths;
   let scopeRoot = repositoryRoot;
@@ -252,6 +252,7 @@ async function prepareSemanticCheck(
     cwd,
     changedPaths: scopePaths,
     selectedFile,
+    repositoryFile,
     repositoryRoot: scopeRoot,
     maxSourceBytes,
     sourceRecovery,
@@ -389,6 +390,7 @@ async function runVerificationCheckWithRoot(check, cwd, changedPaths, repository
     async () => {
       const result = await executeVerificationCheck(check, cwd, environment, timeoutMs, {
         lintBudgetMs,
+        reportNotApplicable: options.reportNotApplicable,
         // Project lint uses SIGTERM to clean up its own linter process group.
         hardTimeout: hardTimeout && !isProjectLint,
       });
@@ -407,6 +409,31 @@ function settleExecutableResult(result, executableScope) {
   if (!result || !executableScope) return result;
 
   return revalidateVerificationResult(Object.assign(result, executableScope));
+}
+
+export async function runCollectionUnit({ check, paths, unit, hasRequiredMatch }, repositoryRoot, options) {
+  const semantic = check.mode === "agentic";
+  const scope = verificationScope(repositoryRoot, paths, undefined, semantic ? "semantic-findings" : "provider-owned");
+  const executableScope = semantic ? undefined : { scope, freshness: await captureVerificationFreshness(scope) };
+  const result = await runVerificationCheckWithRoot(
+    check,
+    repositoryRoot,
+    unit === "repository" ? undefined : paths,
+    repositoryRoot,
+    options.maxSourceBytes,
+    {
+      executableScope,
+      commitFiles: true,
+      reportNotApplicable: true,
+      hardTimeout: options.tier !== "quality" && !hasRequiredMatch,
+      selectedFile: semantic,
+      repositoryFile: semantic,
+      reuseExisting: true,
+      fresh: options.fresh,
+      selectionReason: "manual-automatic",
+    },
+  );
+  return { ...result, scope: result.scope ?? scope };
 }
 
 export async function runVerificationCheck(check, cwd, changedPaths, maxSourceBytes) {

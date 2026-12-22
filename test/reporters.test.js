@@ -1,28 +1,121 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { formatVerificationResults } from "#root/omp-plugin/reporters.js";
+import { formatOnDemandReport, formatVerificationResults } from "#root/omp-plugin/reporters.js";
+
+test("when a directory run mixes file results, groups passes and identifies failures by file", () => {
+  // Arrange
+  const results = [
+    {
+      id: "publisher:alignment",
+      status: "PASS",
+      summary: "First passing file",
+      collection: { unit: "file", paths: ["test/first.js"] },
+    },
+    {
+      id: "publisher:alignment",
+      status: "PASS",
+      summary: "Second passing file",
+      collection: { unit: "file", paths: ["test/second.js"] },
+    },
+    {
+      id: "publisher:alignment",
+      status: "FAIL",
+      summary: "Missing ordered comments",
+      evidence: "test/third.js:17: Assert occurs before Act",
+      collection: { unit: "file", paths: ["test/third.js"] },
+    },
+    {
+      id: "publisher:format",
+      status: "BLOCKED",
+      summary: "Formatter not installed",
+      nextCheck: "Restore project dependencies.",
+      collection: { unit: "file", paths: ["test/third.js"] },
+    },
+  ];
+
+  // Act
+  const { text, styles } = formatOnDemandReport(results, {
+    tier: "balanced",
+    labels: new Map([["publisher:alignment", "Test alignment"]]),
+    durationMs: 1240,
+    collection: { target: "test", tracked: 4 },
+  });
+
+  // Assert
+  assert.match(text, /^Verifier · Balanced · test\nTest alignment \(publisher:alignment\) · 1 failed · 2 passed\n/);
+  assert.match(
+    text,
+    /FAIL publisher:alignment · test\/third\.js\n {2}Missing ordered comments\n {2}Evidence: test\/third\.js:17: Assert occurs before Act/,
+  );
+  assert.match(
+    text,
+    /BLOCKED publisher:format · test\/third\.js\n {2}Formatter not installed\n {2}Next check: Restore project dependencies\./,
+  );
+  assert.match(text, /Coverage {2}3 of 4 tracked files in file-scoped checks/);
+  assert.match(text, /Duration {2}1\.24 s$/);
+  assert.doesNotMatch(text, /First passing file|Second passing file/);
+  assert.ok(styles.some(({ start, end, color }) => color === "success" && text.slice(start, end) === "2 passed"));
+});
+
+test("when a failure-only repository report includes pending reviews, keeps exact resume handles without listing passes", () => {
+  // Arrange
+  const results = [
+    {
+      id: "publisher:format",
+      status: "PASS",
+      summary: "Formatted",
+      collection: { unit: "file", paths: ["src/file.js"] },
+    },
+    {
+      id: "publisher:boundary",
+      status: "PENDING",
+      summary: "Review prepared",
+      reviewRequest: { path: "/tmp/retained-review.json" },
+      collection: { unit: "file", paths: ["src/file.js"] },
+    },
+  ];
+
+  // Act
+  const { text } = formatOnDemandReport(results, {
+    labels: new Map(),
+    durationMs: 17,
+    failuresOnly: true,
+    collection: { target: "Repository", tracked: 2 },
+  });
+
+  // Assert
+  assert.doesNotMatch(text, /publisher:format|Formatted|passed/);
+  assert.match(text, /PENDING publisher:boundary · src\/file\.js/);
+  assert.match(text, /review '\/tmp\/retained-review\.json' --resume --reporter text/);
+  assert.match(text, /Coverage {2}1 of 2 tracked files in file-scoped checks/);
+});
 
 test("when checks fail or cannot run, text keeps their evidence and next check distinct", () => {
   // Arrange
-  const results = [{
-    id: "publisher:alignment",
-    status: "FAIL",
-    summary: "1 test-alignment violation found.",
-    evidence: "tests/downloads.test.ts:169: missing ordered comments\nExpected Arrange, Act, Assert.",
-    nextCheck: "Add ordered comments.\nRerun the check.",
-    matches: [{ path: "tests/downloads.test.ts", trigger: "**/*.test.ts" }],
-  }, {
-    id: "publisher:database",
-    status: "BLOCKED",
-    summary: "Database is unavailable.",
-  }];
+  const results = [
+    {
+      id: "publisher:alignment",
+      status: "FAIL",
+      summary: "1 test-alignment violation found.",
+      evidence: "tests/downloads.test.ts:169: missing ordered comments\nExpected Arrange, Act, Assert.",
+      nextCheck: "Add ordered comments.\nRerun the check.",
+      matches: [{ path: "tests/downloads.test.ts", trigger: "**/*.test.ts" }],
+    },
+    {
+      id: "publisher:database",
+      status: "BLOCKED",
+      summary: "Database is unavailable.",
+    },
+  ];
 
   // Act
   const output = formatVerificationResults(results);
 
   // Assert
-  assert.equal(output, `FAIL publisher:alignment
+  assert.equal(
+    output,
+    `FAIL publisher:alignment
   1 test-alignment violation found.
   Evidence: tests/downloads.test.ts:169: missing ordered comments
   Expected Arrange, Act, Assert.
@@ -30,58 +123,70 @@ test("when checks fail or cannot run, text keeps their evidence and next check d
   Rerun the check.
 
 BLOCKED publisher:database
-  Database is unavailable.`);
+  Database is unavailable.`,
+  );
 });
 
 test("when manual results pass or are suppressed, text does not mislabel them as failures", () => {
   // Arrange
-  const results = [{ id: "publisher:pass", status: "PASS", summary: "Gold met." }, {
-    id: "publisher:legacy",
-    status: "SUPPRESSED",
-    summary: "Automatic verification suppressed",
-    evidence: "legacy/test.ts matched legacy/**: vendor-owned fixture",
-  }];
+  const results = [
+    { id: "publisher:pass", status: "PASS", summary: "Gold met." },
+    {
+      id: "publisher:legacy",
+      status: "SUPPRESSED",
+      summary: "Automatic verification suppressed",
+      evidence: "legacy/test.ts matched legacy/**: vendor-owned fixture",
+    },
+  ];
 
   // Act
   const output = formatVerificationResults(results);
 
   // Assert
-  assert.equal(output, `PASS publisher:pass
+  assert.equal(
+    output,
+    `PASS publisher:pass
   Gold met.
 
 SUPPRESSED publisher:legacy
   Automatic verification suppressed
-  Evidence: legacy/test.ts matched legacy/**: vendor-owned fixture`);
+  Evidence: legacy/test.ts matched legacy/**: vendor-owned fixture`,
+  );
 });
 
 test("when semantic verification fails, text identifies its governing standard and failed quality standard", () => {
   // Arrange
-  const results = [{
-    id: "publisher:module-boundary",
-    status: "FAIL",
-    summary: "The extracted accessor owns no independent boundary.",
-    standard: {
+  const results = [
+    {
       id: "publisher:module-boundary",
-      source: "publisher/docs/organization.md#module-boundaries",
-      gold: "An extraction owns a meaningful invariant or independently changing behavior.",
+      status: "FAIL",
+      summary: "The extracted accessor owns no independent boundary.",
+      standard: {
+        id: "publisher:module-boundary",
+        source: "publisher/docs/organization.md#module-boundaries",
+        gold: "An extraction owns a meaningful invariant or independently changing behavior.",
+      },
+      evidence: "src/account-name.js:2: return account.name;",
+      nextCheck: "Inline the field selection and evaluate the corrected scope.",
     },
-    evidence: "src/account-name.js:2: return account.name;",
-    nextCheck: "Inline the field selection and evaluate the corrected scope.",
-  }];
+  ];
 
   // Act
   const output = formatVerificationResults(results);
 
   // Assert
-  assert.equal(output, `FAIL publisher:module-boundary
+  assert.equal(
+    output,
+    `FAIL publisher:module-boundary
   The extracted accessor owns no independent boundary.
   Standard: publisher/docs/organization.md#module-boundaries
   Quality standard: An extraction owns a meaningful invariant or independently changing behavior.
   Evidence: src/account-name.js:2: return account.name;
-  Next check: Inline the field selection and evaluate the corrected scope.`);
+  Next check: Inline the field selection and evaluate the corrected scope.`,
+  );
 });
 
-test("when the launcher supports exact request IDs, pending text offers a UUID resume command", t => {
+test("when the launcher supports exact request IDs, pending text offers a UUID resume command", (t) => {
   // Arrange
   const previousCapability = process.env.OMP_VERIFIER_REQUEST_ID_ARGUMENT;
   t.after(() => {
@@ -108,7 +213,7 @@ test("when the launcher supports exact request IDs, pending text offers a UUID r
   assert.doesNotMatch(output, /\/tmp\/cache\//);
 });
 
-test("when a pending result lacks a valid request ID, text retains its exact path even with launcher support", t => {
+test("when a pending result lacks a valid request ID, text retains its exact path even with launcher support", (t) => {
   // Arrange
   const previousCapability = process.env.OMP_VERIFIER_REQUEST_ID_ARGUMENT;
   t.after(() => {

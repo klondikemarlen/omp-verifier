@@ -31,9 +31,13 @@ async function resolveCommit(cwd, target) {
   return objects[0];
 }
 
+export function isCommitRunTarget(target) {
+  return target === "latest" || /^[a-f0-9]{4,64}$/i.test(target ?? "");
+}
+
 // Keep the snapshot alive through assessment and the reporter's final freshness check.
 export async function withRunTarget(cwd, target, run) {
-  if (target !== "latest" && !/^[a-f0-9]{4,64}$/i.test(target ?? "")) return run(cwd, target);
+  if (!isCommitRunTarget(target)) return run(cwd, target);
 
   const root = (await deliveryGit(cwd, ["rev-parse", "--show-toplevel"])).trimEnd();
   const head = (await deliveryGit(root, ["rev-parse", "--verify", "--quiet", "HEAD"])).trim();

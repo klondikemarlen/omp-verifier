@@ -47,6 +47,7 @@ import {
   readCurrentState,
   readRequiredCurrentState,
   readStoredRequest,
+  repositoryFileStateKey,
   requestCacheRoot,
   storedRequestPath,
   withCheckLock,
@@ -80,7 +81,7 @@ export function readExactSemanticAssessment(target) {
 
 // A running reviewer may follow only successors persisted with its original lease.
 export async function readOwnedSemanticAssessment(target, ownerHash) {
-  const state = await readRequiredCurrentState(target.cacheDirectory, target.checkId);
+  const state = await readRequiredCurrentState(target.cacheDirectory, target.stateKey);
   const assessment = state.oneShotAssessment;
   if (assessment?.ownerHash !== ownerHash || assessment.leaseRequestId !== target.requestId) {
     return readExactSemanticAssessment(target);
@@ -89,22 +90,22 @@ export async function readOwnedSemanticAssessment(target, ownerHash) {
   return readExactSemanticAssessment({
     ...target,
     requestId: state.requestId,
-    absoluteRequestPath: storedRequestPath(target.cacheDirectory, target.checkId, state.requestId),
+    absoluteRequestPath: storedRequestPath(target.cacheDirectory, target.stateKey, state.requestId),
   });
 }
 
 function assessmentLeasePath(target, state) {
   return storedRequestPath(
     target.cacheDirectory,
-    target.checkId,
+    target.stateKey,
     state.oneShotAssessment?.leaseRequestId ?? state.requestId,
   );
 }
 
 export async function isOwnedReviewSuccessor({ cwd, requestPath, initialPath }) {
   const target = await loadRequestForOperation({ cwd, requestPath });
-  return withCheckLock(target.cacheDirectory, target.checkId, async () => {
-    const state = await readRequiredCurrentState(target.cacheDirectory, target.checkId);
+  return withCheckLock(target.cacheDirectory, target.stateKey, async () => {
+    const state = await readRequiredCurrentState(target.cacheDirectory, target.stateKey);
     const owner = await exactReviewOwner(target, state);
     return Boolean(owner?.leaseRequestId && assessmentLeasePath(target, state) === initialPath);
   });
@@ -139,6 +140,7 @@ function renewOwnedAssessment(assessment, state, previousPayload, nextPayload) {
 
 async function reusableResult({
   cacheDirectory,
+  stateKey,
   check,
   repositoryRoot,
   changedPaths,
@@ -151,18 +153,22 @@ async function reusableResult({
   reuseExisting,
 }) {
   try {
-    const state = await readCurrentState(cacheDirectory, check.id);
+    const state = await readCurrentState(cacheDirectory, stateKey);
     if (!state?.requestId) return undefined;
     if (!reuseExisting && state.requestId !== restartId) {
       return undefined;
     }
 
-    const { stored, requestPath } = await readStoredRequest(cacheDirectory, check.id, state.requestId, {
-      requireCurrent: false,
-    });
-    const { payload, runtime } = stored;
     const result = state.finalResult;
     if (state.consumed && !matchesRetainedVerdict(result, check.id, state.requestId)) return undefined;
+    if (stateKey !== check.id && state.consumed && result.status === "BLOCKED") return undefined;
+
+    const { stored, requestPath } = await readStoredRequest(cacheDirectory, check.id, state.requestId, {
+      requireCurrent: false,
+      observedState: state,
+      stateKey,
+    });
+    const { payload, runtime } = stored;
 
     const selectedPaths = [...new Set(changedPaths)].sort();
     if (
@@ -221,6 +227,7 @@ export async function prepareSemanticEvaluation({
   fresh = false,
   reuseExisting: allowReuse = false,
   selectedFile = false,
+  repositoryFile = false,
   selectionReason,
 }) {
   if (!check || check.mode !== "agentic" || !check.manifestPath || !check.packagePath) {
@@ -228,18 +235,27 @@ export async function prepareSemanticEvaluation({
   }
 
   try {
+    if (repositoryFile && (changedPaths.length !== 1 || automaticScope)) {
+      throw new Error("a repository-file review requires exactly one file and no automatic delivery scope");
+    }
+
+    let stateKey = check.id;
+    if (repositoryFile) stateKey = repositoryFileStateKey(check.id, changedPaths[0]);
+
     const sourceByteLimit = validateSourceByteLimit(maxSourceBytes);
     const root = await realpath(repositoryRoot);
     const supportHeadCommit = selectedFile ? await fileSupportHeadCommit(root) : undefined;
     const cacheDirectory = await requestCacheRoot(root);
-    return await withCheckLock(cacheDirectory, check.id, async () => {
+    return await withCheckLock(cacheDirectory, stateKey, async () => {
       const reuseExisting = allowReuse && !fresh;
       const restart = currentVerificationRestart();
-      const key = `semantic:${check.id}`;
-      const restartId = await restart?.read(key);
+      const key = `semantic:${stateKey}`;
+      let restartId;
+      if (!repositoryFile || !fresh) restartId = await restart?.read(key);
       if (reuseExisting || typeof restartId === "string") {
         const accepted = await reusableResult({
           cacheDirectory,
+          stateKey,
           check,
           repositoryRoot: root,
           changedPaths,
@@ -258,7 +274,7 @@ export async function prepareSemanticEvaluation({
           return accepted;
         }
       }
-      const previousCapture = await previousRequest(cacheDirectory, check.id);
+      const previousCapture = await previousRequest(cacheDirectory, check.id, stateKey);
       const previous = previousCapture?.stored;
       const previousState = previousCapture?.currentState;
       const previousDelivery = previous?.payload.scope.automatic?.delivery;
@@ -332,7 +348,7 @@ export async function prepareSemanticEvaluation({
 
       const requestPath = await persistCapturedReview({
         cacheDirectory,
-        checkId: check.id,
+        stateKey,
         stored: result.stored,
         previous: previousCapture,
         previousResult,
@@ -373,7 +389,7 @@ export async function readSemanticEvaluation({
   }
 
   try {
-    return await withCheckLock(target.cacheDirectory, target.checkId, async () => {
+    return await withCheckLock(target.cacheDirectory, target.stateKey, async () => {
       if (typeof resume !== "boolean") {
         throw new Error("resume must be a boolean");
       }
@@ -640,8 +656,10 @@ export async function recordSemanticReviewPage({ cwd, page }) {
     throw new Error("semantic review page requestId does not match its request path");
   }
 
-  await withCheckLock(target.cacheDirectory, target.checkId, async () => {
-    const { currentState, stored } = await readStoredRequest(target.cacheDirectory, target.checkId, target.requestId);
+  await withCheckLock(target.cacheDirectory, target.stateKey, async () => {
+    const { currentState, stored } = await readStoredRequest(target.cacheDirectory, target.checkId, target.requestId, {
+      stateKey: target.stateKey,
+    });
     const owner = await exactReviewOwner(target, currentState);
     if (
       !owner &&
@@ -679,7 +697,7 @@ export async function recordSemanticReviewPage({ cwd, page }) {
     } else {
       nextState.pagePresentation = presentation;
     }
-    await writeCurrentState(target.cacheDirectory, target.checkId, nextState);
+    await writeCurrentState(target.cacheDirectory, target.stateKey, nextState);
   });
 }
 
@@ -708,7 +726,7 @@ export async function readSemanticDiagnostics({ cwd, requestPath, includeCheckLa
     cwd,
     requestPath,
   });
-  const state = await readRequiredCurrentState(target.cacheDirectory, target.checkId);
+  const state = await readRequiredCurrentState(target.cacheDirectory, target.stateKey);
   const unmatched = unmatchedReviewDiagnostics(target, state);
   if (unmatched) return unmatched;
 
@@ -719,6 +737,7 @@ export async function readSemanticDiagnostics({ cwd, requestPath, includeCheckLa
   } = await readStoredRequest(target.cacheDirectory, target.checkId, state.requestId, {
     requireCurrent: false,
     observedState: state,
+    stateKey: target.stateKey,
   });
   const result = requestEnvelope(stored.payload, currentPath, currentState);
   const view = paginateSemanticReview(result);
@@ -854,8 +873,8 @@ export async function completeSemanticEvaluation({ cwd, requestPath, assessment 
 
   let assessmentLease;
   try {
-    return await withCheckLock(target.cacheDirectory, target.checkId, async () => {
-      const state = await readRequiredCurrentState(target.cacheDirectory, target.checkId);
+    return await withCheckLock(target.cacheDirectory, target.stateKey, async () => {
+      const state = await readRequiredCurrentState(target.cacheDirectory, target.stateKey);
       const owner = await exactReviewOwner(target, state);
       if (process.env.OMP_VERIFIER_ASSESSMENT_OWNER && !owner) {
         throw new Error("the one-shot assessment owner does not hold this exact request");
@@ -865,7 +884,7 @@ export async function completeSemanticEvaluation({ cwd, requestPath, assessment 
           return assessmentBusy(target.checkId);
         }
 
-        const currentPath = storedRequestPath(target.cacheDirectory, target.checkId, state.requestId);
+        const currentPath = storedRequestPath(target.cacheDirectory, target.stateKey, state.requestId);
         assessmentLease = await tryClaimRequestLease(currentPath);
         if (!assessmentLease) return assessmentBusy(target.checkId);
       }
@@ -947,7 +966,7 @@ export async function completeSemanticEvaluation({ cwd, requestPath, assessment 
         retireReviewPacket(nextState, currentState.pagePresentation);
         delete nextState.pagePresentation;
         const pending = requestEnvelope(stored.payload, target.absoluteRequestPath, nextState);
-        await writeCurrentState(target.cacheDirectory, target.checkId, nextState);
+        await writeCurrentState(target.cacheDirectory, target.stateKey, nextState);
         return pending;
       }
       const finalResult = finalAssessmentResult(stored.payload, result, currentState);
@@ -957,7 +976,7 @@ export async function completeSemanticEvaluation({ cwd, requestPath, assessment 
       const nextState = owner
         ? { ...currentState, oneShotAssessment: { ...currentState.oneShotAssessment, settlement } }
         : { ...currentState, ...settlement };
-      await writeCurrentState(target.cacheDirectory, target.checkId, nextState);
+      await writeCurrentState(target.cacheDirectory, target.stateKey, nextState);
       return finalResult;
     });
   } catch (error) {

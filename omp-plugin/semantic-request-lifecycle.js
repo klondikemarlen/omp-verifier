@@ -191,7 +191,7 @@ export function requestEnvelope(payload, requestPath, state = {}, batchIndex) {
 
 export function persistCapturedReview({
   cacheDirectory,
-  checkId,
+  stateKey,
   stored,
   previous,
   previousResult,
@@ -220,7 +220,7 @@ export function persistCapturedReview({
     }
   }
 
-  return persistRequest(cacheDirectory, checkId, stored, { previousResult, reviewHistory, oneShotAssessment });
+  return persistRequest(cacheDirectory, stateKey, stored, { previousResult, reviewHistory, oneShotAssessment });
 }
 
 export function matchesRetainedVerdict(result, checkId, requestId) {
@@ -417,7 +417,7 @@ export async function reconcileRequest(
   target,
   { explicitSupport, externalRequested, showHistorical = false, exact = false } = {},
 ) {
-  const currentState = await readCurrentState(target.cacheDirectory, target.checkId);
+  const currentState = await readCurrentState(target.cacheDirectory, target.stateKey);
   const isCurrent = currentState?.requestId === target.requestId;
   if (!isCurrent && showHistorical) {
     const result = await historicalReview(target);
@@ -440,6 +440,8 @@ export async function reconcileRequest(
   }
   const current = await readStoredRequest(target.cacheDirectory, target.checkId, currentState.requestId, {
     requireCurrent: false,
+    observedState: currentState,
+    stateKey: target.stateKey,
   });
   if (exact && !isDeepStrictEqual(current.stored.payload.generation, GENERATION)) {
     throw new Error("semantic request belongs to another verifier generation");

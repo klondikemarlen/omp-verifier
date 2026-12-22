@@ -34,7 +34,7 @@ export async function assessSemanticRequest(
     return requestBlock(undefined, error);
   }
 
-  const { repositoryRoot, cacheDirectory, checkId, requestId, absoluteRequestPath } = target;
+  const { repositoryRoot, cacheDirectory, checkId, stateKey, requestId, absoluteRequestPath } = target;
 
   const leaseOwner = randomUUID();
   const owner = oneShotAssessmentOwner(leaseOwner);
@@ -42,7 +42,7 @@ export async function assessSemanticRequest(
   let leaseRecorded = false;
   let attempt;
   try {
-    const claimed = await withCheckLock(cacheDirectory, checkId, async () => {
+    const claimed = await withCheckLock(cacheDirectory, stateKey, async () => {
       const { stored, currentState, result } = await readExactSemanticAssessment(target);
       if (!stored) return { result };
 
@@ -58,7 +58,7 @@ export async function assessSemanticRequest(
       const leaseRequestId = previousAssessment?.leaseRequestId ?? requestId;
       const hasPredecessorLease =
         leaseRequestId !== requestId &&
-        (await hasActiveRequestLease(storedRequestPath(cacheDirectory, checkId, leaseRequestId), previousAssessment));
+        (await hasActiveRequestLease(storedRequestPath(cacheDirectory, stateKey, leaseRequestId), previousAssessment));
       if (!hasPredecessorLease) lease = await tryClaimRequestLease(absoluteRequestPath);
       if (!lease) {
         return {
@@ -71,7 +71,7 @@ export async function assessSemanticRequest(
         };
       }
 
-      await writeCurrentState(cacheDirectory, checkId, {
+      await writeCurrentState(cacheDirectory, stateKey, {
         ...currentState,
         oneShotAssessment: { ...owner, leaseFd: lease.fd, leaseRequestId: requestId },
       });
@@ -95,7 +95,7 @@ export async function assessSemanticRequest(
     let dispatchError;
     attempt = { attemptId: randomUUID(), requestId, checkId, startedAt: Date.now(), status: "ERROR", usage: null };
     onDispatch?.(async () => {
-      const state = await readCurrentState(cacheDirectory, checkId);
+      const state = await readCurrentState(cacheDirectory, stateKey);
       const assessment = state?.oneShotAssessment;
       if (assessment?.ownerHash !== owner.ownerHash) return;
       const receipt = state.pagePresentation;
@@ -126,7 +126,7 @@ export async function assessSemanticRequest(
       attempt.durationMs = Math.round(performance.now() - dispatchStart);
     }
 
-    return await withCheckLock(cacheDirectory, checkId, async () => {
+    return await withCheckLock(cacheDirectory, stateKey, async () => {
       const { result, currentState, stored } = await readOwnedSemanticAssessment(target, owner.ownerHash);
       if (dispatchError) return blocked(checkId, "One-shot reviewer did not complete", dispatchError.message);
       if (result?.status === "SUPERSEDED") {
@@ -148,7 +148,7 @@ export async function assessSemanticRequest(
       const confirmTarget = deliveryConfirmation({ repositoryRoot, stored, currentState, pullRequest, targetBranch });
       const acceptedTarget = await confirmTarget();
       delete currentState.oneShotAssessment;
-      await writeCurrentState(cacheDirectory, checkId, {
+      await writeCurrentState(cacheDirectory, stateKey, {
         ...currentState,
         ...staged.settlement,
         assessmentModelSource: model === "advisor" ? "modelRoles.advisor" : "explicit",
@@ -163,13 +163,13 @@ export async function assessSemanticRequest(
   } finally {
     try {
       if (leaseRecorded) {
-        await withCheckLock(cacheDirectory, checkId, async () => {
-          const state = await readCurrentState(cacheDirectory, checkId);
+        await withCheckLock(cacheDirectory, stateKey, async () => {
+          const state = await readCurrentState(cacheDirectory, stateKey);
           const assessment = state?.oneShotAssessment;
           if (assessment?.leaseRequestId !== requestId || assessment.ownerHash !== owner.ownerHash) return;
 
           delete state.oneShotAssessment;
-          await writeCurrentState(cacheDirectory, checkId, state);
+          await writeCurrentState(cacheDirectory, stateKey, state);
         });
       }
     } finally {
