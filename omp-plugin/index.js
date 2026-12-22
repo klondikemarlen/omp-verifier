@@ -1,10 +1,8 @@
-import { execFile, spawn } from "node:child_process";
-import { once } from "node:events";
-import { createInterface } from "node:readline";
+import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import { COLLECTION_PROGRESS_PREFIX } from "#root/bin/collection-progress.js";
+import { executeCollection } from "#root/omp-plugin/collection-transport.js";
 import {
   automaticBudgetCheckout,
   registerAutomaticBudget,
@@ -94,40 +92,6 @@ async function executeRuntimeCommand(agentDir, cwd, args, packageDirectory, onPr
   };
   if (collection) return executeCollection([entry, ...args], cwd, env, onProgress);
   return execute("node", [entry, ...args], { cwd, env, timeout: 600_000, maxBuffer: 1_000_000 });
-}
-
-async function executeCollection(args, cwd, env, onProgress) {
-  if (onProgress) env.OMP_VERIFIER_COLLECTION_PROGRESS = "1";
-  const child = spawn("node", args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
-  const maxReportBytes = 16 * 1024 * 1024;
-  let bytes = 0;
-  let stdout = "";
-  let stderr = "";
-  child.stdout.setEncoding("utf8").on("data", (chunk) => {
-    bytes += Buffer.byteLength(chunk);
-    if (bytes <= maxReportBytes) stdout += chunk;
-  });
-
-  // Consume widget snapshots immediately. Only diagnostics belong in captured stderr.
-  createInterface({ input: child.stderr }).on("line", (line) => {
-    if (!line.startsWith(COLLECTION_PROGRESS_PREFIX)) {
-      if (stderr.length < 64_000) stderr += `${line.slice(0, 64_000 - stderr.length)}\n`;
-      return;
-    }
-    let lines;
-    try {
-      lines = JSON.parse(line.slice(COLLECTION_PROGRESS_PREFIX.length));
-    } catch {
-      return;
-    }
-    if (Array.isArray(lines) && lines.every((value) => typeof value === "string")) onProgress?.(lines);
-  });
-
-  const [code, signal] = await once(child, "close");
-  if (signal) throw Object.assign(new Error(`Verification stopped by ${signal}`), { signal });
-  if (bytes > maxReportBytes) throw new Error("Report exceeds 16 MiB. Rerun in the CLI for the complete report.");
-  if (code !== 0) throw Object.assign(new Error(`Verification exited with code ${code}`), { code, stdout, stderr });
-  return { stdout };
 }
 
 async function runtimeCommand(agentDir, cwd, args, packageDirectory, onProgress) {

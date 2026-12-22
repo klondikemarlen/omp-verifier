@@ -35,6 +35,16 @@ export function isCommitRunTarget(target) {
   return target === "latest" || /^[a-f0-9]{4,64}$/i.test(target ?? "");
 }
 
+export async function isDirectoryTarget(cwd, target) {
+  if (typeof target !== "string" || !target || isCommitRunTarget(target)) return false;
+  try {
+    return (await lstat(resolve(cwd, target))).isDirectory();
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return false;
+    throw error;
+  }
+}
+
 // Keep the snapshot alive through assessment and the reporter's final freshness check.
 export async function withRunTarget(cwd, target, run) {
   if (!isCommitRunTarget(target)) return run(cwd, target);

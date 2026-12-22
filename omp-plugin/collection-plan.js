@@ -4,7 +4,7 @@ import { lstat, realpath } from "node:fs/promises";
 import { relative, resolve, sep } from "node:path";
 
 import { deliveryGit, gitOptions } from "#root/omp-plugin/delivery-git.js";
-import { isCommitRunTarget } from "#root/omp-plugin/run-target.js";
+import { isDirectoryTarget } from "#root/omp-plugin/run-target.js";
 import { discoverAutomaticVerification, projectPath } from "#root/omp-plugin/verification-catalog.js";
 import { withinTier } from "#root/omp-plugin/verification-tier.js";
 
@@ -86,16 +86,6 @@ export async function collectionPlan({ cwd, target, repo, rule, tier, packageDir
     });
   }
   return plan;
-}
-
-export async function isDirectoryTarget(cwd, target) {
-  if (typeof target !== "string" || !target || isCommitRunTarget(target)) return false;
-  try {
-    return (await lstat(resolve(cwd, target))).isDirectory();
-  } catch (error) {
-    if (error.code === "ENOENT" || error.code === "ENOTDIR") return false;
-    throw error;
-  }
 }
 
 async function readIndexEntries(stream) {

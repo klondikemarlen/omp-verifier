@@ -1,4 +1,4 @@
-import { isDirectoryTarget } from "#root/omp-plugin/collection-plan.js";
+import { isDirectoryTarget } from "#root/omp-plugin/run-target.js";
 import { verifierTiers } from "#root/omp-plugin/verifier-mode.js";
 
 const RULE_ID = /^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$/;
