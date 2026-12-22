@@ -417,22 +417,22 @@ async function reconcileAutomaticScope(target, current, { explicitSupport, exact
   };
 }
 
-// Only an exact, current request with fresh evidence can remain pending.
-export async function confirmRepositoryReview(cwd, review) {
-  const { id, status, evaluation, reviewRequest, scope } = review;
-  const pending = status === "PENDING" && reviewRequest;
-  const settled = evaluation?.mode === "agentic" && (status === "PASS" || status === "FAIL");
-  if (!pending && !settled) return review;
+// Capture the selected file and exact request before the caller projects the public report.
+export function repositoryReviewIdentity(file, { id, status, evaluation, reviewRequest }) {
+  if (status === "PENDING" && reviewRequest) return { id, status, file, requestId: reviewRequest.requestId };
+  if (evaluation?.mode === "agentic" && (status === "PASS" || status === "FAIL")) {
+    return { id, status, file, requestId: evaluation.requestId };
+  }
+}
 
+export async function confirmRepositoryReview(cwd, { id, status, file, requestId }) {
   try {
-    const requestPath = pending
-      ? reviewRequest.path
-      : await selectedRequestPath(cwd, id, evaluation.requestId, scope.changedPaths[0]);
+    const requestPath = await selectedRequestPath(cwd, id, requestId, file);
     const target = await loadRequestForOperation({ cwd, requestPath });
     return await withCheckLock(target.cacheDirectory, target.stateKey, async () => {
       const { result } = await reconcileRequest(target, { exact: true });
-      if (!result) return pending ? review : obsoleteVerificationResult(id);
-      return result.status === status ? review : result;
+      if (!result) return status === "PENDING" ? undefined : obsoleteVerificationResult(id);
+      if (result.status !== status) return result;
     });
   } catch (error) {
     return requestBlock(id, error);

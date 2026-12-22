@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { collectionPlan } from "#root/omp-plugin/collection-plan.js";
 import { assessSemanticRequest } from "#root/omp-plugin/manual-assessment.js";
 import { verificationCancellationSignal } from "#root/omp-plugin/run-timings.js";
-import { confirmRepositoryReview } from "#root/omp-plugin/semantic-request-lifecycle.js";
+import { confirmRepositoryReview, repositoryReviewIdentity } from "#root/omp-plugin/semantic-request-lifecycle.js";
 import { obsoleteVerificationResult, revalidateVerificationResult } from "#root/omp-plugin/verification-freshness.js";
 import { runCollectionUnit } from "#root/omp-plugin/verifications.js";
 
@@ -12,15 +12,12 @@ async function checkUnit(unit, cwd, options) {
     const result = await runCollectionUnit(unit, cwd, options);
     if (!result.reviewRequest) return result;
 
-    // Keep the evidence in the request store, not in an ever-growing report.
-    const { path, requestId } = result.reviewRequest;
-    result.reviewRequest = { path, requestId };
     if (!options.model) return result;
 
     verificationCancellationSignal()?.throwIfAborted();
     const assessed = await assessSemanticRequest({
       cwd,
-      requestPath: path,
+      requestPath: result.reviewRequest.path,
       model: options.model,
       handoff: options.handoff,
       onDispatch: () => verificationCancellationSignal()?.throwIfAborted(),
@@ -46,11 +43,13 @@ async function confirmExecutables(results) {
   }
 }
 
-async function confirmReviews(results, cwd) {
+async function confirmReviews(results, cwd, identities) {
   for (const [index, result] of results.entries()) {
+    const identity = identities.get(result);
+    if (!identity) continue;
     verificationCancellationSignal()?.throwIfAborted();
-    const current = await confirmRepositoryReview(cwd, result);
-    if (current !== result) results[index] = { ...current, collection: result.collection };
+    const replacement = await confirmRepositoryReview(cwd, identity);
+    if (replacement) results[index] = { ...replacement, collection: result.collection };
   }
 }
 
@@ -98,6 +97,7 @@ export async function runCollection(plan, selection, options, progress) {
     collection: unexecutedScope(plan, result),
   }));
   const reviews = units.filter(({ check }) => check.mode === "agentic").length;
+  const identities = new Map();
   progress?.start({ target, tracked, units: units.length, reviews, model: options.model });
   try {
     for (const [index, unit] of units.entries()) {
@@ -110,6 +110,15 @@ export async function runCollection(plan, selection, options, progress) {
         total: units.length,
       });
       const result = await checkUnit(unit, repositoryRoot, options);
+      if (check.mode === "agentic") {
+        const identity = repositoryReviewIdentity(paths[0], result);
+        if (identity) identities.set(result, identity);
+        // Keep the captured evidence in the request store, not in an ever-growing report.
+        if (result.reviewRequest) {
+          const { path, requestId } = result.reviewRequest;
+          result.reviewRequest = { path, requestId };
+        }
+      }
       result.collection = { target, tracked, unit: unit.unit, paths };
       results.push(result);
       progress?.result(result);
@@ -118,7 +127,7 @@ export async function runCollection(plan, selection, options, progress) {
     // A later rule can outlive an earlier verdict or a change in the selected inventory.
     await confirmExecutables(results);
     const finalized = units.length ? await finalizeInventory(plan, selection, results) : results;
-    if (reviews) await confirmReviews(finalized, repositoryRoot);
+    if (identities.size) await confirmReviews(finalized, repositoryRoot, identities);
     return finalized;
   } finally {
     progress?.finish();

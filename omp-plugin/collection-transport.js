@@ -1,38 +1,9 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 
-const COLLECTION_PROGRESS_PREFIX = "omp-verifier-progress ";
+import { nativeMessageReceiver } from "#root/omp-plugin/collection-messages.js";
+
 const NATIVE_OUTPUT_BYTES = 1_000_000;
-
-export function announceCollection() {
-  if (process.env.OMP_VERIFIER_COLLECTION_PROGRESS === "1") {
-    process.stderr.write(`${COLLECTION_PROGRESS_PREFIX}{"type":"collection"}\n`);
-  }
-}
-
-export function collectionRelay() {
-  if (process.env.OMP_VERIFIER_COLLECTION_PROGRESS !== "1") return;
-  return (lines) => process.stderr.write(`${COLLECTION_PROGRESS_PREFIX}${JSON.stringify({ lines })}\n`);
-}
-
-export function collectionObserver(display) {
-  if (process.env.OMP_VERIFIER_COLLECTION_PROGRESS !== "1") return display;
-  function advance() {
-    process.stderr.write(`${COLLECTION_PROGRESS_PREFIX}{"type":"advance"}\n`);
-  }
-  return {
-    start: (plan) => display?.start(plan),
-    step(unit) {
-      advance();
-      display?.step(unit);
-    },
-    result(result) {
-      advance();
-      display?.result(result);
-    },
-    finish: () => display?.finish(),
-  };
-}
 
 // Bound partial lines before joining them. Progress frames do not spend the diagnostic budget.
 function readNativeMessages(stream, receive, overflow) {
@@ -108,36 +79,32 @@ export async function executeNativeRun(args, cwd, env, { onProgress, signal: ses
     else stdout += chunk;
   });
 
-  // Consume widget snapshots immediately. Only diagnostics belong in captured stderr.
-  function receive(line, size) {
-    if (stopping) return;
-    if (!line.startsWith(COLLECTION_PROGRESS_PREFIX)) {
+  const receive = nativeMessageReceiver({
+    diagnostic(line, size) {
       diagnosticBytes += size;
       if (diagnosticBytes > NATIVE_OUTPUT_BYTES) overflow();
       else stderr += `${line}\n`;
-      return;
-    }
-    let frame;
-    try {
-      frame = JSON.parse(line.slice(COLLECTION_PROGRESS_PREFIX.length));
-    } catch {
-      return;
-    }
-    if (!collection && frame?.type === "collection") {
+    },
+    started() {
+      if (collection) return;
       collection = true;
       clearTimeout(idle);
       idle = setTimeout(stop, 20 * 60_000);
-      return;
-    }
-    if (collection && frame?.type === "advance") {
-      idle.refresh();
-      return;
-    }
-    const lines = frame?.lines;
-    if (!Array.isArray(lines) || !lines.every((value) => typeof value === "string")) return;
-    onProgress?.(lines);
-  }
-  readNativeMessages(child.stderr, receive, overflow);
+    },
+    advanced() {
+      if (collection) idle.refresh();
+    },
+    progress(lines) {
+      onProgress?.(lines);
+    },
+  });
+  readNativeMessages(
+    child.stderr,
+    (line, size) => {
+      if (!stopping) receive(line, size);
+    },
+    overflow,
+  );
 
   try {
     const [code, signal] = await once(child, "close");
