@@ -77,6 +77,7 @@ Example: `Change A2 — run after commits instead of edits. Delete U5 — I don'
 - **R8 · One rule.** `run --rule=verifier:project-format README.md` narrows selection. A missing rule is blocked; a rule that doesn't apply isn't a pass.
 - **R10 · Shared entrypoints.** `verifier` and `omp-verifier` are CLI names. `/verifier run` delegates to the same command. The installed Node launcher works without either name on PATH. Maintenance menus differ.
 - **R11 · Repository.** `run --repo` checks tracked working files, scripts first. Use `--rule` to work through one standard at a time. This isn't approval of a commit or PR.
+  OMP stops repository and directory runs when you switch sessions or no check starts or finishes for 20 minutes. Repeat the command to resume. There’s no deadline for the entire sweep.
 - **R12 · Directory.** `run test/` selects tracked files recursively. A repository-only rule cannot be narrowed to a directory.
 - **R13 · Collection progress.** Follow the current rule and file in OMP or an interactive terminal. Rerun to reuse matching work. Each file review has a separate request; `--model` can start many reviews.
 
