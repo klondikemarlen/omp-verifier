@@ -3,8 +3,8 @@ import { once } from "node:events";
 import { lstat, realpath } from "node:fs/promises";
 import { relative, resolve, sep } from "node:path";
 
+import { checkoutRoot, gitOptions } from "#root/omp-plugin/checkout-git.js";
 import { validRelativePath } from "#root/omp-plugin/checkout-path.js";
-import { deliveryGit, gitOptions } from "#root/omp-plugin/delivery-git.js";
 import { isDirectoryTarget } from "#root/omp-plugin/run-target.js";
 
 export async function collectionInventory({ cwd, target, repo }, onCollection) {
@@ -13,7 +13,7 @@ export async function collectionInventory({ cwd, target, repo }, onCollection) {
   onCollection?.();
   const directory = repo ? undefined : resolve(cwd, target);
 
-  const repositoryRoot = await realpath((await deliveryGit(cwd, ["rev-parse", "--show-toplevel"])).replace(/\n$/, ""));
+  const repositoryRoot = await checkoutRoot(cwd);
   let directoryPath;
   let label = "Repository";
   if (directory) {

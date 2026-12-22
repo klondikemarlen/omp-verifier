@@ -44,12 +44,10 @@ async function confirmExecutables(results) {
 }
 
 async function confirmReviews(results, cwd, identities) {
-  for (const [index, result] of results.entries()) {
-    const identity = identities.get(result);
-    if (!identity) continue;
+  for (const [index, identity] of identities) {
     verificationCancellationSignal()?.throwIfAborted();
     const replacement = await confirmRepositoryReview(cwd, identity);
-    if (replacement) results[index] = { ...replacement, collection: result.collection };
+    if (replacement) results[index] = { ...replacement, collection: results[index].collection };
   }
 }
 
@@ -74,7 +72,7 @@ async function finalizeInventory(plan, selection, results) {
       collection: { target: plan.target, tracked: plan.tracked, unit: "unsupported", paths: [] },
     });
   }
-  if (isDeepStrictEqual(plan, current)) return results;
+  if (isDeepStrictEqual(plan, current)) return true;
 
   for (const blocker of current?.results ?? []) {
     if (blocker.status !== "BLOCKED" || plan.results.some((previous) => isDeepStrictEqual(previous, blocker))) continue;
@@ -84,6 +82,10 @@ async function finalizeInventory(plan, selection, results) {
       collection: unexecutedScope(current, blocker),
     });
   }
+  return false;
+}
+
+function withdrawResults(results) {
   return results.map((result) => {
     if (result.status === "BLOCKED") return result;
     return { ...obsoleteVerificationResult(result.id), collection: result.collection };
@@ -97,7 +99,7 @@ export async function runCollection(plan, selection, options, progress) {
     collection: unexecutedScope(plan, result),
   }));
   const reviews = units.filter(({ check }) => check.mode === "agentic").length;
-  const identities = new Map();
+  const identities = [];
   progress?.start({ target, tracked, units: units.length, reviews, model: options.model });
   try {
     for (const [index, unit] of units.entries()) {
@@ -112,7 +114,7 @@ export async function runCollection(plan, selection, options, progress) {
       const result = await checkUnit(unit, repositoryRoot, options);
       if (check.mode === "agentic") {
         const identity = repositoryReviewIdentity(paths[0], result);
-        if (identity) identities.set(result, identity);
+        if (identity) identities.push([results.length, identity]);
         // Keep the captured evidence in the request store, not in an ever-growing report.
         if (result.reviewRequest) {
           const { path, requestId } = result.reviewRequest;
@@ -126,9 +128,9 @@ export async function runCollection(plan, selection, options, progress) {
 
     // A later rule can outlive an earlier verdict or a change in the selected inventory.
     await confirmExecutables(results);
-    const finalized = units.length ? await finalizeInventory(plan, selection, results) : results;
-    if (identities.size) await confirmReviews(finalized, repositoryRoot, identities);
-    return finalized;
+    const current = !units.length || (await finalizeInventory(plan, selection, results));
+    await confirmReviews(results, repositoryRoot, identities);
+    return current ? results : withdrawResults(results);
   } finally {
     progress?.finish();
   }

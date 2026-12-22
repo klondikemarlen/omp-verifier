@@ -1,19 +1,24 @@
 const PREFIX = "omp-verifier-progress ";
+const RELAY = "OMP_VERIFIER_COLLECTION_PROGRESS";
+
+export function enableCollectionMessages(env) {
+  env[RELAY] = "1";
+}
 
 function send(frame) {
   process.stderr.write(`${PREFIX}${JSON.stringify(frame)}\n`);
 }
 
 export function announceCollection() {
-  if (process.env.OMP_VERIFIER_COLLECTION_PROGRESS === "1") send({ type: "collection" });
+  if (process.env[RELAY] === "1") send({ type: "collection" });
 }
 
 export function collectionRelay() {
-  if (process.env.OMP_VERIFIER_COLLECTION_PROGRESS === "1") return (lines) => send({ lines });
+  if (process.env[RELAY] === "1") return (lines) => send({ lines });
 }
 
 export function collectionObserver(display) {
-  if (process.env.OMP_VERIFIER_COLLECTION_PROGRESS !== "1") return display;
+  if (process.env[RELAY] !== "1") return display;
   return {
     start: (plan) => display?.start(plan),
     step(unit) {

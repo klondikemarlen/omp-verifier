@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 
-import { nativeMessageReceiver } from "#root/omp-plugin/collection-messages.js";
+import { enableCollectionMessages, nativeMessageReceiver } from "#root/omp-plugin/collection-messages.js";
 
 const NATIVE_OUTPUT_BYTES = 1_000_000;
 
@@ -38,7 +38,7 @@ function readNativeMessages(stream, receive, overflow) {
 
 export async function executeNativeRun(args, cwd, env, { onProgress, signal: session }) {
   session.throwIfAborted();
-  env.OMP_VERIFIER_COLLECTION_PROGRESS = "1";
+  enableCollectionMessages(env);
   const grouped = process.platform !== "win32";
   const child = spawn("node", args, { cwd, env, detached: grouped, stdio: ["ignore", "pipe", "pipe"] });
   let stopping = false;

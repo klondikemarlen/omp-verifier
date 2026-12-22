@@ -92,7 +92,7 @@ export function writeCurrentState(cacheDirectory, stateKey, state) {
   return atomicWrite(statePath(cacheDirectory, stateKey), JSON.stringify(state));
 }
 
-export async function withCheckLock(cacheDirectory, stateKey, callback) {
+export async function withCheckLock(cacheDirectory, stateKey, callback, { recordTiming = true } = {}) {
   const locksDirectory = join(cacheDirectory, "locks");
   await ensurePrivateDirectory(locksDirectory);
   const filePath = lockPath(cacheDirectory, stateKey);
@@ -104,6 +104,7 @@ export async function withCheckLock(cacheDirectory, stateKey, callback) {
 
   let completedAssessment;
   try {
+    if (!recordTiming) return await callback();
     const operationStartedAt = performance.now();
     const operationStartedWall = Date.now();
     const result = await callback();

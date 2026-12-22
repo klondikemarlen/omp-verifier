@@ -429,11 +429,16 @@ export async function confirmRepositoryReview(cwd, { id, status, file, requestId
   try {
     const requestPath = await selectedRequestPath(cwd, id, requestId, file);
     const target = await loadRequestForOperation({ cwd, requestPath });
-    return await withCheckLock(target.cacheDirectory, target.stateKey, async () => {
-      const { result } = await reconcileRequest(target, { exact: true });
-      if (!result) return status === "PENDING" ? undefined : obsoleteVerificationResult(id);
-      if (result.status !== status) return result;
-    });
+    return await withCheckLock(
+      target.cacheDirectory,
+      target.stateKey,
+      async () => {
+        const { result } = await reconcileRequest(target, { exact: true });
+        if (!result) return status === "PENDING" ? undefined : obsoleteVerificationResult(id);
+        if (result.status !== status) return result;
+      },
+      { recordTiming: false },
+    );
   } catch (error) {
     return requestBlock(id, error);
   }
