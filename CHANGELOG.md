@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.83.3 - 2026-12-22
+
+- Clarify test reports across the remaining suites and check that a late pass cannot hide a newer failure. No runtime changes.
+
 ## 1.83.2 - 2026-12-22
 
 - Clarify reviewer test reports by naming the condition and expected outcome for each case. No runtime changes.
