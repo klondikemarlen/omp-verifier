@@ -435,6 +435,39 @@ test("when intent is missing, Quality blocks configuration review without sendin
   assert.equal(await project.calls(), "");
 });
 
+test("when a configuration baseline exceeds 256 files, expansion captures it for the next edit only", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [configurationCheck], filename: "regions.yaml" });
+  await project.activate("quality");
+  for (let index = 0; index < 256; index++) {
+    await writeFile(join(project.cwd, `${index}.yaml`), "region: draft\n");
+  }
+  await writeFile(project.file, "regions: [east, west, north]\n");
+
+  // Act
+  await project.edit("regions: [west, north]", "Verifier intent: Remove east.");
+  const blocked = await until(() => project.reports[0], project.widgets);
+  const token = blocked.match(/\/verifier expand (\w+)/)[1];
+  const callsBeforeApproval = await project.calls();
+  await project.expand(token);
+  await project.edit("regions: [north]", "Verifier intent: Remove west.");
+  const reviewed = await until(() => project.reports[1], project.widgets);
+  await project.edit("regions: []", "Verifier intent: Remove north.");
+  const blockedAgain = await until(() => project.reports[2], project.widgets);
+
+  // Assert
+  assert.match(
+    blocked,
+    /Configuration baseline exceeds 256 paths[\s\S]*capture up to 2000 configuration paths locally/,
+  );
+  assert.equal(callsBeforeApproval, "");
+  assert.match(reviewed, /FAIL marlens-rules:configuration-intent-alignment/);
+  const packet = await project.packet();
+  const before = packet.context.changedCode.find((record) => record.state === "deleted");
+  assert.equal(before.content, "regions: [west, north]\n");
+  assert.match(blockedAgain, /Configuration baseline exceeds 256 paths/);
+});
+
 test("when a draft baseline is too large, Budget blocks rather than treating the edit as a new file", async (t) => {
   // Arrange
   const project = await automaticReviewFixture(t, {

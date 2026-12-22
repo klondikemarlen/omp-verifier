@@ -12,14 +12,15 @@ import { readVerifierMode } from "#root/omp-plugin/verifier-mode.js";
 import { runAutomaticEditChecks } from "#root/omp-plugin/verifications.js";
 
 const WIDGET = "verifier:automatic";
-const DEFAULT_PATHS = 256;
-const EXPANDED_PATHS = 2_000;
+const DEFAULT_EDIT_PATHS = 256;
+const DEFAULT_CONFIGURATION_PATHS = 256;
+const MAX_PATHS = 2_000;
 
 async function currentHead(root) {
   return (await deliveryGit(root, ["rev-parse", "--revs-only", "HEAD"])).trim();
 }
 
-async function checkoutSnapshot(root, limit) {
+async function checkoutSnapshot(root) {
   const [head, status] = await Promise.all([
     currentHead(root),
     deliveryGit(root, [
@@ -33,7 +34,7 @@ async function checkoutSnapshot(root, limit) {
     ]),
   ]);
   const entries = gitFields(status);
-  if (entries.length > limit) return { overflow: entries.length };
+  if (entries.length > MAX_PATHS) return { overflow: entries.length };
 
   const paths = new Map();
   for (const entry of entries) {
@@ -84,7 +85,7 @@ export function registerAutomaticBudget(pi, agentDir) {
   const queued = new Map();
   let widgetUi;
   const offers = new Map();
-  let nextBaseline;
+  let nextConfigurationBaseline;
   let retrying;
   let expanding = false;
 
@@ -94,13 +95,16 @@ export function registerAutomaticBudget(pi, agentDir) {
     return `/verifier expand ${token}`;
   }
 
-  function baselineOffer(owner) {
-    if (owner.pathLimit !== DEFAULT_PATHS) return "Reduce the checkout or review explicitly.";
+  function configurationBaselineOffer(owner) {
+    if (owner.configurationPathLimit !== DEFAULT_CONFIGURATION_PATHS) {
+      return "Reduce the configuration baseline or review explicitly.";
+    }
+
     const command = offer(owner, () => {
-      nextBaseline = owner;
-      return "Expanded to 2000 paths for the next edit only. Repeat the edit from a fresh baseline.";
+      nextConfigurationBaseline = owner;
+      return `Expanded the configuration baseline to ${MAX_PATHS} paths for the next edit only. Repeat the edit with 'Verifier intent: …'.`;
     });
-    return `${command} — next edit only: capture up to ${EXPANDED_PATHS} paths; more local reads and checks.`;
+    return `${command} — next edit only: capture up to ${MAX_PATHS} configuration paths locally.`;
   }
 
   async function expand(token, ctx) {
@@ -157,9 +161,9 @@ export function registerAutomaticBudget(pi, agentDir) {
       try {
         if (outdated()) continue;
 
-        const count = Math.max(paths.size, job.snapshotSize);
-        if (count > EXPANDED_PATHS) {
-          throw new Error(`${count} paths exceed the ${EXPANDED_PATHS}-path freshness limit. Split the edit.`);
+        const count = paths.size;
+        if (count > MAX_PATHS) {
+          throw new Error(`${count} paths exceed the ${MAX_PATHS}-path freshness limit. Split the edit.`);
         }
         const changedPaths = [...paths];
         const scope = { repositoryRoot: projectRoot, changedPaths };
@@ -234,7 +238,7 @@ export function registerAutomaticBudget(pi, agentDir) {
         });
         for await (const finding of findings) {
           if (!(await isCurrent())) break;
-          if (finding.needsBaseline) finding.nextCheck = baselineOffer(job.owner);
+          if (finding.needsBaseline) finding.nextCheck = configurationBaselineOffer(job.owner);
           if (finding.resume) {
             const command = offer(job.owner, async () => {
               if (!(await isCurrent()) || job.owner !== turn)
@@ -322,27 +326,28 @@ export function registerAutomaticBudget(pi, agentDir) {
         retrying = undefined;
         clear();
       }
-      const expanded = sameDirectory && nextBaseline === previous && previous?.tier === tier;
-      nextBaseline = undefined;
+      const baselineApproved = sameDirectory && nextConfigurationBaseline === previous && previous?.tier === tier;
+      nextConfigurationBaseline = undefined;
       const projectRoot = await automaticBudgetCheckout(ctx.cwd);
       if (turn !== current) return;
       if (current.projectRoot !== projectRoot) clear();
       current.projectRoot = projectRoot;
       if (!projectRoot) return;
 
-      current.pathLimit = expanded && previous.projectRoot === projectRoot ? EXPANDED_PATHS : DEFAULT_PATHS;
-      const before = await checkoutSnapshot(projectRoot, current.pathLimit);
+      const before = await checkoutSnapshot(projectRoot);
       if (turn !== current) return;
       if (before.overflow) {
         publishAutomaticError(
-          new Error(`${before.overflow} paths exceed ${current.pathLimit}. Missing pre-edit snapshot.`),
+          new Error(`${before.overflow} dirty paths exceed the ${MAX_PATHS}-path limit. Missing pre-edit snapshot.`),
           tier,
-          before.overflow > EXPANDED_PATHS ? "Split the edit before starting a new baseline." : baselineOffer(current),
+          "Reduce the number of dirty paths before starting a new edit, or review explicitly.",
         );
         return;
       }
       current.before = before;
-      current.baseline = await configurationBaseline(projectRoot, before, event, current.pathLimit);
+      current.configurationPathLimit = DEFAULT_CONFIGURATION_PATHS;
+      if (baselineApproved && previous.projectRoot === projectRoot) current.configurationPathLimit = MAX_PATHS;
+      current.baseline = await configurationBaseline(projectRoot, before, event, current.configurationPathLimit);
     } catch (error) {
       if (turn === current) publishAutomaticError(error, current.tier);
     }
@@ -357,9 +362,12 @@ export function registerAutomaticBudget(pi, agentDir) {
     }
     if (turn !== current || tier !== current.tier) return;
 
-    const after = await checkoutSnapshot(projectRoot, EXPANDED_PATHS);
-    if (after.overflow)
-      throw new Error(`${after.overflow} paths exceed the ${EXPANDED_PATHS}-path freshness limit. Split the edit.`);
+    const after = await checkoutSnapshot(projectRoot);
+    if (after.overflow) {
+      throw new Error(
+        `${after.overflow} dirty paths exceed the ${MAX_PATHS}-path limit. Missing post-edit snapshot. Split the edit or review explicitly.`,
+      );
+    }
     const paths = await changedSince(projectRoot, current.before, after);
     if (turn !== current || !paths.size) return;
 
@@ -376,8 +384,7 @@ export function registerAutomaticBudget(pi, agentDir) {
       projectRoot,
       paths,
       owner: current,
-      snapshotSize: after.paths.size,
-      pathLimit: current.pathLimit,
+      pathLimit: DEFAULT_EDIT_PATHS,
       ui: current.ui,
       head: after.head,
       baseline,
@@ -406,7 +413,7 @@ export function registerAutomaticBudget(pi, agentDir) {
   function reset() {
     turn = undefined;
     offers.clear();
-    nextBaseline = undefined;
+    nextConfigurationBaseline = undefined;
     retrying?.abort();
     retrying = undefined;
     queued.clear();
