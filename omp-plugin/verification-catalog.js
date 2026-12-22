@@ -1,4 +1,4 @@
-import { readFile, readdir, realpath, stat } from "node:fs/promises";
+import { lstat, readFile, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +9,7 @@ const MAX_TIMEOUT_MS = 120_000;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_FIELD_LENGTH = 4_000;
 const CHECK_ID = /^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$/;
+const REPOSITORY_SCOPES = new Set(["file", "files", "repository", "diff"]);
 const packageRoot = dirname(fileURLToPath(new URL("../package.json", import.meta.url)));
 const SUPPRESSION_FILE = ".omp-verifier.json";
 
@@ -109,7 +110,7 @@ function manifestRequirement(entry, configDirectory) {
   };
 }
 
-async function discoverProjectPolicy(root, changedPaths) {
+async function discoverProjectPolicy(root, changedPaths, { collection }) {
   const directories = new Set([root]);
   for (const changedPath of changedPaths) {
     let directory = dirname(changedPath);
@@ -126,6 +127,10 @@ async function discoverProjectPolicy(root, changedPaths) {
     const configPath = join(directory, SUPPRESSION_FILE);
     let config;
     try {
+      if (collection && (!(await lstat(configPath)).isFile() || (await realpath(configPath)) !== configPath)) {
+        throw new Error("collection policy must be a regular file, without symbolic links");
+      }
+
       config = JSON.parse(await readFile(configPath, "utf8"));
     } catch (error) {
       if (error?.code === "ENOENT") continue;
@@ -310,6 +315,11 @@ async function manifestCheck(packageName, packagePath, manifestPath, packageVers
   const label = validString(entry.label, "label");
   const description = validString(entry.description, "description");
   const pathTriggers = verificationPathTriggers(entry);
+  const { repositoryScope } = entry;
+  if (repositoryScope !== undefined && !REPOSITORY_SCOPES.has(repositoryScope)) {
+    throw new Error('repositoryScope must be "file", "files", "repository", or "diff"');
+  }
+
   const cost = ["low", "medium", "high"].includes(entry.cost) ? entry.cost : undefined;
   const recommendedUse = ["routine", "manual"].includes(entry.recommendedUse) ? entry.recommendedUse : undefined;
 
@@ -338,6 +348,7 @@ async function manifestCheck(packageName, packagePath, manifestPath, packageVers
       packagePath,
       manifestPath,
       pathTriggers,
+      ...(repositoryScope !== undefined && { repositoryScope }),
       ...tipApplicabilityOptions(packagePath, entry),
     };
   }
@@ -371,6 +382,7 @@ async function manifestCheck(packageName, packagePath, manifestPath, packageVers
     pathTriggers,
     timeoutMs,
     executionScope,
+    ...(repositoryScope !== undefined && { repositoryScope }),
   };
 }
 
@@ -466,6 +478,7 @@ export async function discoverAutomaticVerification({
   rule,
   reviewScope,
   viewedPaths,
+  collection = false,
 }) {
   packageDirectory = resolve(packageDirectory);
   let paths;
@@ -474,8 +487,9 @@ export async function discoverAutomaticVerification({
     if (reviewScope !== undefined && reviewScope !== "commit" && reviewScope !== "final") {
       throw new Error("Unknown delivery review scope");
     }
-    const normalizedPaths = changedPaths.map((path) => projectPath(path, "changed path"));
-    paths = [...new Set(normalizedPaths)];
+    // The tracked inventory already supplies unique, validated literal checkout paths.
+    const normalizedPaths = collection ? changedPaths : changedPaths.map((path) => projectPath(path, "changed path"));
+    paths = collection ? normalizedPaths : [...new Set(normalizedPaths)];
     if (
       reviewScope === "commit" &&
       viewedPaths?.size &&
@@ -504,15 +518,18 @@ export async function discoverAutomaticVerification({
     suppressions,
     requirements,
     blockedResults: policyBlocks,
-  } = await discoverProjectPolicy(repositoryRoot, paths);
+  } = await discoverProjectPolicy(repositoryRoot, paths, { collection });
+  let selectionChecks = checks;
+  if (includePathlessFileChecks && !collection) {
+    selectionChecks = checks.map((check) => {
+      if (!check.pathTriggers && (check.executionScope === "changed-files" || check.id === rule)) {
+        return { ...check, pathTriggers: ["**/*"] };
+      }
+      return check;
+    });
+  }
   const plan = planAutomaticVerification({
-    checks: includePathlessFileChecks
-      ? checks.map((check) =>
-          !check.pathTriggers && (check.executionScope === "changed-files" || check.id === rule)
-            ? { ...check, pathTriggers: ["**/*"] }
-            : check,
-        )
-      : checks,
+    checks: selectionChecks,
     changedPaths: paths,
     repositoryRoot,
     requirements,
@@ -521,13 +538,14 @@ export async function discoverAutomaticVerification({
     isDelivery,
     reviewScope,
     viewedPaths: exactViewedPaths,
+    collection,
   });
   const applies = ({ id }) => !rule || id === rule;
   const results = [...blockedResults.filter(applies), ...policyBlocks, ...plan.results.filter(applies)];
   if (rule && !checks.some(applies) && !results.some(applies)) {
     results.push(blocked(rule, "Verification check is not installed"));
   }
-  if (includePathlessFileChecks && !checks.length && !results.length) {
+  if ((includePathlessFileChecks || collection) && !checks.length && !results.length) {
     results.push(blocked("verifier", "No verification checks are installed"));
   }
   return {
@@ -535,5 +553,9 @@ export async function discoverAutomaticVerification({
     invalidPolicy: policyBlocks.length > 0,
     selections: rule ? plan.selections.filter(({ check }) => applies(check)) : plan.selections,
     packageDirectory,
+    ...(collection && {
+      collectionChecks: checks.filter(applies),
+      suppressedCheckIds: plan.suppressedCheckIds,
+    }),
   };
 }

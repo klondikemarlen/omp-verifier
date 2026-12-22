@@ -18,13 +18,17 @@ import { captureSemanticContinuation } from "#root/omp-plugin/semantic-continuat
 import { continuationReviewPayload } from "#root/omp-plugin/semantic-continuation-review.js";
 import { retainReviewPredecessor } from "#root/omp-plugin/semantic-review-diagnostics.js";
 import { paginateSemanticReview } from "#root/omp-plugin/semantic-review-pages.js";
-import { MissingSemanticRequestState } from "#root/omp-plugin/semantic-request-errors.js";
+import { MissingSemanticRequestState, requestBlock } from "#root/omp-plugin/semantic-request-errors.js";
+import { obsoleteVerificationResult } from "#root/omp-plugin/verification-freshness.js";
 import {
   GENERATION,
+  loadRequestForOperation,
   persistRequest,
   readCurrentState,
   readHistoricalRequest,
   readStoredRequest,
+  selectedRequestPath,
+  withCheckLock,
 } from "#root/omp-plugin/semantic-request-store.js";
 
 const SELECTION_REASONS = new Set([
@@ -191,7 +195,7 @@ export function requestEnvelope(payload, requestPath, state = {}, batchIndex) {
 
 export function persistCapturedReview({
   cacheDirectory,
-  checkId,
+  stateKey,
   stored,
   previous,
   previousResult,
@@ -220,7 +224,7 @@ export function persistCapturedReview({
     }
   }
 
-  return persistRequest(cacheDirectory, checkId, stored, { previousResult, reviewHistory, oneShotAssessment });
+  return persistRequest(cacheDirectory, stateKey, stored, { previousResult, reviewHistory, oneShotAssessment });
 }
 
 export function matchesRetainedVerdict(result, checkId, requestId) {
@@ -413,11 +417,38 @@ async function reconcileAutomaticScope(target, current, { explicitSupport, exact
   };
 }
 
+// Capture the selected file and exact request before the caller projects the public report.
+export function repositoryReviewIdentity(file, { id, status, evaluation, reviewRequest }) {
+  if (status === "PENDING" && reviewRequest) return { id, status, file, requestId: reviewRequest.requestId };
+  if (evaluation?.mode === "agentic" && (status === "PASS" || status === "FAIL")) {
+    return { id, status, file, requestId: evaluation.requestId };
+  }
+}
+
+export async function confirmRepositoryReview(cwd, { id, status, file, requestId }) {
+  try {
+    const requestPath = await selectedRequestPath(cwd, id, requestId, file);
+    const target = await loadRequestForOperation({ cwd, requestPath });
+    return await withCheckLock(
+      target.cacheDirectory,
+      target.stateKey,
+      async () => {
+        const { result } = await reconcileRequest(target, { exact: true });
+        if (!result) return status === "PENDING" ? undefined : obsoleteVerificationResult(id);
+        if (result.status !== status) return result;
+      },
+      { recordTiming: false },
+    );
+  } catch (error) {
+    return requestBlock(id, error);
+  }
+}
+
 export async function reconcileRequest(
   target,
   { explicitSupport, externalRequested, showHistorical = false, exact = false } = {},
 ) {
-  const currentState = await readCurrentState(target.cacheDirectory, target.checkId);
+  const currentState = await readCurrentState(target.cacheDirectory, target.stateKey);
   const isCurrent = currentState?.requestId === target.requestId;
   if (!isCurrent && showHistorical) {
     const result = await historicalReview(target);
@@ -440,6 +471,8 @@ export async function reconcileRequest(
   }
   const current = await readStoredRequest(target.cacheDirectory, target.checkId, currentState.requestId, {
     requireCurrent: false,
+    observedState: currentState,
+    stateKey: target.stateKey,
   });
   if (exact && !isDeepStrictEqual(current.stored.payload.generation, GENERATION)) {
     throw new Error("semantic request belongs to another verifier generation");

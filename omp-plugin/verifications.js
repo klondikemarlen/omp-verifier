@@ -36,6 +36,7 @@ import { currentVerificationRestart } from "#root/omp-plugin/verification-restar
 
 const execFileAsync = promisify(execFile);
 const MAX_OUTPUT_BYTES = 64_000;
+const MAX_COLLECTION_PATH_BYTES = 64 * 1024;
 const MAX_FIELD_LENGTH = 4_000;
 const STATUSES = new Set(["PASS", "FAIL", "BLOCKED"]);
 const NODE_RUNTIME = "node";
@@ -173,7 +174,7 @@ function selectedReviewHunks(delivery, changedPaths, renames = []) {
   };
 }
 
-function verificationEnvironment(changedPaths, delivery, lintRestartDirectory, freshness) {
+function verificationEnvironment(changedPaths, delivery, lintRestartDirectory, freshness, pathBudget) {
   const environment = { ...process.env };
   delete environment.OMP_VERIFIER_CHANGED_PATHS;
   delete environment.OMP_VERIFIER_PR_SCOPE;
@@ -190,6 +191,11 @@ function verificationEnvironment(changedPaths, delivery, lintRestartDirectory, f
   }
 
   environment.OMP_VERIFIER_CHANGED_PATHS = JSON.stringify(changedPaths);
+  if (pathBudget !== undefined && Buffer.byteLength(environment.OMP_VERIFIER_CHANGED_PATHS) > pathBudget) {
+    throw new Error(
+      `${changedPaths.length} selected files exceed the ${pathBudget} byte path budget. Select a smaller directory.`,
+    );
+  }
   if (delivery) {
     const eligibility = deliveryFindingEligibility(delivery, changedPaths);
     environment.OMP_VERIFIER_PR_SCOPE = JSON.stringify({
@@ -231,7 +237,7 @@ async function prepareSemanticCheck(
   changedPaths,
   repositoryRoot,
   maxSourceBytes,
-  { automaticScope, sourceRecovery, reuseExisting, fresh, selectionReason, selectedFile },
+  { automaticScope, sourceRecovery, reuseExisting, fresh, selectionReason, selectedFile, repositoryFile },
 ) {
   let scopePaths = changedPaths;
   let scopeRoot = repositoryRoot;
@@ -252,6 +258,7 @@ async function prepareSemanticCheck(
     cwd,
     changedPaths: scopePaths,
     selectedFile,
+    repositoryFile,
     repositoryRoot: scopeRoot,
     maxSourceBytes,
     sourceRecovery,
@@ -359,6 +366,7 @@ async function runVerificationCheckWithRoot(check, cwd, changedPaths, repository
       delivery,
       isProjectLint ? restart?.directory : undefined,
       executableScope?.freshness,
+      options.pathBudget,
     );
     if (isProjectLint && commitFiles) environment.OMP_VERIFIER_LINT_CHANGED_FILES_ONLY = "1";
   } catch (error) {
@@ -389,6 +397,7 @@ async function runVerificationCheckWithRoot(check, cwd, changedPaths, repository
     async () => {
       const result = await executeVerificationCheck(check, cwd, environment, timeoutMs, {
         lintBudgetMs,
+        reportNotApplicable: options.reportNotApplicable,
         // Project lint uses SIGTERM to clean up its own linter process group.
         hardTimeout: hardTimeout && !isProjectLint,
       });
@@ -407,6 +416,34 @@ function settleExecutableResult(result, executableScope) {
   if (!result || !executableScope) return result;
 
   return revalidateVerificationResult(Object.assign(result, executableScope));
+}
+
+export async function runCollectionUnit({ check, paths, unit, hasRequiredMatch }, repositoryRoot, options) {
+  const semantic = check.mode === "agentic";
+  const scope = verificationScope(repositoryRoot, paths, undefined, semantic ? "semantic-findings" : "provider-owned");
+  const executableScope = semantic
+    ? undefined
+    : { scope, freshness: await captureVerificationFreshness(scope, { collection: true }) };
+  const result = await runVerificationCheckWithRoot(
+    check,
+    repositoryRoot,
+    unit === "repository" ? undefined : paths,
+    repositoryRoot,
+    options.maxSourceBytes,
+    {
+      executableScope,
+      commitFiles: true,
+      pathBudget: MAX_COLLECTION_PATH_BYTES,
+      reportNotApplicable: true,
+      hardTimeout: options.tier !== "quality" && !hasRequiredMatch,
+      selectedFile: semantic,
+      repositoryFile: semantic,
+      reuseExisting: true,
+      fresh: options.fresh,
+      selectionReason: "manual-automatic",
+    },
+  );
+  return { ...result, scope: result.scope ?? scope };
 }
 
 export async function runVerificationCheck(check, cwd, changedPaths, maxSourceBytes) {

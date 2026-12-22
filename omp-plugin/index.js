@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
+import { executeNativeRun } from "#root/omp-plugin/collection-transport.js";
 import {
   automaticBudgetCheckout,
   registerAutomaticBudget,
@@ -42,9 +43,10 @@ import {
 import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
 
 const STATUS_USAGE = "/verifier status [<request>|--details|--usage]";
+const RUN_WIDGET = "verifier-run-progress";
 const SUBCOMMANDS = [
   { name: "status", description: "Show what verification applies here" },
-  { name: "run", description: "Verify draft changes, a commit, or one file" },
+  { name: "run", description: "Verify draft changes, a commit, a file, a directory, or the repository (--repo)" },
   { name: "checks", description: "List available checks" },
   { name: "mode", description: "Choose when verification runs" },
   { name: "tier", description: "Choose how much verification runs" },
@@ -74,24 +76,22 @@ const commandUsage = createVerifierCommandUsage(SUBCOMMANDS.map((command) => com
 const execute = promisify(execFile);
 const bundledCli = fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
 
-function executeRuntimeCommand(agentDir, cwd, args, packageDirectory) {
+async function executeRuntimeCommand(agentDir, cwd, args, packageDirectory, controls) {
   const entry = packageDirectory ? bundledCli : runtimePaths(agentDir).launcher;
-  return execute("node", [entry, ...args], {
-    cwd,
-    env: {
-      ...process.env,
-      PI_CODING_AGENT_DIR: agentDir,
-      ...(args[0] === "run" && { OMP_VERIFIER_NATIVE_REPORT: "1" }),
-      ...(packageDirectory && { OMP_VERIFIER_PACKAGE_DIRECTORY: packageDirectory }),
-    },
-    timeout: 600_000,
-    maxBuffer: 1_000_000,
-  });
+  const isRun = args[0] === "run";
+  const env = {
+    ...process.env,
+    PI_CODING_AGENT_DIR: agentDir,
+    ...(isRun && { OMP_VERIFIER_NATIVE_REPORT: "1" }),
+    ...(packageDirectory && { OMP_VERIFIER_PACKAGE_DIRECTORY: packageDirectory }),
+  };
+  if (isRun) return executeNativeRun([entry, ...args], cwd, env, controls);
+  return execute("node", [entry, ...args], { cwd, env, timeout: 600_000, maxBuffer: 1_000_000 });
 }
 
-async function runtimeCommand(agentDir, cwd, args, packageDirectory) {
+async function runtimeCommand(agentDir, cwd, args, packageDirectory, controls) {
   try {
-    const { stdout } = await executeRuntimeCommand(agentDir, cwd, args, packageDirectory);
+    const { stdout } = await executeRuntimeCommand(agentDir, cwd, args, packageDirectory, controls);
     return { output: stdout.trimEnd(), level: "info", hasResult: true };
   } catch (error) {
     if (args[0] === "run" && ["SIGINT", "SIGTERM"].includes(error.signal)) {
@@ -153,7 +153,41 @@ function verificationReport(output, args) {
   return "No verification checks applied. No verdict was recorded.";
 }
 
-async function runVerification(input, cwd, agentDir, ctx, pi) {
+function createRunSession() {
+  const controller = new AbortController();
+  // One widget per session. Restore the preceding run if the newest one finishes first.
+  const active = [];
+  const visible = () => active.findLast((run) => run.lines);
+  return {
+    signal: controller.signal,
+    end() {
+      controller.abort();
+      visible()?.ui.setWidget(RUN_WIDGET, undefined);
+      active.length = 0;
+    },
+    progress(ctx) {
+      if (!ctx.hasUI || ctx.mode === "rpc" || !ctx.ui.setWidget) return;
+      const run = { ui: ctx.ui };
+      active.push(run);
+      return (lines) => {
+        if (controller.signal.aborted) return;
+        if (lines.length) {
+          run.lines = lines;
+          if (visible() === run) run.ui.setWidget(RUN_WIDGET, lines);
+          return;
+        }
+
+        const index = active.indexOf(run);
+        if (index < 0) return;
+        const wasVisible = visible() === run;
+        active.splice(index, 1);
+        if (wasVisible) run.ui.setWidget(RUN_WIDGET, visible()?.lines);
+      };
+    },
+  };
+}
+
+async function runVerification(input, cwd, agentDir, ctx, pi, session) {
   let args;
   try {
     args = splitSlashRunArguments(input);
@@ -164,7 +198,20 @@ async function runVerification(input, cwd, agentDir, ctx, pi) {
   const separator = args.indexOf("--");
   const optionEnd = separator === -1 ? args.length : separator;
   args.splice(optionEnd, 0, "--reporter", "text");
-  const result = await runtimeCommand(agentDir, cwd, ["run", ...args], ctx.verificationPackageDirectory);
+  const { signal } = session;
+  if (signal.aborted) return;
+  const showProgress = session.progress(ctx);
+  let result;
+  try {
+    result = await runtimeCommand(agentDir, cwd, ["run", ...args], ctx.verificationPackageDirectory, {
+      onProgress: showProgress,
+      signal,
+    });
+  } finally {
+    showProgress?.([]);
+  }
+  if (signal.aborted) return;
+
   // Help, inline review pages and older pinned runtimes return plain text.
   if (result.hasResult && result.output.startsWith("{")) {
     const { text, styles } = JSON.parse(result.output);
@@ -350,6 +397,13 @@ export default async function verifierPlugin(pi) {
   const profileDir = pi.pi.getAgentDir();
   await installGlobalVerifier({ agentDir: profileDir });
   const expand = registerAutomaticBudget(pi, profileDir);
+  let session = createRunSession();
+  for (const event of ["session_switch", "session_clear", "session_branch", "session_tree", "session_shutdown"]) {
+    pi.on(event, () => {
+      session.end();
+      session = createRunSession();
+    });
+  }
 
   const commandUsageSyntax = `/verifier [${SUBCOMMANDS.filter((command) => !command.advanced)
     .map((command) => command.name)
@@ -362,13 +416,14 @@ export default async function verifierPlugin(pi) {
       const action = submittedAction ?? "status";
       const cwd = ctx.cwd || process.cwd();
       const agentDir = ctx.agentDir || pi.pi.getAgentDir();
+      const runSession = session;
       let invocationRecorded;
       if (ctx.hasUI) {
         invocationRecorded = await commandUsage.record(agentDir, submittedAction);
       }
 
       if (action === "run") {
-        return runVerification(actionArguments, cwd, agentDir, ctx, pi);
+        return runVerification(actionArguments, cwd, agentDir, ctx, pi, runSession);
       }
 
       const rest = actionArguments.trim().split(/\s+/).filter(Boolean);

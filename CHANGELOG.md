@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.84.0 - 2026-12-22
+
+- Check tracked working files with `run --repo` or `run src/` in the CLI and OMP. Follow progress by rule, narrow with `--rule`, and repeat the command to reuse eligible work after interruption.
+
 ## 1.83.3 - 2026-12-22
 
 - Clarify test reports across the remaining suites and check that a late pass cannot hide a newer failure. No runtime changes.

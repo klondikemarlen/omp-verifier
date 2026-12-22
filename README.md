@@ -38,6 +38,18 @@ verifier run test/request-selection.test.js
 verifier run --rule=marlens-rules:test-alignment test/request-selection.test.js
 ```
 
+**Repository cleanup:** Start with one rule. Use `--repo` for the whole checkout or name a directory for its subtree. Both select Git-tracked files using their working contents, not untracked files or a commit snapshot.
+
+```bash
+verifier run --repo --rule=marlens-rules:final-newlines
+verifier run test/ --rule=marlens-rules:test-alignment
+verifier run src/ --tier quality --model advisor
+```
+
+Scripts run first. File reviews proceed one rule at a time, with separate evidence for each file. A provider may instead check a set of files or the repository once. The report identifies the selection, not a guarantee that a tool inspected every file. Comparison-only rules need a commit. This is not final PR evidence.
+
+Without `--model`, new model requests stay pending. Adding it can dispatch a review for **each matching file per eligible rule**. Stop with Ctrl+C in the terminal. Repeat the same command to reuse valid work, or add `--fresh`. Interactive collection runs show live progress and a text summary; use `--reporter json` for individual results and request handles. Piped output defaults to JSON.
+
 Use a unique local commit hash (at least four hex digits). Prefix a file called `latest` or a hash-like name with `./`. File targets are regular files inside this checkout. Rules can use related files for context without making them targets. A different commit, or an explicit commit in a dirty checkout, runs in a temporary checkout without untracked dependencies. If a tool is missing, use a clean checkout with the project's dependencies installed. To finish a model check in a temporary checkout, supply `--model` during the run; a pending request cannot outlive that checkout.
 
 **Automatic can send source to models and spend tokens at every tier, including Budget.** `/verifier mode automatic --allow-project-tools` enables both project tools and model checks after eligible edits across your OMP profile. Tools can execute project configuration and plugins. Use `/verifier mode manual` to stop both without changing your tier. The same commands work in the CLI.
@@ -74,7 +86,7 @@ Run `/verifier demo` in an interactive OMP terminal to preview the automatic rep
 /verifier status --details
 /verifier status --usage
 /verifier run
-/verifier run [latest|<commit-hash>|<file-path>] [--rule <check-id>] [--tier <tier>]
+/verifier run [latest|<commit-hash>|<file-path>|<directory>|--repo] [--rule <check-id>] [--tier <tier>]
 /verifier checks
 /verifier mode
 /verifier mode manual

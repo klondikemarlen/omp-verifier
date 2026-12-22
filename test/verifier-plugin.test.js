@@ -55,6 +55,11 @@ assert.deepEqual(
 );
 assert.deepEqual(verifier.getArgumentCompletions("run latest la"), []);
 assert.deepEqual(
+  verifier.getArgumentCompletions("run --rep").map((item) => item.value),
+  ["run --repo"],
+);
+assert.deepEqual(verifier.getArgumentCompletions("run --repo la"), []);
+assert.deepEqual(
   verifier.getArgumentCompletions("run latest --tier=q").map((item) => item.value),
   ["run latest --tier=quality"],
 );
@@ -568,7 +573,169 @@ await verifier.handler("run --worktree", scopedCtx);
 assert.match(registrations.notices.at(-1).message, /unknown option '--worktree'/);
 
 await verifier.handler("run --help", scopedCtx);
-assert.match(registrations.notices.at(-1).message, /^Usage: \/verifier run \[latest\|hash\|file\]/);
+assert.match(registrations.notices.at(-1).message, /^Usage: \/verifier run \[latest\|hash\|file\|directory\|--repo\]/);
+
+await test("when a repository rule runs in OMP, replaces the live widget with the final aggregate report", async () => {
+  // Arrange
+  const widgets = [];
+
+  // Act
+  await verifier.handler("run --repo --rule=publisher-scoped:check", {
+    ...scopedCtx,
+    hasUI: true,
+    mode: "tui",
+    ui: {
+      ...ctx.ui,
+      setWidget: (key, lines) => widgets.push({ key, lines }),
+    },
+  });
+
+  // Assert
+  assert.match(widgets[0].lines[0], /Repository · 3 tracked files/);
+  assert.match(widgets[0].lines[1], /Planned checks: 1 · Semantic reviews: 0/);
+  assert.ok(widgets.some(({ lines }) => lines?.some((line) => line.includes("❯ 1. Scoped check"))));
+  assert.deepEqual(widgets.at(-1), { key: "verifier-run-progress", lines: undefined });
+  assert.match(registrations.messages.at(-1).message.content, /Scoped check \(publisher-scoped:check\) · 1 passed/);
+});
+
+await test("when widget traffic exceeds 16 MiB, the final repository report still arrives", async (t) => {
+  // Arrange
+  const agentDir = await mkdtemp(join(tmpdir(), "verifier-widget-"));
+  t.after(() => rm(agentDir, { recursive: true, force: true }));
+  await mkdir(join(agentDir, "verifier"));
+  await writeFile(
+    join(agentDir, "verifier", "omp-verifier.mjs"),
+    `
+    import { once } from "node:events";
+    const line = "omp-verifier-progress " + JSON.stringify({lines: ["x".repeat(4096)], advanced: true}) + "\\n";
+    for (let i = 0; i < 4096; i++) {
+      if (!process.stderr.write(line)) await once(process.stderr, "drain");
+    }
+    console.log(JSON.stringify({ text: "Repository complete", styles: [] }));
+  `,
+  );
+  let received = 0;
+
+  // Act
+  await verifier.handler("run --repo", {
+    ...ctx,
+    agentDir,
+    cwd: scopedCheckout,
+    hasUI: true,
+    mode: "tui",
+    ui: {
+      ...ctx.ui,
+      setWidget: (_, lines) => {
+        if (lines) received += lines[0].length;
+      },
+    },
+  });
+
+  // Assert
+  assert.equal(received, 16 * 1024 * 1024);
+  assert.equal(registrations.messages.at(-1).message.content, "Repository complete");
+});
+
+await test(
+  "when sessions switch before the child exits, cleanup preserves the new session's progress",
+  { timeout: 15000 },
+  async (t) => {
+    // Arrange
+    const agentDir = await mkdtemp(join(tmpdir(), "verifier-switch-"));
+    t.after(() => rm(agentDir, { recursive: true, force: true }));
+    await mkdir(join(agentDir, "verifier"));
+    await writeFile(
+      join(agentDir, "verifier", "omp-verifier.mjs"),
+      `
+    setInterval(() => {}, 1000);
+    console.error("omp-verifier-progress " + JSON.stringify({lines: [String(process.pid)], advanced: true}));
+  `,
+    );
+    const widgets = [];
+    const notices = registrations.notices.length;
+
+    // Act
+    await verifier.handler("run --repo", {
+      ...ctx,
+      agentDir,
+      cwd: scopedCheckout,
+      hasUI: true,
+      mode: "tui",
+      ui: {
+        ...ctx.ui,
+        setWidget: (_, lines) => {
+          widgets.push(lines);
+          if (lines) {
+            registrations.events.get("session_switch")();
+            widgets.push(["New session progress"]);
+          }
+        },
+      },
+    });
+
+    // Assert
+    assert.throws(() => process.kill(Number(widgets[0][0]), 0), { code: "ESRCH" });
+    assert.deepEqual(widgets.slice(1), [undefined, ["New session progress"]]);
+    assert.equal(registrations.notices.length, notices);
+  },
+);
+
+await test(
+  "when overlapping runs finish out of order, the active run keeps its progress",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    // Arrange
+    const agentDir = await mkdtemp(join(tmpdir(), "verifier-overlap-"));
+    t.after(() => rm(agentDir, { recursive: true, force: true }));
+    await mkdir(join(agentDir, "verifier"));
+    await writeFile(
+      join(agentDir, "verifier", "omp-verifier.mjs"),
+      `
+      const timer = setTimeout(() => process.exit(1), 10000);
+      process.once("SIGUSR2", () => clearTimeout(timer));
+      console.error("omp-verifier-progress " + JSON.stringify({ lines: [String(process.pid)], advanced: true }));
+    `,
+    );
+    const widgets = [];
+    async function start() {
+      const ready = Promise.withResolvers();
+      const done = verifier.handler("run --repo", {
+        ...ctx,
+        agentDir,
+        cwd: scopedCheckout,
+        hasUI: true,
+        mode: "tui",
+        ui: {
+          ...ctx.ui,
+          setWidget(_, lines) {
+            widgets.push(lines);
+            if (lines) ready.resolve(lines);
+          },
+        },
+      });
+      const lines = await Promise.race([ready.promise, done]);
+      if (!lines) throw new Error("No progress received");
+      return {
+        lines,
+        finish() {
+          process.kill(Number(lines[0]), "SIGUSR2");
+          return done;
+        },
+      };
+    }
+
+    // Act
+    const first = await start();
+    const second = await start();
+    await first.finish();
+    const visible = widgets.at(-1);
+    await second.finish();
+
+    // Assert
+    assert.deepEqual(visible, second.lines);
+    assert.equal(widgets.at(-1), undefined);
+  },
+);
 
 await test("when slash run receives a positional check ID, it asks for --rule", async () => {
   // Arrange
