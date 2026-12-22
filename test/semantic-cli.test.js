@@ -126,6 +126,246 @@ async function semanticCliFixture(t, { source } = {}) {
   };
 }
 
+const selectedPolicy = "src/policy.js";
+const draftPolicy = [
+  'import { checkPositive } from "../lib/check-positive.js";',
+  'import { sample } from "../test-support/sample.js";',
+  "export const checked = checkPositive(sample);",
+].join("\n");
+const productionSource = "lib/check-positive.js";
+const productionLine = "  if (value <= 0) throw new RangeError();";
+const fixtureSource = "test-support/sample.js";
+
+async function fileSupportCliFixture(t, beforeReview) {
+  const project = await createSemanticCliProject(t);
+  const { root, run } = project;
+  const git = (...args) =>
+    execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], {
+      cwd: root,
+      encoding: "utf8",
+    }).trim();
+  const commit = (...args) =>
+    git("-c", "user.name=Verifier Tests", "-c", "user.email=test@example.com", "commit", "--quiet", ...args);
+  await mkdir(join(root, "lib"));
+  await mkdir(join(root, "test-support"));
+  await writeFile(
+    join(root, productionSource),
+    `export function checkPositive(value) {\n${productionLine}\n  return value;\n}\n`,
+  );
+  await writeFile(join(root, fixtureSource), "export const sample = 1;\n");
+  git("add", "--", productionSource, fixtureSource);
+  commit("-m", "record supporting files");
+  const head = git("rev-parse", "HEAD");
+  await writeFile(join(root, selectedPolicy), `${draftPolicy}\n`);
+  await beforeReview?.(root, git);
+
+  const prepared = run(["run", selectedPolicy, "--rule", "publisher:alignment", "--tier", "quality"]);
+  assert.equal(prepared.status, 0, prepared.stderr);
+  const [result] = JSON.parse(prepared.stdout);
+  assert.equal(result.status, "PENDING", result.evidence);
+  return {
+    ...project,
+    commit,
+    head,
+    request: result.reviewRequest,
+  };
+}
+
+test("when a file review lacks imported evidence, pinned ranges recover the verdict on the original draft", async (t) => {
+  // Arrange
+  const { run, request, head } = await fileSupportCliFixture(t);
+  const blocked = run(
+    ["evaluate", request.path, "--assessment", "-"],
+    JSON.stringify({
+      requestId: request.requestId,
+      status: "BLOCKED",
+      summary: "The imported guard and fixture need verification.",
+      rationale: "The selected draft calls the guard with an imported fixture.",
+    }),
+  );
+  assert.equal(JSON.parse(blocked.stdout)[0].status, "BLOCKED");
+  assert.equal(request.scope.supportHeadCommit, head);
+
+  // Act
+  const renewed = run([
+    "review",
+    request.path,
+    "--supporting-range",
+    `${productionSource}#L2-L2`,
+    "--supporting-range",
+    `${fixtureSource}#L1-L1`,
+  ]);
+
+  // Assert
+  assert.equal(renewed.status, 0, renewed.stdout || renewed.stderr);
+  const [pending] = JSON.parse(renewed.stdout);
+  assert.equal(pending.status, "PENDING");
+  const next = pending.reviewRequest;
+  assert.notEqual(next.requestId, request.requestId);
+  assert.deepEqual(next.scope.changedPaths, [selectedPolicy]);
+  assert.equal(Object.values(next.context.changedCode[0].content).join("\n"), `${draftPolicy}\n`);
+  assert.deepEqual(
+    next.context.targetedContext.map(({ path, reference, content }) => ({ path, reference, content })),
+    [
+      {
+        path: productionSource,
+        reference: `${head}:${productionSource}`,
+        content: { 2: productionLine },
+      },
+      {
+        path: fixtureSource,
+        reference: `${head}:${fixtureSource}`,
+        content: { 1: "export const sample = 1;" },
+      },
+    ],
+  );
+
+  const completed = run(
+    ["evaluate", next.path, "--assessment", "-"],
+    JSON.stringify({
+      requestId: next.requestId,
+      status: "PASS",
+      summary: "The draft delegates validation to the imported guard.",
+      rationale: "The pinned guard rejects non-positive values and the fixture supplies a positive value.",
+      citations: [
+        {
+          path: selectedPolicy,
+          line: 3,
+          quote: "export const checked = checkPositive(sample);",
+        },
+        {
+          path: productionSource,
+          line: 2,
+          quote: productionLine,
+        },
+        {
+          path: fixtureSource,
+          line: 1,
+          quote: "export const sample = 1;",
+        },
+      ],
+    }),
+  );
+  assert.equal(completed.status, 0, completed.stdout || completed.stderr);
+  const [accepted] = JSON.parse(completed.stdout);
+  assert.equal(accepted.status, "PASS");
+  assert.deepEqual(accepted.citations[1], {
+    path: productionSource,
+    line: 2,
+    quote: productionLine,
+    reference: `${head}:${productionSource}`,
+    source: "supporting-hunk",
+  });
+});
+
+test("when a file review cites pinned imports, the imports cannot become finding targets", async (t) => {
+  // Arrange
+  const { run, request } = await fileSupportCliFixture(t);
+  const renewal = run(["review", request.path, "--supporting-range", `${productionSource}#L2-L2`]);
+  assert.equal(renewal.status, 0, renewal.stdout || renewal.stderr);
+  const [{ reviewRequest }] = JSON.parse(renewal.stdout);
+
+  // Act
+  const completed = run(
+    ["evaluate", reviewRequest.path, "--assessment", "-"],
+    JSON.stringify({
+      requestId: reviewRequest.requestId,
+      status: "FAIL",
+      summary: "The draft exposed a guard restriction.",
+      rationale: "The selected draft calls the guard, and the guard rejects non-positive values.",
+      citations: [
+        {
+          path: selectedPolicy,
+          line: 3,
+          quote: "export const checked = checkPositive(sample);",
+        },
+        {
+          path: productionSource,
+          line: 2,
+          quote: productionLine,
+        },
+      ],
+      findings: [
+        {
+          path: productionSource,
+          summary: "The guard rejects a caller's input.",
+          introducedBy: selectedPolicy,
+          regression: "The edited caller exposed the old guard restriction.",
+        },
+      ],
+    }),
+  );
+
+  // Assert
+  const [rejected] = JSON.parse(completed.stdout);
+  assert.equal(rejected.status, "BLOCKED");
+  assert.match(rejected.evidence, /finding requires a captured source citation outside supporting ranges/);
+});
+
+test("when Git assumes a dirty import is unchanged, a file review still rejects the draft as pinned support", async (t) => {
+  // Arrange
+  const { root, run, request } = await fileSupportCliFixture(t, async (cwd, git) => {
+    git("update-index", "--assume-unchanged", fixtureSource);
+    await writeFile(join(cwd, fixtureSource), "export const sample = 0;\n");
+  });
+
+  // Act
+  const refused = run(["review", request.path, "--supporting-range", `${fixtureSource}#L1-L1`]);
+
+  // Assert
+  const [blocked] = JSON.parse(refused.stdout);
+  assert.equal(blocked.status, "BLOCKED");
+  assert.match(blocked.evidence, /working file differs from the pinned head/);
+  assert.ok(blocked.nextCheck.includes(request.requestId));
+
+  const retried = run(["review", request.path, "--supporting-range", `${productionSource}#L2-L2`]);
+  assert.equal(retried.status, 0, retried.stdout || retried.stderr);
+  const [{ reviewRequest }] = JSON.parse(retried.stdout);
+
+  await writeFile(join(root, productionSource), "export const checkPositive = value => value;\n");
+  const stale = run(["review", reviewRequest.path]);
+  const [rejected] = JSON.parse(stale.stdout);
+  assert.equal(rejected.status, "BLOCKED");
+  assert.match(rejected.evidence, /working file differs from the pinned head/);
+});
+
+test("when HEAD moves, a file review cannot renew support even if the selected file is unchanged", async (t) => {
+  // Arrange
+  const { run, commit, request } = await fileSupportCliFixture(t);
+  commit("--allow-empty", "-m", "advance HEAD without changing files");
+
+  // Act
+  const stale = run(["review", request.path, "--supporting-range", `${fixtureSource}#L1-L1`]);
+
+  // Assert
+  const [blocked] = JSON.parse(stale.stdout);
+  assert.equal(blocked.status, "BLOCKED");
+  assert.match(blocked.evidence, /Git HEAD no longer matches the file review's pinned revision/);
+});
+
+test("when support is untracked or outside the project, a file review cannot retrieve it", async (t) => {
+  // Arrange
+  const { run, request } = await fileSupportCliFixture(t, (root) =>
+    writeFile(join(root, "untracked.js"), "export const unavailable = true;\n"),
+  );
+
+  // Act
+  const search = run(["review", request.path, "--find-support", "const unavailable"]);
+  const untracked = run(["review", request.path, "--supporting-range", "untracked.js#L1-L1"]);
+  const outside = run(["review", request.path, "--supporting-range", "../outside.js#L1-L1"]);
+
+  // Assert
+  const [unavailable] = JSON.parse(search.stdout);
+  assert.equal(unavailable.status, "BLOCKED");
+  assert.match(unavailable.evidence, /No tracked path or text matched/);
+  const [missing] = JSON.parse(untracked.stdout);
+  assert.equal(missing.status, "BLOCKED");
+  assert.match(missing.evidence, /path is not tracked at the pinned head/);
+  const [traversal] = JSON.parse(outside.stdout);
+  assert.equal(traversal.status, "BLOCKED");
+  assert.match(traversal.evidence, /must stay inside the project/);
+});
+
 async function cacheSnapshot(directory) {
   const paths = await readdir(directory, {
     recursive: true,
@@ -249,6 +489,28 @@ test("when Budget matches a tiny-capable rule, it prepares evidence for the sele
   const [review] = JSON.parse(result.stdout);
   assert.equal(review.status, "PENDING", result.stdout);
   assert.deepEqual(review.scope.changedPaths, ["src/policy.js"]);
+});
+
+test("when a local commit needs a reviewer, it reaches model selection without a PR", async (t) => {
+  // Arrange
+  const { root, run } = await createSemanticCliProject(t);
+  const tools = join(root, "tools");
+  await mkdir(tools);
+  await writeFile(join(tools, "omp"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+
+  // Act
+  const reviewed = run(
+    ["run", "latest", "--rule", "publisher:alignment", "--tier", "quality", "--model", "provider/reviewer"],
+    undefined,
+    {
+      PATH: `${tools}:${process.env.PATH}`,
+    },
+  );
+
+  // Assert
+  const [result] = JSON.parse(reviewed.stdout);
+  assert.equal(result.status, "BLOCKED");
+  assert.equal(result.summary, "One-shot reviewer did not complete", result.evidence);
 });
 
 test("when a reviewer exits without a verdict, progress reports the blocker after preparation", async (t) => {

@@ -22,6 +22,7 @@ export function registerSemanticCommands(program) {
     .command("review")
     .description("Read a semantic review request and recover supporting context")
     .argument("<request>", requestArgument)
+    .option("--find-support <literal>", "Locate tracked paths and text lines at the pinned head without renewing")
     .option(
       "--context <path>",
       "Add source context: exact other changed path for commit/final hunks; manual audits may use #Lstart-Lend",
@@ -36,7 +37,7 @@ export function registerSemanticCommands(program) {
     )
     .option(
       "--supporting-range <path#Lstart-Lend>",
-      "Read an exact line range from a regular text file at the pinned delivery head (up to 8 ranges, 64 lines each)",
+      "Read tracked text at the pinned head of a commit, final or file review (up to 8 ranges, 64 lines each)",
       appendContext,
       [],
     )
@@ -109,6 +110,16 @@ async function reviewRequest(requestPath, options) {
     options.surrounding.length > 0 ||
     options.supportingRange.length > 0 ||
     options.maxContextPaths !== undefined;
+  if (
+    options.findSupport !== undefined &&
+    (hasContextOptions ||
+      options.page !== undefined ||
+      options.resume ||
+      options.continue ||
+      options.batch !== undefined)
+  ) {
+    throw new Error("Use --find-support separately from evidence pages and renewal options");
+  }
   if (options.resume && options.reporter !== "text") {
     throw new Error("--resume requires review --reporter text");
   }
@@ -138,6 +149,7 @@ async function reviewRequest(requestPath, options) {
     contextPaths: options.context,
     surroundingPaths: options.surrounding,
     supportingRanges: options.supportingRange,
+    findSupport: options.findSupport,
     callerContextPaths: options.callerContext,
     externalContextPaths: options.externalContext,
     removeContextPaths: options.removeContext,
