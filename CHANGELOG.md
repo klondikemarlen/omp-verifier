@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.83.1 - 2026-12-22
+
+- Mark early passes as provisional and withdraw them in live progress if the final check invalidates them.
+
 ## 1.83.0 - 2026-12-22
 
 - Run up to two independent on-demand model reviews together. Follow evidence delivery and individual results with `automatic --progress`; inspect the last coordinator operation with `diagnostics`.
