@@ -44,6 +44,7 @@ async function confirmReviews(results, cwd) {
     verificationCancellationSignal()?.throwIfAborted();
     const { id, collection, reviewRequest, evaluation } = result;
     try {
+      if (result.status === "SUPERSEDED") continue;
       if (!reviewRequest && !(evaluation?.mode === "agentic" && ["PASS", "FAIL"].includes(result.status))) continue;
       const requestPath =
         reviewRequest?.path ?? (await selectedRequestPath(cwd, id, evaluation.requestId, collection.paths[0]));
@@ -120,8 +121,9 @@ export async function runCollection(plan, selection, options, progress) {
     }
 
     // A later rule can outlive an earlier verdict or a change in the selected inventory.
-    if (reviews) await confirmReviews(results, repositoryRoot);
-    return units.length ? await finalizeInventory(plan, selection, results) : results;
+    const finalized = units.length ? await finalizeInventory(plan, selection, results) : results;
+    if (reviews) await confirmReviews(finalized, repositoryRoot);
+    return finalized;
   } finally {
     progress?.finish();
   }
