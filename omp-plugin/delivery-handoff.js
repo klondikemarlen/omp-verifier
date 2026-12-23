@@ -16,11 +16,11 @@ import {
   DELIVERY_DIRECTORY,
   ID_PATTERN,
   isDeterministicBlocker,
-  privateEntry,
   readHandoff,
   validCheckResult,
   validateHandoffPath,
 } from "#root/bin/delivery-handoff-store.mjs";
+import { withDeliveryPublicationLock } from "#root/bin/omp-verifier-runtime.mjs";
 
 const execFileAsync = promisify(execFile);
 const GIT_SCOPE_ENVIRONMENT = [
@@ -82,19 +82,6 @@ function result(record, handoffPath, checkoutPath = join(dirname(handoffPath), "
     checkoutPath,
     ...(record.cancellationReason ? { cancellationReason: record.cancellationReason } : {}),
   };
-}
-
-async function storageDirectory() {
-  await mkdir(DELIVERY_DIRECTORY, { mode: 0o700 });
-}
-
-async function ensureStorageDirectory() {
-  try {
-    await storageDirectory();
-  } catch (error) {
-    if (error.code !== "EEXIST") throw error;
-  }
-  await privateEntry(DELIVERY_DIRECTORY, true);
 }
 
 async function commonDirectory(root) {
@@ -274,11 +261,12 @@ export async function prepareDeliveryHandoff({ cwd, baseRef }) {
     changedPaths: paths,
     status: "PREPARED",
   };
-  await ensureStorageDirectory();
   const directory = join(DELIVERY_DIRECTORY, record.id);
-  await mkdir(directory, { mode: 0o700 });
   const handoffPath = join(directory, "handoff.json");
-  await writeFile(handoffPath, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+  await withDeliveryPublicationLock(async () => {
+    await mkdir(directory, { mode: 0o700 });
+    await writeFile(handoffPath, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+  });
   await git(common, [
     "update-ref",
     "--create-reflog",
