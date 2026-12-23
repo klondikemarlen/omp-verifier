@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.85.0 - 2026-12-23
+
+- Supply pinned public dependency ranges directly to `assess` with `--external-context`. The reviewer receives the renewed commit or final review without a manual request handoff.
+
 ## 1.84.1 - 2026-12-23
 
 - Separate lint consumer and project selection tests and check that both automatic and manual runs report a clean file. No runtime changes.

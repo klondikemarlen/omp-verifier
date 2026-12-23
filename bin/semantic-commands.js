@@ -76,6 +76,12 @@ export function registerSemanticCommands(program) {
     .command("assess")
     .description("Finish an exact semantic request in its owning checkout")
     .argument("<request>", requestArgument)
+    .option(
+      "--external-context <range>",
+      "Admit a pinned public dependency range before commit or final assessment",
+      appendContext,
+      [],
+    )
     .option("--pull-request <url>", "Intended GitHub PR or GitLab MR for a delivery review")
     .option("--target-branch <name>", "Expected target branch of that PR or MR");
   addAssessmentOptions(assess, { required: true });
