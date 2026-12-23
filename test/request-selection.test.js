@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import { runAutomaticVerification } from "#root/omp-plugin/verifications.js";
+
 const REPOSITORY_ROOT = process.cwd();
 const CLI = join(REPOSITORY_ROOT, "bin/omp-verifier.js");
 
@@ -573,4 +575,97 @@ test("when closeout evidence is missing, a combined automatic run still reports 
     ["verifier:resource-closeout", "BLOCKED"],
   ]);
   assert.equal(await readFile(join(project, "executed.txt"), "utf8"), "optional\n");
+});
+
+test("when a project requirement has no provider, it blocks unless a reasoned bounded suppression applies", async () => {
+  // Arrange
+  const root = await mkdtemp(join(tmpdir(), "omp-verifier-requirement-"));
+  const packageDirectory = join(root, "plugins");
+  await mkdir(join(root, "src"), { recursive: true });
+  await mkdir(packageDirectory, { recursive: true });
+  await writeFile(join(root, "src", "example.js"), "export const example = true;\n");
+
+  try {
+    const projectConfigPath = join(root, ".omp-verifier.json");
+    const requirements = [{ id: "publisher:required", path: "src/**" }];
+    await writeFile(projectConfigPath, JSON.stringify({ requirements }));
+
+    // Act
+    const missingProvider = await runAutomaticVerification({
+      cwd: root,
+      repositoryRoot: root,
+      changedPaths: ["src/example.js"],
+      packageDirectory,
+    });
+    // Assert
+    assert.equal(missingProvider.find((result) => result.id === "publisher:required").status, "BLOCKED");
+    assert.match(
+      missingProvider.find((result) => result.id === "publisher:required").summary,
+      /provider is not installed/,
+    );
+
+    // Arrange
+    await writeFile(
+      projectConfigPath,
+      JSON.stringify({
+        requirements,
+        suppressions: [
+          { id: "publisher:required", path: "src/**", reason: "The owner approved this bounded migration window." },
+          { id: "publisher:undeclared", path: "src/**", reason: "This id is not declared as a project requirement." },
+        ],
+      }),
+    );
+    // Act
+    const suppressedProvider = await runAutomaticVerification({
+      cwd: root,
+      repositoryRoot: root,
+      changedPaths: ["src/example.js"],
+      packageDirectory,
+    });
+    // Assert
+    assert.equal(suppressedProvider.find((result) => result.id === "publisher:required").status, "SUPPRESSED");
+    assert.match(suppressedProvider.find((result) => result.id === "publisher:required").evidence, /owner approved/);
+    assert.equal(suppressedProvider.find((result) => result.id === "publisher:undeclared").status, "BLOCKED");
+
+    // Arrange
+    const packagePath = join(packageDirectory, "publisher");
+    await mkdir(packagePath, { recursive: true });
+    await writeFile(
+      join(packagePath, "package.json"),
+      JSON.stringify({
+        name: "publisher",
+        omp: {
+          extensions: ["./index.js"],
+          verifications: [
+            {
+              id: "publisher:required",
+              label: "Required project check",
+              description: "Runs whenever project configuration requires it.",
+              entry: "./required.mjs",
+            },
+          ],
+        },
+      }),
+    );
+    await writeFile(
+      join(packagePath, "required.mjs"),
+      'process.stdout.write(JSON.stringify({ status: "PASS", summary: "Required provider ran" }));\n',
+    );
+    await writeFile(projectConfigPath, JSON.stringify({ requirements }));
+
+    // Act
+    const installedProvider = await runAutomaticVerification({
+      cwd: root,
+      repositoryRoot: root,
+      changedPaths: ["src/example.js"],
+      packageDirectory,
+    });
+    // Assert
+    assert.equal(installedProvider.find((result) => result.id === "publisher:required").status, "PASS");
+    assert.deepEqual(installedProvider.find((result) => result.id === "publisher:required").matches, [
+      { path: "src/example.js", trigger: "src/**" },
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

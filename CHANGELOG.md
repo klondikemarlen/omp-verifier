@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.84.1 - 2026-12-23
+
+- Separate lint consumer and project selection tests and check that both automatic and manual runs report a clean file. No runtime changes.
+
 ## 1.84.0 - 2026-12-22
 
 - Check tracked working files with `run --repo` or `run src/` in the CLI and OMP. Follow progress by rule, narrow with `--rule`, and repeat the command to reuse eligible work after interruption.
