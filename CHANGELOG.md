@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.87.0 - 2026-12-23
+
+- Open completed agent-run and automatic reports with Ctrl+O in OMP. See the results in your theme without rerunning checks or leaving the editor.
+
 ## 1.86.0 - 2026-12-23
 
 - Lint selected files with ESLint in running Docker Compose services alongside direct root lint. File-scoped reports show the commands and inputs.

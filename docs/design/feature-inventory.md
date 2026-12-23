@@ -47,7 +47,7 @@ Verifier supplies the runner and project tools. [MSSRT](https://github.com/klond
 
 ## Results and other features
 
-- **Reports:** PASS, FAIL or BLOCKED with evidence. Pending and skipped aren't passes. Expand automatic findings with Ctrl+O. Use `--reporter text` or `--reporter json` in the CLI.
+- **Reports:** PASS, FAIL or BLOCKED with evidence. Pending and skipped aren't passes. Use Ctrl+O to expand automatic findings or the completed `verifier run` report from the agent's Bash call. Use `--reporter text` or `--reporter json` in the CLI.
 - **History:** Inspect saved findings, timing and recorded token usage. Resume interrupted work or use `--fresh`.
 - **Setup:** `status`, `checks`, `demo` and `status --usage` show configuration, installed rules, sample output and usage counts. OMP owns plugin install and uninstall.
 - **Advanced:** Preserve active reviews across upgrades, hand off a checkout or verify declared resource cleanup.
@@ -118,7 +118,7 @@ Example: `Change A2 — run after commits instead of edits. Delete U5 — I don'
 - **U3 · Rule catalog.** `checks` lists installed IDs, descriptions and discovery problems without running rules. JSON exposes selection metadata.
 - **U4 · Command discovery.** OMP Tab completion for commands, targets and options. CLI `--help` also works on subcommands. Invalid combinations are rejected.
 - **U5 · Demo.** `/verifier demo` shows the same sample results in the automatic and on-demand reports. Tab switches views; Escape or Enter closes. No checks or saved verdicts.
-- **U6 · Human report.** `/verifier run` and interactive `run --reporter text` show color-coded checks, evidence and totals. Piped text stays plain. Use JSON for runtime generation IDs and digests. A lone pending model request can open its first evidence page instead.
+- **U6 · Human report.** `/verifier run` and interactive `run --reporter text` show color-coded checks, evidence and totals. Agent Bash runs also show a compact themed card in OMP; Ctrl+O expands the same results. Piped text stays plain. Use JSON for runtime generation IDs and digests. A lone pending model request can open its first evidence page instead.
 - **U7 · Machine report.** CLI JSON by default or `--reporter json`. Preserve check IDs, scope, evidence and next actions for automation.
 - **U8 · Failure filter.** `--failures-only` omits successes but retains failures, blockers, pending and superseded results where supported.
 - **U9 · Progressive CLI output.** `automatic --progress` sends transitions and provisional findings to stderr, including through a pipe. With `--model`, follow up to two concurrent reviews, page delivery, queue size, elapsed time and individual results. Interactive terminals show progress by default.
