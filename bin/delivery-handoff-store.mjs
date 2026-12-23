@@ -1,9 +1,9 @@
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readFile, readdir, realpath } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, readdir, realpath, rename, rmdir, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
-export const DELIVERY_DIRECTORY = resolve(tmpdir(), `omp-verifier-deliveries-${process.getuid?.() ?? "user"}`);
+const DELIVERY_DIRECTORY = resolve(tmpdir(), `omp-verifier-deliveries-${process.getuid?.() ?? "user"}`);
 export const ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 export const COMMIT_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const CHECK_STATUSES = new Set(["PASS", "FAIL", "BLOCKED", "SUPPRESSED", "PENDING"]);
@@ -144,11 +144,42 @@ export async function openDeliveryDirectory() {
   return open(DELIVERY_DIRECTORY, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
 }
 
+const STAGING = ".preparing-";
+
+// Both publication and recovery hold the delivery directory lock. Only the
+// final UUID directory can be referenced by a consumer or own a Git pin.
+export async function publishDeliveryHandoff(record) {
+  if (!ID_PATTERN.test(record.id)) throw new Error("Invalid delivery handoff ID");
+  validateRecord(record, record.id);
+  const staging = join(DELIVERY_DIRECTORY, STAGING + record.id);
+  const directory = join(DELIVERY_DIRECTORY, record.id);
+  await mkdir(staging, { mode: 0o700 });
+  await writeFile(join(staging, "handoff.json"), `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+  await rename(staging, directory);
+  return join(directory, "handoff.json");
+}
+
+async function retireUnpublished(directory) {
+  await privateEntry(directory, true);
+  const path = join(directory, "handoff.json");
+  try {
+    await privateEntry(path, false);
+    await unlink(path);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  await rmdir(directory);
+}
+
 export async function protectedDeliveryCheckouts() {
   const roots = new Set();
   // Handoff updates replace the record atomically. Only terminal states release a pin.
   for (const id of await readdir(DELIVERY_DIRECTORY)) {
     const directory = join(DELIVERY_DIRECTORY, id);
+    if (id.startsWith(STAGING) && ID_PATTERN.test(id.slice(STAGING.length))) {
+      await retireUnpublished(directory);
+      continue;
+    }
     const path = join(directory, "handoff.json");
     await validateHandoffPath(path);
     const record = await readHandoff(path);
