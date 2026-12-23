@@ -463,11 +463,11 @@ function createAutomaticProgress(model) {
     },
     finished(elapsedMs, runId) {
       if (model) {
-        write(`Selection took ${elapsedMs} ms. Inspect this run: /verifier timings ${runId}`);
+        write(`Selection took ${elapsedMs} ms. Inspect review activity: /verifier timings ${runId}`);
         return;
       }
       write(
-        `Automatic verification coordinator finished (${elapsedMs} ms elapsed). Inspect this run: /verifier timings ${runId}`,
+        `Automatic verification coordinator finished (${elapsedMs} ms elapsed). Parent job unknown. Inspect review activity: /verifier timings ${runId}`,
       );
     },
     interrupted(signal) {
