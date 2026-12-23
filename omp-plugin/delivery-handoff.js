@@ -20,7 +20,6 @@ import {
   validCheckResult,
   validateHandoffPath,
 } from "#root/bin/delivery-handoff-store.mjs";
-import { withDeliveryPublicationLock } from "#root/bin/omp-verifier-runtime.mjs";
 
 const execFileAsync = promisify(execFile);
 const GIT_SCOPE_ENVIRONMENT = [
@@ -261,7 +260,7 @@ export async function prepareDeliveryHandoff({ cwd, baseRef }) {
     changedPaths: paths,
     status: "PREPARED",
   };
-  const handoffPath = await withDeliveryPublicationLock(() => publishDeliveryHandoff(record));
+  const handoffPath = await publishDeliveryHandoff(record);
   await git(common, [
     "update-ref",
     "--create-reflog",

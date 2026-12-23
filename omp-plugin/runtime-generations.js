@@ -461,6 +461,7 @@ export async function installRuntime(agentDir) {
   ) {
     throw new Error(`Runtime parent must be owned by the current user and not writable by others: ${parent}`);
   }
+  await installLauncherFile("storage-lock.mjs", join(parent, "storage-lock.mjs"));
   await installLauncherFile("delivery-handoff-store.mjs", join(parent, "delivery-handoff-store.mjs"));
   await installLauncherFile("review-retention.mjs", join(parent, "review-retention.mjs"));
   await installLauncherFile("omp-verifier-runtime.mjs", paths.launcher);
