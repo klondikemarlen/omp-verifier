@@ -163,6 +163,9 @@ test("when the route matches, one isolated reviewer receives the exact request",
   assert.ok(launch.args.includes("--no-session"));
   assert.ok(launch.args.includes("--tools=bash"));
   assert.ok(launch.args.includes("--no-prewalk"));
+  assert.ok(launch.args.includes("--no-judge"));
+  assert.ok(launch.args.includes("--no-spotlight"));
+  assert.ok(!launch.args.includes("--offline"));
   assert.ok(
     !launch.args.some((arg) => /^--(?:advisor|no-tools|no-extensions|auto-approve|approval-mode)(?:=|$)/.test(arg)),
   );
