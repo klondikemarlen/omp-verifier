@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -894,6 +894,9 @@ test("when a handoff is being published, collection defers removing an unleased 
 
   // Act
   const busy = JSON.parse(await current.cli(["generation", "collect"]));
+  const staging = join(directory, `.preparing-${randomUUID()}`);
+  await mkdir(staging, { mode: 0o700 });
+  await writeFile(join(staging, "handoff.json"), "{", { mode: 0o600 });
   await publisher.close();
   const finished = JSON.parse(await current.cli(["generation", "collect"]));
 
@@ -901,6 +904,7 @@ test("when a handoff is being published, collection defers removing an unleased 
   assert.equal(busy.retained.locked, 1);
   assert.deepEqual(busy.removed, []);
   assert.deepEqual(finished.removed, [current.initial.id]);
+  await assert.rejects(lstat(staging), { code: "ENOENT" });
 });
 
 test("when finished generations are collected, the active artifact remains available", async (context) => {
