@@ -881,6 +881,28 @@ test("when expiry stops after removing a packet, the next run reclaims only its 
   await assert.rejects(current.cli(["review", requestId]), /expired.*--fresh/);
 });
 
+test("when a pre-lock publisher holds a lease, collection also preserves other generations", async (context) => {
+  // Arrange
+  const current = await fixture(context);
+  const legacy = generationDirectory(current.paths.root, current.initial.id);
+  const lease = join(legacy, "leases", "publisher.json");
+  await rm(join(legacy, "node_modules", "omp-verifier", "bin", "delivery-handoff-store.mjs"));
+  await writeJson(lease, { pid: process.pid });
+  const candidate = await current.replacement();
+  await activateGeneration(candidate.id, { agentDir: current.agentDir });
+  const next = await current.replacement();
+  await activateGeneration(next.id, { agentDir: current.agentDir });
+
+  // Act
+  const busy = JSON.parse(await current.cli(["generation", "collect"]));
+  await rm(lease);
+  const finished = JSON.parse(await current.cli(["generation", "collect"]));
+
+  // Assert
+  assert.deepEqual(busy.removed, []);
+  assert.deepEqual(finished.removed.sort(), [current.initial.id, candidate.id].sort());
+});
+
 test("when a handoff is being published, collection defers removing an unleased generation", async (context) => {
   // Arrange
   const current = await fixture(context);
