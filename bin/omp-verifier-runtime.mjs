@@ -6,6 +6,7 @@ import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, writeFile 
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { collectReviews, protectedCheckouts, rejectExpired } from "./review-retention.mjs";
 
 const GENERATION_ID = /^[a-f0-9-]{36}$/;
 const REQUEST_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -15,7 +16,7 @@ const ownPath = fileURLToPath(import.meta.url);
 export async function privateDirectory(path) {
   await mkdir(path, { recursive: true, mode: 0o700 });
   const info = await lstat(path);
-  if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== process.getuid() || (info.mode & 0o077)) {
+  if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== process.getuid() || info.mode & 0o077) {
     throw new Error(`Runtime directory must be private and owned by the current user: ${path}`);
   }
 }
@@ -84,53 +85,94 @@ async function directories(path) {
   }
 }
 
-async function pendingReviews(root, id) {
-  for (const project of await directories(join(root, "reviews", id))) {
-    if (!project.isDirectory()) {
-      return true;
-    }
-    const states = join(root, "reviews", id, project.name, "states");
-    for (const entry of await directories(states)) {
-      if (!entry.isFile() || !entry.name.endsWith(".json")) {
-        return true;
-      }
-      const state = await readJson(join(states, entry.name));
-      if (state.consumed !== true) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-// Caller holds the runtime lock: selection + lease creation cannot race disposal.
-export async function collectGenerations(root) {
+// The runtime lock excludes new coordinators. A lease also protects children
+// surviving a launcher crash; a PID or a pending flag alone cannot decide that.
+export async function collectGenerations(root, { automatic = false } = {}) {
   const active = await activeGeneration(root);
-  const removed = [];
-  for (const entry of await directories(join(root, "generations"))) {
-    if (!entry.isDirectory() || !GENERATION_ID.test(entry.name) || entry.name === active.id) {
-      continue;
+  const now = Date.now();
+  const reportPath = join(root, "collection.json");
+  const previous = await readJson(reportPath).catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  const full = !automatic || previous?.active !== active.id || now - previous.sweptAt >= 3600000;
+  const report = {
+    active: active.id,
+    sweptAt: full ? now : previous.sweptAt,
+    removed: [],
+    expired: 0,
+    payloadBytes: 0,
+    retained: {
+      active: 1,
+      prepared: 0,
+      leased: 0,
+      locked: 0,
+      assessment: 0,
+      checkpoint: 0,
+      handoff: 0,
+      pending: 0,
+      recent: 0,
+      uncertain: 0,
+    },
+  };
+  const reviews = join(root, "reviews");
+  await privateDirectory(reviews);
+  const protectedRoots = await protectedCheckouts();
+  const generations = join(root, "generations");
+  await privateDirectory(generations);
+  const ids = new Set([active.id]);
+  if (full) {
+    for (const directory of [generations, reviews]) {
+      for (const entry of await directories(directory)) {
+        if (entry.isDirectory() && REQUEST_ID.test(entry.name)) ids.add(entry.name);
+      }
     }
-    const directory = generationDirectory(root, entry.name);
-    const generation = await readJson(join(directory, "generation.json"));
-    if (!generation.activated) {
-      continue;
-    }
-    // An abandoned lease can own surviving children. Retain it for explicit
-    // operator recovery rather than guessing from a dead or reused PID.
-    const leases = await directories(join(directory, "leases"));
-    if (leases.length || await pendingReviews(root, entry.name)) {
-      continue;
-    }
-    await rm(directory, { recursive: true });
-    removed.push(entry.name);
   }
-  return removed;
+  for (const id of ids) {
+    const directory = generationDirectory(root, id);
+    try {
+      const info = await lstat(directory).catch((error) => {
+        if (error.code !== "ENOENT") throw error;
+      });
+      const installed = Boolean(info);
+      if (installed && (!info.isDirectory() || info.uid !== process.getuid() || info.mode & 0o077)) {
+        throw new Error("Unknown generation owner");
+      }
+      if (installed) {
+        const generation = await readJson(join(directory, "generation.json"));
+        if (generation.id !== id || generation.protocol !== 1 || generation.identity?.id !== id) {
+          throw new Error("Unknown generation");
+        }
+        if (!generation.activated) {
+          report.retained.prepared++;
+          continue;
+        }
+        if (!(await isDirectory(join(directory, "leases")))) throw new Error("Unknown generation leases");
+        const leases = await directories(join(directory, "leases"));
+        if (
+          leases.some((entry) => join(directory, "leases", entry.name) !== process.env.OMP_VERIFIER_COLLECTION_LEASE)
+        ) {
+          report.retained.leased++;
+          continue;
+        }
+      }
+      const pinned = await collectReviews(join(reviews, id), protectedRoots, report, now, atomicJson);
+      if (installed && id !== active.id && !pinned) {
+        await rm(directory, { recursive: true });
+        report.removed.push(id);
+      }
+    } catch {
+      report.retained.uncertain++;
+    }
+  }
+  if (full || report.expired) await atomicJson(reportPath, report);
+  return report;
 }
 
 class InvalidReviewRequestPath extends Error {
   constructor(reason = "Invalid review request path or UUID.") {
-    super(`${reason} Retry the last page footer's exact Next command, or copy the complete request path from the coordinator's response. Do not prepare a new review for this argument error.`);
+    super(
+      `${reason} Retry the last page footer's exact Next command, or copy the complete request path from the coordinator's response. Do not prepare a new review for this argument error.`,
+    );
   }
 }
 
@@ -160,7 +202,9 @@ function generationForRequestPath(root, requestPath) {
     if (!lstatSync(request, { throwIfNoEntry: false })?.isFile()) {
       throw new InvalidReviewRequestPath();
     }
-    throw new Error("Request predates generation isolation or belongs to another runtime; use its original coordinator or prepare a fresh complete review");
+    throw new Error(
+      "Request predates generation isolation or belongs to another runtime; use its original coordinator or prepare a fresh complete review",
+    );
   }
   // Only the generation prefix belongs to the launcher. Its coordinator owns the rest.
   if (!GENERATION_ID.test(parts[0]) || parts.length < 2) {
@@ -197,7 +241,7 @@ async function isDirectory(path) {
 async function findReviewRequest(root, namespace, requestId) {
   const generations = join(root, "generations");
   const reviews = join(root, "reviews");
-  if (!await isDirectory(generations) || !await isDirectory(reviews)) {
+  if (!(await isDirectory(generations)) || !(await isDirectory(reviews))) {
     throw new InvalidReviewRequestPath();
   }
 
@@ -209,7 +253,11 @@ async function findReviewRequest(root, namespace, requestId) {
     const generationReviews = join(reviews, generation.name);
     const checkoutReviews = join(generationReviews, namespace);
     const requests = join(checkoutReviews, "requests");
-    if (!await isDirectory(generationReviews) || !await isDirectory(checkoutReviews) || !await isDirectory(requests)) {
+    if (
+      !(await isDirectory(generationReviews)) ||
+      !(await isDirectory(checkoutReviews)) ||
+      !(await isDirectory(requests))
+    ) {
       continue;
     }
 
@@ -227,6 +275,11 @@ async function findReviewRequest(root, namespace, requestId) {
   }
 
   if (!match) {
+    for (const generation of await directories(reviews)) {
+      if (generation.isDirectory() && REQUEST_ID.test(generation.name)) {
+        await rejectExpired(root, generation.name, namespace, requestId);
+      }
+    }
     throw new InvalidReviewRequestPath("No exact review request UUID found in this checkout.");
   }
   return match;
@@ -266,6 +319,12 @@ export async function dispatchGeneration(root, args) {
       coordinatorArgs = [args[0], match.path, ...args.slice(2)];
     }
 
+    if (requested) {
+      const [checkout, folder, file] = relative(join(root, "reviews", requested), resolve(coordinatorArgs[1])).split(
+        "/",
+      );
+      if (folder === "requests" && file) await rejectExpired(root, requested, checkout, file.split(".")[1]);
+    }
     const active = await activeGeneration(root);
     const id = requested ?? active.id;
     const directory = generationDirectory(root, id);
@@ -290,6 +349,8 @@ export async function dispatchGeneration(root, args) {
       PI_CODING_AGENT_DIR: agentDir,
     };
     leasePath = join(directory, "leases", `${randomUUID()}.json`);
+    delete environment.OMP_VERIFIER_COLLECTION_LEASE;
+    if (args[0] === "generation" && args[1] === "collect") environment.OMP_VERIFIER_COLLECTION_LEASE = leasePath;
     await atomicJson(leasePath, {
       pid: process.pid,
     });
@@ -297,11 +358,13 @@ export async function dispatchGeneration(root, args) {
       env: environment,
       stdio: "inherit",
     });
-    completion = new Promise(accept => {
-      child.once("exit", (code, signal) => accept({
-        code,
-        signal,
-      }));
+    completion = new Promise((accept) => {
+      child.once("exit", (code, signal) =>
+        accept({
+          code,
+          signal,
+        }),
+      );
     });
     process.on("SIGINT", forwardCancellation);
     process.on("SIGTERM", forwardCancellation);
@@ -325,6 +388,11 @@ export async function dispatchGeneration(root, args) {
           await rm(leasePath, {
             force: true,
           });
+          if (["run", "automatic", "assess", "evaluate"].includes(args[0]) && !boundReviewer && !cancellationSignal) {
+            await collectGenerations(root, { automatic: true }).catch((error) => {
+              process.stderr.write(`Verifier storage cleanup deferred: ${error.message}\n`);
+            });
+          }
         });
       }
     } finally {
