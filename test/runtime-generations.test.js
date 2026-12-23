@@ -174,6 +174,7 @@ async function fixture(context, { verificationDependencies, agentDirectoryName =
   async function cli(args, extraEnvironment = {}) {
     const environment = {
       ...process.env,
+      TMPDIR: root,
       ...extraEnvironment,
     };
     const result = await execute(process.execPath, [paths.launcher, ...args], {
