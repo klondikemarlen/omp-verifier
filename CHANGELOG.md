@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.86.0 - 2026-12-23
+
+- Lint selected files with ESLint in running Docker Compose services alongside direct root lint. File-scoped reports show the commands and inputs.
+
 ## 1.85.1 - 2026-12-23
 
 - Inspect running reviewers and the latest recorded assessment with `timings --explain` without mistaking a completed check for a finished job.
