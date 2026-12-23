@@ -124,6 +124,8 @@ async function collectProject(project, report, now, atomicJson) {
   }
   const archives = new Set(await entries(history));
   const expired = [];
+  const previous = await notices(project);
+  const interrupted = new Map(previous.filter((item) => item.state).map((item) => [item.state, item]));
   const staleStates = [];
   let pinned = false;
   for (const name of await entries(states)) {
@@ -131,7 +133,16 @@ async function collectProject(project, report, now, atomicJson) {
     const state = await record(path);
     const group = groups.get(name);
     const current = group?.find((item) => item.id === state.requestId);
-    if (!current) throw new Error("Missing current review");
+    if (!current) {
+      // The current packet is removed last in its group. Only finish the exact
+      // state whose deletion was committed before an interrupted sweep.
+      const notice = interrupted.get(name);
+      if (group || !notice || notice.id !== state.requestId || notice.digest !== hash(JSON.stringify(state))) {
+        throw new Error("Missing current review");
+      }
+      staleStates.push(path);
+      continue;
+    }
     groups.delete(name);
     const reason = await retentionReason(project, state, current, now - WEEK);
     if (reason) {
@@ -146,7 +157,10 @@ async function collectProject(project, report, now, atomicJson) {
       }
     } else {
       staleStates.push(path);
-      expired.push(...group.filter((item) => item !== current), current);
+      for (const item of group) {
+        if (item !== current) expired.push(item);
+      }
+      expired.push({ ...current, digest: hash(JSON.stringify(state)) });
     }
   }
   if (groups.size) throw new Error("Review without an owning state");
@@ -155,12 +169,14 @@ async function collectProject(project, report, now, atomicJson) {
     await owned(join(history, name), false);
   }
 
-  const previous = await notices(project);
-  const recent = previous.filter((item) => item.at > now - WEEK);
-  if (expired.length || recent.length !== previous.length) {
-    for (const item of expired) recent.push({ id: item.id, at: now });
-    // Publish expiry before removing any evidence or releasing a generation pin.
-    await atomicJson(join(project, "expired.json"), recent.slice(-MAX_NOTICES));
+  const noticePath = join(project, "expired.json");
+  const recent = previous.filter((item) => item.at > now - WEEK).map(({ id, at }) => ({ id, at }));
+  const trim = recent.length !== previous.length || interrupted.size || recent.length > MAX_NOTICES;
+  if (expired.length) {
+    // Keep all dispositions until every unlink finishes, even for large sweeps.
+    const pending = expired.map(({ id, state, digest }) => (digest ? { id, at: now, state, digest } : { id, at: now }));
+    await atomicJson(noticePath, previous.concat(pending));
+    for (const { id } of expired) recent.push({ id, at: now });
   }
   for (const item of expired) {
     for (const directory of archives.has(item.name) ? [history, requests] : [requests]) {
@@ -172,6 +188,7 @@ async function collectProject(project, report, now, atomicJson) {
     report.expired++;
   }
   for (const path of staleStates) await unlink(path);
+  if (expired.length || trim) await atomicJson(noticePath, recent.slice(-MAX_NOTICES));
   return pinned;
 }
 
