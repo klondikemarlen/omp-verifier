@@ -2,7 +2,7 @@
 
 ## 1.84.1 - 2026-12-23
 
-- Separate lint consumer and project selection tests without changing coverage or runtime behavior.
+- Separate lint consumer and project selection tests and check that both automatic and manual runs report a clean file. No runtime changes.
 
 ## 1.84.0 - 2026-12-22
 
