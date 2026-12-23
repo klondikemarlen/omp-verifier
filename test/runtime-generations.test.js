@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -845,6 +846,38 @@ test("when an idle review loses its last lease, the next run expires it without 
   await assert.rejects(lstat(path), { code: "ENOENT" });
   await assert.rejects(current.cli(["diagnostics", requestId]), /expired.*--fresh/);
   await assert.rejects(current.cli(["review", path]), /expired.*--fresh/);
+});
+
+test("when expiry stops after removing a packet, the next run reclaims only its recorded state", async (context) => {
+  // Arrange
+  const current = await fixture(context);
+  const [old] = await current.prepareReview();
+  const { path, requestId } = old.reviewRequest;
+  const project = dirname(dirname(path));
+  const [name] = await readdir(join(project, "states"));
+  const state = join(project, "states", name);
+  const digest = createHash("sha256")
+    .update(await readFile(state))
+    .digest("hex");
+  await writeFile(
+    join(project, "expired.json"),
+    JSON.stringify([{ id: requestId, at: Date.now(), state: name, digest }]),
+    { mode: 0o600 },
+  );
+  await rm(path);
+  const candidate = await current.replacement();
+  await activateGeneration(candidate.id, { agentDir: current.agentDir });
+
+  // Act
+  const [newer] = await current.prepareReview();
+  const diagnostics = JSON.parse(await current.cli(["diagnostics", newer.reviewRequest.requestId]));
+
+  // Assert
+  assert.equal(diagnostics.currentId, newer.reviewRequest.requestId);
+  assert.equal(diagnostics.status, "PENDING");
+  await assert.rejects(lstat(state), { code: "ENOENT" });
+  await assert.rejects(lstat(generationDirectory(current.paths.root, current.initial.id)), { code: "ENOENT" });
+  await assert.rejects(current.cli(["review", requestId]), /expired.*--fresh/);
 });
 
 test("when finished generations are collected, the active artifact remains available", async (context) => {
