@@ -489,6 +489,41 @@ function readReviewPacket({ cwd, leaseOwner, requestPath: initialPath }, path, .
   return { request: reviewRequest, pages: Number(count), bytes: Buffer.byteLength(contents) };
 }
 
+test("when a final assessment needs a public dependency, only the admitted successor reaches the reviewer", async (t) => {
+  // Arrange
+  const { options, request, setPullRequest } = await prepareDelivery(t, { cumulative: true });
+  await setPullRequest("open");
+  const url = `https://raw.githubusercontent.com/example/library/${request.scope.automatic.delivery.baseCommit}/limits.js`;
+  const externalContextPaths = [`${url}#L2-L2`];
+  const fetch = t.mock.method(globalThis, "fetch", async () => new Response("", { status: 404 }));
+  const dispatch = t.mock.fn();
+
+  // Act
+  const missing = await assessSemanticRequest({ ...options, externalContextPaths }, dispatch);
+
+  // Assert
+  assert.equal(missing.status, "BLOCKED");
+  assert.ok(missing.evidence.includes(externalContextPaths[0]));
+  assert.match(missing.evidence, /404/);
+  assert.equal(dispatch.mock.callCount(), 0);
+  assert.equal((await readSemanticDiagnostics(options)).currentId, request.requestId);
+
+  // Act
+  fetch.mock.mockImplementation(async () => new Response("// limits\nexport const minimum = 0;\n"));
+  const result = await assessSemanticRequest({ ...options, externalContextPaths }, async (worker) => {
+    const { request: admitted } = readReviewPacket(worker, worker.requestPath);
+    assert.notEqual(admitted.requestId, request.requestId);
+    assert.match(JSON.stringify(admitted.context.externalContext[0].content), /export const minimum = 0;/);
+    assert.equal(worker.reviewTarget.url, PULL_REQUEST);
+    submitVerdict(worker, admitted.requestId);
+  });
+
+  // Assert
+  assert.equal(result.status, "PASS", result.evidence);
+  assert.deepEqual(result.scope.lineRanges, request.scope.automatic.delivery.lineRanges);
+  assert.equal(result.evaluation.requestId, (await readSemanticDiagnostics(options)).currentId);
+});
+
 test("when a reviewer follows a launch script and unchanged source, only the original file is reviewed", async (t) => {
   // Arrange
   const { options, request, setPullRequest } = await prepareDelivery(t, { cumulative: true, launchScript: true });

@@ -9,6 +9,7 @@ import {
   oneShotAssessmentOwner,
   readExactSemanticAssessment,
   readOwnedSemanticAssessment,
+  readSemanticEvaluation,
 } from "#root/omp-plugin/semantic-evaluations.js";
 import { blocked, requestBlock } from "#root/omp-plugin/semantic-request-errors.js";
 import {
@@ -22,9 +23,27 @@ import {
 import { saveRuleAttempt } from "#root/omp-plugin/timing-history.js";
 
 export async function assessSemanticRequest(
-  { cwd, requestPath, model, pullRequest, targetBranch, handoff, onDispatch, retainedOnly },
+  { cwd, requestPath, model, pullRequest, targetBranch, handoff, onDispatch, retainedOnly, externalContextPaths },
   dispatch = runOneShotReviewer,
 ) {
+  if (externalContextPaths?.length) {
+    const review = await readSemanticEvaluation({
+      cwd,
+      requestPath,
+      externalContextPaths,
+      async confirmExternalTarget({ repositoryRoot, stored, currentState }) {
+        const confirm = deliveryConfirmation({ repositoryRoot, stored, currentState, pullRequest, targetBranch });
+        const live = await confirm();
+        if (live) {
+          pullRequest = live.url;
+          targetBranch = live.targetBranch;
+        }
+      },
+    });
+    if (!review.reviewRequest) return review;
+    requestPath = review.reviewRequest.path;
+  }
+
   let target;
   try {
     target = await loadRequestForOperation({ cwd, requestPath });

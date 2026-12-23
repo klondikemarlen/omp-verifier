@@ -369,6 +369,7 @@ export async function readSemanticEvaluation({
   contextPaths = [],
   callerContextPaths = [],
   externalContextPaths = [],
+  confirmExternalTarget,
   surroundingPaths = [],
   supportingRanges = [],
   findSupport,
@@ -426,9 +427,15 @@ export async function readSemanticEvaluation({
         explicitSupport,
         externalRequested: externalContextPaths.length > 0,
         showHistorical: !resume && !hasReviewOptions && findSupport === undefined,
-        exact: findSupport !== undefined || Boolean(process.env.OMP_VERIFIER_ASSESSMENT_OWNER),
+        exact:
+          Boolean(confirmExternalTarget) ||
+          findSupport !== undefined ||
+          Boolean(process.env.OMP_VERIFIER_ASSESSMENT_OWNER),
       });
       if (reconciled) {
+        if (confirmExternalTarget && ["PASS", "FAIL"].includes(reconciled.status)) {
+          return blocked(target.checkId, "Cannot add dependency evidence to a completed verdict");
+        }
         if (resume && reconciled.reviewRequest) {
           return {
             ...reconciled,
@@ -437,6 +444,15 @@ export async function readSemanticEvaluation({
         }
 
         return reconciled;
+      }
+      if (confirmExternalTarget) {
+        if (!stored.payload.scope.automatic?.delivery?.reviewScope) {
+          throw new Error("Assessment with --external-context requires a commit or final review");
+        }
+        if (await hasActiveRequestLease(assessmentLeasePath(target, currentState), currentState.oneShotAssessment)) {
+          return assessmentBusy(target.checkId);
+        }
+        await confirmExternalTarget({ repositoryRoot: target.repositoryRoot, stored, currentState });
       }
       const owner = await exactReviewOwner(target, currentState);
       if (process.env.OMP_VERIFIER_ONE_SHOT_REQUEST && (contextPaths.length || findSupport !== undefined)) {
@@ -614,7 +630,7 @@ export async function readSemanticEvaluation({
       if (newPinnedSelectors.length) {
         requireAdmittedPinnedSupport(stored.payload, result.payload, newPinnedSelectors, Boolean(finalResult));
       }
-      if (finalResult && newExternalSelectors.length) {
+      if ((finalResult || confirmExternalTarget) && newExternalSelectors.length) {
         requireNewExternalEvidence(stored.payload, result.payload, newExternalSelectors);
       }
       const oneShotAssessment = owner && renewOwnedAssessment(owner, currentState, stored.payload, result.payload);
