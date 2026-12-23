@@ -45,8 +45,7 @@ function projectLintCheckSource() {
   return `await import(${JSON.stringify(projectLintAdapter)});\n`;
 }
 
-test("when lint ignores the selected source, automatic omits the result and manual reports no applicable checks", async (t) => {
-  // Arrange
+async function lintProject(t) {
   const root = await projectFixture(t);
   const packageDirectory = await verificationPackage(t, projectLintCheckSource());
   await writeProjectFile(root, "package.json", JSON.stringify({ name: "ignored-lint-fixture", type: "module" }));
@@ -59,11 +58,47 @@ test("when lint ignores the selected source, automatic omits the result and manu
 ];
 `,
   );
-  await writeProjectFile(root, "src/ignored.js", "const unused = true;\n");
   execFileSync("git", ["-C", root, "add", "package.json", "eslint.config.mjs"]);
   execFileSync("git", ["-C", root, "commit", "--quiet", "-m", "add ignored lint configuration"]);
 
   await installProjectEslint(root);
+  return { root, packageDirectory };
+}
+
+test("when a selected file passes ESLint, automatic and manual verification report the applicable check", async (t) => {
+  // Arrange
+  const { root, packageDirectory } = await lintProject(t);
+  await writeProjectFile(root, "src/clean.js", "export const enabled = true;\n");
+
+  // Act
+  const automatic = await runAutomaticVerification({
+    cwd: root,
+    repositoryRoot: root,
+    changedPaths: ["src/clean.js"],
+    packageDirectory,
+  });
+  const manual = await runInstalledVerificationChecks({
+    cwd: root,
+    packageDirectory,
+    target: "src/clean.js",
+  });
+
+  // Assert
+  const expected = [["fixture-lint-consumer:check", "PASS"]];
+  assert.deepEqual(
+    automatic.map(({ id, status }) => [id, status]),
+    expected,
+  );
+  assert.deepEqual(
+    manual.map(({ id, status }) => [id, status]),
+    expected,
+  );
+});
+
+test("when lint ignores the selected source, automatic omits the result and manual reports no applicable checks", async (t) => {
+  // Arrange
+  const { root, packageDirectory } = await lintProject(t);
+  await writeProjectFile(root, "src/ignored.js", "const unused = true;\n");
 
   // Act
   const automatic = await runAutomaticVerification({
