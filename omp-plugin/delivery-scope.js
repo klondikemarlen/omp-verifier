@@ -3,7 +3,13 @@ import { createReadStream } from "node:fs";
 import { lstat, readlink, realpath } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
-import { changedEntries, committedFileRanges, deliveryGit, gitFields, workingFileRanges } from "#root/omp-plugin/delivery-git.js";
+import {
+  changedEntries,
+  committedFileRanges,
+  deliveryGit,
+  gitFields,
+  workingFileRanges,
+} from "#root/omp-plugin/delivery-git.js";
 
 const MAX_SCOPE_PATHS = 2_000;
 const MAX_PATH_ARGUMENT_BYTES = 96_000;
@@ -11,17 +17,27 @@ const MAX_FILE_BYTES = 64 * 1024 * 1024;
 const MAX_SCOPE_BYTES = 512 * 1024 * 1024;
 const MAX_SCOPE_RANGES = 100_000;
 const FILE_CONCURRENCY = 8;
+const capturedDeliverySources = new WeakMap();
+
+export function capturedDeliverySource(delivery) {
+  return capturedDeliverySources.get(delivery);
+}
+
+function rememberDeliverySource(delivery, workspace) {
+  capturedDeliverySources.set(delivery, { baseRef: delivery.baseRef, workspace });
+  return delivery;
+}
 
 function normalizePaths(paths, name) {
   if (!Array.isArray(paths) || paths.length > MAX_SCOPE_PATHS) {
     throw new Error(`delivery ${name} must be an array of at most ${MAX_SCOPE_PATHS} paths`);
   }
-  const normalized = paths.map(value => {
+  const normalized = paths.map((value) => {
     if (typeof value !== "string" || !value.trim() || value.includes("\0")) {
       throw new Error(`delivery ${name} requires non-empty project-relative file paths`);
     }
     const path = value.replaceAll("\\", "/").replace(/^(?:\.\/)+/, "");
-    if (/^[a-z]:/i.test(path) || path.split("/").some(part => !part || part === "." || part === "..")) {
+    if (/^[a-z]:/i.test(path) || path.split("/").some((part) => !part || part === "." || part === "..")) {
       throw new Error(`delivery ${name} requires project-relative file paths without traversal: ${value}`);
     }
     return path;
@@ -30,15 +46,17 @@ function normalizePaths(paths, name) {
 }
 
 function checkScopeSize(paths) {
-  if (paths.length > MAX_SCOPE_PATHS
-    || paths.reduce((bytes, path) => bytes + Buffer.byteLength(path) + 1, 0) > MAX_PATH_ARGUMENT_BYTES) {
+  if (
+    paths.length > MAX_SCOPE_PATHS ||
+    paths.reduce((bytes, path) => bytes + Buffer.byteLength(path) + 1, 0) > MAX_PATH_ARGUMENT_BYTES
+  ) {
     throw new Error("delivery scope exceeds its changed-path limits");
   }
 }
 
 function scopeByteReservation() {
   let sourceBytes = 0;
-  return bytes => {
+  return (bytes) => {
     sourceBytes += bytes;
     if (sourceBytes > MAX_SCOPE_BYTES) {
       throw new Error("delivery scope exceeds its source byte limits");
@@ -98,7 +116,7 @@ async function workspaceEntry(repositoryRoot, path, { algorithm, gitlink, candid
   const target = resolve(repositoryRoot, path);
   const parent = dirname(target);
   try {
-    if (await realpath(parent) !== parent) {
+    if ((await realpath(parent)) !== parent) {
       throw new Error(`delivery scope cannot follow a symbolic parent directory for ${path}`);
     }
     const stats = await lstat(target, {
@@ -173,9 +191,14 @@ async function mapPaths(paths, capture) {
       }
     }
   }
-  await Promise.all(Array.from({
-    length: Math.min(FILE_CONCURRENCY, paths.length),
-  }, worker));
+  await Promise.all(
+    Array.from(
+      {
+        length: Math.min(FILE_CONCURRENCY, paths.length),
+      },
+      worker,
+    ),
+  );
   return values;
 }
 
@@ -206,7 +229,15 @@ async function candidateScope(repositoryRoot, mergeBaseCommit, paths, base, comm
   if (paths.length) {
     const mode = await deliveryGit(repositoryRoot, ["config", "--bool", "--default=true", "--get", "core.filemode"]);
     trustFileMode = mode.trim() === "true";
-    const known = await deliveryGit(repositoryRoot, ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", ...paths]);
+    const known = await deliveryGit(repositoryRoot, [
+      "ls-files",
+      "--cached",
+      "--others",
+      "--exclude-standard",
+      "-z",
+      "--",
+      ...paths,
+    ]);
     for (const path of gitFields(known)) {
       trackedPaths.add(path);
     }
@@ -277,9 +308,12 @@ function reconcileCandidateChanges(paths, candidates, worktree, changed) {
     const workspace = worktree.get(path);
     const baseline = candidates.base.get(path);
     const isKnown = baseline || (workspace && (candidates.trackedPaths.has(path) || changed.has(path)));
-    const modeChanged = candidates.trustFileMode && isRegular(baseline) && isRegular(workspace)
-      && baseline.mode !== workspace.mode;
-    if (isKnown && (!sameSource(baseline, workspace) || modeChanged || (workspace && candidates.modeChanges.has(path)))) {
+    const modeChanged =
+      candidates.trustFileMode && isRegular(baseline) && isRegular(workspace) && baseline.mode !== workspace.mode;
+    if (
+      isKnown &&
+      (!sameSource(baseline, workspace) || modeChanged || (workspace && candidates.modeChanges.has(path)))
+    ) {
       changed.add(path);
     } else {
       changed.delete(path);
@@ -292,7 +326,9 @@ function presentBaseline(path, base, renamed) {
 }
 
 function dirtyOverlay(path) {
-  return new Error(`working source differs from committed delivery at ${path}; commit or restore it before PR review, or explicitly include the path in a direct manual audit`);
+  return new Error(
+    `working source differs from committed delivery at ${path}; commit or restore it before PR review, or explicitly include the path in a direct manual audit`,
+  );
 }
 
 function checkOverlays(head, worktree, selected) {
@@ -323,12 +359,14 @@ async function capturePaths({ repositoryRoot, mergeBaseCommit, headCommit, candi
   const selected = new Set(paths);
   const reserveBytes = scopeByteReservation();
 
-  const worktree = await mapPaths(allPaths, path => workspaceEntry(repositoryRoot, path, {
-    algorithm,
-    gitlink: committed.head.get(path)?.mode === "160000" || base.get(path)?.mode === "160000",
-    candidate: selected.has(path),
-    reserveBytes,
-  }));
+  const worktree = await mapPaths(allPaths, (path) =>
+    workspaceEntry(repositoryRoot, path, {
+      algorithm,
+      gitlink: committed.head.get(path)?.mode === "160000" || base.get(path)?.mode === "160000",
+      candidate: selected.has(path),
+      reserveBytes,
+    }),
+  );
 
   const candidates = await candidateScope(repositoryRoot, mergeBaseCommit, paths, candidateBase, committed, worktree);
   const changed = new Set(committed.head.keys());
@@ -344,9 +382,11 @@ async function capturePaths({ repositoryRoot, mergeBaseCommit, headCommit, candi
   });
   const changedPaths = [...changed].sort();
   const renameSources = presentRenameSources(candidates.renamed, worktree);
-  const deletedPaths = changedPaths.filter(path => !worktree.get(path) && isRegular(base.get(path)) && !renameSources.has(path));
+  const deletedPaths = changedPaths.filter(
+    (path) => !worktree.get(path) && isRegular(base.get(path)) && !renameSources.has(path),
+  );
   let rangeCount = 0;
-  const ranges = await mapPaths(changedPaths, async path => {
+  const ranges = await mapPaths(changedPaths, async (path) => {
     const workspace = worktree.get(path);
     const baseline = presentBaseline(path, base, candidates.renamed);
     const pathRanges = await capturePresentRanges(repositoryRoot, workspace, baseline, reserveBytes);
@@ -356,11 +396,15 @@ async function capturePaths({ repositoryRoot, mergeBaseCommit, headCommit, candi
     }
     return pathRanges;
   });
-  const lineRanges = Object.fromEntries(changedPaths.filter(path => worktree.get(path)).map(path => [path, ranges.get(path)]));
-  const renames = changedPaths.filter(path => worktree.get(path) && changed.has(candidates.renamed.get(path)))
-    .map(to => ({ from: candidates.renamed.get(to), to }));
+  const lineRanges = Object.fromEntries(
+    changedPaths.filter((path) => worktree.get(path)).map((path) => [path, ranges.get(path)]),
+  );
+  const renames = changedPaths
+    .filter((path) => worktree.get(path) && changed.has(candidates.renamed.get(path)))
+    .map((to) => ({ from: candidates.renamed.get(to), to }));
   return {
     changedPaths,
+    workspace: worktree,
     deletedPaths,
     ...(renames.length ? { renames } : {}),
     lineRanges,
@@ -380,7 +424,7 @@ async function committedReviewEntries(entries, repositoryRoot, comparisonCommit,
     prPaths.add(entry.path);
     prPaths.add(entry.oldPath);
   }
-  return entries.filter(entry => prPaths.has(entry.path) || prPaths.has(entry.oldPath));
+  return entries.filter((entry) => prPaths.has(entry.path) || prPaths.has(entry.oldPath));
 }
 
 async function requireCommittedWorkspace(repositoryRoot, path, expected, { algorithm, reserveBytes }) {
@@ -398,7 +442,13 @@ async function requireCommittedWorkspace(repositoryRoot, path, expected, { algor
     }
     workspace.object = (await deliveryGit(target, ["rev-parse", "--verify", "HEAD^{commit}"])).trim();
     const status = await deliveryGit(target, [
-      "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--ignore-submodules=none", "--untracked-files=all",
+      "-c",
+      "core.fsmonitor=false",
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "--ignore-submodules=none",
+      "--untracked-files=all",
     ]);
     if (status) {
       throw dirtyOverlay(path);
@@ -413,28 +463,36 @@ async function requireCommittedWorkspace(repositoryRoot, path, expected, { algor
 
 async function captureCommittedPaths({ repositoryRoot, comparisonCommit, mergeBaseCommit, headCommit, completeTip }) {
   const comparisonEntries = await changedEntries(repositoryRoot, [comparisonCommit, headCommit]);
-  const entries = await committedReviewEntries(comparisonEntries, repositoryRoot, comparisonCommit, mergeBaseCommit, headCommit);
+  const entries = await committedReviewEntries(
+    comparisonEntries,
+    repositoryRoot,
+    comparisonCommit,
+    mergeBaseCommit,
+    headCommit,
+  );
   const { head, renames: renameSources } = committedScope(entries);
   const changedPaths = [...head.keys()].sort();
   checkScopeSize(changedPaths);
 
   const algorithm = headCommit.length === 64 ? "sha256" : "sha1";
   const reserveBytes = scopeByteReservation();
-  const worktree = await mapPaths(changedPaths, path => requireCommittedWorkspace(repositoryRoot, path, head.get(path), {
-    algorithm,
-    reserveBytes,
-  }));
+  const worktree = await mapPaths(changedPaths, (path) =>
+    requireCommittedWorkspace(repositoryRoot, path, head.get(path), {
+      algorithm,
+      reserveBytes,
+    }),
+  );
   if (changedPaths.length) {
     const staged = await changedEntries(repositoryRoot, ["--cached", headCommit], changedPaths);
-    const overlay = staged.find(entry => head.has(entry.path) || head.has(entry.oldPath));
+    const overlay = staged.find((entry) => head.has(entry.path) || head.has(entry.oldPath));
     if (overlay) {
       throw dirtyOverlay(head.has(overlay.path) ? overlay.path : overlay.oldPath);
     }
   }
 
-  const entriesByPath = new Map(entries.map(entry => [entry.path, entry]));
+  const entriesByPath = new Map(entries.map((entry) => [entry.path, entry]));
   let rangeCount = 0;
-  const ranges = await mapPaths([...entriesByPath.keys()], async path => {
+  const ranges = await mapPaths([...entriesByPath.keys()], async (path) => {
     const { oldMode, oldObject } = entriesByPath.get(path);
     const workspace = worktree.get(path);
     if (workspace?.binary) {
@@ -452,34 +510,61 @@ async function captureCommittedPaths({ repositoryRoot, comparisonCommit, mergeBa
     return pathRanges;
   });
 
-  const deletedPaths = changedPaths.filter(path => {
+  const deletedPaths = changedPaths.filter((path) => {
     const entry = entriesByPath.get(path);
     return entry?.status === "D" && isRegular({ mode: entry.oldMode });
   });
-  const renames = changedPaths.filter(path => renameSources.has(path)).map(to => ({ from: renameSources.get(to), to }));
+  const renames = changedPaths
+    .filter((path) => renameSources.has(path))
+    .map((to) => ({ from: renameSources.get(to), to }));
 
   // A tip path filtered out of the cumulative PR can still be the other side of a move.
   let singleModifiedTipPath;
   if (completeTip && comparisonEntries.length === 1 && changedPaths.length === 1) {
     const [entry] = comparisonEntries;
     const pathRanges = ranges.get(entry.path);
-    if (entry.status === "M" && entry.oldMode === entry.newMode && isRegular({ mode: entry.oldMode })
-      && (pathRanges.lineRanges.length || pathRanges.removedLineRanges.length)) {
+    if (
+      entry.status === "M" &&
+      entry.oldMode === entry.newMode &&
+      isRegular({ mode: entry.oldMode }) &&
+      (pathRanges.lineRanges.length || pathRanges.removedLineRanges.length)
+    ) {
       singleModifiedTipPath = entry.path;
     }
   }
   return {
     changedPaths,
+    workspace: worktree,
     deletedPaths,
     ...(renames.length ? { renames } : {}),
     ...(singleModifiedTipPath === undefined ? {} : { singleModifiedTipPath }),
-    lineRanges: Object.fromEntries(changedPaths.filter(path => head.get(path)).map(path => [path, ranges.get(path).lineRanges])),
-    removedLineRanges: Object.fromEntries(changedPaths.filter(path => ranges.get(path)?.removedLineRanges.length)
-      .map(path => [path, ranges.get(path).removedLineRanges])),
+    lineRanges: Object.fromEntries(
+      changedPaths.filter((path) => head.get(path)).map((path) => [path, ranges.get(path).lineRanges]),
+    ),
+    removedLineRanges: Object.fromEntries(
+      changedPaths
+        .filter((path) => ranges.get(path)?.removedLineRanges.length)
+        .map((path) => [path, ranges.get(path).removedLineRanges]),
+    ),
   };
 }
 
-export async function captureDeliveryScope({ repositoryRoot, baseRef, candidatePaths = [], wholeFilePaths = [], reviewScope }) {
+async function localCommitParent(root, headCommit) {
+  const [, parent] = (await deliveryGit(root, ["rev-list", "--parents", "-n", "1", headCommit])).trim().split(" ");
+  if (parent) return parent;
+  if ((await deliveryGit(root, ["rev-parse", "--is-shallow-repository"])).trim() === "true") {
+    throw new Error("The first parent of HEAD is not available in this shallow checkout. Fetch the parent and retry.");
+  }
+  return (await deliveryGit(root, ["hash-object", "-t", "tree", "/dev/null"])).trim();
+}
+
+export async function captureDeliveryScope({
+  repositoryRoot,
+  baseRef,
+  candidatePaths = [],
+  wholeFilePaths = [],
+  reviewScope,
+}) {
   if (typeof baseRef !== "string" || !baseRef.trim()) {
     throw new Error("delivery scope requires a base reference");
   }
@@ -493,14 +578,19 @@ export async function captureDeliveryScope({ repositoryRoot, baseRef, candidateP
   }
 
   const root = await realpath(repositoryRoot);
-  const baseCommit = (await deliveryGit(root, ["rev-parse", "--verify", "--end-of-options", `${baseRef}^{commit}`])).trim();
+  const baseCommit = (
+    await deliveryGit(root, ["rev-parse", "--verify", "--end-of-options", `${baseRef}^{commit}`])
+  ).trim();
   const headCommit = (await deliveryGit(root, ["rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"])).trim();
-  const mergeBaseCommit = (await deliveryGit(root, ["merge-base", baseCommit, headCommit])).trim();
+  const localCommit = reviewScope === "commit" && baseRef === "HEAD" && baseCommit === headCommit;
+  const comparisonParent = localCommit ? await localCommitParent(root, headCommit) : undefined;
+  const mergeBaseCommit = comparisonParent ?? (await deliveryGit(root, ["merge-base", baseCommit, headCommit])).trim();
   if (reviewScope !== undefined) {
-    const comparisonCommit = reviewScope === "final"
-      ? mergeBaseCommit
-      : (await deliveryGit(root, ["rev-parse", "--verify", `${headCommit}^1`])).trim();
-    const paths = await captureCommittedPaths({
+    const comparisonCommit =
+      reviewScope === "final"
+        ? mergeBaseCommit
+        : (comparisonParent ?? (await deliveryGit(root, ["rev-parse", "--verify", `${headCommit}^1`])).trim());
+    const { workspace, ...paths } = await captureCommittedPaths({
       repositoryRoot: root,
       comparisonCommit,
       mergeBaseCommit,
@@ -511,33 +601,39 @@ export async function captureDeliveryScope({ repositoryRoot, baseRef, candidateP
     if (currentHead !== headCommit) {
       throw new Error("delivery HEAD changed while capturing committed review scope");
     }
-    return {
-      baseRef,
-      baseCommit,
-      mergeBaseCommit,
-      headCommit,
-      reviewScope,
-      comparisonCommit,
-      candidatePaths: normalizedCandidates,
-      wholeFilePaths: normalizedWholeFiles,
-      ...paths,
-    };
+    return rememberDeliverySource(
+      {
+        baseRef,
+        baseCommit,
+        mergeBaseCommit,
+        headCommit,
+        reviewScope,
+        comparisonCommit,
+        candidatePaths: normalizedCandidates,
+        wholeFilePaths: normalizedWholeFiles,
+        ...paths,
+      },
+      workspace,
+    );
   }
 
-  const paths = await capturePaths({
+  const { workspace, ...paths } = await capturePaths({
     repositoryRoot: root,
     mergeBaseCommit,
     headCommit,
     candidatePaths: normalizedCandidates,
     wholeFilePaths: normalizedWholeFiles,
   });
-  return {
-    baseRef,
-    baseCommit,
-    mergeBaseCommit,
-    headCommit,
-    candidatePaths: normalizedCandidates,
-    wholeFilePaths: normalizedWholeFiles,
-    ...paths,
-  };
+  return rememberDeliverySource(
+    {
+      baseRef,
+      baseCommit,
+      mergeBaseCommit,
+      headCommit,
+      candidatePaths: normalizedCandidates,
+      wholeFilePaths: normalizedWholeFiles,
+      ...paths,
+    },
+    workspace,
+  );
 }

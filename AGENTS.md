@@ -4,7 +4,7 @@ This repo ships an OMP plugin that injects verifier guidance and dispatches decl
 
 ## Local workflow
 
-- Keep runtime extension code in `omp-plugin/`, the packaged CLI in `bin/`, and reusable verifier guidance in `WATCHDOG.md`.
+- Keep runtime extension code in `omp-plugin/`, the packaged CLI in `bin/`, and durable verifier guidance in `docs/references/`.
 - Every change is a release: issue with acceptance criteria and learner coverage, issue-named branch, linked draft PR, complete self-review, focused QA, required checks, merge commit, remote reinstall, and fresh-process behavior verification.
 - Run `npm run release:check` before committing and again after any fixup.
 - After merge, fetch and prune, return to synchronized `main`, then reinstall the pushed remote plugin:
@@ -34,13 +34,8 @@ Verifier output must be evidence-first:
 
 Current scope:
 
-- `/verifier` and `/verifier status` report setup, not live activity. `--details` includes advisor names, the active generation, and file paths.
-- `/verifier checks` and `/verifier verify` expose explicit manifest checks.
-- The installed `verifier:project-lint` manifest discovers and executes existing lint tooling for JavaScript/TypeScript, Ruby, Go, Python, and Shell; it does not provision tools.
-- `/verifier uninstall` removes only the marked verifier advisor block and unchanged generated guidance; it does not uninstall the package.
-- Plugin load preserves or restores OMP's stock `default` advisor, then inserts `verifier` second with `bash`.
-- Plugin load refreshes `<agent-dir>/verifier/WATCHDOG.md` with the coordinator path derived from the installed package.
-- Automatic source checks apply to current PR/MR changes, not routine housekeeping. Resource verification is opt-in. `PASS`, `SUPPRESSED`, and no results stay silent; `FAIL` and `BLOCKED` use standard blocker advice.
-- Independent advisors remain untouched.
-- Plugin uninstall cleanup removes only the marked verifier advisor block and unchanged guidance file.
-- `WATCHDOG.md` is the generated-guidance template, not a user customization surface.
+- `/verifier status` reports shared profile settings and whether automatic checks apply here. `--details` includes the active generation.
+- `/verifier checks` and `/verifier run` expose declared checks. Saved semantic requests require explicit dispatch.
+- The installed `verifier:project-lint` manifest discovers existing lint tools for JavaScript/TypeScript, Ruby, Go, Python, and Shell. It does not provision tools.
+- Automatic mode enables project tools and model calls profile-wide. Budget includes scripts and tiny-capable rules; Balanced adds small-model rules; Quality includes all applicable checks. After-edit feedback never satisfies project-required reviews.
+- Startup removes only the retired marked advisor block and unchanged generated guidance. Independent advisors are untouched. OMP owns package install and uninstall.

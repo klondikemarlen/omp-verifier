@@ -5,17 +5,25 @@ import { createTimingAssessmentReader } from "#root/omp-plugin/timing-history.js
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const CHECK_ID = /^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$/;
 const COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
-const TARGET_URL = /^https:\/\/[a-zA-Z0-9][a-zA-Z0-9.-]*(?:\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*){2,}\/(?:pull|-\/merge_requests)\/[1-9][0-9]*\/?$/;
+const TARGET_URL =
+  /^https:\/\/[a-zA-Z0-9][a-zA-Z0-9.-]*(?:\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*){2,}\/(?:pull|-\/merge_requests)\/[1-9][0-9]*\/?$/;
 const TERMINAL_STATUSES = new Set(["PASS", "FAIL", "BLOCKED"]);
 const REVIEW_SCOPES = new Set(["commit", "final"]);
 const SEPARATE_PREPARATIONS = new Set(["initial", "fresh-preparation"]);
 const RENEWAL_REASONS = new Set([
   ...SEPARATE_PREPARATIONS,
-  "tip-target-confirmation-added", "tip-target-confirmation-removed",
-  "tip-pull-request-changed", "tip-target-branch-changed",
-  "evidence-scope-provider-or-policy-changed", "evidence-or-provider-changed", "delivery-scope-changed",
-  "supporting-range-evidence", "surrounding-evidence", "selector-limit-changed",
-  "context-enrichment", "bounded-continuation",
+  "tip-target-confirmation-added",
+  "tip-target-confirmation-removed",
+  "tip-pull-request-changed",
+  "tip-target-branch-changed",
+  "evidence-scope-provider-or-policy-changed",
+  "evidence-or-provider-changed",
+  "delivery-scope-changed",
+  "supporting-range-evidence",
+  "surrounding-evidence",
+  "selector-limit-changed",
+  "context-enrichment",
+  "bounded-continuation",
 ]);
 const MAX_LINEAGE_RECORDS = 17;
 
@@ -26,8 +34,13 @@ export async function createWaitObservationReader(cwd) {
   const readAssessments = createTimingAssessmentReader();
 
   return async ({ generation, checkId, requestId }) => {
-    if (!resolveStore || (generation !== null && !isUuid(generation))
-      || typeof checkId !== "string" || !CHECK_ID.test(checkId) || !isUuid(requestId)) {
+    if (
+      !resolveStore ||
+      (generation !== null && !isUuid(generation)) ||
+      typeof checkId !== "string" ||
+      !CHECK_ID.test(checkId) ||
+      !isUuid(requestId)
+    ) {
       return [];
     }
 
@@ -59,7 +72,11 @@ async function readLineage(store, { generation, checkId, requestId }) {
   const snapshots = retainedSnapshots(state, generation);
   const retainedSuccessors = new Map();
   const diagnostics = state?.diagnostics;
-  addSuccessor(retainedSuccessors, state?.requestId, previousId(diagnostics?.previousRequestId, diagnostics?.renewalReason));
+  addSuccessor(
+    retainedSuccessors,
+    state?.requestId,
+    previousId(diagnostics?.previousRequestId, diagnostics?.renewalReason),
+  );
   for (const snapshot of snapshots.values()) {
     addSuccessor(retainedSuccessors, snapshot.requestId, previousId(snapshot.previousRequestId, snapshot.reason));
   }
@@ -80,9 +97,17 @@ async function readLineage(store, { generation, checkId, requestId }) {
     const snapshot = snapshots.get(candidateId);
     if (capture || current || snapshot || result) {
       const observation = projectObservation({
-        requestId: candidateId, generation, repositoryRoot: store.repositoryRoot,
-        capture, current, snapshot, result,
+        requestId: candidateId,
+        generation,
+        repositoryRoot: store.repositoryRoot,
+        capture,
+        current,
+        snapshot,
+        result,
       });
+      if (capture && current && observation.status === "PENDING") {
+        observation.running = await store.hasAssessmentLease(checkId, current);
+      }
       observations.set(candidateId, observation);
       enqueue(candidates, observation.previousRequestId);
     }
@@ -127,7 +152,10 @@ function retainedSnapshots(state, generation) {
   if (!Array.isArray(predecessors)) return snapshots;
 
   for (const snapshot of predecessors.slice(0, MAX_LINEAGE_RECORDS)) {
-    if (isUuid(snapshot?.requestId) && (snapshot.unavailable === "not-recorded" || snapshot.runtimeGenerationId === generation)) {
+    if (
+      isUuid(snapshot?.requestId) &&
+      (snapshot.unavailable === "not-recorded" || snapshot.runtimeGenerationId === generation)
+    ) {
       snapshots.set(snapshot.requestId, snapshot);
     }
   }
@@ -136,8 +164,12 @@ function retainedSnapshots(state, generation) {
 
 function matchingCapture(stored, repositoryRoot, generation, checkId, requestId) {
   const { payload } = stored ?? {};
-  if (payload?.requestId === requestId && payload.check?.id === checkId
-    && payload.scope?.repositoryRoot === repositoryRoot && (payload.generation?.id ?? null) === generation) {
+  if (
+    payload?.requestId === requestId &&
+    payload.check?.id === checkId &&
+    payload.scope?.repositoryRoot === repositoryRoot &&
+    (payload.generation?.id ?? null) === generation
+  ) {
     return stored;
   }
   return null;
@@ -169,7 +201,8 @@ function projectObservation({ requestId, generation, repositoryRoot, capture, cu
   }
 
   const captureMs = diagnostics?.captureMs ?? currentDiagnostics?.captureMs ?? snapshot?.timing?.captureMs;
-  const predecessor = diagnostics?.previousRequestId ?? currentDiagnostics?.previousRequestId ?? snapshot?.previousRequestId;
+  const predecessor =
+    diagnostics?.previousRequestId ?? currentDiagnostics?.previousRequestId ?? snapshot?.previousRequestId;
   return {
     requestId,
     previousRequestId: predecessor === requestId ? null : previousId(predecessor, reason),
@@ -193,8 +226,13 @@ function capturedTarget(automatic) {
   if (target == null) return null;
 
   const { url, targetBranch } = target;
-  if (typeof url !== "string" || !TARGET_URL.test(url) || typeof targetBranch !== "string"
-    || !targetBranch || /[\s\p{Cc}]/u.test(targetBranch)) {
+  if (
+    typeof url !== "string" ||
+    !TARGET_URL.test(url) ||
+    typeof targetBranch !== "string" ||
+    !targetBranch ||
+    /[\s\p{Cc}]/u.test(targetBranch)
+  ) {
     return undefined;
   }
   return { url, targetBranch };

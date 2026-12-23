@@ -1,0 +1,61 @@
+import { registerAgentReports } from "#root/omp-plugin/agent-run-report.js";
+import { formatAutomaticEditReport } from "#root/omp-plugin/reporters.js";
+
+const REPORT_TYPE = "verifier-automatic";
+
+export function showAutomaticReport(pi, results, { tier, durationMs }) {
+  const preview = formatAutomaticEditReport(results, { tier, durationMs });
+  if (!preview) return;
+
+  const expanded = formatAutomaticEditReport(results, { tier, durationMs, expanded: true });
+  showExpandableReport(pi, REPORT_TYPE, preview, expanded);
+}
+
+function showExpandableReport(pi, customType, preview, expanded) {
+  pi.sendMessage(
+    {
+      customType,
+      content: `${preview.text}\nCtrl+O · Show details`,
+      excludeFromContext: true,
+      details: { expanded: expanded.text, previewStyles: preview.styles, expandedStyles: expanded.styles },
+      display: true,
+    },
+    { triggerTurn: false },
+  );
+}
+
+export async function registerReportRenderers(pi) {
+  let jsx;
+  try {
+    ({ jsx } = await import("@oh-my-pi/pi-tui"));
+  } catch {
+    // Headless consumers still receive the transcript payload.
+    return;
+  }
+  function renderReport(message, options) {
+    const expanded = options.expanded && typeof message.details?.expanded === "string";
+    const text = expanded ? message.details.expanded : message.content;
+    if (typeof text !== "string") return;
+    const styles = expanded ? message.details?.expandedStyles : message.details?.previewStyles;
+    const spans = reportSpans(text, styles);
+    return jsx("card", { children: [jsx("text", { spans, wrap: "word" })] });
+  }
+
+  pi.registerMessageRenderer(REPORT_TYPE, renderReport);
+  pi.registerMessageRenderer("verifier-run", renderReport);
+  registerAgentReports(pi, pi.pi.getAgentDir(), (preview, expanded) =>
+    showExpandableReport(pi, "verifier-run", preview, expanded),
+  );
+}
+
+export function reportSpans(text, styles = []) {
+  const spans = [];
+  let cursor = 0;
+  for (const { start, end, color } of styles) {
+    if (start > cursor) spans.push({ t: text.slice(cursor, start) });
+    spans.push({ t: text.slice(start, end), s: color });
+    cursor = end;
+  }
+  spans.push({ t: text.slice(cursor) });
+  return spans;
+}

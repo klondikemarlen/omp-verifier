@@ -1,99 +1,255 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import test from "node:test";
 
-import { createRequestIntent, openRequestWaiverAuthority } from "#root/omp-plugin/request-intent.js";
+import {
+  cliPath,
+  createSemanticCliProject,
+  policySource,
+  semanticCliFixture,
+} from "#root/test/semantic-cli-fixture.js";
 
-const cliPath = fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
-const policySource = "export function positive(value) { if (value <= 0) throw new RangeError(); return value; }\n";
+const selectedPolicy = "src/policy.js";
+const draftPolicy = [
+  'import { checkPositive } from "../lib/check-positive.js";',
+  'import { sample } from "../test-support/sample.js";',
+  "export const checked = checkPositive(sample);",
+].join("\n");
+const productionSource = "lib/check-positive.js";
+const productionLine = "  if (value <= 0) throw new RangeError();";
+const fixtureSource = "test-support/sample.js";
 
-async function semanticCliFixture(t, { source } = {}) {
-  const root = await mkdtemp(join(tmpdir(), "omp-verifier-semantic-cli-"));
-  t.after(() => rm(root, {
-    recursive: true,
-    force: true,
-  }));
-  const provider = join(root, "plugins", "node_modules", "publisher");
-  const cacheDirectory = join(root, "private-cache");
-  await mkdir(provider, {
-    recursive: true,
-  });
-  await mkdir(join(root, "src"));
-  await writeFile(join(root, "src", "policy.js"), source ?? policySource);
-  await writeFile(join(root, "src", "first.js"), "export const first = true;\n");
-  await writeFile(join(root, "src", "second.js"), "export const second = true;\n");
-  await writeFile(join(provider, "standard.md"), "The positive function rejects non-positive inputs.\n");
-  const contract = {
-    version: 1,
-    standardId: "publisher:alignment",
-    source: "./standard.md",
-    gold: "The positive function rejects non-positive inputs.",
-    requiredContext: ["changed-code"],
-    rubric: [
-      {
-        id: "validation",
-        question: "Does positive enforce its input invariant?",
-      },
-    ],
-  };
-  await writeFile(join(provider, "alignment.json"), JSON.stringify(contract));
-  const manifest = {
-    name: "publisher",
-    version: "1.0.0",
-    omp: {
-      extensions: ["./index.js"],
-      verifications: [
-        {
-          id: "publisher:alignment",
-          label: "Positive Validation",
-          description: "Assesses the validation invariant.",
-          mode: "agentic",
-          contract: "./alignment.json",
-          pathTriggers: ["src/*.js"],
-        },
-      ],
-    },
-  };
-  await writeFile(join(provider, "package.json"), JSON.stringify(manifest));
-  const gitOptions = {
-    cwd: root,
-  };
-  execFileSync("git", ["init", "--quiet"], gitOptions);
-  execFileSync("git", ["add", "."], gitOptions);
-  execFileSync("git", ["-c", "user.name=Verifier Tests", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", "baseline"], gitOptions);
-  const env = {
-    ...process.env,
-    PI_CODING_AGENT_DIR: join(root, "agent"),
-    OMP_VERIFIER_SEMANTIC_CACHE: cacheDirectory,
-  };
-  function run(args, input) {
-    return spawnSync(process.execPath, [cliPath, ...args], {
+async function fileSupportCliFixture(t, beforeReview) {
+  const project = await createSemanticCliProject(t);
+  const { root, run } = project;
+  const git = (...args) =>
+    execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], {
       cwd: root,
       encoding: "utf8",
-      env,
-      input,
-    });
-  }
-  const automatic = ["automatic", "src/policy.js"];
-  if (source !== undefined) {
-    automatic.push("--max-source-bytes", "64000");
-  }
-  const prepared = run(automatic);
+    }).trim();
+  const commit = (...args) =>
+    git("-c", "user.name=Verifier Tests", "-c", "user.email=test@example.com", "commit", "--quiet", ...args);
+  await mkdir(join(root, "lib"));
+  await mkdir(join(root, "test-support"));
+  await writeFile(
+    join(root, productionSource),
+    `export function checkPositive(value) {\n${productionLine}\n  return value;\n}\n`,
+  );
+  await writeFile(join(root, fixtureSource), "export const sample = 1;\n");
+  git("add", "--", productionSource, fixtureSource);
+  commit("-m", "record supporting files");
+  const head = git("rev-parse", "HEAD");
+  await writeFile(join(root, selectedPolicy), `${draftPolicy}\n`);
+  await beforeReview?.(root, git);
+
+  const prepared = run(["run", selectedPolicy, "--rule", "publisher:alignment", "--tier", "quality"]);
   assert.equal(prepared.status, 0, prepared.stderr);
-  const result = JSON.parse(prepared.stdout)[0];
-  assert.equal(result.status, "PENDING");
+  const [result] = JSON.parse(prepared.stdout);
+  assert.equal(result.status, "PENDING", result.evidence);
   return {
-    root,
-    cacheDirectory,
+    ...project,
+    commit,
+    head,
     request: result.reviewRequest,
-    run,
   };
 }
+
+test("when a file review lacks imported evidence, pinned ranges recover the verdict on the original draft", async (t) => {
+  // Arrange
+  const { run, request, head } = await fileSupportCliFixture(t);
+  const blocked = run(
+    ["evaluate", request.path, "--assessment", "-"],
+    JSON.stringify({
+      requestId: request.requestId,
+      status: "BLOCKED",
+      summary: "The imported guard and fixture need verification.",
+      rationale: "The selected draft calls the guard with an imported fixture.",
+    }),
+  );
+  assert.equal(JSON.parse(blocked.stdout)[0].status, "BLOCKED");
+  assert.equal(request.scope.supportHeadCommit, head);
+
+  // Act
+  const renewed = run([
+    "review",
+    request.path,
+    "--supporting-range",
+    `${productionSource}#L2-L2`,
+    "--supporting-range",
+    `${fixtureSource}#L1-L1`,
+  ]);
+
+  // Assert
+  assert.equal(renewed.status, 0, renewed.stdout || renewed.stderr);
+  const [pending] = JSON.parse(renewed.stdout);
+  assert.equal(pending.status, "PENDING");
+  const next = pending.reviewRequest;
+  assert.notEqual(next.requestId, request.requestId);
+  assert.deepEqual(next.scope.changedPaths, [selectedPolicy]);
+  assert.equal(Object.values(next.context.changedCode[0].content).join("\n"), `${draftPolicy}\n`);
+  assert.deepEqual(
+    next.context.targetedContext.map(({ path, reference, content }) => ({ path, reference, content })),
+    [
+      {
+        path: productionSource,
+        reference: `${head}:${productionSource}`,
+        content: { 2: productionLine },
+      },
+      {
+        path: fixtureSource,
+        reference: `${head}:${fixtureSource}`,
+        content: { 1: "export const sample = 1;" },
+      },
+    ],
+  );
+
+  const completed = run(
+    ["evaluate", next.path, "--assessment", "-"],
+    JSON.stringify({
+      requestId: next.requestId,
+      status: "PASS",
+      summary: "The draft delegates validation to the imported guard.",
+      rationale: "The pinned guard rejects non-positive values and the fixture supplies a positive value.",
+      citations: [
+        {
+          path: selectedPolicy,
+          line: 3,
+          quote: "export const checked = checkPositive(sample);",
+        },
+        {
+          path: productionSource,
+          line: 2,
+          quote: productionLine,
+        },
+        {
+          path: fixtureSource,
+          line: 1,
+          quote: "export const sample = 1;",
+        },
+      ],
+    }),
+  );
+  assert.equal(completed.status, 0, completed.stdout || completed.stderr);
+  const [accepted] = JSON.parse(completed.stdout);
+  assert.equal(accepted.status, "PASS");
+  assert.deepEqual(accepted.citations[1], {
+    path: productionSource,
+    line: 2,
+    quote: productionLine,
+    reference: `${head}:${productionSource}`,
+    source: "supporting-hunk",
+  });
+});
+
+test("when a file review cites pinned imports, the imports cannot become finding targets", async (t) => {
+  // Arrange
+  const { run, request } = await fileSupportCliFixture(t);
+  const renewal = run(["review", request.path, "--supporting-range", `${productionSource}#L2-L2`]);
+  assert.equal(renewal.status, 0, renewal.stdout || renewal.stderr);
+  const [{ reviewRequest }] = JSON.parse(renewal.stdout);
+
+  // Act
+  const completed = run(
+    ["evaluate", reviewRequest.path, "--assessment", "-"],
+    JSON.stringify({
+      requestId: reviewRequest.requestId,
+      status: "FAIL",
+      summary: "The draft exposed a guard restriction.",
+      rationale: "The selected draft calls the guard, and the guard rejects non-positive values.",
+      citations: [
+        {
+          path: selectedPolicy,
+          line: 3,
+          quote: "export const checked = checkPositive(sample);",
+        },
+        {
+          path: productionSource,
+          line: 2,
+          quote: productionLine,
+        },
+      ],
+      findings: [
+        {
+          path: productionSource,
+          summary: "The guard rejects a caller's input.",
+          introducedBy: selectedPolicy,
+          regression: "The edited caller exposed the old guard restriction.",
+        },
+      ],
+    }),
+  );
+
+  // Assert
+  const [rejected] = JSON.parse(completed.stdout);
+  assert.equal(rejected.status, "BLOCKED");
+  assert.match(rejected.evidence, /finding requires a captured source citation outside supporting ranges/);
+});
+
+test("when Git assumes a dirty import is unchanged, a file review still rejects the draft as pinned support", async (t) => {
+  // Arrange
+  const { root, run, request } = await fileSupportCliFixture(t, async (cwd, git) => {
+    git("update-index", "--assume-unchanged", fixtureSource);
+    await writeFile(join(cwd, fixtureSource), "export const sample = 0;\n");
+  });
+
+  // Act
+  const refused = run(["review", request.path, "--supporting-range", `${fixtureSource}#L1-L1`]);
+
+  // Assert
+  const [blocked] = JSON.parse(refused.stdout);
+  assert.equal(blocked.status, "BLOCKED");
+  assert.match(blocked.evidence, /working file differs from the pinned head/);
+  assert.ok(blocked.nextCheck.includes(request.requestId));
+
+  const retried = run(["review", request.path, "--supporting-range", `${productionSource}#L2-L2`]);
+  assert.equal(retried.status, 0, retried.stdout || retried.stderr);
+  const [{ reviewRequest }] = JSON.parse(retried.stdout);
+
+  await writeFile(join(root, productionSource), "export const checkPositive = value => value;\n");
+  const stale = run(["review", reviewRequest.path]);
+  const [rejected] = JSON.parse(stale.stdout);
+  assert.equal(rejected.status, "BLOCKED");
+  assert.match(rejected.evidence, /working file differs from the pinned head/);
+});
+
+test("when HEAD moves, a file review cannot renew support even if the selected file is unchanged", async (t) => {
+  // Arrange
+  const { run, commit, request } = await fileSupportCliFixture(t);
+  commit("--allow-empty", "-m", "advance HEAD without changing files");
+
+  // Act
+  const stale = run(["review", request.path, "--supporting-range", `${fixtureSource}#L1-L1`]);
+
+  // Assert
+  const [blocked] = JSON.parse(stale.stdout);
+  assert.equal(blocked.status, "BLOCKED");
+  assert.match(blocked.evidence, /Git HEAD no longer matches the file review's pinned revision/);
+});
+
+test("when support is untracked or outside the project, a file review cannot retrieve it", async (t) => {
+  // Arrange
+  const { run, request } = await fileSupportCliFixture(t, (root) =>
+    writeFile(join(root, "untracked.js"), "export const unavailable = true;\n"),
+  );
+
+  // Act
+  const search = run(["review", request.path, "--find-support", "const unavailable"]);
+  const untracked = run(["review", request.path, "--supporting-range", "untracked.js#L1-L1"]);
+  const outside = run(["review", request.path, "--supporting-range", "../outside.js#L1-L1"]);
+
+  // Assert
+  const [unavailable] = JSON.parse(search.stdout);
+  assert.equal(unavailable.status, "BLOCKED");
+  assert.match(unavailable.evidence, /No tracked path or text matched/);
+  const [missing] = JSON.parse(untracked.stdout);
+  assert.equal(missing.status, "BLOCKED");
+  assert.match(missing.evidence, /path is not tracked at the pinned head/);
+  const [traversal] = JSON.parse(outside.stdout);
+  assert.equal(traversal.status, "BLOCKED");
+  assert.match(traversal.evidence, /must stay inside the project/);
+});
 
 async function cacheSnapshot(directory) {
   const paths = await readdir(directory, {
@@ -109,7 +265,494 @@ async function cacheSnapshot(directory) {
   return snapshot;
 }
 
-test("when review inputs conflict or flags are irrelevant, request state does not advance", async t => {
+test("when a run overrides a saved tier, the next run still uses the saved tier", async (t) => {
+  // Arrange
+  const { run } = await createSemanticCliProject(t);
+  const command = ["run", "src/policy.js", "--rule", "publisher:alignment"];
+  assert.equal(run(["tier", "budget"]).status, 0);
+
+  // Act
+  const before = run(command);
+  const override = run([...command, "--tier", "quality"]);
+  const after = run(command);
+
+  // Assert
+  assert.equal(JSON.parse(before.stdout)[0].status, "SUPPRESSED");
+  const [quality] = JSON.parse(override.stdout);
+  assert.equal(quality.status, "PENDING");
+  assert.equal(quality.reviewRequest.scope.maxSourceBytes, 64_000);
+  assert.equal(JSON.parse(after.stdout)[0].status, "SUPPRESSED");
+  assert.equal(run(["tier", "balanced"]).status, 0);
+  assert.equal(JSON.parse(run(command).stdout)[0].status, "SUPPRESSED");
+  assert.equal(run(["tier", "quality"]).status, 0);
+  assert.equal(JSON.parse(run(command).stdout)[0].status, "PENDING");
+});
+
+test("when a manual text run prepares one semantic check, opens the evidence page instead of the summary", async (t) => {
+  // Arrange
+  const { run } = await createSemanticCliProject(t);
+
+  // Act
+  const pending = run([
+    "run",
+    "src/policy.js",
+    "--rule",
+    "publisher:alignment",
+    "--tier",
+    "quality",
+    "--reporter",
+    "text",
+  ]);
+
+  // Assert
+  assert.equal(pending.status, 0);
+  assert.match(pending.stdout, /^Semantic review page\nReview state: PENDING\n/);
+  assert.match(pending.stdout, /Request ID: [a-f0-9-]+\nPage index: 0 of 1/);
+  assert.match(pending.stdout, /Next command: .* evaluate /);
+  assert.doesNotMatch(pending.stdout, /Verifier · On demand|Check details/);
+});
+
+test("when a semantic rule has no cost, only Quality prepares a request", async (t) => {
+  // Arrange
+  const { run, cacheDirectory } = await createSemanticCliProject(t, { cost: undefined });
+  await mkdir(cacheDirectory, { mode: 0o700 });
+  const id = "publisher:alignment";
+  const command = ["run", "src/policy.js", "--rule", id];
+
+  // Act
+  const budget = run([...command, "--tier", "budget"]);
+  const balanced = run([...command, "--tier", "balanced"]);
+  const beforeQuality = await readdir(cacheDirectory);
+  const quality = run([...command, "--tier", "quality"]);
+
+  // Assert
+  assert.equal(JSON.parse(budget.stdout)[0].status, "SUPPRESSED");
+  assert.equal(JSON.parse(balanced.stdout)[0].status, "SUPPRESSED");
+  assert.deepEqual(beforeQuality, []);
+  const [result] = JSON.parse(quality.stdout);
+  assert.equal(result.status, "PENDING");
+  const request = JSON.parse(await readFile(result.reviewRequest.path, "utf8"));
+  assert.equal(request.payload.check.id, id);
+});
+
+for (const [selection, args] of [
+  ["quality", ["run", "src/policy.js", "--rule", "publisher:alignment", "--tier", "quality"]],
+  ["automatic", ["automatic", "src/policy.js"]],
+]) {
+  test(`when selection is ${selection}, a legacy numeric cost still permits preparation`, async (t) => {
+    // Arrange
+    const { run } = await createSemanticCliProject(t, { cost: 1 });
+
+    // Act
+    const [result] = JSON.parse(run(args).stdout);
+
+    // Assert
+    assert.equal(result.id, "publisher:alignment");
+    assert.equal(result.status, "PENDING");
+  });
+}
+
+test("when a rule has a legacy numeric cost, Balanced skips it", async (t) => {
+  // Arrange
+  const { run } = await createSemanticCliProject(t, { cost: 1 });
+
+  // Act
+  const result = run(["run", "src/policy.js", "--rule", "publisher:alignment", "--tier", "balanced"]);
+
+  // Assert
+  assert.equal(JSON.parse(result.stdout)[0].status, "SUPPRESSED");
+});
+
+test("when Budget matches a tiny-capable rule, it prepares evidence for the selected file only", async (t) => {
+  // Arrange
+  const { run } = await createSemanticCliProject(t, { cost: "low" });
+
+  // Act
+  const result = run(["run", "src/policy.js", "--tier", "budget"]);
+
+  // Assert
+  const [review] = JSON.parse(result.stdout);
+  assert.equal(review.status, "PENDING", result.stdout);
+  assert.deepEqual(review.scope.changedPaths, ["src/policy.js"]);
+});
+
+const repositoryRun = ["run", "--repo", "--rule", "publisher:alignment", "--tier", "quality"];
+
+function repositoryReviews(run, ...options) {
+  const prepared = run([...repositoryRun, ...options]);
+  assert.equal(prepared.status, 0, prepared.stdout || prepared.stderr);
+  return new Map(JSON.parse(prepared.stdout).map((result) => [result.collection.paths[0], result]));
+}
+
+function passRepositoryPolicy(run, request) {
+  const evaluated = run(
+    ["evaluate", request.path, "--assessment", "-"],
+    JSON.stringify({
+      requestId: request.requestId,
+      status: "PASS",
+      summary: "The guard rejects non-positive inputs.",
+      rationale: "The function throws before returning a non-positive input.",
+      citations: [
+        {
+          path: "src/policy.js",
+          line: 1,
+          quote: policySource.trim(),
+        },
+      ],
+    }),
+  );
+  assert.equal(evaluated.status, 0, evaluated.stdout || evaluated.stderr);
+  assert.equal(JSON.parse(evaluated.stdout)[0].status, "PASS");
+}
+
+test("when a later file changes an earlier pending source, the report withdraws its stale handle", async (t) => {
+  // Arrange
+  const { root, cacheDirectory } = await createSemanticCliProject(t);
+  const script = `
+    import { writeFileSync } from "node:fs";
+    import { collectionPlan } from "#root/omp-plugin/collection-plan.js";
+    import { runCollection } from "#root/omp-plugin/collection-run.js";
+    const selection = { cwd: process.env.PROJECT, repo: true, tier: "quality", rule: "publisher:alignment",
+      packageDirectory: process.env.PROJECT + "/plugins/node_modules" };
+    const progress = { start() {}, finish() {}, result() {}, step({ index }) {
+      if (index === 2) writeFileSync(selection.cwd + "/src/first.js", "export const first = false;\\n");
+    }};
+    console.log(JSON.stringify(await runCollection(await collectionPlan(selection), selection, selection, progress)));
+  `;
+
+  // Act
+  const output = execFileSync(process.execPath, ["--input-type=module", "-e", script], {
+    cwd: new URL("../", import.meta.url),
+    env: { ...process.env, PROJECT: root, OMP_VERIFIER_SEMANTIC_CACHE: cacheDirectory },
+  });
+
+  // Assert
+  const [first, policy] = JSON.parse(output);
+  assert.equal(first.status, "BLOCKED");
+  assert.match(first.evidence, /captured source or project context changed/);
+  assert.equal(first.reviewRequest, undefined);
+  assert.equal(policy.status, "PENDING");
+});
+
+test("when one file is assessed, sibling and ordinary requests remain independently reviewable", async (t) => {
+  // Arrange
+  const { run, request: ordinary } = await semanticCliFixture(t);
+  const prepared = repositoryReviews(run);
+  const policy = prepared.get("src/policy.js").reviewRequest;
+  const first = prepared.get("src/first.js").reviewRequest;
+
+  // Act
+  passRepositoryPolicy(run, policy);
+  const reviewed = run(["review", first.path]);
+  const diagnostics = run(["diagnostics", first.path]);
+  const ordinaryReview = run(["review", ordinary.path]);
+
+  // Assert
+  assert.equal(reviewed.status, 0, reviewed.stdout || reviewed.stderr);
+  const [pending] = JSON.parse(reviewed.stdout);
+  assert.equal(pending.status, "PENDING");
+  assert.equal(pending.reviewRequest.requestId, first.requestId);
+  assert.deepEqual(pending.reviewRequest.scope.changedPaths, ["src/first.js"]);
+  assert.equal(diagnostics.status, 0, diagnostics.stdout || diagnostics.stderr);
+  assert.equal(JSON.parse(diagnostics.stdout).currentId, first.requestId);
+  assert.equal(ordinaryReview.status, 0, ordinaryReview.stdout || ordinaryReview.stderr);
+  assert.equal(JSON.parse(ordinaryReview.stdout)[0].reviewRequest.requestId, ordinary.requestId);
+});
+
+test("when a review gains context, the next repository run reuses its renewed verdict", async (t) => {
+  // Arrange
+  const { run } = await createSemanticCliProject(t);
+  const policy = repositoryReviews(run).get("src/policy.js").reviewRequest;
+  const renewed = run(["review", policy.path, "--context", "src/second.js"]);
+  assert.equal(renewed.status, 0, renewed.stdout || renewed.stderr);
+  const [review] = JSON.parse(renewed.stdout);
+  assert.notEqual(review.reviewRequest.requestId, policy.requestId);
+  passRepositoryPolicy(run, review.reviewRequest);
+
+  // Act
+  const retained = repositoryReviews(run).get("src/policy.js");
+
+  // Assert
+  assert.equal(retained.status, "PASS");
+  assert.equal(retained.evaluation.requestId, review.reviewRequest.requestId);
+  assert.equal(retained.evaluation.reused, true);
+});
+
+test("when source changes, a repository run replaces the earlier verdict", async (t) => {
+  // Arrange
+  const { root, run } = await createSemanticCliProject(t);
+  const policy = repositoryReviews(run).get("src/policy.js").reviewRequest;
+  passRepositoryPolicy(run, policy);
+  await writeFile(join(root, "src/policy.js"), policySource.replace("<= 0", "< 0"));
+
+  // Act
+  const updated = repositoryReviews(run).get("src/policy.js");
+
+  // Assert
+  assert.equal(updated.status, "PENDING");
+  assert.notEqual(updated.reviewRequest.requestId, policy.requestId);
+});
+
+test("when a repository run starts fresh, it replaces completed and pending requests", async (t) => {
+  // Arrange
+  const { run } = await createSemanticCliProject(t);
+  const prepared = repositoryReviews(run);
+  const policy = prepared.get("src/policy.js").reviewRequest;
+  const first = prepared.get("src/first.js").reviewRequest;
+  passRepositoryPolicy(run, policy);
+
+  // Act
+  const fresh = repositoryReviews(run, "--fresh");
+
+  // Assert
+  assert.equal(fresh.get("src/policy.js").status, "PENDING");
+  assert.notEqual(fresh.get("src/policy.js").reviewRequest.requestId, policy.requestId);
+  assert.notEqual(fresh.get("src/first.js").reviewRequest.requestId, first.requestId);
+});
+
+test("when a blocked file is retried, its pending sibling keeps the original request", async (t) => {
+  // Arrange
+  const { run } = await createSemanticCliProject(t);
+  const prepared = repositoryReviews(run);
+  const policy = prepared.get("src/policy.js").reviewRequest;
+  const first = prepared.get("src/first.js").reviewRequest;
+  const evaluated = run(
+    ["evaluate", policy.path, "--assessment", "-"],
+    JSON.stringify({
+      requestId: policy.requestId,
+      status: "BLOCKED",
+      summary: "The validation context is incomplete.",
+      rationale: "The request does not include the calling contract.",
+    }),
+  );
+  assert.equal(JSON.parse(evaluated.stdout)[0].status, "BLOCKED");
+
+  // Act
+  const retried = repositoryReviews(run);
+
+  // Assert
+  assert.equal(retried.get("src/policy.js").status, "PENDING");
+  assert.notEqual(retried.get("src/policy.js").reviewRequest.requestId, policy.requestId);
+  assert.equal(retried.get("src/first.js").reviewRequest.requestId, first.requestId);
+});
+
+test("when a local commit needs a reviewer, it reaches model selection without a PR", async (t) => {
+  // Arrange
+  const { root, run } = await createSemanticCliProject(t);
+  const tools = join(root, "tools");
+  await mkdir(tools);
+  await writeFile(join(tools, "omp"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+
+  // Act
+  const reviewed = run(
+    ["run", "latest", "--rule", "publisher:alignment", "--tier", "quality", "--model", "provider/reviewer"],
+    undefined,
+    {
+      PATH: `${tools}:${process.env.PATH}`,
+    },
+  );
+
+  // Assert
+  const [result] = JSON.parse(reviewed.stdout);
+  assert.equal(result.status, "BLOCKED");
+  assert.equal(result.summary, "One-shot reviewer did not complete", result.evidence);
+});
+
+async function multipleReviewProject(t, names) {
+  const project = await createSemanticCliProject(t);
+  const { root } = project;
+  const manifestPath = join(root, "plugins/node_modules/publisher/package.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  const [rule] = manifest.omp.verifications;
+  for (const name of names) {
+    const id = `publisher:${name}`;
+    const contract = JSON.parse(await readFile(join(root, "plugins/node_modules/publisher/alignment.json"), "utf8"));
+    await writeFile(
+      join(root, `plugins/node_modules/publisher/${name}.json`),
+      JSON.stringify({ ...contract, standardId: id }),
+    );
+    manifest.omp.verifications.push({ ...rule, id, contract: `./${name}.json` });
+  }
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  return project;
+}
+
+test("when the live head changes before delivery, progress withdraws provisional passes and JSON blocks both checks", async (t) => {
+  // Arrange
+  const { root, run } = await multipleReviewProject(t, ["second"]);
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  const base = git("rev-parse", "HEAD");
+  git("remote", "add", "origin", "https://github.com/upstream/project.git");
+  await writeFile(join(root, "src/policy.js"), `// Guard the input.\n${policySource}`);
+  git("-c", "user.name=Verifier Tests", "-c", "user.email=test@example.com", "commit", "-qam", "guard");
+  const head = git("rev-parse", "HEAD");
+  const args = ["automatic", "--base", base];
+  const prepared = run(args);
+  for (const { reviewRequest } of JSON.parse(prepared.stdout)) {
+    const verdict = run(
+      ["evaluate", reviewRequest.path, "--assessment", "-"],
+      JSON.stringify({
+        requestId: reviewRequest.requestId,
+        status: "PASS",
+        summary: "The guard still rejects non-positive inputs.",
+        rationale: "The added comment documents the existing guard.",
+        citations: [{ path: "src/policy.js", line: 1, quote: "// Guard the input." }],
+      }),
+    );
+    assert.equal(verdict.status, 0, verdict.stdout);
+  }
+  const url = "https://github.com/upstream/project/pull/42";
+  const response = (sha) =>
+    JSON.stringify({
+      number: 42,
+      html_url: url,
+      state: "open",
+      base: { ref: "main", sha: base, repo: { full_name: "upstream/project" } },
+      head: { sha },
+    });
+  // Both initial reads see the reviewed head. Every subsequent read sees the replacement.
+  await writeFile(
+    join(root, "gh"),
+    `#!/bin/sh
+if mkdir first 2>/dev/null || mkdir second 2>/dev/null; then
+  echo '${response(head)}'
+else
+  echo '${response(base)}'
+fi
+`,
+    { mode: 0o755 },
+  );
+
+  // Act
+  const report = run(
+    [...args, "--progress", "--model", "fixture/review", "--pull-request", url, "--target-branch", "main"],
+    undefined,
+    { PATH: `${root}:${process.env.PATH}` },
+  );
+
+  // Assert
+  assert.equal(report.status, 1, report.stderr);
+  assert.deepEqual(
+    JSON.parse(report.stdout).map((row) => row.status),
+    ["BLOCKED", "BLOCKED"],
+  );
+  for (const id of ["publisher:alignment", "publisher:second"]) {
+    assert.match(
+      report.stderr,
+      new RegExp(`Provisional PASS ${id}[\\s\\S]+BLOCKED ${id} · provisional PASS withdrawn`),
+    );
+  }
+});
+
+test("when independent reviewers overlap, a failed worker frees one slot and preserves report order", async (t) => {
+  // Arrange
+  const { root, run } = await multipleReviewProject(t, ["second", "third"]);
+  await writeFile(
+    join(root, "omp"),
+    `#!/bin/sh
+case "$(basename "$OMP_VERIFIER_ONE_SHOT_REQUEST")" in
+  ${Buffer.from("publisher:alignment").toString("base64url")}.*) touch first; peer=third ;;
+  ${Buffer.from("publisher:second").toString("base64url")}.*) touch second; peer=first ;;
+  *) touch third; peer=second ;;
+esac
+for i in $(seq 1 200); do
+  if test -f "$peer"; then exit 1; fi
+  sleep .01
+done
+touch stalled
+exit 1
+`,
+    { mode: 0o755 },
+  );
+
+  // Act
+  const result = run(["automatic", "src/policy.js", "--model", "fixture/reviewer", "--progress"], undefined, {
+    PATH: `${root}:${process.env.PATH}`,
+  });
+
+  // Assert
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal((await readdir(root)).includes("stalled"), false);
+  assert.match(result.stderr, /BLOCKED publisher:second [^\n]*\n.*RUN publisher:third/);
+  assert.deepEqual(
+    JSON.parse(result.stdout).map(({ id, status }) => [id, status]),
+    [
+      ["publisher:alignment", "BLOCKED"],
+      ["publisher:second", "BLOCKED"],
+      ["publisher:third", "BLOCKED"],
+    ],
+  );
+});
+
+test("when a reviewer exits without a verdict, progress reports the blocker after preparation", async (t) => {
+  // Arrange
+  const { root, run } = await createSemanticCliProject(t);
+  await writeFile(join(root, "omp"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const env = { PATH: `${root}:${process.env.PATH}` };
+  const args = ["automatic", "src/policy.js", "--model", "fixture/reviewer"];
+
+  // Act
+  const visible = run([...args, "--progress"], undefined, env);
+  const quiet = run(args, undefined, env);
+
+  // Assert
+  assert.equal(visible.status, 1, visible.stderr);
+  assert.equal(JSON.parse(visible.stdout)[0].status, "BLOCKED");
+  assert.match(visible.stderr, /returned PENDING[\s\S]+RUN publisher:alignment · \d+s · 0 waiting/);
+  assert.match(visible.stderr, /BLOCKED publisher:alignment .*ms review; \d+ ms run elapsed.*did not complete/);
+  assert.equal(visible.stderr.includes("\x1b"), false);
+  assert.equal(quiet.stderr, "");
+  assert.equal(JSON.parse(quiet.stdout)[0].status, "BLOCKED");
+});
+
+test("when a draft uses the default tier, it runs bounded checks and prepares matching low-cost review", async (t) => {
+  // Arrange
+  const { root, run } = await createSemanticCliProject(t, {
+    cost: "low",
+    executableChecks: [
+      { name: "medium", cost: "medium", timeoutMs: 120_000 },
+      { name: "unlabeled" },
+      { name: "expensive", cost: "high" },
+      { name: "slow", cost: "low", timeoutMs: 120_001 },
+    ],
+  });
+  await writeFile(join(root, "src/policy.js"), policySource.replace("<= 0", "< 0"));
+
+  // Act
+  const balanced = run(["run"]);
+
+  // Assert
+  assert.equal(balanced.status, 1, balanced.stderr);
+  const results = JSON.parse(balanced.stdout);
+  for (const name of ["medium", "unlabeled", "expensive"]) {
+    const result = results.find(({ id }) => id === `publisher:${name}`);
+    assert.deepEqual([result.status, result.evidence], ["FAIL", "src/policy.js"]);
+  }
+  const review = results.find(({ id }) => id === "publisher:alignment");
+  assert.equal(review.status, "PENDING");
+  assert.deepEqual(review.reviewRequest.scope.changedPaths, ["src/policy.js"]);
+  const slow = results.find(({ id }) => id === "publisher:slow");
+  assert.equal(slow.status, "BLOCKED");
+  assert.match(slow.evidence, /timeoutMs must be an integer between 1 and 120000/);
+});
+
+test("when Budget names a stronger model, medium rules still require Balanced", async (t) => {
+  // Arrange
+  const { run } = await createSemanticCliProject(t, { cost: "medium", executableChecks: [{ name: "script" }] });
+  const command = ["run", "src/policy.js"];
+
+  // Act
+  const budget = run([...command, "--tier", "budget", "--model", "advisor"]);
+  const balanced = run([...command, "--tier", "balanced"]);
+
+  // Assert
+  const results = JSON.parse(budget.stdout);
+  assert.equal(results.find(({ id }) => id === "publisher:alignment").status, "SUPPRESSED");
+  assert.equal(results.find(({ id }) => id === "publisher:script").evidence, "src/policy.js");
+  assert.equal(JSON.parse(balanced.stdout).find(({ id }) => id === "publisher:alignment").status, "PENDING");
+});
+
+test("when review inputs conflict or flags are irrelevant, request state does not advance", async (t) => {
   // Arrange
   const fixture = await semanticCliFixture(t);
   const before = await cacheSnapshot(fixture.cacheDirectory);
@@ -141,7 +784,7 @@ test("when review inputs conflict or flags are irrelevant, request state does no
     reviewArguments.push(["--resume", "--reporter", "text", ...args]);
   }
   reviewArguments.push(["--resume"], ["--resume", "--reporter", "json"]);
-  const rejectedCommands = reviewArguments.map(args => ["review", requestPath, ...args]);
+  const rejectedCommands = reviewArguments.map((args) => ["review", requestPath, ...args]);
   rejectedCommands.push(
     ["evaluate", requestPath, "--assessment", "-", "--context", "src/first.js"],
     ["evaluate", requestPath, "--assessment", "-", "--continue"],
@@ -161,7 +804,7 @@ test("when review inputs conflict or flags are irrelevant, request state does no
   }
 });
 
-test("when a fresh reviewer attempts to renew its checkpoint, the original request remains current", async t => {
+test("when a bound reviewer attempts continuation renewal, the original request remains current", async (t) => {
   // Arrange
   const fixture = await semanticCliFixture(t);
   const before = await cacheSnapshot(fixture.cacheDirectory);
@@ -171,7 +814,7 @@ test("when a fresh reviewer attempts to renew its checkpoint, the original reque
     cwd: fixture.root,
     env: {
       ...process.env,
-      OMP_VERIFIER_FRESH_REVIEWER: fixture.request.path,
+      OMP_VERIFIER_ONE_SHOT_REQUEST: fixture.request.path,
       OMP_VERIFIER_SEMANTIC_CACHE: fixture.cacheDirectory,
     },
     encoding: "utf8",
@@ -183,28 +826,24 @@ test("when a fresh reviewer attempts to renew its checkpoint, the original reque
   assert.deepEqual(await cacheSnapshot(fixture.cacheDirectory), before);
 });
 
-test("when context options repeat, both selectors and citation coordinates survive review", async t => {
+test("when context options repeat, both selectors and citation coordinates survive review", async (t) => {
   // Arrange
   const fixture = await semanticCliFixture(t);
   const selectors = ["src/first.js", "src/second.js"];
 
   // Act
-  const reviewed = fixture.run([
-    "review", fixture.request.path,
-    "--context", selectors[0],
-    "--context", selectors[1],
-  ]);
+  const reviewed = fixture.run(["review", fixture.request.path, "--context", selectors[0], "--context", selectors[1]]);
 
   // Assert
   assert.equal(reviewed.status, 0, reviewed.stderr);
   const result = JSON.parse(reviewed.stdout)[0];
   assert.deepEqual(result.reviewRequest.scope.contextPaths, selectors);
   assert.notEqual(result.reviewRequest.requestId, fixture.request.requestId);
-  const changedCode = result.reviewRequest.context.changedCode.find(record => record.path === "src/policy.js");
+  const changedCode = result.reviewRequest.context.changedCode.find((record) => record.path === "src/policy.js");
   assert.equal(changedCode.content[1], policySource.trim());
 });
 
-test("when an assessment arrives on stdin, completion retains JSON and failure-only text behavior", async t => {
+test("when an assessment arrives on stdin, completion retains JSON and failure-only text behavior", async (t) => {
   // Arrange
   const fixture = await semanticCliFixture(t);
   const quote = policySource.trim();
@@ -225,9 +864,10 @@ test("when an assessment arrives on stdin, completion retains JSON and failure-o
 
   // Act
   const completed = fixture.run(["evaluate", fixture.request.path, "--assessment", "-"], assessmentInput);
-  const replay = fixture.run([
-    "evaluate", fixture.request.path, "--assessment", "-", "--reporter", "text", "--failures-only",
-  ], assessmentInput);
+  const replay = fixture.run(
+    ["evaluate", fixture.request.path, "--assessment", "-", "--reporter", "text", "--failures-only"],
+    assessmentInput,
+  );
   const diagnostics = fixture.run(["diagnostics", fixture.request.path, "--reporter", "json"]);
 
   // Assert
@@ -245,7 +885,7 @@ test("when an assessment arrives on stdin, completion retains JSON and failure-o
   });
 });
 
-test("after a fresh preparation, only its own request reports the final verdict and reviewed scope", async t => {
+test("when a review is prepared afresh, only its own request reports the final verdict and reviewed scope", async (t) => {
   // Arrange
   const fixture = await semanticCliFixture(t);
   const git = (...args) => execFileSync("git", ["-C", fixture.root, ...args], { encoding: "utf8" }).trim();
@@ -273,17 +913,21 @@ test("after a fresh preparation, only its own request reports the final verdict 
   assert.ok(pendingText.stdout.includes(`Head: ${headCommit}`));
   assert.ok(pendingText.stdout.includes(`Current request: ${renewedRequest.requestId}`));
   assert.match(pendingText.stdout, /Pickup: unconfirmed/);
+  assert.match(pendingText.stdout, /pages delivered · last operation \d{4}-\d\d-\d\dT/);
   const review = fixture.run(["review", renewedRequest.path, "--resume", "--reporter", "text"]);
   assert.equal(review.status, 0, review.stderr);
 
   const assessmentStartedAt = Date.now();
-  const completed = fixture.run(["evaluate", renewedRequest.path, "--assessment", "-"], JSON.stringify({
-    requestId: renewedRequest.requestId,
-    status: "PASS",
-    summary: "The positive function rejects non-positive inputs.",
-    rationale: "The input <= 0 guard throws before returning the input.",
-    citations: [{ path: "src/policy.js", line: 1, quote }],
-  }));
+  const completed = fixture.run(
+    ["evaluate", renewedRequest.path, "--assessment", "-"],
+    JSON.stringify({
+      requestId: renewedRequest.requestId,
+      status: "PASS",
+      summary: "The positive function rejects non-positive inputs.",
+      rationale: "The input <= 0 guard throws before returning the input.",
+      citations: [{ path: "src/policy.js", line: 1, quote }],
+    }),
+  );
   const assessmentReturnedAt = Date.now();
   assert.equal(completed.status, 0, completed.stderr);
   assert.equal(JSON.parse(completed.stdout)[0].status, "PASS");
@@ -310,7 +954,10 @@ test("after a fresh preparation, only its own request reports the final verdict 
     assert.equal(Object.hasOwn(diagnostics, "checkLabel"), false);
     const { completedAt, scope } = diagnostics.settlement;
     assert.match(completedAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
-    assert.ok(Date.parse(completedAt) >= assessmentStartedAt && Date.parse(completedAt) <= assessmentReturnedAt, completedAt);
+    assert.ok(
+      Date.parse(completedAt) >= assessmentStartedAt && Date.parse(completedAt) <= assessmentReturnedAt,
+      completedAt,
+    );
     assert.deepEqual(scope, { mode: "changed-lines", reviewScope: "final", headCommit, baseCommit, comparisonCommit });
     assert.doesNotMatch(observed.stdout, /src\/policy|positive function/);
     assert.deepEqual(diagnostics.lineage.current.scope, scope);
@@ -327,21 +974,24 @@ test("after a fresh preparation, only its own request reports the final verdict 
 
   const settled = fixture.run(["diagnostics", renewedRequest.path, "--reporter", "text"]);
   assert.equal(settled.status, 0, settled.stderr);
-  assert.equal(settled.stdout, [
-    "Positive Validation — PASS (publisher:alignment)",
-    "  Retained verdict; freshness not checked",
-    "  Scope: cumulative final review",
-    `  Head: ${headCommit}`,
-    `  Base: ${baseCommit}`,
-    `  Comparison: ${comparisonCommit}`,
-    `  Current request: ${renewedRequest.requestId}`,
-    "",
-  ].join("\n"));
+  assert.equal(
+    settled.stdout,
+    [
+      "Positive Validation — PASS (publisher:alignment)",
+      "  Retained verdict; freshness not checked",
+      "  Scope: cumulative final review",
+      `  Head: ${headCommit}`,
+      `  Base: ${baseCommit}`,
+      `  Comparison: ${comparisonCommit}`,
+      `  Current request: ${renewedRequest.requestId}`,
+      "",
+    ].join("\n"),
+  );
 
   assert.deepEqual(await cacheSnapshot(fixture.cacheDirectory), before);
 });
 
-test("when a tip review is blocked, diagnostics report its retained verdict without failing the read", async t => {
+test("when a tip review is blocked, diagnostics report its retained verdict without failing the read", async (t) => {
   // Arrange
   const fixture = await semanticCliFixture(t);
   const git = (...args) => execFileSync("git", ["-C", fixture.root, ...args], { encoding: "utf8" }).trim();
@@ -355,12 +1005,15 @@ test("when a tip review is blocked, diagnostics report its retained verdict with
   const request = JSON.parse(prepared.stdout)[0].reviewRequest;
   const review = fixture.run(["review", request.path, "--resume", "--reporter", "text"]);
   assert.equal(review.status, 0, review.stderr);
-  const completed = fixture.run(["evaluate", request.path, "--assessment", "-"], JSON.stringify({
-    requestId: request.requestId,
-    status: "BLOCKED",
-    summary: "Runtime evidence is unavailable.",
-    rationale: "The required service did not respond.",
-  }));
+  const completed = fixture.run(
+    ["evaluate", request.path, "--assessment", "-"],
+    JSON.stringify({
+      requestId: request.requestId,
+      status: "BLOCKED",
+      summary: "Runtime evidence is unavailable.",
+      rationale: "The required service did not respond.",
+    }),
+  );
   assert.equal(completed.status, 1, completed.stderr);
   assert.equal(JSON.parse(completed.stdout)[0].status, "BLOCKED");
 
@@ -369,19 +1022,22 @@ test("when a tip review is blocked, diagnostics report its retained verdict with
 
   // Assert
   assert.equal(observed.status, 0, observed.stderr);
-  assert.equal(observed.stdout, [
-    "Positive Validation — BLOCKED (publisher:alignment)",
-    "  Retained verdict; freshness not checked",
-    "  Scope: tip review",
-    `  Head: ${headCommit}`,
-    `  Base: ${baseCommit}`,
-    `  Comparison: ${baseCommit}`,
-    `  Current request: ${request.requestId}`,
-    "",
-  ].join("\n"));
+  assert.equal(
+    observed.stdout,
+    [
+      "Positive Validation — BLOCKED (publisher:alignment)",
+      "  Retained verdict; freshness not checked",
+      "  Scope: tip review",
+      `  Head: ${headCommit}`,
+      `  Base: ${baseCommit}`,
+      `  Comparison: ${baseCommit}`,
+      `  Current request: ${request.requestId}`,
+      "",
+    ].join("\n"),
+  );
 });
 
-test("when a paged review renews twice, either handle exposes separate source-free delivery costs", async t => {
+test("when a paged review renews twice, either handle exposes separate source-free delivery costs", async (t) => {
   // Arrange
   const fixture = await semanticCliFixture(t, {
     source: policySource + "// PRIVATE_SOURCE_MARKER\n".repeat(1_300),
@@ -423,7 +1079,10 @@ test("when a paged review renews twice, either handle exposes separate source-fr
   ]) {
     const observed = fixture.run(["diagnostics", path]);
     assert.equal(observed.status, 0, observed.stderr);
-    assert.doesNotMatch(observed.stdout, /PRIVATE_SOURCE_MARKER|src\/|positive function|export function|plugins|private-cache/);
+    assert.doesNotMatch(
+      observed.stdout,
+      /PRIVATE_SOURCE_MARKER|src\/|positive function|export function|plugins|private-cache/,
+    );
     const diagnostics = JSON.parse(observed.stdout);
     assert.equal(diagnostics.currentId, thirdId);
     assert.equal(diagnostics.status, "PENDING");
@@ -433,27 +1092,63 @@ test("when a paged review renews twice, either handle exposes separate source-fr
     const { current, predecessors, requestedRelation, unavailablePredecessor } = diagnostics.lineage;
     assert.equal(requestedRelation, relation);
     assert.equal(unavailablePredecessor, null);
-    assert.deepEqual([current, ...predecessors].map(entry => ({
-      requestId: entry.requestId,
-      previousRequestId: entry.previousRequestId,
-      reason: entry.reason,
-      packets: entry.packets,
-    })), [
-      {
-        requestId: thirdId, previousRequestId: secondId, reason: "context-enrichment",
-        packets: [{ batchIndex: null, pages: pageCount(thirdPage), payloadBytes: payloadBytes(thirdPage), uniquePages: 1, repeatedPages: 1 }],
-      },
-      {
-        requestId: secondId, previousRequestId: firstId, reason: "context-enrichment",
-        packets: [{ batchIndex: null, pages: pageCount(secondPage), payloadBytes: payloadBytes(secondPage), uniquePages: 1, repeatedPages: 0 }],
-      },
-      {
-        requestId: firstId, previousRequestId: null, reason: "initial",
-        packets: [{ batchIndex: null, pages: pageCount(firstPage), payloadBytes: payloadBytes(firstPage), uniquePages: 1, repeatedPages: 1 }],
-      },
-    ]);
+    assert.deepEqual(
+      [current, ...predecessors].map((entry) => ({
+        requestId: entry.requestId,
+        previousRequestId: entry.previousRequestId,
+        reason: entry.reason,
+        packets: entry.packets,
+      })),
+      [
+        {
+          requestId: thirdId,
+          previousRequestId: secondId,
+          reason: "context-enrichment",
+          packets: [
+            {
+              batchIndex: null,
+              pages: pageCount(thirdPage),
+              payloadBytes: payloadBytes(thirdPage),
+              uniquePages: 1,
+              repeatedPages: 1,
+            },
+          ],
+        },
+        {
+          requestId: secondId,
+          previousRequestId: firstId,
+          reason: "context-enrichment",
+          packets: [
+            {
+              batchIndex: null,
+              pages: pageCount(secondPage),
+              payloadBytes: payloadBytes(secondPage),
+              uniquePages: 1,
+              repeatedPages: 0,
+            },
+          ],
+        },
+        {
+          requestId: firstId,
+          previousRequestId: null,
+          reason: "initial",
+          packets: [
+            {
+              batchIndex: null,
+              pages: pageCount(firstPage),
+              payloadBytes: payloadBytes(firstPage),
+              uniquePages: 1,
+              repeatedPages: 1,
+            },
+          ],
+        },
+      ],
+    );
     const [second, first] = predecessors;
-    for (const [entry, atDelivery] of [[first, firstTiming], [second, secondTiming]]) {
+    for (const [entry, atDelivery] of [
+      [first, firstTiming],
+      [second, secondTiming],
+    ]) {
       assert.equal(entry.timing.coordinatorMs, atDelivery.coordinatorMs);
       assert.equal(entry.timing.captureMs, atDelivery.captureMs);
       assert.equal(entry.timing.operations, atDelivery.operations);
@@ -472,11 +1167,14 @@ test("when a paged review renews twice, either handle exposes separate source-fr
   assert.match(pending.stdout, /^Positive Validation — PENDING \(publisher:alignment\)$/m);
   assert.match(pending.stdout, /No retained verdict; freshness not checked/);
   assert.match(pending.stdout, new RegExp(`^  Current request: ${thirdId}$`, "m"));
-  assert.doesNotMatch(pending.stdout, /PRIVATE_SOURCE_MARKER|src\/|positive function|export function|plugins|private-cache/);
+  assert.doesNotMatch(
+    pending.stdout,
+    /PRIVATE_SOURCE_MARKER|src\/|positive function|export function|plugins|private-cache/,
+  );
   assert.deepEqual(await cacheSnapshot(fixture.cacheDirectory), before);
 });
 
-test("when diagnostics cannot read a request, private paths and source-bearing errors remain hidden", async t => {
+test("when diagnostics cannot read a request, private paths and source-bearing errors remain hidden", async (t) => {
   // Arrange
   const fixture = await semanticCliFixture(t);
   const privatePath = join(fixture.root, "private-customer-source-secret.json");
@@ -496,32 +1194,4 @@ test("when diagnostics cannot read a request, private paths and source-bearing e
   assert.equal(text.status, 1);
   assert.equal(text.stderr, "");
   assert.equal(text.stdout, "Diagnostics unavailable — check and verdict unknown\n");
-});
-
-test("when the user waives a pending semantic assessment, review leaves the saved evidence intact", async t => {
-  // Arrange
-  const fixture = await semanticCliFixture(t);
-  const before = await cacheSnapshot(fixture.cacheDirectory);
-  const authority = await openRequestWaiverAuthority();
-  t.after(authority.close);
-  const intent = await createRequestIntent({
-    sessionId: randomUUID(),
-    prompt: "/verifier waive publisher:alignment",
-    waiver: "publisher:alignment",
-    waiverAuthorityId: authority.id,
-  });
-  t.after(() => rm(dirname(intent.path), {
-    recursive: true,
-    force: true,
-  }));
-
-  // Act
-  const result = fixture.run([
-    "review", fixture.request.path, "--resume", "--reporter", "text", "--request", intent.handle,
-  ]);
-
-  // Assert
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /^WAIVED publisher:alignment\n\s*Verification waived by user/);
-  assert.deepEqual(await cacheSnapshot(fixture.cacheDirectory), before);
 });

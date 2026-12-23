@@ -2,40 +2,28 @@ import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { promisify } from "node:util";
 
+import { gitOptions } from "#root/omp-plugin/checkout-git.js";
+
 const execFileAsync = promisify(execFile);
-const GIT_TIMEOUT_MS = 20_000;
 const MAX_METADATA_BYTES = 2_000_000;
 const MAX_RANGES_PER_PATH = 20_000;
 const MAX_BLOB_BYTES = 64 * 1024 * 1024;
 const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
-const DIFF_OPTIONS = [
-  "--no-ext-diff",
-  "--no-textconv",
-  "--no-color",
-  "--ignore-submodules=none",
-];
+const DIFF_OPTIONS = ["--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=none"];
 
 const HUNK_OPTIONS = [
   ...DIFF_OPTIONS,
   "--no-renames",
-  "--unified=0", "--inter-hunk-context=0",
-  "--diff-algorithm=myers", "--no-indent-heuristic", "--line-prefix=", "--output-indicator-new=+",
-  "--output-indicator-old=-", "--output-indicator-context= ",
+  "--unified=0",
+  "--inter-hunk-context=0",
+  "--diff-algorithm=myers",
+  "--no-indent-heuristic",
+  "--line-prefix=",
+  "--output-indicator-new=+",
+  "--output-indicator-old=-",
+  "--output-indicator-context= ",
 ];
-
-function gitOptions(repositoryRoot) {
-  const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
-  return {
-    cwd: repositoryRoot,
-    env: {
-      ...inherited,
-      GIT_TERMINAL_PROMPT: "0",
-      GIT_NO_REPLACE_OBJECTS: "1",
-    },
-    timeout: GIT_TIMEOUT_MS,
-  };
-}
 
 export async function deliveryGit(repositoryRoot, args) {
   const { stdout, stderr } = await execFileAsync("git", ["--literal-pathspecs", ...args], {
@@ -59,7 +47,16 @@ export function gitFields(output) {
 
 export async function changedEntries(repositoryRoot, revisions, paths = []) {
   const output = await deliveryGit(repositoryRoot, [
-    "diff", ...DIFF_OPTIONS, "--find-renames=50%", "-l1000", "--raw", "--no-abbrev", "-z", ...revisions, "--", ...paths,
+    "diff",
+    ...DIFF_OPTIONS,
+    "--find-renames=50%",
+    "-l1000",
+    "--raw",
+    "--no-abbrev",
+    "-z",
+    ...revisions,
+    "--",
+    ...paths,
   ]);
   const fields = gitFields(output);
   const entries = [];
@@ -205,7 +202,7 @@ async function captureDiffRanges(repositoryRoot, path, diffArgs, { inputObject, 
   const rangesRead = readHunkRanges(diff.stdout, includeRemoved);
   let diagnostic;
   if (includeRemoved) {
-    diff.stderr.on("data", chunk => {
+    diff.stderr.on("data", (chunk) => {
       diagnostic ??= chunk.subarray(0, 4096).toString("utf8").trim();
     });
   }
@@ -232,10 +229,7 @@ async function captureDiffRanges(repositoryRoot, path, diffArgs, { inputObject, 
     diff.stdin.on("error", () => blob.kill());
     blob.stdout.pipe(diff.stdin);
     try {
-      const [ranges, [blobCode]] = await Promise.all([
-        requireRanges(),
-        once(blob, "close"),
-      ]);
+      const [ranges, [blobCode]] = await Promise.all([requireRanges(), once(blob, "close")]);
       if (blobCode !== 0) {
         throw new Error(`delivery scope could not read Git source for ${path}`);
       }

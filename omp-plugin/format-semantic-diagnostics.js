@@ -23,6 +23,12 @@ export function formatSemanticDiagnostics(diagnostics) {
     } else if (diagnostics.pickup === "unconfirmed") {
       lines.push("  Pickup: unconfirmed");
     }
+    if (diagnostics.lastOperationAt) {
+      const { uniquePages, pages } = diagnostics.progress;
+      lines.push(
+        `  ${diagnostics.phase} · ${uniquePages}/${pages} pages delivered · last operation ${diagnostics.lastOperationAt}`,
+      );
+    }
   }
 
   lines.push(
@@ -41,12 +47,14 @@ export function formatSemanticDiagnostics(diagnostics) {
 
 function requirementLabel(checkId, checkLabel) {
   if (checkLabel) {
-    const label = stripVTControlCharacters(checkLabel).replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").trim();
+    const label = stripVTControlCharacters(checkLabel)
+      .replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ")
+      .trim();
     if (label) return label;
   }
 
   const slug = checkId.slice(checkId.indexOf(":") + 1);
-  return slug.replace(/[-_.]+/g, " ").replace(/\b[a-z]/g, firstLetter => firstLetter.toUpperCase());
+  return slug.replace(/[-_.]+/g, " ").replace(/\b[a-z]/g, (firstLetter) => firstLetter.toUpperCase());
 }
 
 function reviewScopeLabel(reviewScope) {

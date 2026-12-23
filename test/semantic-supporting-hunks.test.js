@@ -23,7 +23,7 @@ async function createDocumentationDelivery(t, { policy, before, after, symlinks 
   const root = await mkdtemp(join(tmpdir(), "omp-verifier-supporting-hunks-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const write = (path, content) => writeFile(join(root, path), content);
-  const writeFiles = async files => {
+  const writeFiles = async (files) => {
     for (const [path, content] of Object.entries(files)) {
       await write(path, content);
     }
@@ -33,33 +33,43 @@ async function createDocumentationDelivery(t, { policy, before, after, symlinks 
   await mkdir(join(root, provider), { recursive: true });
   await mkdir(join(root, "docs"));
   await mkdir(join(root, "src"));
-  await write(`${provider}/package.json`, JSON.stringify({
-    name: "publisher",
-    version: "1.0.0",
-    omp: {
-      extensions: ["./index.js"],
-      verifications: [{
-        id: CHECK_ID,
-        label: "Documentation accuracy",
-        description: "Check documented retry behavior.",
-        mode: "agentic",
-        contract: "./contract.json",
-        pathTriggers: policy.pathTriggers,
-      }],
-    },
-  }));
+  await write(
+    `${provider}/package.json`,
+    JSON.stringify({
+      name: "publisher",
+      version: "1.0.0",
+      omp: {
+        extensions: ["./index.js"],
+        verifications: [
+          {
+            id: CHECK_ID,
+            label: "Documentation accuracy",
+            description: "Check documented retry behavior.",
+            mode: "agentic",
+            contract: "./contract.json",
+            pathTriggers: policy.pathTriggers,
+          },
+        ],
+      },
+    }),
+  );
   await write(`${provider}/standard.md`, `${policy.standard}\n`);
-  await write(`${provider}/contract.json`, JSON.stringify({
-    version: 1,
-    standardId: CHECK_ID,
-    source: "./standard.md",
-    gold: policy.standard,
-    requiredContext: policy.requiredContext,
-    rubric: [{
-      id: "accuracy",
-      question: policy.question,
-    }],
-  }));
+  await write(
+    `${provider}/contract.json`,
+    JSON.stringify({
+      version: 1,
+      standardId: CHECK_ID,
+      source: "./standard.md",
+      gold: policy.standard,
+      requiredContext: policy.requiredContext,
+      rubric: [
+        {
+          id: "accuracy",
+          question: policy.question,
+        },
+      ],
+    }),
+  );
 
   await writeFiles(before);
 
@@ -67,9 +77,10 @@ async function createDocumentationDelivery(t, { policy, before, after, symlinks 
     await symlink(target, join(root, path));
   }
 
-  const git = (...args) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-C", root, ...args], {
-    encoding: "utf8",
-  }).trim();
+  const git = (...args) =>
+    execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-C", root, ...args], {
+      encoding: "utf8",
+    }).trim();
   git("init", "--quiet", "--initial-branch=main");
   git("config", "user.name", "Supporting hunk tests");
   git("config", "user.email", "supporting-hunks@example.invalid");
@@ -83,9 +94,13 @@ async function createDocumentationDelivery(t, { policy, before, after, symlinks 
   const head = git("rev-parse", "HEAD");
   const prepare = async (reviewScope, options) => {
     const results = await runAutomaticVerificationForPaths({
-      cwd: root, packageDirectory, baseRef: base, reviewScope, ...options,
+      cwd: root,
+      packageDirectory,
+      baseRef: base,
+      reviewScope,
+      ...options,
     });
-    return results.find(result => result.id === CHECK_ID);
+    return results.find((result) => result.id === CHECK_ID);
   };
   return { root, write, git, base, head, prepare };
 }
@@ -96,7 +111,9 @@ function review(fixture, { reviewRequest }, options) {
 
 function assess(fixture, { reviewRequest }, options) {
   return completeSemanticEvaluation({
-    cwd: fixture.root, requestPath: reviewRequest.path, assessment: {
+    cwd: fixture.root,
+    requestPath: reviewRequest.path,
+    assessment: {
       requestId: reviewRequest.requestId,
       status: "PASS",
       summary: "The documentation matches the shipped retry limit.",
@@ -107,7 +124,7 @@ function assess(fixture, { reviewRequest }, options) {
   });
 }
 
-test("when a final documentation review requests supporting hunks, it can cite both sides without widening findings", async t => {
+test("when a final documentation review requests supporting hunks, it can cite both sides without widening findings", async (t) => {
   // Arrange
   const fixture = await createDocumentationDelivery(t, {
     policy: {
@@ -128,9 +145,11 @@ test("when a final documentation review requests supporting hunks, it can cite b
   const prepared = await fixture.prepare("final");
 
   // Act: renew the request with the changed implementation.
-  const run = spawnSync(process.execPath, [
-    CLI, "review", prepared.reviewRequest.path, "--context", SOURCE, "--reporter", "json",
-  ], { cwd: fixture.root, encoding: "utf8", env: { ...process.env, PI_CODING_AGENT_DIR: join(fixture.root, "agent") } });
+  const run = spawnSync(
+    process.execPath,
+    [CLI, "review", prepared.reviewRequest.path, "--context", SOURCE, "--reporter", "json"],
+    { cwd: fixture.root, encoding: "utf8", env: { ...process.env, PI_CODING_AGENT_DIR: join(fixture.root, "agent") } },
+  );
 
   // Assert: supporting evidence is pinned and the selected scope is unchanged.
   assert.equal(prepared.status, "PENDING", prepared.evidence);
@@ -143,16 +162,34 @@ test("when a final documentation review requests supporting hunks, it can cite b
   assert.notEqual(renewed.reviewRequest.requestId, prepared.reviewRequest.requestId);
   assert.deepEqual(renewed.reviewRequest.scope.changedPaths, [DOC.path]);
   const { targetedContext } = renewed.reviewRequest.context;
-  assert.deepEqual(targetedContext.toSorted((a, b) => a.state.localeCompare(b.state)), [{
-    path: SOURCE, state: "deleted", reference: `${fixture.base}:${SOURCE}`, source: "supporting-hunk",
-    partial: true, startLine: 2, endLine: 2, content: { 2: BEFORE.quote },
-  }, {
-    path: SOURCE, state: "present", reference: `${fixture.head}:${SOURCE}`, source: "supporting-hunk",
-    partial: true, startLine: 2, endLine: 3, content: { 2: HEAD_COMMENT, 3: HEAD.quote },
-  }]);
+  assert.deepEqual(
+    targetedContext.toSorted((a, b) => a.state.localeCompare(b.state)),
+    [
+      {
+        path: SOURCE,
+        state: "deleted",
+        reference: `${fixture.base}:${SOURCE}`,
+        source: "supporting-hunk",
+        partial: true,
+        startLine: 2,
+        endLine: 2,
+        content: { 2: BEFORE.quote },
+      },
+      {
+        path: SOURCE,
+        state: "present",
+        reference: `${fixture.head}:${SOURCE}`,
+        source: "supporting-hunk",
+        partial: true,
+        startLine: 2,
+        endLine: 3,
+        content: { 2: HEAD_COMMENT, 3: HEAD.quote },
+      },
+    ],
+  );
   assert.doesNotMatch(JSON.stringify(renewed.reviewRequest.context), /unchanged implementation sentinel/);
 
-  // Act and assert: reject invalid assessments before applying the valid one.
+  // Act and Assert: reject invalid assessments before applying the valid one.
   const wrongSide = await assess(fixture, renewed, { citations: [DOC, { ...HEAD, state: "deleted" }] });
   assert.equal(wrongSide.status, "BLOCKED");
   assert.match(wrongSide.evidence, /does not match the captured source excerpt/);
@@ -181,7 +218,7 @@ test("when a final documentation review requests supporting hunks, it can cite b
   assert.deepEqual(result.scope.changedPaths, [DOC.path]);
 });
 
-test("when a heading is inserted, the CLI returns the nearby declaration without making it a finding target", async t => {
+test("when a heading is inserted, the CLI returns the nearby declaration without making it a finding target", async (t) => {
   // Arrange
   const path = "src/retry.js";
   const heading = "// Retry policy";
@@ -200,9 +237,11 @@ test("when a heading is inserted, the CLI returns the nearby declaration without
   const prepared = await fixture.prepare("final");
 
   // Act
-  const command = spawnSync(process.execPath, [
-    CLI, "review", prepared.reviewRequest.path, "--surrounding", `present:${path}#L1`,
-  ], { cwd: fixture.root, encoding: "utf8" });
+  const command = spawnSync(
+    process.execPath,
+    [CLI, "review", prepared.reviewRequest.path, "--surrounding", `present:${path}#L1`],
+    { cwd: fixture.root, encoding: "utf8" },
+  );
   assert.equal(command.status, 0, command.stderr || command.stdout);
   const [renewed] = JSON.parse(command.stdout);
 
@@ -211,19 +250,26 @@ test("when a heading is inserted, the CLI returns the nearby declaration without
   assert.equal(support.content[2], declaration);
   assert.equal(support.reference, `${fixture.head}:${path}`);
   assert.equal(support.endLine, 4);
-  const citations = [{ path, line: 1, quote: heading }, { path, line: 2, quote: declaration }];
+  const citations = [
+    { path, line: 1, quote: heading },
+    { path, line: 2, quote: declaration },
+  ];
   const invalid = await assess(fixture, renewed, {
-    status: "FAIL", citations, findings: [{ path, line: 2, summary: "The declaration should be renamed." }],
+    status: "FAIL",
+    citations,
+    findings: [{ path, line: 2, summary: "The declaration should be renamed." }],
   });
   assert.equal(invalid.status, "BLOCKED");
   const valid = await assess(fixture, renewed, {
-    summary: "The heading labels retry policy.", rationale: "The declaration immediately below sets the retry limit.", citations,
+    summary: "The heading labels retry policy.",
+    rationale: "The declaration immediately below sets the retry limit.",
+    citations,
   });
   assert.equal(valid.status, "PASS", valid.evidence);
   assert.equal(valid.citations[1].source, "supporting-hunk");
 });
 
-test("when hunk review receives unsupported selectors, it rejects them without replacing the request", async t => {
+test("when hunk review receives unsupported selectors, it rejects them without replacing the request", async (t) => {
   // Arrange
   const fixture = await createDocumentationDelivery(t, {
     policy: {
@@ -244,7 +290,7 @@ test("when hunk review receives unsupported selectors, it rejects them without r
   const prepared = await fixture.prepare("commit");
   await fixture.write(UNTRACKED, "export const format = 'plain';\n");
 
-  // Act and assert: each rejected selector leaves the original request current.
+  // Act and Assert: each rejected selector leaves the original request current.
   for (const options of [
     { contextPaths: [UNTRACKED] },
     { callerContextPaths: [SOURCE] },
@@ -263,7 +309,7 @@ test("when hunk review receives unsupported selectors, it rejects them without r
   assert.deepEqual(retained.reviewRequest.context.targetedContext, []);
 });
 
-test("when supporting hunks exceed the changed-source byte limit, assessment remains blocked", async t => {
+test("when supporting hunks exceed the changed-source byte limit, assessment remains blocked", async (t) => {
   // Arrange
   const largeSourceComment = `// ${"x".repeat(9_000)}`;
   const fixture = await createDocumentationDelivery(t, {
@@ -291,13 +337,16 @@ test("when supporting hunks exceed the changed-source byte limit, assessment rem
   assert.equal(prepared.status, "PENDING", prepared.evidence);
   assert.equal(renewed.status, "PENDING", renewed.evidence);
   assert.deepEqual(renewed.reviewRequest.context.missingContextPaths, [SOURCE]);
-  assert.equal(renewed.reviewRequest.context.targetedContext.some(record => record.content), false);
+  assert.equal(
+    renewed.reviewRequest.context.targetedContext.some((record) => record.content),
+    false,
+  );
   const result = await assess(fixture, renewed, { citations: [DOC] });
   assert.equal(result.status, "BLOCKED");
   assert.match(result.evidence, /src\/retry\.js.*16000-byte|16000-byte.*src\/retry\.js/);
 });
 
-test("when support is dirty or falls outside a new commit tip, review cannot reuse it", async t => {
+test("when support is dirty or falls outside a new commit tip, review cannot reuse it", async (t) => {
   // Arrange
   const headSource = `${SENTINEL}\n// Retry limit applies per request.\nexport const retryLimit = 3;\n`;
   const fixture = await createDocumentationDelivery(t, {
@@ -321,7 +370,7 @@ test("when support is dirty or falls outside a new commit tip, review cannot reu
 
   await fixture.write(SOURCE, `${SENTINEL}\nexport const retryLimit = 99;\n`);
 
-  // Act and assert: a dirty supporting path blocks the verdict.
+  // Act and Assert: a dirty supporting path blocks the verdict.
   const dirty = await assess(fixture, withSupport);
   assert.equal(prepared.status, "PENDING", prepared.evidence);
   assert.equal(withSupport.status, "PENDING", withSupport.evidence);
@@ -334,19 +383,22 @@ test("when support is dirty or falls outside a new commit tip, review cannot reu
   fixture.git("add", DOC.path);
   fixture.git("commit", "--quiet", "-m", "clarify the retry policy wording");
 
-  // Act and assert: the old assessment renews without reusing supporting hunks.
+  // Act and Assert: the old assessment renews without reusing supporting hunks.
   const renewed = await assess(fixture, withSupport);
   assert.equal(renewed.status, "PENDING", renewed.evidence);
   assert.notEqual(renewed.reviewRequest.requestId, withSupport.reviewRequest.requestId);
   assert.equal(renewed.reviewRequest.scope.automatic.delivery.comparisonCommit, fixture.head);
   assert.deepEqual(renewed.reviewRequest.context.missingContextPaths, [SOURCE]);
-  assert.equal(renewed.reviewRequest.context.targetedContext.some(record => record.content), false);
+  assert.equal(
+    renewed.reviewRequest.context.targetedContext.some((record) => record.content),
+    false,
+  );
 
   const blocked = await assess(fixture, renewed, { citations: [DOC] });
   assert.equal(blocked.status, "BLOCKED");
   assert.match(blocked.evidence, /src\/retry\.js/);
 
-  // Act and assert: the unavailable selector can still be removed.
+  // Act and Assert: the unavailable selector can still be removed.
   const withoutSupport = await review(fixture, renewed, { removeContextPaths: [SOURCE] });
   assert.equal(withoutSupport.status, "PENDING", withoutSupport.evidence);
   assert.deepEqual(withoutSupport.reviewRequest.context.missingContextPaths, []);
@@ -360,10 +412,7 @@ const PINNED_DEFAULT_LINES = [
   "export const retryDelay = 250;",
   "// End of defaults.",
 ];
-const DISTANT_NOTES = [
-  "Retries are counted per request.",
-  "Retry delays are measured in milliseconds.",
-];
+const DISTANT_NOTES = ["Retries are counted per request.", "Retry delays are measured in milliseconds."];
 
 const RETRY_NOTES = [
   ...Array.from({ length: 68 }, (_, index) => `Retry example ${index + 1}.`),
@@ -380,7 +429,7 @@ const RETRY_POLICY = {
 };
 
 for (const reviewScope of ["commit", "final"]) {
-  test(`a blocked ${reviewScope} review can cite new public dependency lines but cannot report findings against them`, async t => {
+  test(`when a blocked ${reviewScope} review adds public dependency lines, it can cite them without making them finding targets`, async (t) => {
     // Arrange
     const fixture = await createDocumentationDelivery(t, {
       policy: RETRY_POLICY,
@@ -398,22 +447,39 @@ for (const reviewScope of ["commit", "final"]) {
 
     const url = `https://raw.githubusercontent.com/example/dependency/${fixture.base}/defaults.js`;
     const external = { path: url, line: 2, quote: "export const retries = 3;" };
-    for (const selector of [url, `${url.replace(fixture.base, "main")}#L2-L2`,
+
+    for (const selector of [
+      url,
+      `${url.replace(fixture.base, "main")}#L2-L2`,
       `git+file://${fixture.root}?revision=${fixture.base}&path=defaults.js#L2-L2`,
-      `${url.replace("https://", "https://secret@")}#L2-L2`]) {
+      `${url.replace("https://", "https://secret@")}#L2-L2`,
+    ]) {
+      // Act
       const rejected = await review(fixture, prepared, { externalContextPaths: [selector] });
+
+      // Assert
       assert.equal(rejected.status, "BLOCKED", selector);
       assert.match(rejected.evidence, /external context|external-context/);
     }
 
-    // Act: a failed fetch leaves the accepted blocker available for recovery.
+    // Arrange
     const selector = `${url}#L2-L2`;
     const fetch = t.mock.method(globalThis, "fetch", async () => new Response("", { status: 404 }));
+
+    // Act
     const missing = await review(fixture, prepared, { externalContextPaths: [selector] });
+
+    // Assert
     assert.equal(missing.status, "BLOCKED");
     assert.match(missing.evidence, /404/);
+
+    // Arrange
     fetch.mock.mockImplementation(async () => new Response(`// defaults\n${external.quote}\n`));
+
+    // Act
     const renewed = await review(fixture, prepared, { externalContextPaths: [selector] });
+
+    // Assert
     assert.equal(renewed.status, "PENDING", renewed.evidence);
     assert.equal(renewed.evaluation.supersededBy, renewed.reviewRequest.requestId);
     const [record] = renewed.reviewRequest.context.externalContext;
@@ -421,33 +487,49 @@ for (const reviewScope of ["commit", "final"]) {
     assert.equal(record.startLine, 2);
     assert.equal(record.endLine, 2);
     assert.equal(record.content, external.quote);
-    // Assert: the consumer remains the only finding target.
     assert.deepEqual(renewed.reviewRequest.scope.changedPaths, [DOC.path]);
 
+    // Arrange
     const citations = [DOC, external];
+
+    // Act
     const outside = await assess(fixture, renewed, {
       status: "FAIL",
       citations,
       findings: [{ path: url, line: 2, summary: "Change the dependency default." }],
     });
+
+    // Assert
     assert.equal(outside.status, "BLOCKED");
+
+    // Act
     const accepted = await assess(fixture, renewed, { citations });
+
+    // Assert
     assert.equal(accepted.status, "PASS", accepted.evidence);
   });
 }
 
 function runRangeReview(fixture, { reviewRequest }, selectors = []) {
-  const run = spawnSync(process.execPath, [
-    CLI, "review", reviewRequest.path, "--reporter", "json",
-    ...selectors.flatMap(selector => ["--supporting-range", selector]),
-  ], {
-    cwd: fixture.root,
-    encoding: "utf8",
-    env: {
-      ...process.env,
-      PI_CODING_AGENT_DIR: join(fixture.root, "agent"),
+  const run = spawnSync(
+    process.execPath,
+    [
+      CLI,
+      "review",
+      reviewRequest.path,
+      "--reporter",
+      "json",
+      ...selectors.flatMap((selector) => ["--supporting-range", selector]),
+    ],
+    {
+      cwd: fixture.root,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PI_CODING_AGENT_DIR: join(fixture.root, "agent"),
+      },
     },
-  });
+  );
   const [reviewResult] = JSON.parse(run.stdout);
   return {
     exitCode: run.status,
@@ -456,7 +538,7 @@ function runRangeReview(fixture, { reviewRequest }, selectors = []) {
 }
 
 for (const reviewScope of ["commit", "final"]) {
-  test(`when a ${reviewScope} review includes selected changed source under --context, it can retry with the same supporting ranges`, async t => {
+  test(`when a ${reviewScope} review includes selected changed source under --context, it can retry with the same supporting ranges`, async (t) => {
     // Arrange
     const fixture = await createDocumentationDelivery(t, {
       policy: RETRY_POLICY,
@@ -474,11 +556,29 @@ for (const reviewScope of ["commit", "final"]) {
     const supportingRanges = [noteRange, limitRange, delayRange];
 
     // Act: submit a batch with valid ranges and a redundant whole-path option.
-    const rejected = spawnSync(process.execPath, [
-      CLI, "review", prepared.reviewRequest.path, "--reporter", "text",
-      "--supporting-range", noteRange, "--context", redundantContext,
-      "--supporting-range", limitRange, "--supporting-range", delayRange,
-    ], { cwd: fixture.root, encoding: "utf8", env: { ...process.env, PI_CODING_AGENT_DIR: join(fixture.root, "agent") } });
+    const rejected = spawnSync(
+      process.execPath,
+      [
+        CLI,
+        "review",
+        prepared.reviewRequest.path,
+        "--reporter",
+        "text",
+        "--supporting-range",
+        noteRange,
+        "--context",
+        redundantContext,
+        "--supporting-range",
+        limitRange,
+        "--supporting-range",
+        delayRange,
+      ],
+      {
+        cwd: fixture.root,
+        encoding: "utf8",
+        env: { ...process.env, PI_CODING_AGENT_DIR: join(fixture.root, "agent") },
+      },
+    );
 
     // Assert: the recovery identifies the original option and leaves the request untouched.
     assert.equal(rejected.status, 1, rejected.stderr || rejected.stdout);
@@ -506,14 +606,19 @@ for (const reviewScope of ["commit", "final"]) {
     assert.equal(renewed.reviewRequest.scope.findingMode, retained.reviewRequest.scope.findingMode);
     assert.deepEqual(renewed.reviewRequest.scope.automatic, retained.reviewRequest.scope.automatic);
     assert.deepEqual(renewed.reviewRequest.context.changedCode, retained.reviewRequest.context.changedCode);
-    assert.deepEqual(Object.fromEntries(renewed.reviewRequest.context.targetedContext.map(record => [record.selector, record.content])), {
-      [noteRange]: { 71: DISTANT_NOTES[0], 72: DISTANT_NOTES[1] },
-      [limitRange]: { 2: PINNED_DEFAULT_LINES[1] },
-      [delayRange]: { 3: PINNED_DEFAULT_LINES[2] },
-    });
+    assert.deepEqual(
+      Object.fromEntries(
+        renewed.reviewRequest.context.targetedContext.map((record) => [record.selector, record.content]),
+      ),
+      {
+        [noteRange]: { 71: DISTANT_NOTES[0], 72: DISTANT_NOTES[1] },
+        [limitRange]: { 2: PINNED_DEFAULT_LINES[1] },
+        [delayRange]: { 3: PINNED_DEFAULT_LINES[2] },
+      },
+    );
   });
 
-  test(`when a ${reviewScope} review receives a range under --context, the same request can recover the rejected batch`, async t => {
+  test(`when a ${reviewScope} review receives a range under --context, the same request can recover the rejected batch`, async (t) => {
     // Arrange
     const fixture = await createDocumentationDelivery(t, {
       policy: RETRY_POLICY,
@@ -528,10 +633,25 @@ for (const reviewScope of ["commit", "final"]) {
     const defaultRange = `${PINNED_DEFAULTS}#L2-L2`;
 
     // Act
-    const rejected = spawnSync(process.execPath, [
-      CLI, "review", prepared.reviewRequest.path, "--reporter", "text",
-      "--supporting-range", defaultRange, "--context", docRange,
-    ], { cwd: fixture.root, encoding: "utf8", env: { ...process.env, PI_CODING_AGENT_DIR: join(fixture.root, "agent") } });
+    const rejected = spawnSync(
+      process.execPath,
+      [
+        CLI,
+        "review",
+        prepared.reviewRequest.path,
+        "--reporter",
+        "text",
+        "--supporting-range",
+        defaultRange,
+        "--context",
+        docRange,
+      ],
+      {
+        cwd: fixture.root,
+        encoding: "utf8",
+        env: { ...process.env, PI_CODING_AGENT_DIR: join(fixture.root, "agent") },
+      },
+    );
     const { reviewResult: retained } = runRangeReview(fixture, prepared);
     const { reviewResult: renewed } = runRangeReview(fixture, prepared, [defaultRange, docRange]);
 
@@ -546,13 +666,18 @@ for (const reviewScope of ["commit", "final"]) {
     assert.equal(renewed.status, "PENDING", renewed.evidence);
     assert.deepEqual(renewed.reviewRequest.scope.changedPaths, [DOC.path]);
     assert.deepEqual(renewed.reviewRequest.context.changedCode, retained.reviewRequest.context.changedCode);
-    assert.deepEqual(Object.fromEntries(renewed.reviewRequest.context.targetedContext.map(record => [record.selector, record.content])), {
-      [defaultRange]: { 2: PINNED_DEFAULT_LINES[1] },
-      [docRange]: { 71: DISTANT_NOTES[0], 72: DISTANT_NOTES[1] },
-    });
+    assert.deepEqual(
+      Object.fromEntries(
+        renewed.reviewRequest.context.targetedContext.map((record) => [record.selector, record.content]),
+      ),
+      {
+        [defaultRange]: { 2: PINNED_DEFAULT_LINES[1] },
+        [docRange]: { 71: DISTANT_NOTES[0], 72: DISTANT_NOTES[1] },
+      },
+    );
   });
 
-  test(`when a ${reviewScope} context batch mixes pinned and unavailable files, the reviewer can recover exact pinned lines`, async t => {
+  test(`when a ${reviewScope} context batch mixes pinned and unavailable files, the reviewer can recover exact pinned lines`, async (t) => {
     // Arrange
     const fixture = await createDocumentationDelivery(t, {
       policy: RETRY_POLICY,
@@ -569,17 +694,37 @@ for (const reviewScope of ["commit", "final"]) {
     await fixture.write(dependency, "export const privateDependency = true;\n");
 
     // Act: the unavailable dependency sorts before the tracked file.
-    const rejected = spawnSync(process.execPath, [
-      CLI, "review", prepared.reviewRequest.path, "--reporter", "text", "--context", `./${PINNED_DEFAULTS}`, "--context", dependency,
-    ], { cwd: fixture.root, encoding: "utf8", env: { ...process.env, PI_CODING_AGENT_DIR: join(fixture.root, "agent") } });
+    const rejected = spawnSync(
+      process.execPath,
+      [
+        CLI,
+        "review",
+        prepared.reviewRequest.path,
+        "--reporter",
+        "text",
+        "--context",
+        `./${PINNED_DEFAULTS}`,
+        "--context",
+        dependency,
+      ],
+      {
+        cwd: fixture.root,
+        encoding: "utf8",
+        env: { ...process.env, PI_CODING_AGENT_DIR: join(fixture.root, "agent") },
+      },
+    );
 
     // Assert: the operation failed without replacing the current request or returning source.
     assert.equal(rejected.status, 1, rejected.stderr || rejected.stdout);
     const rejectionText = rejected.stdout.replace(/\s+/g, " ");
     assert.match(rejectionText, /^BLOCKED\b/);
     assert.match(rejectionText, /same current request/);
-    assert.ok(rejectionText.includes(`Not established as unchanged regular files in the pinned comparison: "${dependency}"`));
-    assert.ok(rejectionText.includes(`--supporting-range for the relevant selectors: "${PINNED_DEFAULTS}#Lstart-Lend"`));
+    assert.ok(
+      rejectionText.includes(`Not established as unchanged regular files in the pinned comparison: "${dependency}"`),
+    );
+    assert.ok(
+      rejectionText.includes(`--supporting-range for the relevant selectors: "${PINNED_DEFAULTS}#Lstart-Lend"`),
+    );
     assert.ok(!rejectionText.includes(`${dependency}#L`));
     assert.doesNotMatch(rejectionText, /manual audit|prepare fresh verification|export const/);
     const { reviewResult: retained } = runRangeReview(fixture, prepared);
@@ -595,21 +740,24 @@ for (const reviewScope of ["commit", "final"]) {
     assert.equal(renewed.status, "PENDING", renewed.evidence);
     assert.deepEqual(renewed.reviewRequest.scope.changedPaths, [DOC.path]);
     assert.deepEqual(renewed.reviewRequest.context.changedCode, retained.reviewRequest.context.changedCode);
-    assert.deepEqual(renewed.reviewRequest.context.targetedContext, [{
-      path: PINNED_DEFAULTS,
-      state: "present",
-      reference: `${fixture.head}:${PINNED_DEFAULTS}`,
-      source: "supporting-hunk",
-      selector,
-      partial: true,
-      startLine: 2,
-      endLine: 2,
-      content: { 2: PINNED_DEFAULT_LINES[1] },
-    }]);
+    assert.deepEqual(renewed.reviewRequest.context.targetedContext, [
+      {
+        path: PINNED_DEFAULTS,
+        state: "present",
+        reference: `${fixture.head}:${PINNED_DEFAULTS}`,
+        source: "supporting-hunk",
+        selector,
+        partial: true,
+        startLine: 2,
+        endLine: 2,
+        content: { 2: PINNED_DEFAULT_LINES[1] },
+      },
+    ]);
   });
 }
 
-test("new pinned ranges renew a completed BLOCKED review without widening finding scope", async t => {
+test("when a completed BLOCKED review receives new pinned ranges, it renews without widening finding scope", async (t) => {
+  // Arrange
   const fixture = await createDocumentationDelivery(t, {
     policy: RETRY_POLICY,
     before: {
@@ -633,12 +781,19 @@ test("new pinned ranges renew a completed BLOCKED review without widening findin
   assert.equal(prior.status, "BLOCKED", prior.evidence);
 
   await fixture.write(PINNED_DEFAULTS, "export const retryLimit = 99;\n");
+
+  // Act
   const { reviewResult: duplicate } = runRangeReview(fixture, withNotes, [distantSelector, distantSelector]);
+
+  // Assert
   assert.equal(duplicate.status, "BLOCKED", duplicate.evidence);
   assert.equal(duplicate.evaluation.requestId, prior.evaluation.requestId);
   assert.equal(duplicate.summary, prior.summary);
 
+  // Act
   const { exitCode, reviewResult: renewed } = runRangeReview(fixture, withNotes, [defaultsSelector, distantSelector]);
+
+  // Assert
   assert.equal(exitCode, 0, renewed.evidence);
   assert.equal(renewed.status, "PENDING", renewed.evidence);
   assert.notEqual(renewed.reviewRequest.requestId, withNotes.reviewRequest.requestId);
@@ -671,6 +826,7 @@ test("new pinned ranges renew a completed BLOCKED review without widening findin
   assert.equal(history.status, "SUPERSEDED", history.evidence);
   assert.equal(history.historicalResult.summary, prior.summary);
 
+  // Arrange
   const supportCitations = [
     {
       path: DOC.path,
@@ -686,37 +842,49 @@ test("new pinned ranges renew a completed BLOCKED review without widening findin
   const citations = [DOC, ...supportCitations];
 
   for (const { path, line } of supportCitations) {
+    // Act
     const rejected = await assess(fixture, renewed, {
       status: "FAIL",
       rationale: "The location should identify the retry limit.",
       citations,
-      findings: [{
-        path,
-        line,
-        summary: "State the retry limit here.",
-      }],
+      findings: [
+        {
+          path,
+          line,
+          summary: "State the retry limit here.",
+        },
+      ],
     });
+
+    // Assert
     assert.equal(rejected.status, "BLOCKED");
     assert.match(rejected.evidence, /finding.*(changed hunk|selected|scope|target)/i);
   }
 
+  // Act
   const accepted = await assess(fixture, renewed, {
     rationale: "The shipped default of three retries agrees with the changed documentation.",
     citations,
   });
+
+  // Assert
   assert.equal(accepted.status, "PASS", accepted.evidence);
-  assert.deepEqual(accepted.citations.slice(1), supportCitations.map(citation => ({
-    ...citation,
-    reference: `${fixture.head}:${citation.path}`,
-    source: "supporting-hunk",
-  })));
+  assert.deepEqual(
+    accepted.citations.slice(1),
+    supportCitations.map((citation) => ({
+      ...citation,
+      reference: `${fixture.head}:${citation.path}`,
+      source: "supporting-hunk",
+    })),
+  );
 });
 
 for (const { reviewScope, invalidLines, limit } of [
   { reviewScope: "commit", invalidLines: "L71-L135", limit: /64-line limit/ },
   { reviewScope: "final", invalidLines: "L71-L74", limit: /line count at the pinned head: 73/ },
 ]) {
-  test(`a ${reviewScope} review can retry an invalid supporting range (${invalidLines}) without losing the batch`, async t => {
+  test(`when a ${reviewScope} review rejects an invalid supporting range (${invalidLines}), correcting it on the same request recovers the batch`, async (t) => {
+    // Arrange
     const fixture = await createDocumentationDelivery(t, {
       policy: RETRY_POLICY,
       before: {
@@ -734,15 +902,25 @@ for (const { reviewScope, invalidLines, limit } of [
     const delayRange = `${PINNED_DEFAULTS}#L3-L3`;
     const invalidRange = `${DOC.path}#${invalidLines}`;
     const correctedRange = `${DOC.path}#L71-L72`;
-    const { exitCode, reviewResult: rejected } = runRangeReview(fixture, current, [limitRange, invalidRange, delayRange]);
 
+    // Act
+    const { exitCode, reviewResult: rejected } = runRangeReview(fixture, current, [
+      limitRange,
+      invalidRange,
+      delayRange,
+    ]);
+
+    // Assert
     assert.equal(exitCode, 1, rejected.evidence);
     assert.equal(rejected.status, "BLOCKED");
     assert.ok(rejected.evidence.includes(`--supporting-range "${invalidRange}"`));
     assert.match(rejected.evidence, limit);
     assert.match(rejected.evidence, /No part of this batch was admitted/);
     assert.ok(rejected.nextCheck.includes(`same current request (${current.reviewRequest.requestId})`));
-    assert.match(rejected.nextCheck, /Correct only the identified --supporting-range option and keep the other arguments unchanged/);
+    assert.match(
+      rejected.nextCheck,
+      /Correct only the identified --supporting-range option and keep the other arguments unchanged/,
+    );
     assert.match(rejected.nextCheck, /Do not use --remove-context for unadmitted selectors/);
 
     const { reviewResult: retained } = runRangeReview(fixture, current);
@@ -752,22 +930,31 @@ for (const { reviewScope, invalidLines, limit } of [
     assert.deepEqual(retained.reviewRequest.scope, current.reviewRequest.scope);
     assert.deepEqual(retained.reviewRequest.context.targetedContext, current.reviewRequest.context.targetedContext);
 
+    // Act
     const { reviewResult: renewed } = runRangeReview(fixture, current, [limitRange, correctedRange, delayRange]);
+
+    // Assert
     assert.equal(renewed.status, "PENDING", renewed.evidence);
     assert.deepEqual(renewed.reviewRequest.scope.changedPaths, retained.reviewRequest.scope.changedPaths);
     assert.equal(renewed.reviewRequest.scope.findingMode, retained.reviewRequest.scope.findingMode);
     assert.deepEqual(renewed.reviewRequest.scope.automatic, retained.reviewRequest.scope.automatic);
     assert.deepEqual(renewed.reviewRequest.context.changedCode, retained.reviewRequest.context.changedCode);
-    assert.deepEqual(Object.fromEntries(renewed.reviewRequest.context.targetedContext.map(record => [record.selector, record.content])), {
-      [existingRange]: { 1: PINNED_DEFAULT_LINES[0] },
-      [limitRange]: { 2: PINNED_DEFAULT_LINES[1] },
-      [correctedRange]: { 71: DISTANT_NOTES[0], 72: DISTANT_NOTES[1] },
-      [delayRange]: { 3: PINNED_DEFAULT_LINES[2] },
-    });
+    assert.deepEqual(
+      Object.fromEntries(
+        renewed.reviewRequest.context.targetedContext.map((record) => [record.selector, record.content]),
+      ),
+      {
+        [existingRange]: { 1: PINNED_DEFAULT_LINES[0] },
+        [limitRange]: { 2: PINNED_DEFAULT_LINES[1] },
+        [correctedRange]: { 71: DISTANT_NOTES[0], 72: DISTANT_NOTES[1] },
+        [delayRange]: { 3: PINNED_DEFAULT_LINES[2] },
+      },
+    );
   });
 }
 
-test("invalid pinned range selections are rejected without replacing the request", async t => {
+test("when pinned range selections are invalid, review rejects them without replacing the request", async (t) => {
+  // Arrange
   const symlinkPath = "src/defaults-link.js";
   const binaryPath = "src/defaults.bin";
   const untrackedPath = "src/local-defaults.js";
@@ -798,7 +985,10 @@ test("invalid pinned range selections are rejected without replacing the request
   ];
 
   for (const selector of invalidSelectors) {
+    // Act
     const { exitCode, reviewResult: rejected } = runRangeReview(fixture, prepared, [validSelector, selector]);
+
+    // Assert
     assert.equal(exitCode, 1, selector);
     assert.match(rejected.evidence, /--supporting-range/, selector);
     assert.equal(rejected.summary, "Semantic request is unavailable", selector);
@@ -809,7 +999,8 @@ test("invalid pinned range selections are rejected without replacing the request
   assert.deepEqual(retained.reviewRequest.context.targetedContext, []);
 });
 
-test("pinned range review accepts eight selectors and 64 lines but rejects more", async t => {
+test("when a pinned range request reaches eight selectors and a 64-line range, review accepts it but rejects a ninth selector", async (t) => {
+  // Arrange
   const fixture = await createDocumentationDelivery(t, {
     policy: RETRY_POLICY,
     before: {
@@ -827,20 +1018,31 @@ test("pinned range review accepts eight selectors and 64 lines but rejects more"
       return `${DOC.path}#L${line}-L${line}`;
     }),
   ];
+
+  // Act
   const { reviewResult: tooMany } = runRangeReview(fixture, prepared, [...selectors, `${DOC.path}#L73-L73`]);
+
+  // Assert
   assert.equal(tooMany.status, "BLOCKED", tooMany.evidence);
   assert.match(tooMany.evidence, /\b8\b/);
 
+  // Act
   const { reviewResult: accepted } = runRangeReview(fixture, prepared, selectors);
+
+  // Assert
   assert.equal(accepted.status, "PENDING", accepted.evidence);
   const { targetedContext } = accepted.reviewRequest.context;
-  assert.deepEqual(targetedContext.map(record => record.startLine).sort((left, right) => left - right), [2, 66, 67, 68, 69, 70, 71, 72]);
-  const largest = targetedContext.find(record => record.startLine === 2);
+  assert.deepEqual(
+    targetedContext.map((record) => record.startLine).sort((left, right) => left - right),
+    [2, 66, 67, 68, 69, 70, 71, 72],
+  );
+  const largest = targetedContext.find((record) => record.startLine === 2);
   assert.equal(Object.keys(largest.content).length, 64);
   assert.equal(largest.content[65], "Retry example 64.");
 });
 
-test("pinned ranges share a 16000-byte evidence budget across files", async t => {
+test("when pinned ranges span files, review enforces one 16,000-byte evidence budget", async (t) => {
+  // Arrange
   const firstPath = "src/first-policy.txt";
   const secondPath = "src/second-policy.txt";
   const extraPath = "src/retry-mode.txt";
@@ -857,12 +1059,22 @@ test("pinned ranges share a 16000-byte evidence budget across files", async t =>
     },
   });
   const prepared = await fixture.prepare("commit");
+
+  // Act
   const { reviewResult: atLimit } = runRangeReview(fixture, prepared, [`${firstPath}#L1-L1`, `${secondPath}#L1-L1`]);
+
+  // Assert
   assert.equal(atLimit.status, "PENDING", atLimit.evidence);
   assert.deepEqual(atLimit.reviewRequest.context.missingContextPaths, []);
-  assert.deepEqual(atLimit.reviewRequest.context.targetedContext.map(record => Buffer.byteLength(record.content[1])), [8_000, 8_000]);
+  assert.deepEqual(
+    atLimit.reviewRequest.context.targetedContext.map((record) => Buffer.byteLength(record.content[1])),
+    [8_000, 8_000],
+  );
 
+  // Act
   const { reviewResult: rejected } = runRangeReview(fixture, atLimit, [`${extraPath}#L1-L1`]);
+
+  // Assert
   assert.equal(rejected.status, "BLOCKED", rejected.evidence);
   assert.match(rejected.evidence, /--supporting-range.*byte.*evidence allowance/i);
 

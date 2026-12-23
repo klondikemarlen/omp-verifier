@@ -1,0 +1,865 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { chmod, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { delimiter, dirname, join } from "node:path";
+import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+
+import { verifierModeCommand, verifierTierCommand } from "#root/omp-plugin/verifier-mode.js";
+
+import { projectFixture } from "./project-lint-fixture.js";
+
+import { registerAutomaticBudget } from "#root/omp-plugin/automatic-budget.js";
+import { validateSemanticCitations } from "#root/omp-plugin/semantic-citations.js";
+
+async function until(read, widgets) {
+  const end = Date.now() + 5_000;
+  while (Date.now() < end) {
+    const value = await read();
+    if (value) return value;
+    await delay(20);
+  }
+  assert.fail(`Automatic review did not reach the expected state: ${JSON.stringify(widgets)}`);
+}
+
+async function automaticReviewFixture(
+  t,
+  {
+    checks,
+    filename = "answer.txt",
+    respondToPrompt = () => undefined,
+    replyBytes = 0,
+    fileFinding,
+    models = {
+      "@tiny": { provider: "fixture", id: "tiny", reasoning: false },
+      "@smol": { provider: "fixture", id: "smol", reasoning: true },
+      "@advisor": { provider: "fixture", id: "advisor", reasoning: true },
+    },
+  },
+) {
+  const cwd = await projectFixture(t);
+  const state = join(cwd, "node_modules");
+  const agentDir = join(state, "profile");
+  const packageDirectory = join(state, "plugins", "node_modules");
+  const provider = join(packageDirectory, "publisher");
+  const file = join(cwd, filename);
+  const calls = join(state, "calls");
+  const waiting = join(state, "worker-waiting");
+  const release = join(state, "release-worker");
+  const handshakeCompleted = join(state, "worker-handshake-completed");
+  const resultRelease = join(state, "release-result");
+  await mkdir(provider, { recursive: true });
+  await writeFile(release, "");
+  await writeFile(resultRelease, "");
+  await writeFile(join(cwd, ".gitignore"), "node_modules/\n");
+  await writeFile(join(provider, "index.js"), "");
+  await writeFile(join(provider, "standard.md"), "An answer should document its value.\n");
+  for (const { id, entry } of checks) {
+    if (entry) {
+      await writeFile(join(provider, entry), `console.log(${JSON.stringify(JSON.stringify(fileFinding))});\n`);
+      continue;
+    }
+    await writeFile(
+      join(provider, `${id.split(":")[1]}.json`),
+      JSON.stringify({
+        version: 1,
+        standardId: id,
+        source: "./standard.md",
+        gold: `Explain the value for ${id}.`,
+        requiredContext: ["changed-code"],
+        rubric: [{ id: "value", question: "Is the value explained?" }],
+      }),
+    );
+  }
+  await writeFile(
+    join(provider, "package.json"),
+    JSON.stringify({
+      name: "publisher",
+      omp: {
+        extensions: ["./index.js"],
+        verifications: checks.map((check) => ({
+          pathTriggers: ["**/*.txt"],
+          ...check,
+          label: check.id,
+          description: "Assess a documented answer.",
+          ...(check.entry ? {} : { mode: "agentic", contract: `./${check.id.split(":")[1]}.json` }),
+        })),
+      },
+    }),
+  );
+
+  const worker = join(state, "omp");
+  await writeFile(
+    worker,
+    `#!${process.execPath}
+const fs = require('node:fs');
+const readline = require('node:readline');
+const calls = ${JSON.stringify(calls)};
+const respondToPrompt = (${respondToPrompt});
+let assessment;
+process.on('SIGTERM', () => {
+  fs.appendFileSync(calls, 'cancelled\\n');
+  process.exit(0);
+});
+for (const flag of ['--no-tools', '--no-skills', '--no-context-files', '--no-session']) {
+  if (!process.argv.includes(flag)) process.exit(42);
+}
+const selector = process.argv.find(arg => arg.startsWith('--model='))?.slice('--model='.length);
+const routes = {
+  'fixture/tiny:off': { id: 'tiny', effort: 'off' },
+  'fixture/smol:low': { id: 'smol', effort: 'low' },
+  'fixture/advisor:low': { id: 'advisor', effort: 'low' },
+};
+const route = routes[selector];
+if (!route) process.exit(42);
+function afterRelease(path, action) {
+  if (fs.existsSync(path)) return action();
+  const gate = setInterval(() => {
+    if (!fs.existsSync(path)) return;
+    clearInterval(gate);
+    action();
+  }, 10);
+}
+readline.createInterface({ input: process.stdin }).on('line', line => {
+  const { type, id, message } = JSON.parse(line);
+  const reply = data => console.log(JSON.stringify({ type: 'response', id, success: true, data }));
+  if (type === 'get_state') {
+    reply({ model: { provider: 'fixture', id: route.id }, configuredThinkingLevel: route.effort, dumpTools: [] });
+  }
+  if (type === 'set_event_filter') {
+    if (fs.existsSync(${JSON.stringify(release)})) return reply();
+    fs.writeFileSync(${JSON.stringify(waiting)}, 'ready');
+    afterRelease(${JSON.stringify(release)}, () => {
+      fs.writeFileSync(${JSON.stringify(handshakeCompleted)}, 'ready');
+      reply();
+    });
+  }
+  if (type === 'prompt') {
+    const packet = JSON.parse(message.slice(message.indexOf('\\n') + 1));
+    fs.writeFileSync(${JSON.stringify(join(state, "packet.json"))}, JSON.stringify(packet));
+    const record = packet.context.changedCode.find(({path}) => path === ${JSON.stringify(filename)});
+    const quote = record.content.split('\\n')[0];
+    fs.appendFileSync(calls, selector + ' ' + packet.standard.gold + '\\n');
+    const response = respondToPrompt({ id, quote, gold: packet.standard.gold });
+    if (response === null) return;
+    if (response !== undefined) return console.log(JSON.stringify(response));
+    assessment = {
+      requestId: packet.requestId, status: 'FAIL', summary: quote, rationale: 'The value is unexplained.',
+      citations: [{ path: record.path, line: 1, quote, state: record.state }],
+      findings: [{ path: record.path, summary: 'Explain the answer.' }],
+    };
+    afterRelease(${JSON.stringify(resultRelease)}, () => {
+      console.log(JSON.stringify({ type: 'prompt_result', id, status: 'completed', agentInvoked: true, sessionSettled: true }));
+    });
+  }
+  if (type === 'get_last_assistant_text') reply({ text: JSON.stringify(assessment).padEnd(${replyBytes}) });
+});
+`,
+  );
+  await chmod(worker, 0o700);
+  const originalPath = process.env.PATH;
+  process.env.PATH = `${dirname(worker)}${delimiter}${originalPath}`;
+  t.after(() => {
+    process.env.PATH = originalPath;
+  });
+
+  const widgets = [];
+  const reports = [];
+  const events = new Map();
+  const expand = registerAutomaticBudget(
+    {
+      on: (name, hook) => events.set(name, hook),
+      sendMessage: (message) => reports.push(message.content),
+    },
+    agentDir,
+  );
+  t.after(() => events.get("session_shutdown")());
+  const ctx = {
+    cwd,
+    mode: "tui",
+    agent: { kind: "main" },
+    models: { resolve: (role) => models[role] },
+    ui: { setWidget: (_id, lines) => widgets.push(lines) },
+  };
+  return {
+    agentDir,
+    cwd,
+    file,
+    widgets,
+    reports,
+    expand: (token) => expand(token, ctx),
+    holdHandshake: () => unlink(release),
+    waitForHandshake: () => until(() => readFile(waiting, "utf8").catch(() => undefined), widgets),
+    releaseHandshake: () => writeFile(release, ""),
+    waitForHandshakeCompletion: () => until(() => readFile(handshakeCompleted, "utf8").catch(() => undefined), widgets),
+    waitForReviewToClear: () => until(() => widgets.at(-1) === undefined, widgets),
+    holdResult: () => unlink(resultRelease),
+    releaseResult: () => writeFile(resultRelease, ""),
+    async activate(tier) {
+      await verifierTierCommand([tier], agentDir);
+      await verifierModeCommand(["automatic", "--allow-project-tools"], agentDir);
+    },
+    packet: async () => JSON.parse(await readFile(join(state, "packet.json"), "utf8")),
+    async edit(value, prompt, adjacent) {
+      await events.get("before_agent_start")({ reason: "prompt", prompt }, ctx);
+      await writeFile(file, `${value}\n`);
+      if (adjacent) await writeFile(join(cwd, "other.txt"), adjacent);
+      events.get("agent_end")({}, ctx);
+    },
+    calls: () =>
+      readFile(calls, "utf8").catch((error) => {
+        if (error.code !== "ENOENT") throw error;
+        return "";
+      }),
+  };
+}
+
+for (const replyBytes of [8000, 8001]) {
+  test(`when a reply is ${replyBytes} bytes, validates the complete reply without a second model call`, async (t) => {
+    // Arrange
+    const project = await automaticReviewFixture(t, { checks: [{ id: "publisher:answer", cost: "low" }], replyBytes });
+    await project.activate("budget");
+
+    // Act
+    await project.edit("answer");
+    const report = await until(() => project.reports[0], project.widgets);
+    if (replyBytes > 8000) {
+      assert.match(report, /BLOCKED[\s\S]*8001 bytes exceed 8000/);
+      const token = report.match(/\/verifier expand (\w+)/)[1];
+      await project.expand(token);
+      await until(() => project.reports[1], project.widgets);
+      assert.match(await project.expand(token), /No matching/);
+    }
+
+    // Assert
+    assert.match(project.reports.at(-1), /FAIL publisher:answer/);
+    assert.equal((await project.calls()).trim().split("\n").length, 1);
+  });
+}
+
+test("when a packet exceeds the default, sends only the approved rule and refuses a changed source", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [
+      { id: "publisher:large", cost: "low" },
+      { id: "publisher:other", cost: "low" },
+    ],
+  });
+  await project.activate("budget");
+
+  // Act
+  await project.edit("answer\n" + "a".repeat(13000), undefined, "b".repeat(13000));
+  await until(() => project.reports[1], project.widgets);
+  const [first, second] = project.reports.map((report) => report.match(/\/verifier expand (\w+)/)[1]);
+  assert.equal(await project.calls(), "");
+  await project.expand(first);
+  await until(() => project.reports[2], project.widgets);
+  await writeFile(project.file, "changed externally");
+  const stale = await project.expand(second);
+
+  // Assert
+  assert.match(project.reports[0], /Evidence: \d+ bytes exceed 24000/);
+  assert.match(project.reports[2], /FAIL publisher:large/);
+  assert.match(stale, /expired/);
+  assert.equal(await project.calls(), "fixture/tiny:off Explain the value for publisher:large.\n");
+});
+
+test("when a packet fits exactly, sends it without approval and expires the previous offer", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [{ id: "publisher:answer", cost: "low" }] });
+  await project.activate("budget");
+  // Keep both source byte counts at five digits while adjusting the packet size.
+  const draft = "answer\n" + "a".repeat(15000);
+  const adjacent = "b".repeat(10000);
+  await project.edit(draft, undefined, adjacent);
+  const blocked = await until(() => project.reports[0], project.widgets);
+  const excess = Number(blocked.match(/Evidence: (\d+) bytes/)[1]) - 24000;
+
+  // Act
+  await project.edit(draft.slice(0, -excess), undefined, adjacent);
+  await until(() => project.reports[1], project.widgets);
+  const expired = await project.expand(blocked.match(/\/verifier expand (\w+)/)[1]);
+
+  // Assert
+  assert.match(expired, /No matching/);
+  assert.match(project.reports[1], /FAIL publisher:answer/);
+  assert.equal(Buffer.byteLength(JSON.stringify(await project.packet())), 24000);
+  assert.equal(await project.calls(), "fixture/tiny:off Explain the value for publisher:answer.\n");
+});
+
+test("when review takes minutes, updates only the widget and finishes the original call", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [{ id: "publisher:answer", cost: "low" }] });
+  await project.activate("budget");
+  await project.holdResult();
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  await project.edit("answer");
+  await until(() => project.calls(), project.widgets);
+
+  // Act
+  t.mock.timers.tick(60_000);
+  const first = project.widgets.at(-1);
+  t.mock.timers.tick(60_000);
+  const second = project.widgets.at(-1);
+  assert.deepEqual(project.reports, []);
+  await project.releaseResult();
+  await project.waitForReviewToClear();
+  t.mock.timers.tick(60_000);
+
+  // Assert
+  assert.match(first[0], /publisher:answer… 1 min/);
+  assert.match(second[0], /publisher:answer… 2 min/);
+  assert.equal(project.widgets.at(-1), undefined);
+  assert.match(project.reports[0], /FAIL publisher:answer/);
+  assert.equal(await project.calls(), "fixture/tiny:off Explain the value for publisher:answer.\n");
+});
+
+test("when the worker times out, grants one longer attempt without another offer", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [{ id: "publisher:answer", cost: "low" }] });
+  await project.activate("budget");
+  const schedule = globalThis.setTimeout;
+  const deadlines = [];
+  t.mock.method(globalThis, "setTimeout", (callback, ms, ...args) => {
+    if (ms === 600_000 || ms === 1_200_000) {
+      deadlines.push(ms);
+      return schedule(callback, 1, ...args);
+    }
+    return schedule(callback, ms, ...args);
+  });
+
+  // Act
+  await project.edit("answer");
+  const report = await until(() => project.reports[0], project.widgets);
+  await project.expand(report.match(/\/verifier expand (\w+)/)[1]);
+  const retry = await until(() => project.reports[1], project.widgets);
+
+  // Assert
+  assert.match(report, /timed out after 10 minutes[\s\S]*another model call with up to 20 minutes/);
+  assert.match(retry, /timed out after 20 minutes/);
+  assert.doesNotMatch(retry, /\/verifier expand/);
+  assert.deepEqual(deadlines, [600_000, 1_200_000]);
+});
+
+const configurationCheck = {
+  id: "marlens-rules:configuration-intent-alignment",
+  cost: "high",
+  pathTriggers: ["**/*.yaml"],
+};
+
+for (const tracked of [true, false]) {
+  test(`when Quality reviews a ${tracked ? "committed" : "draft"} configuration reorder, shares both sides and only the stated intent`, async (t) => {
+    // Arrange
+    const project = await automaticReviewFixture(t, { checks: [configurationCheck], filename: "regions.yaml" });
+    await project.activate("quality");
+    await writeFile(project.file, "regions: [east, west, north]\n");
+    if (tracked) {
+      execFileSync("git", ["add", "regions.yaml"], { cwd: project.cwd });
+      execFileSync("git", ["commit", "-qm", "Initial regions"], { cwd: project.cwd });
+    }
+
+    // Act
+    await project.edit("regions: [north, west]", "Verifier intent: Remove east only.\nPrivate background");
+    await until(() => project.reports.some((report) => report.includes(configurationCheck.id)), project.widgets);
+
+    // Assert
+    assert.match(project.reports.join("\n"), /FAIL marlens-rules:configuration-intent-alignment/);
+    const packet = await project.packet();
+    assert.equal(packet.context.editComparison.intent, "Remove east only.");
+    assert.doesNotMatch(JSON.stringify(packet), /Private background/);
+    assert.deepEqual(
+      packet.context.changedCode.map(({ path, state, content }) => ({ path, state, content })),
+      [
+        { path: "regions.yaml", state: "present", content: "regions: [north, west]\n" },
+        { path: "regions.yaml", state: "deleted", content: "regions: [east, west, north]\n" },
+      ],
+    );
+  });
+}
+
+test("when Git normalizes a clean CRLF configuration, the reviewer sees the checkout line endings", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [configurationCheck], filename: "regions.yaml" });
+  await project.activate("quality");
+  await writeFile(join(project.cwd, ".gitattributes"), "regions.yaml text eol=crlf\n");
+  await writeFile(project.file, "regions:\r\n  - east\r\n  - west\r\n");
+  const git = (...args) => execFileSync("git", args, { cwd: project.cwd, encoding: "utf8" });
+  git("add", ".gitattributes", "regions.yaml");
+  git("commit", "-qm", "Normalize region list");
+  assert.equal(git("show", "HEAD:regions.yaml"), "regions:\n  - east\n  - west\n");
+  assert.equal(git("status", "--porcelain", "--", "regions.yaml"), "");
+
+  // Act
+  await project.edit("regions:\r\n  - west\r", "Verifier intent: Remove east only.");
+  await until(() => project.reports.some((report) => report.includes(configurationCheck.id)), project.widgets);
+
+  // Assert
+  const packet = await project.packet();
+  const before = packet.context.changedCode.find((record) => record.state === "deleted");
+  assert.equal(before.content, "regions:\r\n  - east\r\n  - west\r\n");
+});
+
+test("when a line appears on both sides of an edit, only an explicit side identifies the citation", () => {
+  // Arrange
+  const citation = { path: "regions.yaml", line: 1, quote: "regions:" };
+  const context = {
+    editComparison: { intent: "Remove east." },
+    changedCode: [
+      { path: citation.path, state: "present", content: "regions:\n  - west\n" },
+      { path: citation.path, state: "deleted", content: "regions:\n  - east\n  - west\n" },
+    ],
+  };
+
+  // Act
+  const before = validateSemanticCitations([{ ...citation, state: "deleted" }], context);
+
+  // Assert
+  assert.deepEqual(before, [{ ...citation, state: "deleted" }]);
+  assert.throws(() => validateSemanticCitations([citation], context), /requires state/);
+});
+
+test("when intent is missing, Quality blocks configuration review without sending the prompt", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [configurationCheck], filename: "regions.yaml" });
+  await project.activate("quality");
+
+  // Act
+  await project.edit("regions: [west]", "Private prompt\nVerifier intent: Quoted example");
+  await until(() => project.reports.some((report) => report.includes(configurationCheck.id)), project.widgets);
+
+  // Assert
+  assert.match(
+    project.reports.join("\n"),
+    /BLOCKED marlens-rules:configuration-intent-alignment[\s\S]*explicit turn intent/,
+  );
+  assert.equal(await project.calls(), "");
+});
+
+test("when a configuration baseline exceeds 256 files, expansion captures it for the next edit only", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [configurationCheck], filename: "regions.yaml" });
+  await project.activate("quality");
+  for (let index = 0; index < 256; index++) {
+    await writeFile(join(project.cwd, `${index}.yaml`), "region: draft\n");
+  }
+  await writeFile(project.file, "regions: [east, west, north]\n");
+
+  // Act
+  await project.edit("regions: [west, north]", "Verifier intent: Remove east.");
+  const blocked = await until(() => project.reports[0], project.widgets);
+  const token = blocked.match(/\/verifier expand (\w+)/)[1];
+  const callsBeforeApproval = await project.calls();
+  await project.expand(token);
+  await project.edit("regions: [north]", "Verifier intent: Remove west.");
+  const reviewed = await until(() => project.reports[1], project.widgets);
+  await project.edit("regions: []", "Verifier intent: Remove north.");
+  const blockedAgain = await until(() => project.reports[2], project.widgets);
+
+  // Assert
+  assert.match(
+    blocked,
+    /Configuration baseline exceeds 256 paths[\s\S]*capture up to 2000 configuration paths locally/,
+  );
+  assert.equal(callsBeforeApproval, "");
+  assert.match(reviewed, /FAIL marlens-rules:configuration-intent-alignment/);
+  const packet = await project.packet();
+  const before = packet.context.changedCode.find((record) => record.state === "deleted");
+  assert.equal(before.content, "regions: [west, north]\n");
+  assert.match(blockedAgain, /Configuration baseline exceeds 256 paths/);
+});
+
+test("when a draft baseline is too large, Budget blocks rather than treating the edit as a new file", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [{ ...configurationCheck, cost: "low" }],
+    filename: "regions.yaml",
+  });
+  await project.activate("budget");
+  await writeFile(project.file, "region: " + "a".repeat(17000));
+
+  // Act
+  await project.edit("region: west", "Verifier intent: Rename the region.");
+  await until(() => project.reports.some((report) => report.includes(configurationCheck.id)), project.widgets);
+
+  // Assert
+  assert.match(
+    project.reports.join("\n"),
+    /BLOCKED marlens-rules:configuration-intent-alignment[\s\S]*Incomplete configuration comparison/,
+  );
+  assert.equal(await project.calls(), "");
+});
+
+test("when Budget checks an edit, sends every eligible low-cost review to a non-reasoning tiny model", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [
+      { id: "publisher:medium", cost: "medium" },
+      { id: "publisher:unlabeled" },
+      { id: "publisher:quick", cost: "low" },
+      { id: "publisher:second", cost: "low" },
+    ],
+  });
+  await project.activate("budget");
+
+  // Act
+  await project.edit("Budget answer");
+  await until(() => project.reports.some((report) => report.includes("publisher:second")), project.widgets);
+  await project.waitForReviewToClear();
+
+  // Assert
+  assert.deepEqual((await project.calls()).trim().split("\n"), [
+    "fixture/tiny:off Explain the value for publisher:quick.",
+    "fixture/tiny:off Explain the value for publisher:second.",
+  ]);
+});
+
+test("when Balanced checks an edit, sends low and medium rules to their own minimum roles", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [
+      { id: "publisher:quick", cost: "low" },
+      { id: "publisher:expensive", cost: "high" },
+      { id: "publisher:middle", cost: "medium" },
+      { id: "publisher:second-middle", cost: "medium", recommendedUse: "manual" },
+      { id: "publisher:unlabeled" },
+    ],
+  });
+  await project.activate("balanced");
+
+  // Act
+  await project.edit("Balanced answer");
+  await until(() => project.reports.some((report) => report.includes("publisher:second-middle")), project.widgets);
+  await project.waitForReviewToClear();
+
+  // Assert
+  assert.deepEqual((await project.calls()).trim().split("\n"), [
+    "fixture/tiny:off Explain the value for publisher:quick.",
+    "fixture/smol:low Explain the value for publisher:middle.",
+    "fixture/smol:low Explain the value for publisher:second-middle.",
+  ]);
+});
+
+test("when Quality checks an edit, routes applicable rules to their minimum roles and skips suppressed matches", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [
+      { id: "publisher:expensive", cost: "high" },
+      { id: "publisher:unlabeled" },
+      { id: "publisher:manual", recommendedUse: "manual" },
+      { id: "publisher:quick", cost: "low" },
+      { id: "publisher:middle", cost: "medium" },
+      { id: "publisher:required", pathTriggers: undefined },
+      { id: "publisher:suppressed", cost: "low" },
+    ],
+  });
+  await writeFile(
+    join(project.cwd, ".omp-verifier.json"),
+    JSON.stringify({
+      requirements: [{ id: "publisher:required", path: "answer.txt" }],
+      suppressions: [{ id: "publisher:suppressed", path: "answer.txt", reason: "Project policy excludes this check." }],
+    }),
+  );
+  await project.activate("quality");
+
+  // Act
+  await project.edit("Quality answer");
+  await until(() => project.reports.some((report) => report.includes("publisher:required")), project.widgets);
+  await project.waitForReviewToClear();
+
+  // Assert
+  assert.deepEqual((await project.calls()).trim().split("\n"), [
+    "fixture/advisor:low Explain the value for publisher:expensive.",
+    "fixture/advisor:low Explain the value for publisher:unlabeled.",
+    "fixture/advisor:low Explain the value for publisher:manual.",
+    "fixture/tiny:off Explain the value for publisher:quick.",
+    "fixture/smol:low Explain the value for publisher:middle.",
+    "fixture/advisor:low Explain the value for publisher:required.",
+  ]);
+});
+
+test("when an unrelated provider is missing, Balanced still sends the matching installed review", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [{ id: "publisher:quick", cost: "low" }],
+  });
+  await writeFile(
+    join(project.cwd, ".omp-verifier.json"),
+    JSON.stringify({ requirements: [{ id: "publisher:missing", path: "answer.txt" }] }),
+  );
+  await project.activate("balanced");
+
+  // Act
+  await project.edit("Captured answer");
+  await until(() => project.reports.some((report) => report.includes("publisher:quick")), project.widgets);
+
+  // Assert
+  assert.equal(await project.calls(), "fixture/tiny:off Explain the value for publisher:quick.\n");
+});
+
+test("when one Quality review worker fails, reports the blocker and continues to the later rule", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [
+      { id: "publisher:rejected", cost: "low" },
+      { id: "publisher:later", cost: "low" },
+    ],
+    respondToPrompt: ({ id, gold }) =>
+      gold === "Explain the value for publisher:rejected."
+        ? { type: "response", id, command: "prompt", success: false }
+        : undefined,
+  });
+  await project.activate("quality");
+
+  // Act
+  await project.edit("Captured answer");
+  await until(() => project.reports.some((report) => report.includes("publisher:later")), project.widgets);
+
+  // Assert
+  assert.match(project.reports[0], /^BLOCKED[\s\S]*publisher:rejected[\s\S]*OMP did not settle/);
+  assert.match(project.reports[1], /^FAIL[\s\S]*publisher:later[\s\S]*Captured answer/);
+});
+
+test("when Balanced has no smol model, identifies the missing role without sending the medium review", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [{ id: "publisher:middle", cost: "medium" }],
+    models: {},
+  });
+  await project.activate("balanced");
+
+  // Act
+  await project.edit("Captured answer");
+  const report = await until(() => project.reports.at(-1), project.widgets);
+
+  // Assert
+  assert.match(report, /^BLOCKED[\s\S]*publisher:middle[\s\S]*No model is configured for OMP role @smol/);
+  assert.equal(await project.calls(), "");
+});
+
+test("when project suppression configuration is malformed, reports the blocker without sending a matching review", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [{ id: "publisher:quick", cost: "low" }],
+  });
+  await writeFile(join(project.cwd, ".omp-verifier.json"), "{");
+  await project.activate("budget");
+
+  // Act
+  await project.edit("Captured answer");
+  const report = await until(() => project.reports.at(-1), project.widgets);
+  await project.waitForReviewToClear();
+
+  // Assert
+  assert.match(report, /^BLOCKED[\s\S]*Invalid verification suppression configuration/);
+  assert.equal(await project.calls(), "");
+});
+
+test("when a second edit arrives during model review, cancels the older worker and publishes only current feedback", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [{ id: "publisher:quick", cost: "low" }],
+    respondToPrompt: ({ quote }) => (quote === "Old answer" ? null : undefined),
+  });
+  await project.activate("balanced");
+  await project.edit("Old answer");
+  await until(() => project.calls(), project.widgets);
+
+  // Act
+  await project.edit("New answer");
+  const report = await until(
+    () => project.reports.at(-1)?.startsWith("FAIL") && project.reports.at(-1),
+    project.widgets,
+  );
+
+  // Assert
+  assert.match(report, /New answer/);
+  assert.doesNotMatch(project.reports.join("\n"), /Old answer/);
+  assert.deepEqual((await project.calls()).trim().split("\n"), [
+    "fixture/tiny:off Explain the value for publisher:quick.",
+    "cancelled",
+    "fixture/tiny:off Explain the value for publisher:quick.",
+  ]);
+});
+
+test("when a profile has the former submission history, automatic review still sends eligible evidence", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [{ id: "publisher:quick", cost: "low" }],
+  });
+  await project.activate("balanced");
+  const history = join(project.agentDir, "verifier", "automatic-review");
+  await mkdir(history, { recursive: true });
+  await writeFile(join(history, "submissions.json"), JSON.stringify(Array(10).fill(Date.now())));
+
+  // Act
+  await project.edit("Eligible answer");
+  const report = await until(() => project.reports.at(-1), project.widgets);
+
+  // Assert
+  assert.match(report, /FAIL[\s\S]*Eligible answer/);
+  assert.equal(await project.calls(), "fixture/tiny:off Explain the value for publisher:quick.\n");
+});
+
+test("when OMP rejects the review prompt before invoking the model, reports BLOCKED without waiting for a result event", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [{ id: "publisher:quick", cost: "low" }],
+    respondToPrompt: ({ id }) => ({ type: "response", id, command: "prompt", success: false }),
+  });
+  await project.activate("balanced");
+
+  // Act
+  await project.edit("Captured answer");
+  const report = await until(
+    () => project.reports.at(-1)?.startsWith("BLOCKED") && project.reports.at(-1),
+    project.widgets,
+  );
+
+  // Assert
+  assert.match(report, /Automatic model review did not complete/);
+  assert.match(report, /OMP did not settle the automatic review prompt/);
+});
+
+test("when a held worker handshake completes without changes, sends the current evidence and shows its finding", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [{ id: "publisher:quick", cost: "low" }],
+  });
+  await project.activate("balanced");
+  await project.holdHandshake();
+  await project.edit("Captured answer");
+  await project.waitForHandshake();
+
+  // Act
+  await project.releaseHandshake();
+  const report = await until(
+    () => project.reports.at(-1)?.startsWith("FAIL") && project.reports.at(-1),
+    project.widgets,
+  );
+
+  // Assert
+  assert.equal(await project.calls(), "fixture/tiny:off Explain the value for publisher:quick.\n");
+  assert.match(report, /publisher:quick[\s\S]*Captured answer/);
+});
+
+test("when source changes during worker startup, does not send the captured evidence", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [{ id: "publisher:quick", cost: "low" }],
+  });
+  await project.activate("balanced");
+  await project.holdHandshake();
+  await project.edit("Captured answer");
+  await project.waitForHandshake();
+
+  // Act
+  await writeFile(project.file, "An external edit\n");
+  await project.releaseHandshake();
+  await project.waitForHandshakeCompletion();
+  await project.waitForReviewToClear();
+
+  // Assert
+  assert.doesNotMatch(await project.calls(), /^fixture\//m);
+});
+
+test("when HEAD changes during worker startup, does not send the captured evidence", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [{ id: "publisher:quick", cost: "low" }],
+  });
+  await project.activate("balanced");
+  await project.holdHandshake();
+  await project.edit("Captured answer");
+  await project.waitForHandshake();
+
+  // Act
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.com",
+      "commit",
+      "--allow-empty",
+      "-qm",
+      "Advance HEAD",
+    ],
+    { cwd: project.cwd },
+  );
+  await project.releaseHandshake();
+  await project.waitForHandshakeCompletion();
+  await project.waitForReviewToClear();
+
+  // Assert
+  assert.equal(await project.calls(), "");
+});
+
+test("when Automatic switches to Manual during worker startup, keeps prior local feedback without sending source", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [
+      { id: "publisher:file-check", cost: "low", entry: "./file-check.mjs" },
+      { id: "publisher:quick", cost: "low" },
+    ],
+    fileFinding: { status: "FAIL", summary: "Explain the value locally." },
+  });
+  await project.activate("balanced");
+  await project.holdHandshake();
+  await project.edit("Captured answer");
+  await project.waitForHandshake();
+
+  // Act
+  await verifierModeCommand(["manual"], project.agentDir);
+  await project.releaseHandshake();
+  await project.waitForHandshakeCompletion();
+  await project.waitForReviewToClear();
+  const report = await until(
+    () => project.reports.at(-1)?.startsWith("FAIL") && project.reports.at(-1),
+    project.widgets,
+  );
+
+  // Assert
+  assert.match(report, /publisher:file-check[\s\S]*Explain the value locally/);
+  assert.equal(project.reports.length, 1);
+  assert.equal(await project.calls(), "");
+});
+
+test("when the tier changes during worker startup, does not send evidence for the old tier", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [{ id: "publisher:middle", cost: "medium" }],
+  });
+  await project.activate("balanced");
+  await project.holdHandshake();
+  await project.edit("Captured answer");
+  await project.waitForHandshake();
+
+  // Act
+  await verifierTierCommand(["budget"], project.agentDir);
+  await project.releaseHandshake();
+  await project.waitForHandshakeCompletion();
+  await project.waitForReviewToClear();
+
+  // Assert
+  assert.equal(await project.calls(), "");
+});
+
+test("when the tier changes before an assessment returns, does not publish its old-tier finding", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [{ id: "publisher:middle", cost: "medium" }],
+  });
+  await project.activate("balanced");
+  await project.holdResult();
+  await project.edit("Captured answer");
+  await until(() => project.calls(), project.widgets);
+
+  // Act
+  await verifierTierCommand(["budget"], project.agentDir);
+  await project.releaseResult();
+  await project.waitForReviewToClear();
+
+  // Assert
+  assert.deepEqual(project.reports, []);
+});

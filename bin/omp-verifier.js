@@ -6,7 +6,7 @@ import { registerFindingsReportCommands } from "#root/bin/findings-report-comman
 import { registerLifecycleCommands } from "#root/bin/lifecycle-commands.js";
 import { registerSemanticCommands } from "#root/bin/semantic-commands.js";
 import { registerVerificationCommands } from "#root/bin/verification-commands.js";
-import { InvalidSemanticRequestFilename } from "#root/omp-plugin/semantic-evaluations.js";
+import { InvalidSemanticRequestFilename, isOwnedReviewSuccessor } from "#root/omp-plugin/semantic-evaluations.js";
 
 const program = new Command()
   .name("omp-verifier")
@@ -20,17 +20,26 @@ registerLifecycleCommands(program);
 registerFindingsReportCommands(program);
 
 // The fresh session owns an existing review, not another coordinator run.
-program.hook("preAction", (_program, command) => {
-  const boundRequest = process.env.OMP_VERIFIER_ONE_SHOT_REQUEST || process.env.OMP_VERIFIER_FRESH_REVIEWER;
+program.hook("preAction", async (_program, command) => {
+  const boundRequest = process.env.OMP_VERIFIER_ONE_SHOT_REQUEST;
   if (!boundRequest) return;
 
   const options = command.opts();
-  if (!["review", "evaluate", "diagnostics"].includes(command.name())
-    || resolve(command.args[0] ?? "") !== boundRequest
-    || options.continue || options.request || options.maxContextPaths !== undefined
-    || options.context?.length || options.callerContext?.length || options.externalContext?.length
-    || options.removeContext?.length) {
-    throw new Error("Fresh reviewer may only inspect or evaluate its handed-off request; return to the owning session for renewal");
+  const requestPath = resolve(command.args[0] ?? "");
+  if (
+    !["review", "evaluate", "diagnostics"].includes(command.name()) ||
+    options.continue ||
+    options.request ||
+    options.maxContextPaths !== undefined ||
+    (options.context?.length && !process.env.OMP_VERIFIER_ASSESSMENT_OWNER) ||
+    options.callerContext?.length ||
+    options.externalContext?.length ||
+    (requestPath !== boundRequest &&
+      !(await isOwnedReviewSuccessor({ cwd: process.cwd(), requestPath, initialPath: boundRequest })))
+  ) {
+    throw new Error(
+      "Fresh reviewer may only inspect or evaluate its handed-off request; return to the owning session for renewal",
+    );
   }
 });
 
@@ -42,7 +51,9 @@ try {
   } else {
     process.stderr.write(`${error.message}\n`);
     if (error instanceof InvalidSemanticRequestFilename) {
-      process.stderr.write("Retry the last page footer's exact Next command, or copy the complete request path from the coordinator's response.\n");
+      process.stderr.write(
+        "Retry the last page footer's exact Next command, or copy the complete request path from the coordinator's response.\n",
+      );
     }
     process.exitCode = 2;
   }

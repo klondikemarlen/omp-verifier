@@ -1,4 +1,4 @@
-import { readFile, readdir, realpath, stat } from "node:fs/promises";
+import { lstat, readFile, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +9,7 @@ const MAX_TIMEOUT_MS = 120_000;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_FIELD_LENGTH = 4_000;
 const CHECK_ID = /^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$/;
+const REPOSITORY_SCOPES = new Set(["file", "files", "repository", "diff"]);
 const packageRoot = dirname(fileURLToPath(new URL("../package.json", import.meta.url)));
 const SUPPRESSION_FILE = ".omp-verifier.json";
 
@@ -26,14 +27,23 @@ function blocked(id, summary, evidence) {
 
 function validString(value, name, required = true) {
   if (typeof value !== "string" || (required && !value.trim()) || value.length > MAX_FIELD_LENGTH) {
-    throw new Error(`${name} must be a ${required ? "non-empty " : ""}string no longer than ${MAX_FIELD_LENGTH} characters`);
+    throw new Error(
+      `${name} must be a ${required ? "non-empty " : ""}string no longer than ${MAX_FIELD_LENGTH} characters`,
+    );
   }
   return value;
 }
 
 export function projectPath(value, name) {
   const path = validString(value, name).replaceAll("\\", "/").replace(/^\.\//, "");
-  if (!path || path === "." || isAbsolute(path) || path.startsWith("//") || /^[a-zA-Z]:/.test(path) || path.split("/").includes("..")) {
+  if (
+    !path ||
+    path === "." ||
+    isAbsolute(path) ||
+    path.startsWith("//") ||
+    /^[a-zA-Z]:/.test(path) ||
+    path.split("/").includes("..")
+  ) {
     throw new Error(`${name} must be a project-relative path without traversal`);
   }
   return path;
@@ -63,7 +73,11 @@ function validExpiry(value) {
   if (value === undefined) return undefined;
   const expiry = validString(value, "expires");
   const date = new Date(`${expiry}T00:00:00.000Z`);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(expiry) || Number.isNaN(date.valueOf()) || date.toISOString().slice(0, 10) !== expiry) {
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(expiry) ||
+    Number.isNaN(date.valueOf()) ||
+    date.toISOString().slice(0, 10) !== expiry
+  ) {
     throw new Error("expires must use a valid YYYY-MM-DD date");
   }
   if (expiry < new Date().toISOString().slice(0, 10)) throw new Error(`suppression expired on ${expiry}`);
@@ -71,7 +85,8 @@ function validExpiry(value) {
 }
 
 function manifestSuppression(entry, configDirectory) {
-  if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new Error("suppression entry must be an object");
+  if (!entry || typeof entry !== "object" || Array.isArray(entry))
+    throw new Error("suppression entry must be an object");
   const id = validString(entry.id, "suppression id");
   if (!CHECK_ID.test(id)) throw new Error("suppression id must use namespace:name lowercase identifiers");
   return {
@@ -84,7 +99,8 @@ function manifestSuppression(entry, configDirectory) {
 }
 
 function manifestRequirement(entry, configDirectory) {
-  if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new Error("requirement entry must be an object");
+  if (!entry || typeof entry !== "object" || Array.isArray(entry))
+    throw new Error("requirement entry must be an object");
   const id = validString(entry.id, "requirement id");
   if (!CHECK_ID.test(id)) throw new Error("requirement id must use namespace:name lowercase identifiers");
   return {
@@ -94,7 +110,7 @@ function manifestRequirement(entry, configDirectory) {
   };
 }
 
-async function discoverProjectPolicy(root, changedPaths) {
+async function discoverProjectPolicy(root, changedPaths, { collection }) {
   const directories = new Set([root]);
   for (const changedPath of changedPaths) {
     let directory = dirname(changedPath);
@@ -111,22 +127,46 @@ async function discoverProjectPolicy(root, changedPaths) {
     const configPath = join(directory, SUPPRESSION_FILE);
     let config;
     try {
+      if (collection && (!(await lstat(configPath)).isFile() || (await realpath(configPath)) !== configPath)) {
+        throw new Error("collection policy must be a regular file, without symbolic links");
+      }
+
       config = JSON.parse(await readFile(configPath, "utf8"));
     } catch (error) {
       if (error?.code === "ENOENT") continue;
-      blockedResults.push(blocked(suppressionResultId(configPath, root), "Invalid verification suppression configuration", error.message));
+      blockedResults.push(
+        blocked(suppressionResultId(configPath, root), "Invalid verification suppression configuration", error.message),
+      );
       continue;
     }
 
     if (!config || typeof config !== "object" || Array.isArray(config)) {
-      blockedResults.push(blocked(suppressionResultId(configPath, root), "Invalid verification suppression configuration", "configuration must be an object"));
+      blockedResults.push(
+        blocked(
+          suppressionResultId(configPath, root),
+          "Invalid verification suppression configuration",
+          "configuration must be an object",
+        ),
+      );
       continue;
     }
     if (config.suppressions !== undefined && !Array.isArray(config.suppressions)) {
-      blockedResults.push(blocked(suppressionResultId(configPath, root), "Invalid verification suppression configuration", "suppressions must be an array"));
+      blockedResults.push(
+        blocked(
+          suppressionResultId(configPath, root),
+          "Invalid verification suppression configuration",
+          "suppressions must be an array",
+        ),
+      );
     }
     if (config.requirements !== undefined && !Array.isArray(config.requirements)) {
-      blockedResults.push(blocked(suppressionResultId(configPath, root), "Invalid verification requirement configuration", "requirements must be an array"));
+      blockedResults.push(
+        blocked(
+          suppressionResultId(configPath, root),
+          "Invalid verification requirement configuration",
+          "requirements must be an array",
+        ),
+      );
     }
 
     for (const entry of Array.isArray(config.suppressions) ? config.suppressions : []) {
@@ -169,7 +209,7 @@ async function registeredPluginDirectories(packageDirectory) {
   if (typeof dependencies !== "object") return undefined;
   if (Array.isArray(dependencies)) return undefined;
 
-  return Object.keys(dependencies).map(name => join(packageDirectory, name));
+  return Object.keys(dependencies).map((name) => join(packageDirectory, name));
 }
 
 async function packageDirectories(packageDirectory) {
@@ -191,7 +231,9 @@ async function packageDirectories(packageDirectory) {
       const scopedDirectory = join(packageDirectory, entry.name);
       try {
         const scopedEntries = await readdir(scopedDirectory, { withFileTypes: true });
-        directories.push(...scopedEntries.filter(item => item.isDirectory()).map(item => join(scopedDirectory, item.name)));
+        directories.push(
+          ...scopedEntries.filter((item) => item.isDirectory()).map((item) => join(scopedDirectory, item.name)),
+        );
       } catch (error) {
         errors.push({ path: scopedDirectory, error });
       }
@@ -265,13 +307,21 @@ export async function availableTipApplicabilityPath(check) {
 }
 
 async function manifestCheck(packageName, packagePath, manifestPath, packageVersion, entry) {
-  if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new Error("verification entry must be an object");
+  if (!entry || typeof entry !== "object" || Array.isArray(entry))
+    throw new Error("verification entry must be an object");
 
   const id = validString(entry.id, "id");
   if (!CHECK_ID.test(id)) throw new Error("id must use namespace:name lowercase identifiers");
   const label = validString(entry.label, "label");
   const description = validString(entry.description, "description");
   const pathTriggers = verificationPathTriggers(entry);
+  const { repositoryScope } = entry;
+  if (repositoryScope !== undefined && !REPOSITORY_SCOPES.has(repositoryScope)) {
+    throw new Error('repositoryScope must be "file", "files", "repository", or "diff"');
+  }
+
+  const cost = ["low", "medium", "high"].includes(entry.cost) ? entry.cost : undefined;
+  const recommendedUse = ["routine", "manual"].includes(entry.recommendedUse) ? entry.recommendedUse : undefined;
 
   if (entry.mode === "agentic") {
     if (entry.entry !== undefined) throw new Error("agentic checks must not declare a deterministic entry");
@@ -287,7 +337,18 @@ async function manifestCheck(packageName, packagePath, manifestPath, packageVers
       contractReference: validString(entry.contract, "contract"),
     });
     return {
-      id, label, description, mode: "agentic", contract, packageName, packagePath, manifestPath, pathTriggers,
+      id,
+      label,
+      description,
+      cost,
+      recommendedUse,
+      mode: "agentic",
+      contract,
+      packageName,
+      packagePath,
+      manifestPath,
+      pathTriggers,
+      ...(repositoryScope !== undefined && { repositoryScope }),
       ...tipApplicabilityOptions(packagePath, entry),
     };
   }
@@ -308,7 +369,21 @@ async function manifestCheck(packageName, packagePath, manifestPath, packageVers
 
   const timeoutMs = verificationTimeout(entry.timeoutMs);
 
-  return { id, label, description, entryPath, packageName, packagePath, manifestPath, pathTriggers, timeoutMs, executionScope };
+  return {
+    id,
+    label,
+    description,
+    cost,
+    recommendedUse,
+    entryPath,
+    packageName,
+    packagePath,
+    manifestPath,
+    pathTriggers,
+    timeoutMs,
+    executionScope,
+    ...(repositoryScope !== undefined && { repositoryScope }),
+  };
 }
 
 export async function discoverVerificationChecks({ packageDirectory = defaultPackageDirectory() } = {}) {
@@ -364,16 +439,20 @@ export async function discoverVerificationChecks({ packageDirectory = defaultPac
       }
 
       if (duplicateIds.has(check.id)) {
-        blockedResults.push(blocked(check.id, "Duplicate plugin verification id", `${check.packageName} declares ${check.id} again`));
+        blockedResults.push(
+          blocked(check.id, "Duplicate plugin verification id", `${check.packageName} declares ${check.id} again`),
+        );
         continue;
       }
       if (seen.has(check.id)) {
         const original = seen.get(check.id);
         const duplicateEvidence = `${original.packageName} and ${check.packageName} declare ${check.id}`;
-        const index = checks.findIndex(candidate => candidate.id === check.id);
+        const index = checks.findIndex((candidate) => candidate.id === check.id);
         if (index !== -1) {
           checks.splice(index, 1);
-          blockedResults.push(blocked(check.id, "Duplicate plugin verification id", `${original.packageName} declared ${check.id}`));
+          blockedResults.push(
+            blocked(check.id, "Duplicate plugin verification id", `${original.packageName} declared ${check.id}`),
+          );
         }
         blockedResults.push(blocked(check.id, "Duplicate plugin verification id", duplicateEvidence));
         seen.delete(check.id);
@@ -393,23 +472,29 @@ export async function discoverAutomaticVerification({
   repositoryRoot,
   changedPaths,
   packageDirectory = defaultPackageDirectory(),
-  workLevel = "normal",
   isDelivery = false,
+  includePathlessFileChecks = false,
+  bundledChecks = [],
+  rule,
   reviewScope,
   viewedPaths,
+  collection = false,
 }) {
   packageDirectory = resolve(packageDirectory);
   let paths;
   let exactViewedPaths;
   try {
-    if (!["normal", "quick-tweak", "rearchitecture"].includes(workLevel)) throw new Error("Unknown request work level");
     if (reviewScope !== undefined && reviewScope !== "commit" && reviewScope !== "final") {
       throw new Error("Unknown delivery review scope");
     }
-    const normalizedPaths = changedPaths.map(path => projectPath(path, "changed path"));
-    paths = [...new Set(normalizedPaths)];
-    if (reviewScope === "commit" && workLevel === "normal" && viewedPaths?.size
-      && normalizedPaths.every((path, index) => path === changedPaths[index])) {
+    // The tracked inventory already supplies unique, validated literal checkout paths.
+    const normalizedPaths = collection ? changedPaths : changedPaths.map((path) => projectPath(path, "changed path"));
+    paths = collection ? normalizedPaths : [...new Set(normalizedPaths)];
+    if (
+      reviewScope === "commit" &&
+      viewedPaths?.size &&
+      normalizedPaths.every((path, index) => path === changedPaths[index])
+    ) {
       // A rewritten path could collide with a different exact GitHub path.
       exactViewedPaths = viewedPaths;
     }
@@ -422,22 +507,55 @@ export async function discoverAutomaticVerification({
   }
 
   const { checks, blockedResults } = await discoverVerificationChecks({ packageDirectory });
-  const { suppressions, requirements, blockedResults: policyBlocks } = await discoverProjectPolicy(repositoryRoot, paths);
+  // An extension loaded directly by OMP need not be in the installed provider registry.
+  for (const bundled of bundledChecks) {
+    if (blockedResults.some(({ id }) => id === bundled.id)) continue;
+    const index = checks.findIndex(({ id }) => id === bundled.id);
+    if (index === -1) checks.push(bundled);
+    else checks[index] = bundled;
+  }
+  const {
+    suppressions,
+    requirements,
+    blockedResults: policyBlocks,
+  } = await discoverProjectPolicy(repositoryRoot, paths, { collection });
+  let selectionChecks = checks;
+  if (includePathlessFileChecks && !collection) {
+    selectionChecks = checks.map((check) => {
+      if (!check.pathTriggers && (check.executionScope === "changed-files" || check.id === rule)) {
+        return { ...check, pathTriggers: ["**/*"] };
+      }
+      return check;
+    });
+  }
   const plan = planAutomaticVerification({
-    checks,
+    checks: selectionChecks,
     changedPaths: paths,
     repositoryRoot,
     requirements,
     suppressions,
     blockedResults,
-    workLevel,
     isDelivery,
     reviewScope,
     viewedPaths: exactViewedPaths,
+    collection,
   });
+  const applies = ({ id }) => !rule || id === rule;
+  const results = [...blockedResults.filter(applies), ...policyBlocks, ...plan.results.filter(applies)];
+  if (rule && !checks.some(applies) && !results.some(applies)) {
+    results.push(blocked(rule, "Verification check is not installed"));
+  }
+  if ((includePathlessFileChecks || collection) && !checks.length && !results.length) {
+    results.push(blocked("verifier", "No verification checks are installed"));
+  }
   return {
-    results: [...blockedResults, ...policyBlocks, ...plan.results],
-    selections: plan.selections,
+    results,
+    invalidPolicy: policyBlocks.length > 0,
+    selections: rule ? plan.selections.filter(({ check }) => applies(check)) : plan.selections,
     packageDirectory,
+    ...(collection && {
+      collectionChecks: checks.filter(applies),
+      suppressedCheckIds: plan.suppressedCheckIds,
+    }),
   };
 }

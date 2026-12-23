@@ -28,7 +28,8 @@ async function fixture({
   const provider = join(packageDirectory, "publisher");
   await mkdir(join(cwd, "src"), { recursive: true });
   await mkdir(provider, { recursive: true });
-  const git = (...args) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const git = (...args) =>
+    execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   await writeFile(join(cwd, "src/live.js"), `export const live = 0;\n${unchangedLiveSource}`);
   await writeFile(join(cwd, "src/restored.js"), `${SIBLING_SOURCE}\n${optionalSourcePadding}`);
   await writeFile(join(cwd, "src/removed.js"), "export const removed = true;\n");
@@ -47,39 +48,69 @@ async function fixture({
   await rm(join(cwd, "src/removed.js"));
   git("add", ".");
   git("-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "commit", "-qm", "delivery");
-  const manifest = { name: "publisher", version: "1.0.0", omp: { extensions: ["./index.js"], verifications: [{
-    id: ID, label: "Live Exports", description: "Validate live export values.", mode: "agentic", contract: "./contract.json", pathTriggers: ["src/*.js"],
-  }] } };
+  const manifest = {
+    name: "publisher",
+    version: "1.0.0",
+    omp: {
+      extensions: ["./index.js"],
+      verifications: [
+        {
+          id: ID,
+          label: "Live Exports",
+          description: "Validate live export values.",
+          mode: "agentic",
+          contract: "./contract.json",
+          pathTriggers: ["src/*.js"],
+        },
+      ],
+    },
+  };
   await writeFile(join(provider, "package.json"), JSON.stringify(manifest));
   await writeFile(join(provider, "standard.md"), "Live exports equal one. Deleted source may remain deleted.\n");
-  await writeFile(join(provider, "contract.json"), JSON.stringify({
-    version: 1,
-    standardId: ID,
-    source: "./standard.md",
-    gold: "Live exports equal one.",
-    requiredContext,
-    rubric: [{
-      id: "value",
-      question: "Do live exports equal one?",
-    }],
-  }));
-  const prepare = async (changedPaths = [], options = {}) => (await runAutomaticVerificationForPaths({ cwd, packageDirectory, baseRef, changedPaths, ...options })).find(result => result.id === ID);
+  await writeFile(
+    join(provider, "contract.json"),
+    JSON.stringify({
+      version: 1,
+      standardId: ID,
+      source: "./standard.md",
+      gold: "Live exports equal one.",
+      requiredContext,
+      rubric: [
+        {
+          id: "value",
+          question: "Do live exports equal one?",
+        },
+      ],
+    }),
+  );
+  const prepare = async (changedPaths = [], options = {}) =>
+    (await runAutomaticVerificationForPaths({ cwd, packageDirectory, baseRef, changedPaths, ...options })).find(
+      (result) => result.id === ID,
+    );
   return { root, cwd, packageDirectory, provider, manifest, prepare, git };
 }
 
 function assessment(requestId) {
-  return { requestId, status: "PASS", summary: "The live value equals one.", rationale: "The current source exports one; the other delivery path is an allowed deletion.", citations: [{ path: "src/live.js", line: 1, quote: SOURCE.trim() }] };
+  return {
+    requestId,
+    status: "PASS",
+    summary: "The live value equals one.",
+    rationale: "The current source exports one; the other delivery path is an allowed deletion.",
+    citations: [{ path: "src/live.js", line: 1, quote: SOURCE.trim() }],
+  };
 }
 
-test("when a delivery base is supplied, unchanged candidates available to no-base review are excluded", async t => {
+test("when a delivery base is supplied, unchanged candidates available to no-base review are excluded", async (t) => {
   // Arrange
   const f = await fixture({
     optionalSourcePadding: `// ${"optional project source ".repeat(4)}\n`.repeat(140),
   });
-  t.after(() => rm(f.root, {
-    recursive: true,
-    force: true,
-  }));
+  t.after(() =>
+    rm(f.root, {
+      recursive: true,
+      force: true,
+    }),
+  );
 
   const withoutBase = await f.prepare(["src/live.js", "src/removed.js"], {
     baseRef: undefined,
@@ -100,19 +131,21 @@ test("when a delivery base is supplied, unchanged candidates available to no-bas
   assert.deepEqual(context.sourceInventory.files, ["src/live.js", "src/removed.js"]);
   assert.deepEqual(context.siblingInventory, []);
   assert.deepEqual(withoutBase.reviewRequest.scope.changedPaths, scope.changedPaths);
-  assert.ok(withoutBase.reviewRequest.context.callers.some(record => record.path === "caller.js"));
-  assert.ok(withoutBase.reviewRequest.context.siblings.some(record => record.path === "src/restored.js"));
+  assert.ok(withoutBase.reviewRequest.context.callers.some((record) => record.path === "caller.js"));
+  assert.ok(withoutBase.reviewRequest.context.siblings.some((record) => record.path === "src/restored.js"));
   assert.ok(pageView.count < eagerView.count);
   assert.ok(pageView.totalBytes < eagerView.totalBytes);
 });
 
-test("when explicit context is named, continuation admits it without capturing other unchanged source", async t => {
+test("when explicit context is named, continuation admits it without capturing other unchanged source", async (t) => {
   // Arrange
   const f = await fixture();
-  t.after(() => rm(f.root, {
-    recursive: true,
-    force: true,
-  }));
+  t.after(() =>
+    rm(f.root, {
+      recursive: true,
+      force: true,
+    }),
+  );
   const automatic = await f.prepare();
   const { path, requestId, scope } = automatic.reviewRequest;
 
@@ -133,11 +166,13 @@ test("when explicit context is named, continuation admits it without capturing o
   const batch = continued.reviewRequest;
 
   const draft = assessment(batch.requestId);
-  draft.citations.push(...batch.context.targetedContext.map(record => ({
-    path: record.path,
-    line: 1,
-    quote: record.content,
-  })));
+  draft.citations.push(
+    ...batch.context.targetedContext.map((record) => ({
+      path: record.path,
+      line: 1,
+      quote: record.content,
+    })),
+  );
   const checkpoint = await completeSemanticEvaluation({
     cwd: f.cwd,
     requestPath: batch.path,
@@ -160,29 +195,39 @@ test("when explicit context is named, continuation admits it without capturing o
 
   // Assert
   assert.deepEqual(resumed.reviewRequest.context.sourceInventory.files, ["src/live.js", "src/removed.js"]);
-  assert.deepEqual(batch.context.sourceInventory.files, ["caller.js", "src/live.js", "src/removed.js", "src/restored.js"]);
+  assert.deepEqual(batch.context.sourceInventory.files, [
+    "caller.js",
+    "src/live.js",
+    "src/removed.js",
+    "src/restored.js",
+  ]);
   assert.equal(resumed.reviewRequest.requestId, requestId);
   assert.notEqual(batch.requestId, requestId);
   assert.deepEqual(batch.scope.changedPaths, scope.changedPaths);
   assert.deepEqual(batch.scope.automatic.delivery, scope.automatic.delivery);
   assert.equal(batch.continuation.batchIndex, 0);
-  assert.deepEqual(batch.context.targetedContext.map(record => [record.path, record.source, record.content]), [
-    ["src/restored.js", "targeted-context", SIBLING_SOURCE],
-    ["caller.js", "caller-context", CALLER_SOURCE],
-  ]);
+  assert.deepEqual(
+    batch.context.targetedContext.map((record) => [record.path, record.source, record.content]),
+    [
+      ["src/restored.js", "targeted-context", SIBLING_SOURCE],
+      ["caller.js", "caller-context", CALLER_SOURCE],
+    ],
+  );
   assert.equal(accepted.status, "PASS", accepted.evidence);
 });
 
 for (const requiredCategory of ["callers", "siblings"]) {
-  test(`when a contract requires ${requiredCategory}, the requirement does not trigger out-of-diff discovery`, async t => {
+  test(`when a contract requires ${requiredCategory}, the requirement does not trigger out-of-diff discovery`, async (t) => {
     // Arrange
     const f = await fixture({
       requiredContext: ["changed-code", requiredCategory],
     });
-    t.after(() => rm(f.root, {
-      recursive: true,
-      force: true,
-    }));
+    t.after(() =>
+      rm(f.root, {
+        recursive: true,
+        force: true,
+      }),
+    );
 
     // Act
     const automatic = await f.prepare();
@@ -190,22 +235,36 @@ for (const requiredCategory of ["callers", "siblings"]) {
     // Assert
     assert.equal(automatic.status, "PENDING", automatic.evidence);
     assert.deepEqual(automatic.reviewRequest.missingContext, []);
-    const { context: { callers, siblings, projectGuidance }, standard, path, requestId } = automatic.reviewRequest;
-    assert.ok(projectGuidance.some(record => record.path === "AGENTS.md"));
+    const {
+      context: { callers, siblings, projectGuidance },
+      standard,
+      path,
+      requestId,
+    } = automatic.reviewRequest;
+    assert.ok(projectGuidance.some((record) => record.path === "AGENTS.md"));
     assert.ok(standard.requiredContext.includes(requiredCategory));
     assert.equal(callers.status, "not-searched");
     assert.equal(siblings.status, "not-searched");
-    const accepted = await completeSemanticEvaluation({ cwd: f.cwd, requestPath: path, assessment: assessment(requestId) });
+    const accepted = await completeSemanticEvaluation({
+      cwd: f.cwd,
+      requestPath: path,
+      assessment: assessment(requestId),
+    });
     assert.equal(accepted.status, "PASS", accepted.evidence);
   });
 }
 
-test("when a caller is unchanged, base-backed review requires explicit selection before it can be cited", async t => {
+test("when a caller is unchanged, base-backed review requires explicit selection before it can be cited", async (t) => {
   // Arrange
   const unchangedLine = "export const stable = true;";
   const f = await fixture({
     requiredContext: ["changed-code", "callers"],
-    callerSource: ["// Local notes.", "// The removed endpoint stays retired.", CALLER_SOURCE, UNRELATED_CALLER_LINE].join("\n"),
+    callerSource: [
+      "// Local notes.",
+      "// The removed endpoint stays retired.",
+      CALLER_SOURCE,
+      UNRELATED_CALLER_LINE,
+    ].join("\n"),
     unchangedLiveSource: `${unchangedLine}\n`,
   });
   t.after(() => rm(f.root, { recursive: true, force: true }));
@@ -241,10 +300,13 @@ test("when a caller is unchanged, base-backed review requires explicit selection
   assert.equal(context.callers.status, "not-searched");
   assert.ok(!context.sourceInventory.files.includes("caller.js"));
   assert.deepEqual(scope.changedPaths, ["src/live.js", "src/removed.js"]);
-  assert.deepEqual(context.changedCode.map(({ path, state, content }) => [path, state, content]), [
-    ["src/live.js", "present", `${SOURCE}${unchangedLine}\n`],
-    ["src/removed.js", "deleted", "export const removed = true;\n"],
-  ]);
+  assert.deepEqual(
+    context.changedCode.map(({ path, state, content }) => [path, state, content]),
+    [
+      ["src/live.js", "present", `${SOURCE}${unchangedLine}\n`],
+      ["src/removed.js", "deleted", "export const removed = true;\n"],
+    ],
+  );
   assert.equal(rejected.status, "BLOCKED", rejected.evidence);
   assert.equal(rejected.evaluation.requestId, requestId);
   assert.notEqual(reviewed.requestId, requestId);
@@ -258,7 +320,7 @@ test("when a caller is unchanged, base-backed review requires explicit selection
   assert.equal(renewed.reviewRequest.context.targetedContext[0].content, CALLER_SOURCE);
 });
 
-test("when a sibling caller changed, it is citable but unchanged neighbors are excluded", async t => {
+test("when a sibling caller changed, it is citable but unchanged neighbors are excluded", async (t) => {
   // Arrange
   const neighborMatch = 'import { live } from "./live.js";';
   const f = await fixture({
@@ -269,7 +331,10 @@ test("when a sibling caller changed, it is citable but unchanged neighbors are e
     },
   });
   t.after(() => rm(f.root, { recursive: true, force: true }));
-  await writeFile(join(f.cwd, "src/zone.js"), `// Changed zone configuration.\n${neighborMatch}\n${UNRELATED_CALLER_LINE}\n`);
+  await writeFile(
+    join(f.cwd, "src/zone.js"),
+    `// Changed zone configuration.\n${neighborMatch}\n${UNRELATED_CALLER_LINE}\n`,
+  );
   f.git("add", "src/zone.js");
   f.git("-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "commit", "-qm", "change one caller");
 
@@ -293,7 +358,7 @@ test("when a sibling caller changed, it is citable but unchanged neighbors are e
   assert.equal(accepted.status, "PASS", accepted.evidence);
 });
 
-test("when a named caller has a long line, the explicit selection recovers it without a preliminary search", async t => {
+test("when a named caller has a long line, the explicit selection recovers it without a preliminary search", async (t) => {
   // Arrange
   const oversizedMatch = `// live ${"é".repeat(350)}`;
   const f = await fixture({
@@ -325,7 +390,7 @@ test("when a named caller has a long line, the explicit selection recovers it wi
   assert.equal(accepted.status, "PASS", accepted.evidence);
 });
 
-test("when review is manual, it retains full caller and sibling source without explicit recovery", async t => {
+test("when review is manual, it retains full caller and sibling source without explicit recovery", async (t) => {
   // Arrange
   const callerSource = `${CALLER_SOURCE}\n${UNRELATED_CALLER_LINE}\n`;
   const f = await fixture({
@@ -340,7 +405,8 @@ test("when review is manual, it retains full caller and sibling source without e
   const [manual] = await runInstalledVerificationChecks({
     cwd: f.cwd,
     packageDirectory: f.packageDirectory,
-    ids: [ID],
+    rule: ID,
+    tier: "quality",
   });
   assert.equal(manual.status, "PENDING", manual.evidence);
   const { context, missingContext, path, requestId } = manual.reviewRequest;
@@ -356,7 +422,7 @@ test("when review is manual, it retains full caller and sibling source without e
 
   // Assert
   assert.deepEqual(missingContext, []);
-  assert.equal(context.callers.find(record => record.path === "caller.js")?.content, callerSource);
+  assert.equal(context.callers.find((record) => record.path === "caller.js")?.content, callerSource);
   assert.equal(accepted.status, "PASS", accepted.evidence);
 });
 
@@ -369,9 +435,14 @@ test("when automatic candidates are obsolete, changed source excludes them but g
     // Assert
     assert.equal(result.status, "PENDING");
     assert.deepEqual(result.reviewRequest.scope.changedPaths, ["src/live.js", "src/removed.js"]);
-    assert.equal(result.reviewRequest.context.changedCode.find(record => record.path === "src/removed.js").state, "deleted");
-    assert.ok(result.reviewRequest.context.projectGuidance.some(record => record.path === "AGENTS.md"));
-  } finally { await rm(f.root, { recursive: true, force: true }); }
+    assert.equal(
+      result.reviewRequest.context.changedCode.find((record) => record.path === "src/removed.js").state,
+      "deleted",
+    );
+    assert.ok(result.reviewRequest.context.projectGuidance.some((record) => record.path === "AGENTS.md"));
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
 });
 
 for (const mutation of [
@@ -390,11 +461,17 @@ for (const mutation of [
       const original = await f.prepare(["src/live.js", "src/restored.js", "src/temporary.js"]);
       if (mutation === "restored source") f.git("checkout", "HEAD", "--", "src/restored.js");
       if (mutation === "temporary cleanup") await rm(join(f.cwd, "src/temporary.js"));
-      if (mutation === "provider update") await writeFile(join(f.provider, "package.json"), JSON.stringify({ ...f.manifest, version: "2.0.0" }));
+      if (mutation === "provider update")
+        await writeFile(join(f.provider, "package.json"), JSON.stringify({ ...f.manifest, version: "2.0.0" }));
       if (mutation === "changed source") await writeFile(join(f.cwd, "src/live.js"), "export const live = -1;\n");
-      if (mutation === "guidance change") await writeFile(join(f.cwd, "AGENTS.md"), "Live exports must now equal two.\n");
+      if (mutation === "guidance change")
+        await writeFile(join(f.cwd, "AGENTS.md"), "Live exports must now equal two.\n");
       // Act
-      const result = await completeSemanticEvaluation({ cwd: f.cwd, requestPath: original.reviewRequest.path, assessment: assessment(original.reviewRequest.requestId) });
+      const result = await completeSemanticEvaluation({
+        cwd: f.cwd,
+        requestPath: original.reviewRequest.path,
+        assessment: assessment(original.reviewRequest.requestId),
+      });
       // Assert
       assert.equal(result.status, "PENDING");
       assert.notEqual(result.reviewRequest.requestId, original.reviewRequest.requestId);
@@ -404,13 +481,23 @@ for (const mutation of [
       if (mutation !== "temporary cleanup") expected.push("src/temporary.js");
       assert.deepEqual(result.reviewRequest.scope.changedPaths, expected);
       if (mutation === "provider update") assert.equal(result.reviewRequest.standard.sourceDetails.version, "2.0.0");
-      if (mutation === "changed source") assert.equal(result.reviewRequest.context.changedCode.find(record => record.path === "src/live.js").content, "export const live = -1;\n");
-      if (mutation === "guidance change") assert.equal(result.reviewRequest.context.projectGuidance.find(record => record.path === "AGENTS.md").content, "Live exports must now equal two.\n");
-    } finally { await rm(f.root, { recursive: true, force: true }); }
+      if (mutation === "changed source")
+        assert.equal(
+          result.reviewRequest.context.changedCode.find((record) => record.path === "src/live.js").content,
+          "export const live = -1;\n",
+        );
+      if (mutation === "guidance change")
+        assert.equal(
+          result.reviewRequest.context.projectGuidance.find((record) => record.path === "AGENTS.md").content,
+          "Live exports must now equal two.\n",
+        );
+    } finally {
+      await rm(f.root, { recursive: true, force: true });
+    }
   });
 }
 
-test("when unselected source changes, base-backed review and continuation retain their evidence", async t => {
+test("when unselected source changes, base-backed review and continuation retain their evidence", async (t) => {
   // Arrange
   const f = await fixture({ requiredContext: ["changed-code", "callers", "siblings"] });
   t.after(() => rm(f.root, { recursive: true, force: true }));
@@ -428,7 +515,11 @@ test("when unselected source changes, base-backed review and continuation retain
   const checkpoint = await completeSemanticEvaluation({
     cwd: f.cwd,
     requestPath: batch.path,
-    assessment: { ...assessment(batch.requestId), batchIndex: 0, crossBatchNotes: "No material cross-batch relationships." },
+    assessment: {
+      ...assessment(batch.requestId),
+      batchIndex: 0,
+      crossBatchNotes: "No material cross-batch relationships.",
+    },
   });
 
   // Assert
@@ -439,7 +530,7 @@ test("when unselected source changes, base-backed review and continuation retain
   assert.equal(checkpoint.reviewRequest.continuation.phase, "aggregate");
 });
 
-test("when a changed file is a symlink, review does not admit its unchanged target as changed source", async t => {
+test("when a changed file is a symlink, review does not admit its unchanged target as changed source", async (t) => {
   // Arrange
   const f = await fixture();
   t.after(() => rm(f.root, { recursive: true, force: true }));
@@ -453,14 +544,14 @@ test("when a changed file is a symlink, review does not admit its unchanged targ
   // Assert
   assert.equal(prepared.status, "PENDING", prepared.evidence);
   const { context, missingContext } = prepared.reviewRequest;
-  assert.ok(missingContext.some(reason => reason.includes("src/linked.js")));
-  const linked = context.changedCode.find(record => record.path === "src/linked.js");
+  assert.ok(missingContext.some((reason) => reason.includes("src/linked.js")));
+  const linked = context.changedCode.find((record) => record.path === "src/linked.js");
   assert.equal(linked.state, "unavailable");
   assert.match(linked.reason, /cannot follow a symbolic file/);
   assert.ok(!JSON.stringify(context).includes(SIBLING_SOURCE));
 });
 
-test("when a committed rename removes the old directory, review preserves the old source from the merge base", async t => {
+test("when a committed rename removes the old directory, review preserves the old source from the merge base", async (t) => {
   // Arrange
   const f = await fixture();
   t.after(() => rm(f.root, { recursive: true, force: true }));
@@ -475,7 +566,7 @@ test("when a committed rename removes the old directory, review preserves the ol
   // Assert
   assert.equal(prepared.status, "PENDING", prepared.evidence);
   const { context, missingContext, scope } = prepared.reviewRequest;
-  const byPath = new Map(context.changedCode.map(record => [record.path, record]));
+  const byPath = new Map(context.changedCode.map((record) => [record.path, record]));
   assert.deepEqual(missingContext, []);
   assert.equal(byPath.get("src/restored.js").content, `${SIBLING_SOURCE}\n`);
   assert.equal(byPath.get("src/restored.js").reference, `${scope.automatic.delivery.mergeBaseCommit}:src/restored.js`);
@@ -486,7 +577,7 @@ test("when a committed rename removes the old directory, review preserves the ol
   assert.deepEqual(context.siblingInventory, []);
 });
 
-test("when a reference guide is declared, review captures binding ancestor instructions and defers the reference body", async t => {
+test("when a reference guide is declared, review captures binding ancestor instructions and defers the reference body", async (t) => {
   // Arrange
   const ancestorGuidance = "Keep the live export at one.";
   const guideSource = "# Reference examples\nExample: export one from live.js.\n";
@@ -518,14 +609,18 @@ test("when a reference guide is declared, review captures binding ancestor instr
   // Assert
   assert.equal(resumed.reviewRequest.requestId, requestId);
   assert.deepEqual(context.deferredGuidance.guides, [{ path: "README.md" }]);
-  assert.ok(context.projectGuidance.some(record => record.path === "src/AGENTS.md" && record.content === `${ancestorGuidance}\n`));
+  assert.ok(
+    context.projectGuidance.some(
+      (record) => record.path === "src/AGENTS.md" && record.content === `${ancestorGuidance}\n`,
+    ),
+  );
   assert.ok(!context.sourceInventory.files.includes("src/AGENTS.md"));
   assert.equal(rejected.status, "BLOCKED", rejected.evidence);
   assert.match(rejected.evidence, /README\.md:2 is not in the captured evidence/);
   assert.equal(accepted.status, "PASS", accepted.evidence);
 });
 
-test("when a required semantic provider is replaced by an unscoped executable, resume reports the blocker without executing it", async t => {
+test("when a required semantic provider is replaced by an unscoped executable, resume reports the blocker without executing it", async (t) => {
   // Arrange
   const f = await fixture({
     extraSourceFiles: {
@@ -543,7 +638,10 @@ test("when a required semantic provider is replaced by an unscoped executable, r
     entry: "./verify.mjs",
   };
   await writeFile(join(f.provider, "package.json"), JSON.stringify(f.manifest));
-  await writeFile(join(f.provider, "verify.mjs"), `import { writeFile } from "node:fs/promises";\nawait writeFile(${JSON.stringify(marker)}, "ran");\n`);
+  await writeFile(
+    join(f.provider, "verify.mjs"),
+    `import { writeFile } from "node:fs/promises";\nawait writeFile(${JSON.stringify(marker)}, "ran");\n`,
+  );
 
   // Act
   const result = await readSemanticEvaluation({ cwd: f.cwd, requestPath: prepared.reviewRequest.path, resume: true });
@@ -560,7 +658,11 @@ test("when completed automatic evidence changes, exact recovery cannot reuse its
   const f = await fixture();
   try {
     const original = await f.prepare(["src/live.js"]);
-    const accepted = await completeSemanticEvaluation({ cwd: f.cwd, requestPath: original.reviewRequest.path, assessment: assessment(original.reviewRequest.requestId) });
+    const accepted = await completeSemanticEvaluation({
+      cwd: f.cwd,
+      requestPath: original.reviewRequest.path,
+      assessment: assessment(original.reviewRequest.requestId),
+    });
     await writeFile(join(f.cwd, "src/live.js"), "export const live = -1;\n");
     // Act
     const result = await readSemanticEvaluation({ cwd: f.cwd, requestPath: original.reviewRequest.path });
@@ -569,8 +671,13 @@ test("when completed automatic evidence changes, exact recovery cannot reuse its
     assert.equal(accepted.evaluation.requestId, original.reviewRequest.requestId);
     assert.equal(result.status, "PENDING");
     assert.notEqual(result.reviewRequest.requestId, original.reviewRequest.requestId);
-    assert.equal(result.reviewRequest.context.changedCode.find(record => record.path === "src/live.js").content, "export const live = -1;\n");
-  } finally { await rm(f.root, { recursive: true, force: true }); }
+    assert.equal(
+      result.reviewRequest.context.changedCode.find((record) => record.path === "src/live.js").content,
+      "export const live = -1;\n",
+    );
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
 });
 
 test("when an automatic request is tampered with, reconciliation remains blocked", async () => {
@@ -585,7 +692,9 @@ test("when an automatic request is tampered with, reconciliation remains blocked
     assert.equal(result.status, "BLOCKED");
     assert.match(result.evidence, /tampered/);
     assert.equal(result.reviewRequest, undefined);
-  } finally { await rm(f.root, { recursive: true, force: true }); }
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
 });
 
 test("when the current delivery no longer selects a removed provider, its old result is superseded without approval", async () => {
@@ -599,7 +708,9 @@ test("when the current delivery no longer selects a removed provider, its old re
     // Assert
     assert.equal(result.status, "SUPERSEDED");
     assert.equal(result.reviewRequest, undefined);
-  } finally { await rm(f.root, { recursive: true, force: true }); }
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
 });
 
 test("when a current requirement loses its provider, recovery reports that prerequisite instead of the stale manifest", async () => {
@@ -607,7 +718,10 @@ test("when a current requirement loses its provider, recovery reports that prere
   const f = await fixture();
   try {
     const original = await f.prepare();
-    await writeFile(join(f.cwd, ".omp-verifier.json"), JSON.stringify({ requirements: [{ id: ID, path: "src/*.js" }] }));
+    await writeFile(
+      join(f.cwd, ".omp-verifier.json"),
+      JSON.stringify({ requirements: [{ id: ID, path: "src/*.js" }] }),
+    );
     await rm(f.provider, { recursive: true });
     // Act
     const result = await readSemanticEvaluation({ cwd: f.cwd, requestPath: original.reviewRequest.path });
@@ -615,7 +729,9 @@ test("when a current requirement loses its provider, recovery reports that prere
     assert.equal(result.status, "BLOCKED");
     assert.match(result.evidence, /required|Required/);
     assert.equal(result.reviewRequest, undefined);
-  } finally { await rm(f.root, { recursive: true, force: true }); }
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
 });
 
 test("when automatic verification has no delivery base, explicit candidates are not silently dropped", async () => {
@@ -627,6 +743,8 @@ test("when automatic verification has no delivery base, explicit candidates are 
     // Assert
     assert.deepEqual(result.reviewRequest.scope.changedPaths, ["src/restored.js", "src/temporary.js"]);
     assert.equal(result.reviewRequest.scope.automatic, undefined);
-    assert.ok(result.reviewRequest.missingContext.some(reason => reason.includes("src/temporary.js")));
-  } finally { await rm(f.root, { recursive: true, force: true }); }
+    assert.ok(result.reviewRequest.missingContext.some((reason) => reason.includes("src/temporary.js")));
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
 });

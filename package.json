@@ -1,7 +1,7 @@
 {
   "name": "omp-verifier",
-  "version": "1.54.1",
-  "description": "Run evidence-first verification from the command line or an OMP advisor.",
+  "version": "1.87.0",
+  "description": "Run declared checks on demand or opt into bounded automatic verification in OMP.",
   "type": "module",
   "license": "MIT",
   "homepage": "https://github.com/klondikemarlen/omp-verifier#readme",
@@ -9,7 +9,14 @@
     "url": "https://github.com/klondikemarlen/omp-verifier/issues"
   },
   "qna": false,
-  "keywords": ["omp", "oh-my-pi", "plugin", "advisor", "watchdog", "verification"],
+  "keywords": [
+    "omp",
+    "oh-my-pi",
+    "plugin",
+    "advisor",
+    "watchdog",
+    "verification"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/klondikemarlen/omp-verifier.git"
@@ -24,53 +31,97 @@
     "docs/",
     "LICENSE",
     "README.md",
-    "WATCHDOG.md",
     "bin/",
     "omp-plugin/"
   ],
   "bin": {
-    "omp-verifier": "./bin/omp-verifier.js"
+    "omp-verifier": "./bin/omp-verifier.js",
+    "verifier": "./bin/omp-verifier.js"
   },
   "omp": {
-    "extensions": ["./omp-plugin/index.js"],
-    "verifications": [{
-      "id": "verifier:project-lint",
-      "label": "Project Lint",
-      "description": "Discover and run existing project linters for JavaScript/TypeScript, Ruby, Go, Python, and Shell without provisioning tools.",
-      "entry": "./omp-plugin/project-lint-check.mjs",
-      "executionScope": "changed-files",
-      "timeoutMs": 120000,
-      "pathTriggers": [
-        "**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.vue",
-        "**/*.rb", "**/*.rake", "**/*.gemspec", "**/*.go", "**/*.py", "**/*.pyi", "**/*.sh", "**/*.bash", "**/*.ksh",
-        "**/package.json", "**/Gemfile", "**/Rakefile", "**/go.mod",
-        "**/eslint.config.*", "**/.eslintrc", "**/.eslintrc.*", "**/.oxlintrc.json", "**/.rubocop.yml", "**/.golangci.yml", "**/.golangci.yaml",
-        "**/ruff.toml", "**/.ruff.toml", "**/pyproject.toml", "**/.shellcheckrc", "**/.omp-verifier.json"
-      ]
-    }],
-    "lifecycle": {
-      "uninstall": "./omp-plugin/index.js"
-    }
+    "extensions": [
+      "./omp-plugin/index.js"
+    ],
+    "verifications": [
+      {
+        "id": "verifier:project-format",
+        "cost": "low",
+        "recommendedUse": "manual",
+        "label": "Project Formatting",
+        "description": "Check changed files with the project's own Prettier without writing files.",
+        "entry": "./omp-plugin/project-format-check.mjs",
+        "executionScope": "changed-files",
+        "timeoutMs": 60000
+      },
+      {
+        "id": "verifier:project-lint",
+        "cost": "low",
+        "label": "Project Lint",
+        "description": "Discover and run existing project linters for JavaScript/TypeScript, Ruby, Go, Python, and Shell without provisioning tools.",
+        "entry": "./omp-plugin/project-lint-check.mjs",
+        "executionScope": "changed-files",
+        "timeoutMs": 120000,
+        "pathTriggers": [
+          "**/*.js",
+          "**/*.jsx",
+          "**/*.mjs",
+          "**/*.cjs",
+          "**/*.ts",
+          "**/*.tsx",
+          "**/*.mts",
+          "**/*.cts",
+          "**/*.vue",
+          "**/*.rb",
+          "**/*.rake",
+          "**/*.gemspec",
+          "**/*.go",
+          "**/*.py",
+          "**/*.pyi",
+          "**/*.sh",
+          "**/*.bash",
+          "**/*.ksh",
+          "**/package.json",
+          "**/Gemfile",
+          "**/Rakefile",
+          "**/go.mod",
+          "**/eslint.config.*",
+          "**/.eslintrc",
+          "**/.eslintrc.*",
+          "**/.oxlintrc.json",
+          "**/.rubocop.yml",
+          "**/.golangci.yml",
+          "**/.golangci.yaml",
+          "**/ruff.toml",
+          "**/.ruff.toml",
+          "**/pyproject.toml",
+          "**/.shellcheckrc",
+          "**/.omp-verifier.json"
+        ]
+      }
+    ]
   },
   "pi": {
-    "extensions": ["./omp-plugin/index.js"],
-    "lifecycle": {
-      "uninstall": "./omp-plugin/index.js"
-    }
+    "extensions": [
+      "./omp-plugin/index.js"
+    ]
   },
   "scripts": {
     "check": "node --check bin/omp-verifier.js && node --check omp-plugin/index.js && node --check omp-plugin/reporters.js && node --check omp-plugin/verifications.js && node --check omp-plugin/project-lint-check.mjs && node --check test/verifier-plugin.test.js",
     "lint": "eslint . --max-warnings 0",
+    "format:check": "prettier --check --ignore-unknown",
     "test": "node --test test/*.test.js",
-    "release:check": "npm run lint && npm run check && npm test",
+    "pre-pr": "node scripts/pre-pr.mjs",
+    "release:check": "npm run pre-pr && npm run check && npm test",
     "reinstall": "node bin/reinstall.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "eslint": "10.13.0",
-    "globals": "17.13.0"
+    "globals": "17.13.0",
+    "prettier": "3.10.3"
   },
   "dependencies": {
-    "commander": "14.0.3"
+    "commander": "14.0.3",
+    "libsql": "0.5.29"
   }
 }

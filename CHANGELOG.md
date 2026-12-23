@@ -1,8 +1,253 @@
 # Changelog
 
-## 1.54.1 - 2026-12-08
+## 1.87.0 - 2026-12-23
 
-- The one-shot reviewer honors the operator's configured `retry.fallbackChains` on provider failure, including cross-provider and local chains, while still vetoing any model the host did not announce. Judge and spotlight auxiliary calls stay restricted to the active provider.
+- Open completed agent-run and automatic reports with Ctrl+O in OMP. See the results in your theme without rerunning checks or leaving the editor.
+
+## 1.86.0 - 2026-12-23
+
+- Lint selected files with ESLint in running Docker Compose services alongside direct root lint. File-scoped reports show the commands and inputs.
+
+## 1.85.1 - 2026-12-23
+
+- Inspect running reviewers and the latest recorded assessment with `timings --explain` without mistaking a completed check for a finished job.
+
+## 1.85.0 - 2026-12-23
+
+- Supply pinned public dependency ranges directly to `assess` with `--external-context`. The reviewer receives the renewed commit or final review without a manual request handoff.
+
+## 1.84.1 - 2026-12-23
+
+- Separate lint consumer and project selection tests and check that both automatic and manual runs report a clean file. No runtime changes.
+
+## 1.84.0 - 2026-12-22
+
+- Check tracked working files with `run --repo` or `run src/` in the CLI and OMP. Follow progress by rule, narrow with `--rule`, and repeat the command to reuse eligible work after interruption.
+
+## 1.83.3 - 2026-12-22
+
+- Clarify test reports across the remaining suites and check that a late pass cannot hide a newer failure. No runtime changes.
+
+## 1.83.2 - 2026-12-22
+
+- Clarify reviewer test reports by naming the condition and expected outcome for each case. No runtime changes.
+
+## 1.83.1 - 2026-12-22
+
+- Mark early passes as provisional and withdraw them in live progress if the final check invalidates them.
+
+## 1.83.0 - 2026-12-22
+
+- Run up to two independent on-demand model reviews together. Follow evidence delivery and individual results with `automatic --progress`; inspect the last coordinator operation with `diagnostics`.
+
+## 1.82.0 - 2026-12-22
+
+- Let commit, PR and single-file reviewers locate tracked paths and text with `review --find-support` and read the relevant pinned lines without adding finding targets.
+- Count only paths edited during the turn toward Automatic’s 256-path allowance, not unrelated drafts already in the checkout.
+
+## 1.81.2 - 2026-12-21
+
+- Follow `automatic --progress --model advisor` past selection. See the active rule, waiting count, elapsed time and each result before the next review starts.
+
+## 1.81.1 - 2026-12-21
+
+- Let automatic model reviews continue past one minute. Show elapsed minutes in the editor and offer one optional longer retry after a 10-minute timeout.
+
+## 1.81.0 - 2026-12-21
+
+- Run matching draft scripts at every tier with their declared timeouts, including longer and manual-recommended checks.
+- Approve one larger automatic check with `/verifier expand <code>` from its blocked report, without changing profile settings.
+
+## 1.80.6 - 2026-12-21
+
+- Switch between automatic and on-demand sample reports with Tab in `/verifier demo`. Text reports omit runtime generation IDs and digests; JSON retains them.
+
+## 1.80.5 - 2026-12-21
+
+- Color on-demand check results in OMP and interactive `run --reporter text` output. Piped text and JSON stay plain.
+
+## 1.80.4 - 2026-12-21
+
+- Distinguish failed, blocked and passed checks with OMP theme colors in automatic report previews and expanded evidence.
+
+## 1.80.3 - 2026-12-21
+
+- Refresh the feature inventory with the MSSRT 5.42.6 tier assignments and explain when automatic Configuration Intent reviews can run.
+
+## 1.80.2 - 2026-12-21
+
+- Compare configuration edits against the actual checkout, even when Git normalizes line endings or applies checkout filters.
+
+## 1.80.1 - 2026-12-21
+
+- Automatic Configuration Intent now compares the selected files before and after the turn. Start the prompt with `Verifier intent: …` to share just that line. Missing intent or incomplete comparisons block the review before a model call.
+
+## 1.80.0 - 2026-12-17
+
+- Choose checks by minimum model capability. Budget includes scripts and tiny-capable rules, Balanced adds small-model rules, and Quality adds the rest.
+- Automatic can send source and spend tokens at every tier. Existing profiles start in Manual at their saved tier. Use `verifier mode automatic --allow-project-tools` to resume after-edit checks. The separate model switch is removed.
+
+## 1.79.0 - 2026-12-17
+
+- Remove `run --worktree` from the CLI and OMP. Use `run` to check uncommitted changes or the latest commit when clean.
+
+## 1.78.0 - 2026-12-17
+
+- Use `run [target] --rule=provider:id` in the CLI and OMP. The separate `verify` command and positional rule IDs are removed. Run each named rule separately.
+- Supply the review scope directly. The retired host's `--request` handles, work levels and waivers are no longer accepted. Saved semantic review IDs and `closeout verify` are unchanged.
+
+## 1.77.0 - 2026-12-17
+
+- Use `tier quality` in Automatic mode to check every applicable rule after edits. Automatic model checks require separate consent for the selected tier. Changing tiers turns sharing off.
+
+## 1.76.0 - 2026-12-17
+
+- Share one tier across `run` and after-edit checks. Use `mode manual` or `mode automatic --allow-project-tools` to choose when checks run, `tier` to set the profile default, and `run --tier quality` for a one-time deeper review.
+
+## 1.75.0 - 2026-12-17
+
+- Use `verifier run` or `/verifier run` to check uncommitted changes first and the latest commit otherwise. Choose `latest`, a commit hash, or a file explicitly, and narrow the run with `--rule`.
+
+## 1.74.0 - 2026-12-17
+
+- Default on-demand verification to the latest commit without requiring a pull request. Use `--worktree` for drafts.
+- Remove the shared daily limit on automatic model submissions. Automatic model review still requires opt-in.
+
+## 1.73.3 - 2026-12-17
+
+- Recheck captured evidence after waiting for a shared automatic review slot so a concurrent edit cannot send outdated context.
+
+## 1.73.2 - 2026-12-17
+
+- Limit Automatic Balanced model reviews to 10 submissions per rolling 24 hours across the OMP profile. Deterministic checks and explicit reviews are unaffected.
+
+## 1.73.1 - 2026-12-16
+
+- Show automatic Verifier findings in the transcript. Use OMP tool-output expansion to see full evidence instead of a truncated editor widget.
+
+## 1.73.0 - 2026-12-16
+
+- Opt Automatic Balanced into one bounded, low-cost semantic review after edits. Existing profiles remain model-free until explicitly opted in; Quality remains on demand.
+
+## 1.72.5 - 2026-12-16
+
+- Report an explicit blocker when final review has no assessable checks, including in failure-only output.
+
+## 1.72.4 - 2026-12-16
+
+- Match on-demand terminal output to the automatic reporter: check rows, separate evidence, outcome totals, and elapsed time. JSON and semantic review pages are unchanged.
+
+## 1.72.3 - 2026-12-16
+
+- Show compact check rows, evidence previews, totals, and duration for automatic findings. Clean runs still stay quiet.
+
+## 1.72.2 - 2026-12-16
+
+- Show a setup blocker when a checkout configures Prettier but has not declared or installed it. Checkouts with no Prettier setup still stay quiet.
+
+## 1.72.1 - 2026-12-15
+
+- Honor the project's native Prettier configuration, including YAML and configured plugins, in read-only Budget formatting checks.
+
+## 1.72.0 - 2026-12-15
+
+- Lead Verifier status with what runs after edits and what runs on demand. Automatic Balanced adds bounded file checks to formatting and lint without model review. Existing Automatic profiles stay on Budget until explicitly changed.
+
+## 1.71.1 - 2026-12-15
+
+- Show Automatic's model-free Budget checks separately from the tier used for on-demand runs.
+
+## 1.71.0 - 2026-12-15
+
+- Share Automatic mode and the manual tier across open sessions. Existing checkout-only opt-ins stay on demand until you explicitly enable global Automatic with `--allow-project-tools`.
+
+## 1.70.1 - 2026-12-15
+
+- Explain why automatic checks are off here and distinguish pending profile changes from the settings currently in use.
+
+## 1.70.0 - 2026-12-15
+
+- Default manual verification to Balanced when no tier is saved. The tier menu now offers only Budget, Balanced, and Quality. Saved tiers and automatic checks are unchanged.
+
+## 1.69.0 - 2026-12-14
+
+- Use `/verifier run` to run checks in OMP. The standalone `omp-verifier verify` command is unchanged.
+
+## 1.68.0 - 2026-12-14
+
+- Run Balanced without naming a check. It selects bounded executable checks on changed paths; semantic review stays explicit.
+
+## 1.67.0 - 2026-12-14
+
+- Retire the background Verifier advisor. Automatic formatting and lint stay model-free; semantic review runs on demand. Use OMP's native plugin install and uninstall commands.
+
+## 1.66.0 - 2026-12-14
+
+- Use `mode automatic` to run formatting and lint after edits. Existing checkout selections carry over; the manual verification tier is unchanged.
+
+## 1.65.1 - 2026-12-14
+
+- Let the installed one-shot reviewer open and assess its owned successor. Other requests remain outside its session.
+
+## 1.65.0 - 2026-12-14
+
+- Continue one-shot semantic reviews across bounded supporting-evidence renewals. The same reviewer receives changed sections rather than rereading a fully delivered packet, and only the latest request can settle.
+
+## 1.64.0 - 2026-12-14
+
+- Add or remove individual Automatic Budget checkouts without changing the rest of the selection. Existing selections carry over.
+
+## 1.63.2 - 2026-12-14
+
+- Show what verification applies in this session and checkout. Keep healthy setup details out of the default report and complete maintenance commands by prefix.
+
+## 1.63.1 - 2026-12-14
+
+- Show the lint location and rule in Automatic Budget findings instead of clipping the report at the command preview.
+
+## 1.63.0 - 2026-12-14
+
+- Opt one checkout into Automatic Budget formatting and lint without starting a background Verifier advisor or a semantic reviewer.
+
+## 1.62.0 - 2026-12-14
+
+- Choose `command-only` mode for manual verification without a background Verifier advisor. Set the manual tier separately, then start a fresh OMP session.
+
+## 1.61.1 - 2026-12-14
+
+- Run `npm run pre-pr` in this repository for Budget formatting and lint feedback before submission. The release check and CI include the same step.
+
+## 1.61.0 - 2026-12-14
+
+- Budget checks changed files with the project's installed Prettier. Formatting and lint report independently; neither rewrites files.
+
+## 1.60.1 - 2026-12-11
+
+- Manual Budget lint now includes committed changes on a clean GitHub PR checkout without staging files.
+
+## 1.60.0 - 2026-12-11
+
+- Set the profile’s manual verification tier with `verifier tier` or `/verifier tier`, without invoking a model or running checks.
+
+## 1.59.0 - 2026-12-11
+
+- Providers can recommend manual selection for individual checks without changing routine verification for their other checks.
+
+## 1.58.0 - 2026-12-11
+
+- See actionable feedback from scoped executable checks while other checks are still running. Superseded source findings do not count as current advice.
+
+## 1.57.0 - 2026-12-11
+
+- Keep bare verification and routine advisory checks focused on inexpensive executable checks. Use `verify --tier quality` for deeper manual review; final PR review retains its full scope.
+
+## 1.56.0 - 2026-12-10
+
+- Use `timings --rules` to compare retained one-shot reviewer durations, outcomes, and observed token usage without running a check.
+
+## 1.55.0 - 2026-12-10
+
+- Choose `budget`, `balanced` or `quality` on manual CLI verification. Provider cost labels guide selection without enabling automatic review.
 
 ## 1.54.0 - 2026-12-08
 

@@ -6,6 +6,7 @@ import { privateDirectory } from "#root/bin/omp-verifier-runtime.mjs";
 import { acquireFileLease } from "#root/omp-plugin/file-lease.js";
 
 const IMPLICIT_STATUS = "implicit-status";
+const BACKFILLED_COUNT_KEYS = ["tier", "mode", "expand"];
 const MAX_RECORD_BYTES = 4096;
 const LEASE_WAIT_MS = 1000;
 const READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
@@ -26,15 +27,15 @@ export function createVerifierCommandUsage(commandNames) {
         const lockFlags = constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK;
         const lock = await open(join(directory, "lock"), lockFlags, 0o600);
         try {
-          if (!await acquireFileLease(lock, LEASE_WAIT_MS)) {
+          if (!(await acquireFileLease(lock, LEASE_WAIT_MS))) {
             return false;
           }
 
           const countsPath = join(directory, "counts.json");
-          const snapshot = await readCounts(countsPath, countKeys) ?? {
+          const snapshot = (await readCounts(countsPath, countKeys)) ?? {
             version: 1,
             startedAt: Date.now(),
-            counts: Object.fromEntries(countKeys.map(key => [key, 0])),
+            counts: Object.fromEntries(countKeys.map((key) => [key, 0])),
           };
           const count = snapshot.counts[countKey];
           if (count === Number.MAX_SAFE_INTEGER) {
@@ -95,7 +96,7 @@ export function createVerifierCommandUsage(commandNames) {
 async function usageDirectory(agentDir) {
   const verifierDirectory = join(agentDir, "verifier");
   const info = await lstat(verifierDirectory);
-  if (!info.isDirectory() || (process.getuid && info.uid !== process.getuid()) || (info.mode & 0o022)) {
+  if (!info.isDirectory() || (process.getuid && info.uid !== process.getuid()) || info.mode & 0o022) {
     throw new Error("Verifier usage storage is not privately controlled.");
   }
 
@@ -125,8 +126,7 @@ async function readCounts(path, countKeys) {
   let file;
   try {
     const directory = await lstat(dirname(path));
-    if (!directory.isDirectory() || (process.getuid && directory.uid !== process.getuid())
-      || (directory.mode & 0o077)) {
+    if (!directory.isDirectory() || (process.getuid && directory.uid !== process.getuid()) || directory.mode & 0o077) {
       throw new Error("Verifier usage directory is not private.");
     }
     file = await open(path, READ_FLAGS);
@@ -141,8 +141,12 @@ async function readCounts(path, countKeys) {
   let contents;
   try {
     const info = await file.stat();
-    if (!info.isFile() || (process.getuid && info.uid !== process.getuid())
-      || (info.mode & 0o077) || info.size > MAX_RECORD_BYTES) {
+    if (
+      !info.isFile() ||
+      (process.getuid && info.uid !== process.getuid()) ||
+      info.mode & 0o077 ||
+      info.size > MAX_RECORD_BYTES
+    ) {
       throw new Error("Invalid verifier usage file.");
     }
     contents = await file.readFile("utf8");
@@ -151,11 +155,46 @@ async function readCounts(path, countKeys) {
   }
 
   const snapshot = JSON.parse(contents);
-  if (snapshot?.version !== 1 || Object.keys(snapshot).length !== 3
-    || !Number.isSafeInteger(snapshot.startedAt) || snapshot.startedAt < 0 || snapshot.startedAt > 8.64e15
-    || !snapshot.counts || Object.keys(snapshot.counts).length !== countKeys.length
-    || countKeys.some(key => !Object.hasOwn(snapshot.counts, key)
-      || !Number.isSafeInteger(snapshot.counts[key]) || snapshot.counts[key] < 0)) {
+  const counts = snapshot?.counts;
+  if (
+    counts &&
+    countKeys.includes("run") &&
+    !countKeys.includes("verify") &&
+    Object.hasOwn(counts, "verify") &&
+    !Object.hasOwn(counts, "run")
+  ) {
+    counts.run = counts.verify;
+    delete counts.verify;
+  }
+  for (const key of ["uninstall", "waive"]) {
+    if (
+      snapshot?.counts &&
+      !countKeys.includes(key) &&
+      Number.isSafeInteger(snapshot.counts[key]) &&
+      snapshot.counts[key] >= 0
+    ) {
+      delete snapshot.counts[key];
+    }
+  }
+  for (const key of BACKFILLED_COUNT_KEYS) {
+    if (countKeys.includes(key) && snapshot?.counts && !Object.hasOwn(snapshot.counts, key)) {
+      snapshot.counts[key] = 0;
+    }
+  }
+
+  if (
+    snapshot?.version !== 1 ||
+    Object.keys(snapshot).length !== 3 ||
+    !Number.isSafeInteger(snapshot.startedAt) ||
+    snapshot.startedAt < 0 ||
+    snapshot.startedAt > 8.64e15 ||
+    !snapshot.counts ||
+    Object.keys(snapshot.counts).length !== countKeys.length ||
+    countKeys.some(
+      (key) =>
+        !Object.hasOwn(snapshot.counts, key) || !Number.isSafeInteger(snapshot.counts[key]) || snapshot.counts[key] < 0,
+    )
+  ) {
     throw new Error("Invalid verifier usage counts.");
   }
   return snapshot;

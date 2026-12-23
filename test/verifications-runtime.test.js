@@ -7,15 +7,21 @@ import test from "node:test";
 
 import { captureDeliveryScope } from "#root/omp-plugin/delivery-scope.js";
 import verifierPlugin from "#root/omp-plugin/index.js";
-import { runAutomaticVerification, runAutomaticVerificationForPaths, runVerificationCheck } from "#root/omp-plugin/verifications.js";
+import {
+  runAutomaticVerification,
+  runAutomaticVerificationForPaths,
+  runVerificationCheck,
+} from "#root/omp-plugin/verifications.js";
 
-test("when OMP is the host executable, closeout reports the coordinator's receipt finding", async context => {
+test("when OMP is the host executable, closeout reports the coordinator's receipt finding", async (context) => {
   // Arrange
   const agentDir = await mkdtemp(join(tmpdir(), "verifier-closeout-host-"));
-  context.after(() => rm(agentDir, {
-    recursive: true,
-    force: true,
-  }));
+  context.after(() =>
+    rm(agentDir, {
+      recursive: true,
+      force: true,
+    }),
+  );
   let verifier;
   await verifierPlugin({
     pi: {
@@ -51,7 +57,7 @@ test("when OMP is the host executable, closeout reports the coordinator's receip
   assert.match(message, /outside private closeout storage/);
 });
 
-test("when closeout prepares a receipt, the slash report shows its path without claiming PASS", async context => {
+test("when closeout prepares a receipt, the slash report shows its path without claiming PASS", async (context) => {
   // Arrange
   const agentDir = await mkdtemp(join(tmpdir(), "verifier-closeout-prepared-"));
   const storageRoot = join(agentDir, "tmp");
@@ -70,21 +76,26 @@ test("when closeout prepares a receipt, the slash report shows its path without 
   execFileSync("git", ["init", "--quiet", repositoryRoot]);
   const path = join(repositoryRoot, "protected.txt");
   await writeFile(path, "Keep this file.\n");
-  await writeFile(join(repositoryRoot, "declaration.json"), JSON.stringify({
-    version: 1,
-    taskId: "retain-configuration",
-    repositoryRoot,
-    authorization: "Inspect the isolated test fixture.",
-    resources: [{
-      id: "protected-file",
-      kind: "path",
-      path,
-      disposition: "retained",
-      ownership: "protected",
-      ownershipEvidence: "Created by this test.",
-      reason: "Keep the protected configuration.",
-    }],
-  }));
+  await writeFile(
+    join(repositoryRoot, "declaration.json"),
+    JSON.stringify({
+      version: 1,
+      taskId: "retain-configuration",
+      repositoryRoot,
+      authorization: "Inspect the isolated test fixture.",
+      resources: [
+        {
+          id: "protected-file",
+          kind: "path",
+          path,
+          disposition: "retained",
+          ownership: "protected",
+          ownershipEvidence: "Created by this test.",
+          reason: "Keep the protected configuration.",
+        },
+      ],
+    }),
+  );
   let verifier;
   await verifierPlugin({
     pi: {
@@ -177,13 +188,16 @@ test("when automatic CLI receives explicit paths, ignores stale worktree paths u
   const agentDirectory = join(root, "agent");
   const packageDirectory = join(root, "plugins", "node_modules", "publisher");
   const projectDirectory = join(root, "project");
-  const runAutomatic = paths => {
+  const runAutomatic = (paths) => {
     try {
-      return { exitCode: 0, output: execFileSync(process.execPath, [join(process.cwd(), "bin", "omp-verifier.js"), "automatic", ...paths], {
-        cwd: projectDirectory,
-        encoding: "utf8",
-        env: { ...process.env, PI_CODING_AGENT_DIR: agentDirectory },
-      }) };
+      return {
+        exitCode: 0,
+        output: execFileSync(process.execPath, [join(process.cwd(), "bin", "omp-verifier.js"), "automatic", ...paths], {
+          cwd: projectDirectory,
+          encoding: "utf8",
+          env: { ...process.env, PI_CODING_AGENT_DIR: agentDirectory },
+        }),
+      };
     } catch (error) {
       return { exitCode: error.status, output: error.stdout };
     }
@@ -193,29 +207,46 @@ test("when automatic CLI receives explicit paths, ignores stale worktree paths u
     await mkdir(join(projectDirectory, "src"), { recursive: true });
     await mkdir(packageDirectory, { recursive: true });
     await writeFile(join(projectDirectory, "src", "stale.ts"), "export {};\n");
-    for (const args of [["init", "--quiet"], ["config", "user.email", "test@example.com"], ["config", "user.name", "Test"], ["add", "."], ["commit", "--quiet", "-m", "baseline"]]) {
+    for (const args of [
+      ["init", "--quiet"],
+      ["config", "user.email", "test@example.com"],
+      ["config", "user.name", "Test"],
+      ["add", "."],
+      ["commit", "--quiet", "-m", "baseline"],
+    ]) {
       execFileSync("git", args, { cwd: projectDirectory });
     }
     await writeFile(join(projectDirectory, "src", "stale.ts"), "export {};\n// stale\n");
     await writeFile(join(projectDirectory, "now.cwli"), "fields @message\n");
-    await writeFile(join(root, "plugins", "package.json"), JSON.stringify({
-      name: "omp-plugins",
-      dependencies: { publisher: "1.0.0" },
-    }));
-    await writeFile(join(packageDirectory, "package.json"), JSON.stringify({
-      name: "publisher",
-      omp: {
-        extensions: ["./index.js"],
-        verifications: [{
-          id: "publisher:typescript",
-          label: "TypeScript check",
-          description: "Fails when selected",
-          entry: "./check.mjs",
-          pathTriggers: ["**/*.ts"],
-        }],
-      },
-    }));
-    await writeFile(join(packageDirectory, "check.mjs"), 'process.stdout.write(JSON.stringify({ status: "FAIL", summary: "fixture failure" })); process.exitCode = 1;\n');
+    await writeFile(
+      join(root, "plugins", "package.json"),
+      JSON.stringify({
+        name: "omp-plugins",
+        dependencies: { publisher: "1.0.0" },
+      }),
+    );
+    await writeFile(
+      join(packageDirectory, "package.json"),
+      JSON.stringify({
+        name: "publisher",
+        omp: {
+          extensions: ["./index.js"],
+          verifications: [
+            {
+              id: "publisher:typescript",
+              label: "TypeScript check",
+              description: "Fails when selected",
+              entry: "./check.mjs",
+              pathTriggers: ["**/*.ts"],
+            },
+          ],
+        },
+      }),
+    );
+    await writeFile(
+      join(packageDirectory, "check.mjs"),
+      'process.stdout.write(JSON.stringify({ status: "FAIL", summary: "fixture failure" })); process.exitCode = 1;\n',
+    );
 
     // Act
     const unrelated = runAutomatic(["now.cwli"]);
@@ -228,7 +259,10 @@ test("when automatic CLI receives explicit paths, ignores stale worktree paths u
     assert.deepEqual(JSON.parse(unrelated.output), []);
     assert.equal(current.exitCode, 1);
     assert.deepEqual(JSON.parse(current.output)[0].matches, [{ path: "src/current.ts", trigger: "**/*.ts" }]);
-    assert.equal(JSON.parse(worktree.output)[0].matches.some(match => match.path === "src/stale.ts"), true);
+    assert.equal(
+      JSON.parse(worktree.output)[0].matches.some((match) => match.path === "src/stale.ts"),
+      true,
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -242,18 +276,28 @@ async function baseScopeFixture(t, { executionScope = "changed-files" } = {}) {
   await mkdir(projectDirectory);
   await mkdir(packageDirectory, { recursive: true });
   await writeFile(join(root, "plugins", "package.json"), JSON.stringify({ dependencies: { publisher: "1.0.0" } }));
-  await writeFile(join(packageDirectory, "package.json"), JSON.stringify({
-    name: "publisher",
-    omp: { extensions: ["./index.js"], verifications: [{
-      id: "publisher:syntax",
-      label: "Source syntax",
-      description: "Checks the syntax of selected existing JavaScript sources",
-      entry: "./check.mjs",
-      executionScope,
-      pathTriggers: ["**/*.js"],
-    }] },
-  }));
-  await writeFile(join(packageDirectory, "check.mjs"), `
+  await writeFile(
+    join(packageDirectory, "package.json"),
+    JSON.stringify({
+      name: "publisher",
+      omp: {
+        extensions: ["./index.js"],
+        verifications: [
+          {
+            id: "publisher:syntax",
+            label: "Source syntax",
+            description: "Checks the syntax of selected existing JavaScript sources",
+            entry: "./check.mjs",
+            executionScope,
+            pathTriggers: ["**/*.js"],
+          },
+        ],
+      },
+    }),
+  );
+  await writeFile(
+    join(packageDirectory, "check.mjs"),
+    `
 import { spawnSync } from "node:child_process";
 import { access } from "node:fs/promises";
 const violations = [];
@@ -273,21 +317,23 @@ process.stdout.write(JSON.stringify({
   evidence: violations.join("\\n"),
 }));
 if (violations.length) process.exitCode = 1;
-`);
+`,
+  );
   const git = (...args) => execFileSync("git", args, { cwd: projectDirectory, encoding: "utf8" }).trim();
   git("init", "--quiet", "--initial-branch=main");
   git("config", "user.email", "test@example.invalid");
   git("config", "user.name", "Scope fixture");
-  const commit = message => {
+  const commit = (message) => {
     git("add", ".");
     git("commit", "--quiet", "-m", message);
     return git("rev-parse", "HEAD");
   };
-  const run = (command, ...args) => spawnSync(process.execPath, [join(process.cwd(), "bin/omp-verifier.js"), command, ...args], {
-    cwd: projectDirectory,
-    encoding: "utf8",
-    env: { ...process.env, PI_CODING_AGENT_DIR: join(root, "agent") },
-  });
+  const run = (command, ...args) =>
+    spawnSync(process.execPath, [join(process.cwd(), "bin/omp-verifier.js"), command, ...args], {
+      cwd: projectDirectory,
+      encoding: "utf8",
+      env: { ...process.env, PI_CODING_AGENT_DIR: join(root, "agent") },
+    });
   return {
     projectDirectory,
     packageDirectory,
@@ -297,7 +343,7 @@ if (violations.length) process.exitCode = 1;
   };
 }
 
-test("when PR verification has an earlier committed violation, the actual base includes it but excludes untouched baseline failures", async t => {
+test("when a draft audit specifies a PR base, it checks earlier commits and selected drafts but excludes baseline failures", async (t) => {
   // Arrange
   const { projectDirectory, commit, run } = await baseScopeFixture(t);
   await writeFile(join(projectDirectory, "untouched.js"), "const invalid = ;\n");
@@ -317,18 +363,23 @@ test("when PR verification has an earlier committed violation, the actual base i
   // Assert
   assert.equal(failing.status, 1);
   assert.match(JSON.parse(failing.stdout)[0].evidence, /earlier\.js/);
-  assert.deepEqual(new Set(JSON.parse(failing.stdout)[0].matches), new Set([
-    { path: "earlier.js", trigger: "**/*.js" },
-    { path: "later.js", trigger: "**/*.js" },
-    { path: "current.js", trigger: "**/*.js" },
-  ]));
+  assert.deepEqual(
+    new Set(JSON.parse(failing.stdout)[0].matches),
+    new Set([
+      { path: "earlier.js", trigger: "**/*.js" },
+      { path: "later.js", trigger: "**/*.js" },
+      { path: "current.js", trigger: "**/*.js" },
+    ]),
+  );
   assert.equal(repaired.status, 0);
   assert.equal(JSON.parse(repaired.stdout)[0].status, "PASS");
 });
 
-test("when an executable opts into changed lines, it receives only selected hunks for each review mode", async t => {
+test("when an executable opts into changed lines, it receives only selected hunks for each review mode", async (t) => {
   // Arrange
-  const { projectDirectory, packageDirectory, git, commit } = await baseScopeFixture(t, { executionScope: "changed-lines" });
+  const { projectDirectory, packageDirectory, git, commit } = await baseScopeFixture(t, {
+    executionScope: "changed-lines",
+  });
   const original = Array.from({ length: 16 }, (_, index) => `// stable source line ${index + 1}`);
   const writeSource = (path, lines) => writeFile(join(projectDirectory, path), `${lines.join("\n")}\n`);
   await writeSource("old.js", original);
@@ -351,7 +402,9 @@ test("when an executable opts into changed lines, it receives only selected hunk
   await rm(join(projectDirectory, "removed.js"));
   await writeSource("notes.txt", ["latest notes"]);
   const head = commit("rename and edit source");
-  await writeFile(join(packageDirectory, "check.mjs"), `
+  await writeFile(
+    join(packageDirectory, "check.mjs"),
+    `
 const scope = JSON.parse(process.env.OMP_VERIFIER_PR_SCOPE);
 const paths = JSON.parse(process.env.OMP_VERIFIER_CHANGED_PATHS);
 console.log(JSON.stringify({
@@ -359,26 +412,34 @@ console.log(JSON.stringify({
   summary: "Received selected hunks",
   evidence: JSON.stringify({ scope, paths }),
 }));
-`);
+`,
+  );
 
   // Act
-  const review = reviewScope => runAutomaticVerificationForPaths({
-    cwd: projectDirectory,
-    packageDirectory: dirname(packageDirectory),
-    baseRef: "upstream",
-    reviewScope,
-  });
+  const review = (reviewScope) =>
+    runAutomaticVerificationForPaths({
+      cwd: projectDirectory,
+      packageDirectory: dirname(packageDirectory),
+      baseRef: "upstream",
+      reviewScope,
+    });
   const [commitReview] = await review("commit");
   const [finalReview] = await review("final");
 
   // Assert
-  for (const [result, mode, comparison] of [[commitReview, "commit", parent], [finalReview, "final", mergeBase]]) {
+  for (const [result, mode, comparison] of [
+    [commitReview, "commit", parent],
+    [finalReview, "final", mergeBase],
+  ]) {
     assert.equal(result.status, "PASS", result.evidence);
     assert.equal(result.scope.mode, "changed-lines");
     const { scope, paths } = JSON.parse(result.evidence);
     assert.equal(scope.version, 1);
     assert.deepEqual(scope.changedPaths, paths);
-    assert.deepEqual(paths, result.matches.map(match => match.path));
+    assert.deepEqual(
+      paths,
+      result.matches.map((match) => match.path),
+    );
     assert.ok(paths.includes("new.js"));
     assert.ok(paths.includes("old.js"));
     assert.ok(paths.includes("removed.js"));
@@ -402,27 +463,36 @@ console.log(JSON.stringify({
   assert.deepEqual(commitScope.removedLineRanges["new.js"], [[14, 14]]);
   assert.ok(!commitScope.changedPaths.includes("earlier.js"));
   const finalScope = JSON.parse(finalReview.evidence).scope;
-  assert.deepEqual(finalScope.lineRanges["new.js"], [[2, 2], [14, 14]]);
-  assert.deepEqual(finalScope.removedLineRanges["new.js"], [[2, 2], [14, 14]]);
+  assert.deepEqual(finalScope.lineRanges["new.js"], [
+    [2, 2],
+    [14, 14],
+  ]);
+  assert.deepEqual(finalScope.removedLineRanges["new.js"], [
+    [2, 2],
+    [14, 14],
+  ]);
   assert.deepEqual(finalScope.lineRanges["earlier.js"], [[1, 1]]);
 
   // If policy excludes the destination, the source alias cannot certify its edited hunks.
-  await writeFile(join(projectDirectory, ".omp-verifier.json"), JSON.stringify({
-    requirements: [{ id: "publisher:syntax", path: "old.js" }],
-    suppressions: ["new.js", "removed.js"].map(path => ({
-      id: "publisher:syntax",
-      path,
-      reason: "Excluded by project policy",
-    })),
-  }));
+  await writeFile(
+    join(projectDirectory, ".omp-verifier.json"),
+    JSON.stringify({
+      requirements: [{ id: "publisher:syntax", path: "old.js" }],
+      suppressions: ["new.js", "removed.js"].map((path) => ({
+        id: "publisher:syntax",
+        path,
+        reason: "Excluded by project policy",
+      })),
+    }),
+  );
   const oldAliasReview = await review("commit");
-  const blockedAlias = oldAliasReview.find(result => result.status === "BLOCKED");
+  const blockedAlias = oldAliasReview.find((result) => result.status === "BLOCKED");
   assert.deepEqual(blockedAlias?.matches, [{ path: "old.js", trigger: "**/*.js" }]);
   assert.match(blockedAlias.evidence, /renamed source old\.js.*unselected destination new\.js/);
-  assert.ok(!oldAliasReview.some(result => result.status === "PASS"));
+  assert.ok(!oldAliasReview.some((result) => result.status === "PASS"));
 });
 
-test("when optional matches are viewed, a routine provider only checks the remaining paths", async t => {
+test("when optional matches are viewed, a routine provider only checks the remaining paths", async (t) => {
   // Arrange
   const { projectDirectory, packageDirectory, commit } = await baseScopeFixture(t, { executionScope: "changed-lines" });
   await writeFile(join(projectDirectory, "notes.txt"), "baseline\n");
@@ -431,15 +501,20 @@ test("when optional matches are viewed, a routine provider only checks the remai
   await writeFile(join(projectDirectory, "second-viewed.js"), "const invalid = ;\n");
   await writeFile(join(projectDirectory, "unviewed.js"), "export const valid = true;\n");
   commit("add optional paths");
-  const commitDelivery = await captureDeliveryScope({ repositoryRoot: projectDirectory, baseRef, reviewScope: "commit" });
-  const finalDelivery = await captureDeliveryScope({ repositoryRoot: projectDirectory, baseRef, reviewScope: "final" });
-  const review = (delivery, viewedPaths) => runAutomaticVerification({
-    cwd: projectDirectory,
-    packageDirectory: dirname(packageDirectory),
-    changedPaths: delivery.changedPaths,
-    delivery,
-    viewedPaths,
+  const commitDelivery = await captureDeliveryScope({
+    repositoryRoot: projectDirectory,
+    baseRef,
+    reviewScope: "commit",
   });
+  const finalDelivery = await captureDeliveryScope({ repositoryRoot: projectDirectory, baseRef, reviewScope: "final" });
+  const review = (delivery, viewedPaths) =>
+    runAutomaticVerification({
+      cwd: projectDirectory,
+      packageDirectory: dirname(packageDirectory),
+      changedPaths: delivery.changedPaths,
+      delivery,
+      viewedPaths,
+    });
   const viewedPaths = new Set(["first-viewed.js", "second-viewed.js"]);
 
   // Act
@@ -448,25 +523,46 @@ test("when optional matches are viewed, a routine provider only checks the remai
   const final = await review(finalDelivery, viewedPaths);
 
   // Assert
-  assert.deepEqual(partial.map(result => result.status), ["SUPPRESSED", "PASS"]);
-  assert.deepEqual(partial[0].matches.map(match => match.path), ["first-viewed.js", "second-viewed.js"]);
-  assert.deepEqual(partial[1].matches.map(match => match.path), ["unviewed.js"]);
-  assert.deepEqual(complete.map(result => result.status), ["SUPPRESSED"]);
-  assert.deepEqual(complete[0].matches.map(match => match.path), ["first-viewed.js", "second-viewed.js", "unviewed.js"]);
-  assert.deepEqual(final.map(result => result.status), ["FAIL"]);
+  assert.deepEqual(
+    partial.map((result) => result.status),
+    ["SUPPRESSED", "PASS"],
+  );
+  assert.deepEqual(
+    partial[0].matches.map((match) => match.path),
+    ["first-viewed.js", "second-viewed.js"],
+  );
+  assert.deepEqual(
+    partial[1].matches.map((match) => match.path),
+    ["unviewed.js"],
+  );
+  assert.deepEqual(
+    complete.map((result) => result.status),
+    ["SUPPRESSED"],
+  );
+  assert.deepEqual(
+    complete[0].matches.map((match) => match.path),
+    ["first-viewed.js", "second-viewed.js", "unviewed.js"],
+  );
+  assert.deepEqual(
+    final.map((result) => result.status),
+    ["FAIL"],
+  );
   assert.match(final[0].evidence, /first-viewed\.js/);
   assert.match(final[0].evidence, /second-viewed\.js/);
 });
 
-test("when a viewed file requires verification, runnable requirements and missing providers still report their outcome", async t => {
+test("when a viewed file requires verification, runnable requirements and missing providers still report their outcome", async (t) => {
   // Arrange
   const { projectDirectory, packageDirectory, commit } = await baseScopeFixture(t, { executionScope: "changed-lines" });
-  await writeFile(join(projectDirectory, ".omp-verifier.json"), JSON.stringify({
-    requirements: [
-      { id: "publisher:syntax", path: "required.js" },
-      { id: "publisher:missing", path: "required.js" },
-    ],
-  }));
+  await writeFile(
+    join(projectDirectory, ".omp-verifier.json"),
+    JSON.stringify({
+      requirements: [
+        { id: "publisher:syntax", path: "required.js" },
+        { id: "publisher:missing", path: "required.js" },
+      ],
+    }),
+  );
   const baseRef = commit("baseline policy");
   await writeFile(join(projectDirectory, "optional.js"), "const invalid = ;\n");
   await writeFile(join(projectDirectory, "required.js"), "const invalid = ;\n");
@@ -483,16 +579,19 @@ test("when a viewed file requires verification, runnable requirements and missin
   });
 
   // Assert
-  assert.deepEqual(results.map(({ id, status, matches }) => ({ id, status, paths: matches.map(match => match.path) })), [
-    { id: "publisher:missing", status: "BLOCKED", paths: ["required.js"] },
-    { id: "publisher:syntax", status: "SUPPRESSED", paths: ["optional.js"] },
-    { id: "publisher:syntax", status: "FAIL", paths: ["required.js"] },
-  ]);
+  assert.deepEqual(
+    results.map(({ id, status, matches }) => ({ id, status, paths: matches.map((match) => match.path) })),
+    [
+      { id: "publisher:missing", status: "BLOCKED", paths: ["required.js"] },
+      { id: "publisher:syntax", status: "SUPPRESSED", paths: ["optional.js"] },
+      { id: "publisher:syntax", status: "FAIL", paths: ["required.js"] },
+    ],
+  );
   assert.match(results[2].evidence, /required\.js/);
   assert.doesNotMatch(results[2].evidence, /optional\.js/);
 });
 
-test("when an executable provider applies the PR scope, only an explicit cleanup selection admits a legacy violation", async t => {
+test("when an executable provider applies the PR scope, only an explicit cleanup selection admits a legacy violation", async (t) => {
   // Arrange
   const { projectDirectory, packageDirectory, commit, run } = await baseScopeFixture(t);
   const source = join(projectDirectory, "policy.js");
@@ -500,7 +599,9 @@ test("when an executable provider applies the PR scope, only an explicit cleanup
   const base = commit("existing policy");
   await writeFile(source, "// violation: legacy\n// violation: introduced\n");
   commit("change second policy line");
-  await writeFile(join(packageDirectory, "check.mjs"), `
+  await writeFile(
+    join(packageDirectory, "check.mjs"),
+    `
 import { readFile } from "node:fs/promises";
 const scope = JSON.parse(process.env.OMP_VERIFIER_PR_SCOPE);
 const problems = [];
@@ -520,7 +621,8 @@ console.log(JSON.stringify({
   summary: "Policy findings",
   evidence: problems.join("\\n"),
 }));
-`);
+`,
+  );
 
   // Act
   const changedLines = run("automatic", "--base", base, "policy.js");
@@ -531,7 +633,7 @@ console.log(JSON.stringify({
   assert.equal(JSON.parse(cleanup.stdout)[0].evidence, "// violation: legacy\n// violation: introduced");
 });
 
-test("when a stacked PR names its parent as base, parent-only violations are not attributed to the child", async t => {
+test("when a stacked PR names its parent as base, parent-only violations are not attributed to the child", async (t) => {
   // Arrange
   const { projectDirectory, commit, run } = await baseScopeFixture(t);
   await writeFile(join(projectDirectory, "baseline.js"), "export const baseline = true;\n");
@@ -553,7 +655,7 @@ test("when a stacked PR names its parent as base, parent-only violations are not
   assert.match(JSON.parse(entireStack.stdout)[0].evidence, /parent\.js/);
 });
 
-test("when PR source is renamed, selection retains the old deletion and checks the new source", async t => {
+test("when PR source is renamed, selection retains the old deletion and checks the new source", async (t) => {
   // Arrange
   const { projectDirectory, commit, run } = await baseScopeFixture(t);
   await writeFile(join(projectDirectory, "old.js"), "export const old = true;\n");
@@ -574,7 +676,7 @@ test("when PR source is renamed, selection retains the old deletion and checks t
   ]);
 });
 
-test("when a PR deletes its only applicable source or has no diff, verification does not lint unrelated sources", async t => {
+test("when a PR deletes its only applicable source or has no diff, verification does not lint unrelated sources", async (t) => {
   // Arrange
   const { projectDirectory, commit, run } = await baseScopeFixture(t);
   await writeFile(join(projectDirectory, "removed.js"), "export const removed = true;\n");
@@ -594,7 +696,7 @@ test("when a PR deletes its only applicable source or has no diff, verification 
   assert.deepEqual(JSON.parse(empty.stdout), []);
 });
 
-test("when the requested base is unavailable or has unrelated ancestry, verification remains BLOCKED", async t => {
+test("when the requested base is unavailable or has unrelated ancestry, verification remains BLOCKED", async (t) => {
   // Arrange
   const { projectDirectory, git, commit, run } = await baseScopeFixture(t);
   await writeFile(join(projectDirectory, "baseline.js"), "export const baseline = true;\n");
@@ -615,7 +717,7 @@ test("when the requested base is unavailable or has unrelated ancestry, verifica
   assert.equal(JSON.parse(unrelated.stdout)[0].status, "BLOCKED");
 });
 
-test("when base selection is combined with another scope or command, the CLI rejects the ambiguous invocation", async t => {
+test("when base selection is combined with another scope or command, the CLI rejects the ambiguous invocation", async (t) => {
   // Arrange
   const { projectDirectory, commit, run } = await baseScopeFixture(t);
   await writeFile(join(projectDirectory, "baseline.js"), "export const baseline = true;\n");
@@ -623,7 +725,7 @@ test("when base selection is combined with another scope or command, the CLI rej
 
   // Act
   const worktree = run("automatic", "--base", "HEAD", "--worktree");
-  const manual = run("verify", "--base", "HEAD");
+  const manual = run("run", "--base", "HEAD");
 
   // Assert
   assert.equal(worktree.status, 2);

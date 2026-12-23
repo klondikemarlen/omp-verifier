@@ -36,6 +36,8 @@ Examples:
 npm run release:check
 ```
 
+`release:check` starts with `npm run pre-pr`: it checks the proposed files with Prettier and runs full ESLint once, before syntax checks and tests. Run `npm run pre-pr` alone for fast feedback before opening or updating a PR. It uses your local `origin/main`; fetch the target first and set `PRE_PR_BASE=origin/<target>` for a different base. No Git hook, OMP plugin installation, or model is involved.
+
 After all commits:
 
 1. Open a linked draft pull request.
@@ -46,4 +48,4 @@ After all commits:
 6. Run `npm run reinstall`.
 7. Start a new OMP process; verify the installed version, `/verifier` completion, and changed behavior.
 
-An advisor-correction claim additionally requires a resolved verifier model in `/advisor status` and an observed automatic failure → blocker → primary remediation → clean follow-up cycle. Existing OMP processes do not reload extension modules after reinstall.
+Existing OMP processes do not reload extension modules after reinstall. Verify the changed behavior in a fresh process; successful startup is not evidence that a check ran.

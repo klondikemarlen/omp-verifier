@@ -11,3 +11,7 @@ Without approval, audit the request and identify the decision needed; do not sta
 Approval covers only its stated scope. Material scope additions need a new maintainer decision. A direct maintainer instruction already authorizing the scoped work needs no duplicate confirmation. Implementation approval does not waive this repository's review, verification, merge, release, or infrastructure safeguards.
 
 Templates communicate this policy; an unattended runner must enforce the authorization gate before starting a coding job.
+
+## Release Review
+
+Authorized delivery does not require a personal review or second approval from @klondikemarlen. Complete self-review, resolve actionable findings, and pass required verification and CI on the current PR base and head before merging. Honor an explicit maintainer hold or a host-enforced approval requirement if one exists. An empty GitHub review decision is not itself a hold.

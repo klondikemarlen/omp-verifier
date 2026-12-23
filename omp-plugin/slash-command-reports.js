@@ -1,45 +1,44 @@
 import { formatRunTimings, formatVerificationResults } from "#root/omp-plugin/reporters.js";
+import {
+  automaticActivation,
+  automaticActivationDisclosure,
+  automaticReactivationNotice,
+  automaticTierDescriptions,
+} from "#root/omp-plugin/verifier-mode.js";
 import packageManifest from "../package.json" with { type: "json" };
 
-export function formatVerifierStatus(status, { details = false } = {}) {
-  const { globalNames, projectNames, isGuidanceInstalled, generation } = status;
-  const hasGlobalVerifier = globalNames?.includes("verifier") === true;
-  const lines = [`Loaded plugin: ${packageManifest.version}`];
-  if (hasGlobalVerifier) {
-    lines.push("Global verifier: Configured");
-  } else {
-    lines.push("Global verifier: Not configured");
+export function formatVerifierStatus(status, { automaticChecks, details = false }) {
+  const { mode, tier, settingsError, generation, requiresAutomaticReactivation } = status;
+  const lines = [
+    `Mode: ${settingLabel(mode)}`,
+    `Tier: ${settingLabel(tier)}`,
+    `After edits: ${afterEditsLabel(automaticChecks, tier)}`,
+    "Run now: /verifier run",
+    `Model review: ${modelReviewLabel(mode, automaticChecks)}`,
+  ];
+
+  if (settingsError) {
+    lines.push("Saved settings unreadable. Try /verifier mode manual or /verifier tier balanced.");
+  } else if (requiresAutomaticReactivation) {
+    lines.push(
+      automaticReactivationNotice,
+      ...automaticActivationDisclosure,
+      `To re-enable: /verifier ${automaticActivation}`,
+    );
+  } else if (mode === "automatic") {
+    lines.push(...automaticActivationDisclosure);
   }
-  if (isGuidanceInstalled) {
-    lines.push("Advisor guidance: Installed");
-  } else {
-    lines.push("Advisor guidance: Missing");
-  }
-  if (projectNames === null) {
-    lines.push("Project roster: No project-specific roster");
-  } else {
-    lines.push("Project roster: Present");
-  }
-  if (!hasGlobalVerifier || !isGuidanceInstalled) {
-    lines.push("Restore managed setup: Start a fresh OMP session.");
-  }
-  if (!generation.value) {
-    lines.push("Runtime generation: Unavailable. See /verifier generation status.");
-  }
-  lines.push("Live activity: Run /advisor status.");
+  if (!generation.value) lines.push("Verification runtime unavailable. See /verifier generation status.");
 
   if (!details) {
-    lines.push("Setup details: Run /verifier status --details.");
+    lines.push("Details: /verifier status --details");
     return { title: "Verifier status", lines };
   }
 
-  lines.push(
-    `Global advisors: ${rosterNames(globalNames)}`,
-    `Global roster path: ${status.globalPath}`,
-    `Project advisors: ${rosterNames(projectNames)}`,
-    `Project roster path: ${status.projectPath}`,
-    `Guidance path: ${status.guidancePath}`,
-  );
+  lines.push(`Loaded plugin: ${packageManifest.version}`);
+  if (settingsError) {
+    lines.push(`Settings error details: ${settingsError.message}`);
+  }
   if (generation.value) {
     lines.push(...generationIdentity(generation.value));
   } else {
@@ -47,6 +46,34 @@ export function formatVerifierStatus(status, { details = false } = {}) {
   }
 
   return { title: "Verifier status details", lines };
+}
+
+function settingLabel(value) {
+  if (!value) return "Unavailable";
+
+  return value[0].toUpperCase() + value.slice(1);
+}
+
+function afterEditsLabel(automaticChecks, tier) {
+  switch (automaticChecks) {
+    case "enabled":
+      return automaticTierDescriptions[tier];
+    case "unsupported-session":
+      return "Off here (needs an interactive OMP session)";
+    case "no-checkout":
+      return "Off here (needs a Git checkout)";
+    case "unresolved":
+      return "Unavailable here (could not resolve the Git checkout)";
+    default:
+      return "Off";
+  }
+}
+
+function modelReviewLabel(mode, automaticChecks) {
+  if (mode !== "automatic") return "On demand only";
+  if (automaticChecks !== "enabled") return "Automatic allowed · on demand here";
+
+  return "After edits";
 }
 
 export function formatSlashChecks({ checks, blockedResults }) {
@@ -66,7 +93,7 @@ export function formatSlashChecks({ checks, blockedResults }) {
   }
 
   if (checks.length > 0) {
-    lines.push("Run checks: /verifier verify");
+    lines.push("Run checks: /verifier run");
   } else if (blockedResults.length === 0) {
     lines.push("Next: Install a plugin that declares verification checks.");
   }
@@ -75,7 +102,7 @@ export function formatSlashChecks({ checks, blockedResults }) {
 
 export function formatSlashTimings(runs, launcher) {
   if (runs.length === 0) {
-    return "No recorded verification runs in this working directory.\nRun checks: /verifier verify";
+    return "No recorded verification runs in this working directory.\nRun checks: /verifier run";
   }
 
   return `Recent verification runs in this directory: ${runs.length}\n\n${formatRunTimings(runs, launcher)}`;
@@ -124,15 +151,8 @@ export function formatSlashCloseoutReceipt(receipt) {
   ].join("\n");
 }
 
-function rosterNames(names) {
-  if (names === null) {
-    return "Roster not present";
-  }
-  return names.join(", ") || "No advisor names found";
-}
-
 function generationIdentity(generation) {
-  const coordinator = generation.identity.packages.find(provider => provider.package === "omp-verifier");
+  const coordinator = generation.identity.packages.find((provider) => provider.package === "omp-verifier");
   return [
     `Coordinator version: ${coordinator?.version ?? "Unavailable"}`,
     `Generation ID: ${generation.id}`,

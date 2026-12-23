@@ -1,39 +1,82 @@
+import { styleText } from "node:util";
+
 import { composeFindingsReport, retainFindingsResults } from "#root/omp-plugin/findings-report.js";
-import { formatVerificationResults } from "#root/omp-plugin/reporters.js";
+import { publishAgentReport } from "#root/omp-plugin/agent-run-report.js";
+import {
+  formatOnDemandReport,
+  formatAgentRunReport,
+  formatVerificationResults,
+  isFailureReportResult,
+} from "#root/omp-plugin/reporters.js";
 import { recordSemanticReviewPage } from "#root/omp-plugin/semantic-evaluations.js";
 import {
   buildSemanticReviewPage,
   formatSemanticReviewPage,
   serializeSemanticReviewResults,
 } from "#root/omp-plugin/semantic-review-pages.js";
+import { revalidateVerificationResults } from "#root/omp-plugin/verification-freshness.js";
+
+const terminalStyles = { accent: "cyan", strong: "bold", success: "green", error: "red", warning: "yellow" };
+const nativeReport = process.env.OMP_VERIFIER_NATIVE_REPORT === "1";
+delete process.env.OMP_VERIFIER_NATIVE_REPORT;
+
+function renderRunReport(report) {
+  if (!report) return "";
+  if (nativeReport) return JSON.stringify(report);
+  const { text, styles } = report;
+  if (!process.stdout.isTTY || process.env.NO_COLOR || process.env.TERM === "dumb") return text;
+
+  let output = "";
+  let cursor = 0;
+  for (const { start, end, color } of styles) {
+    output += text.slice(cursor, start) + styleText(terminalStyles[color], text.slice(start, end));
+    cursor = end;
+  }
+  return output + text.slice(cursor);
+}
 
 export function writeJson(value, { pretty = false } = {}) {
   const output = JSON.stringify(value, null, pretty ? 2 : undefined);
   process.stdout.write(`${output}\n`);
 }
 
-export async function writeResults(results, {
-  reporter = "json",
-  failuresOnly = false,
-  pageIndex = 0,
-  review = false,
-  inlineReviewPage = true,
-} = {}) {
+export async function writeResults(results, options) {
+  return writeFinalResults(await revalidateVerificationResults(results), options);
+}
+
+export async function writeFinalResults(
+  results,
+  {
+    reporter = "json",
+    failuresOnly = false,
+    pageIndex = 0,
+    review = false,
+    inlineReviewPage = true,
+    cwd = process.cwd(),
+    onDemandReport,
+  } = {},
+) {
   if (process.env.OMP_VERIFIER_GENERATION) {
     const generation = JSON.parse(process.env.OMP_VERIFIER_GENERATION);
-    results = results.map(result => ({
+    results = results.map((result) => ({
       ...result,
       generation,
     }));
   }
 
-  const hasFailures = results.some(result => result.status === "FAIL" || result.status === "BLOCKED");
+  const hasFailures = results.some((result) => result.stale || result.status === "FAIL" || result.status === "BLOCKED");
   let reported = results;
   if (failuresOnly) {
-    reported = results.filter(result =>
-      ["FAIL", "BLOCKED", "PENDING", "SUPERSEDED", "WAIVED"].includes(result.status),
-    );
+    reported = results.filter(isFailureReportResult);
   }
+
+  const agentRun = onDemandReport && !nativeReport && process.env.OMP_BASH_SESSION && process.env.PI_TOOL_CALL_ID;
+  const presentation = onDemandReport && {
+    ...onDemandReport,
+    durationMs: Math.round(performance.now() - onDemandReport.startedAt),
+    failuresOnly,
+  };
+  const rows = onDemandReport?.collection ? results : reported;
 
   let output;
   let reviewPage;
@@ -47,23 +90,28 @@ export async function writeResults(results, {
     output = formatSemanticReviewPage(reviewPage, {
       resumed: result.reviewPage !== undefined,
     });
+  } else if (reporter === "text" && onDemandReport) {
+    output = renderRunReport(formatOnDemandReport(rows, presentation));
   } else if (reporter === "text") {
     output = formatVerificationResults(reported);
-  } else if (review) {
-    output = serializeSemanticReviewResults(reported);
   } else {
-    output = JSON.stringify(reported);
+    const publicResults = reported.map((result) => {
+      if (!result.freshness) return result;
+      const publicResult = { ...result };
+      delete publicResult.freshness;
+      return publicResult;
+    });
+    output = review ? serializeSemanticReviewResults(publicResults) : JSON.stringify(publicResults);
   }
 
   if (output) {
     await new Promise((resolve, reject) => {
-      process.stdout.write(`${output}\n`, error => {
+      process.stdout.write(`${output}\n`, (error) => {
         if (error) reject(error);
         else resolve();
       });
     });
     if (reviewPage && reported[0].status === "PENDING") {
-      const cwd = process.cwd();
       await recordSemanticReviewPage({
         cwd,
         page: reviewPage,
@@ -73,6 +121,9 @@ export async function writeResults(results, {
       await retainFindingsForAdvice(reported, reporter);
     }
   }
+  if (agentRun && reported.length) {
+    await publishAgentReport(formatAgentRunReport(rows, presentation));
+  }
   process.exitCode = hasFailures ? 1 : 0;
 }
 
@@ -81,7 +132,9 @@ async function retainFindingsForAdvice(results, reporter) {
   try {
     captures = await retainFindingsResults(results);
   } catch {
-    process.stderr.write("Verifier findings capture unavailable in this OMP profile; use the original results above.\n");
+    process.stderr.write(
+      "Verifier findings capture unavailable in this OMP profile; use the original results above.\n",
+    );
     return;
   }
 

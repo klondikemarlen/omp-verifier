@@ -1,132 +1,70 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { access, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { discoverProjectLinters } from "#root/omp-plugin/project-lint-discovery.js";
 import { verifyProjectLint } from "#root/omp-plugin/project-lint.js";
-import { runAutomaticVerification, runInstalledVerificationChecks } from "#root/omp-plugin/verifications.js";
-import { bindLint, installProjectEslint, makeTool, projectFixture, projectLintAdapter, writeProjectFile } from "#root/test/project-lint-fixture.js";
+import {
+  bindLint,
+  installProjectEslint,
+  makeTool,
+  projectFixture,
+  writeProjectFile,
+} from "#root/test/project-lint-fixture.js";
 
-async function verificationPackage(t, source) {
-  const packageDirectory = await mkdtemp(join(tmpdir(), "omp-verifier-project-lint-checks-"));
-  t.after(() => rm(packageDirectory, { recursive: true, force: true }));
-  const packagePath = join(packageDirectory, "fixture-lint-consumer");
-  await mkdir(packagePath);
-  await writeFile(join(packagePath, "package.json"), JSON.stringify({
-    name: "fixture-lint-consumer",
-    omp: {
-      extensions: ["./index.js"],
-      verifications: [{
-        id: "fixture-lint-consumer:check",
-        label: "Project lint integration",
-        description: "Run project lint through the verifier coordinator",
-        entry: "./check.mjs",
-        pathTriggers: ["**/*.js"],
-      }],
-    },
-  }));
-  await writeFile(join(packagePath, "check.mjs"), source);
-  return packageDirectory;
-}
-
-function projectLintCheckSource() {
-  return `await import(${JSON.stringify(projectLintAdapter)});\n`;
-}
-
-test("when lint has no applicable project paths, automatic and manual consumers omit N/A", async t => {
-  // Arrange
-  const root = await projectFixture(t);
-  const packageDirectory = await verificationPackage(t, projectLintCheckSource());
-  await writeProjectFile(root, "package.json", JSON.stringify({ name: "ignored-lint-fixture", type: "module" }));
-  await writeProjectFile(root, "eslint.config.mjs", `export default [
-  { ignores: ["src/ignored.js"] },
-  { files: ["**/*.js"], rules: { "no-unused-vars": "error" } },
-];
-`);
-  await writeProjectFile(root, "src/ignored.js", "const unused = true;\n");
-  execFileSync("git", ["-C", root, "add", "package.json", "eslint.config.mjs"]);
-  execFileSync("git", ["-C", root, "commit", "--quiet", "-m", "add ignored lint configuration"]);
-
-  await installProjectEslint(root);
-
-  // Act
-  const automatic = await runAutomaticVerification({
-    cwd: root,
-    repositoryRoot: root,
-    changedPaths: ["src/ignored.js"],
-    packageDirectory,
-  });
-  const manual = await runInstalledVerificationChecks({ cwd: root, packageDirectory });
-
-  // Assert
-  assert.deepEqual(automatic, []);
-  assert.deepEqual(manual, []);
-});
-
-test("when a lint check returns N/A but exits unsuccessfully, consumers preserve the execution failure", async t => {
-  // Arrange
-  const root = await projectFixture(t);
-  const packageDirectory = await verificationPackage(t, `process.stdout.write(JSON.stringify({ status: "N/A", summary: "No lint work applies" }));\nprocess.exitCode = 1;\n`);
-  await writeProjectFile(root, "src/policy.js", "export const policy = true;\n");
-
-  // Act
-  const automatic = await runAutomaticVerification({
-    cwd: root,
-    repositoryRoot: root,
-    changedPaths: ["src/policy.js"],
-    packageDirectory,
-  });
-  const manual = await runInstalledVerificationChecks({ cwd: root, packageDirectory });
-
-  // Assert
-  assert.equal(automatic.length, 1);
-  assert.equal(automatic[0].status, "BLOCKED");
-  assert.match(automatic[0].summary, /exited with code 1/i);
-  assert.equal(manual.length, 1);
-  assert.equal(manual[0].status, "BLOCKED");
-  assert.match(manual[0].summary, /exited with code 1/i);
-});
-
-test("when changed untracked JavaScript has no supported lint configuration, verification returns BLOCKED", async t => {
+test("when changed untracked JavaScript has no supported lint configuration, verification returns BLOCKED", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   await writeProjectFile(root, "src/policy.js", "const value = 1;\n");
-  const untracked = execFileSync("git", ["-C", root, "status", "--porcelain", "--untracked-files=all"], { encoding: "utf8" });
+  const untracked = execFileSync("git", ["-C", root, "status", "--porcelain", "--untracked-files=all"], {
+    encoding: "utf8",
+  });
   assert.match(untracked, /\?\? src\/policy\.js/);
 
   // Act
-  const result = await verifyProjectLint({ cwd: root, changedPaths: ["src/policy.js"], env: { ...process.env, PATH: "" } });
+  const result = await verifyProjectLint({
+    cwd: root,
+    changedPaths: ["src/policy.js"],
+    env: { ...process.env, PATH: "" },
+  });
 
   // Assert
   assert.equal(result.status, "BLOCKED");
   assert.match(result.summary, /javascript|eslint|lint/i);
 });
 
-test("when a script merely contains a lint-like name, unsupported JavaScript lint is BLOCKED", async t => {
+test("when a script merely contains a lint-like name, unsupported JavaScript lint is BLOCKED", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   await writeProjectFile(root, "package.json", JSON.stringify({ scripts: { "lint:javascript": "echo clean" } }));
   await writeProjectFile(root, "src/policy.js", "const value = 1;\n");
 
   // Act
-  const result = await verifyProjectLint({ cwd: root, changedPaths: ["package.json", "src/policy.js"], env: { ...process.env, PATH: "" } });
+  const result = await verifyProjectLint({
+    cwd: root,
+    changedPaths: ["package.json", "src/policy.js"],
+    env: { ...process.env, PATH: "" },
+  });
 
   // Assert
   assert.equal(result.status, "BLOCKED");
   assert.match(`${result.summary} ${result.evidence ?? ""}`, /unsupported|eslint|configuration|tool/i);
 });
 
-test("when explicit changed paths cover mixed configured languages, lint failure and unavailable tooling both survive", async t => {
+test("when explicit changed paths cover mixed configured languages, lint failure and unavailable tooling both survive", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   await writeProjectFile(root, "src/policy.js", "export const policy = true;\n");
   await writeProjectFile(root, "src/task.py", "value = 1\n");
   await bindLint(root, "javascript", ["eslint", "--no-fix"]);
-  await makeTool(root, "eslint", { exitCode: 1, marker: "eslint\n", stderr: "src/policy.js\n  1:1  error  Unexpected value  no-unused-vars\n" });
+  await makeTool(root, "eslint", {
+    exitCode: 1,
+    marker: "eslint\n",
+    stderr: "src/policy.js\n  1:1  error  Unexpected value  no-unused-vars\n",
+  });
 
   // Act
   const result = await verifyProjectLint({
@@ -142,9 +80,12 @@ test("when explicit changed paths cover mixed configured languages, lint failure
   assert.match(await readFile(join(root, "invocations.log"), "utf8"), /^eslint\n$/);
 });
 
-test("when ShellCheck is found on PATH, its successful and violation exit codes become PASS and FAIL", async t => {
+test("when ShellCheck is found on PATH, its successful and violation exit codes become PASS and FAIL", async (t) => {
   // Arrange
-  for (const { exitCode, expectedStatus } of [{ exitCode: 0, expectedStatus: "PASS" }, { exitCode: 1, expectedStatus: "FAIL" }]) {
+  for (const { exitCode, expectedStatus } of [
+    { exitCode: 0, expectedStatus: "PASS" },
+    { exitCode: 1, expectedStatus: "FAIL" },
+  ]) {
     const root = await projectFixture(t);
     await writeProjectFile(root, "scripts/check.sh", "#!/bin/sh\necho check\n");
     await makeTool(root, "shellcheck", {
@@ -166,7 +107,7 @@ test("when ShellCheck is found on PATH, its successful and violation exit codes 
   }
 });
 
-test("when explicit scope excludes another dirty source, discovery keeps only the caller's paths", async t => {
+test("when explicit scope excludes another dirty source, discovery keeps only the caller's paths", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   await writeProjectFile(root, "src/selected.js", "export const selected = true;\n");
@@ -175,7 +116,11 @@ test("when explicit scope excludes another dirty source, discovery keeps only th
   await makeTool(root, "eslint", { marker: "eslint\n" });
 
   // Act
-  const discovered = await discoverProjectLinters({ cwd: root, changedPaths: ["src/selected.js"], env: { ...process.env, PATH: `${join(root, "tools")}:${process.env.PATH}` } });
+  const discovered = await discoverProjectLinters({
+    cwd: root,
+    changedPaths: ["src/selected.js"],
+    env: { ...process.env, PATH: `${join(root, "tools")}:${process.env.PATH}` },
+  });
 
   // Assert
   assert.equal(discovered.plans.length, 1);
@@ -183,7 +128,7 @@ test("when explicit scope excludes another dirty source, discovery keeps only th
   assert.equal(discovered.plans[0].language, "javascript");
 });
 
-test("when the lint manifest changes, its declared language selects its source project", async t => {
+test("when the lint manifest changes, its declared language selects its source project", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   await writeProjectFile(root, "src/policy.js", "export const policy = true;\n");
@@ -191,14 +136,18 @@ test("when the lint manifest changes, its declared language selects its source p
   await makeTool(root, "eslint", { marker: "eslint\n" });
 
   // Act
-  const discovered = await discoverProjectLinters({ cwd: root, changedPaths: [".omp-verifier.json"], env: { ...process.env, PATH: `${join(root, "tools")}:${process.env.PATH}` } });
+  const discovered = await discoverProjectLinters({
+    cwd: root,
+    changedPaths: [".omp-verifier.json"],
+    env: { ...process.env, PATH: `${join(root, "tools")}:${process.env.PATH}` },
+  });
 
   // Assert
   assert.equal(discovered.plans.length, 1);
   assert.equal(discovered.plans[0].language, "javascript");
 });
 
-test("when a wrapper-backed project has a trusted linter binding, verification runs that binding", async t => {
+test("when a wrapper-backed project has a trusted linter binding, verification runs that binding", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   await writeProjectFile(root, "src/policy.js", "export const policy = true;\n");
@@ -207,15 +156,18 @@ test("when a wrapper-backed project has a trusted linter binding, verification r
   await makeTool(root, "eslint", { marker: "eslint\n" });
 
   // Act
-  const result = await verifyProjectLint({ cwd: root, changedPaths: ["src/policy.js"], env: { ...process.env, PATH: `${join(root, "tools")}:${process.env.PATH}` } });
+  const result = await verifyProjectLint({
+    cwd: root,
+    changedPaths: ["src/policy.js"],
+    env: { ...process.env, PATH: `${join(root, "tools")}:${process.env.PATH}` },
+  });
 
   // Assert
   assert.equal(result.status, "PASS");
   assert.equal(await readFile(join(root, "invocations.log"), "utf8"), "eslint\n");
 });
 
-
-test("when only a deleted supported source is in scope, verification does not invoke a linter", async t => {
+test("when only a deleted supported source is in scope, verification does not invoke a linter", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   await writeProjectFile(root, "src/removed.js", "export const removed = true;\n");
@@ -226,14 +178,18 @@ test("when only a deleted supported source is in scope, verification does not in
   await makeTool(root, "eslint", { marker: "unexpected\n" });
 
   // Act
-  const result = await verifyProjectLint({ cwd: root, changedPaths: ["src/removed.js"], env: { ...process.env, PATH: `${join(root, "tools")}:${process.env.PATH}` } });
+  const result = await verifyProjectLint({
+    cwd: root,
+    changedPaths: ["src/removed.js"],
+    env: { ...process.env, PATH: `${join(root, "tools")}:${process.env.PATH}` },
+  });
 
   // Assert
   assert.equal(result.status, "N/A");
   await assert.rejects(access(join(root, "invocations.log")));
 });
 
-test("when a nested project owns changed source, its lint command runs from that project root", async t => {
+test("when a nested project owns changed source, its lint command runs from that project root", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   const nested = join(root, "web");
@@ -244,7 +200,11 @@ test("when a nested project owns changed source, its lint command runs from that
   await makeTool(root, "eslint", { marker: "eslint\n" });
 
   // Act
-  const discovered = await discoverProjectLinters({ cwd: root, changedPaths: ["web/src/app.js"], env: { ...process.env, PATH: `${join(root, "tools")}:${process.env.PATH}` } });
+  const discovered = await discoverProjectLinters({
+    cwd: root,
+    changedPaths: ["web/src/app.js"],
+    env: { ...process.env, PATH: `${join(root, "tools")}:${process.env.PATH}` },
+  });
 
   // Assert
   assert.equal(discovered.plans.length, 1);
@@ -254,7 +214,10 @@ test("when a nested project owns changed source, its lint command runs from that
 
 async function wrappedNpmProjects(t, { webDelayMs = 0 } = {}) {
   const root = await projectFixture(t);
-  await writeProjectFile(root, "tools/lint wrapper.mjs", `
+  await writeProjectFile(
+    root,
+    "tools/lint wrapper.mjs",
+    `
 import { spawnSync } from "node:child_process";
 import { basename } from "node:path";
 const [route, command, ...args] = process.argv.slice(2);
@@ -263,13 +226,26 @@ if (command !== "npm" || JSON.stringify(args) !== JSON.stringify(["run", "lint",
 if (route === "web service") await new Promise(resolve => setTimeout(resolve, ${webDelayMs}));
 const result = spawnSync(command, args, { stdio: "inherit" });
 process.exit(result.status ?? 2);
-`);
+`,
+  );
   for (const name of ["api", "web"]) {
-    await writeProjectFile(root, `${name}/package.json`, JSON.stringify({ type: "module", scripts: { lint: "eslint src --max-warnings 0" } }));
-    await writeProjectFile(root, `${name}/.omp-verifier.json`, JSON.stringify({
-      lint: { executionWrapper: [process.execPath, "../tools/lint wrapper.mjs", `${name} service`] },
-    }));
-    await writeProjectFile(root, `${name}/eslint.config.js`, `export default [{ files: ["**/*.js"], rules: ${JSON.stringify(name === "api" ? { "no-unused-vars": "error" } : { eqeqeq: "error" })} }];\n`);
+    await writeProjectFile(
+      root,
+      `${name}/package.json`,
+      JSON.stringify({ type: "module", scripts: { lint: "eslint src --max-warnings 0" } }),
+    );
+    await writeProjectFile(
+      root,
+      `${name}/.omp-verifier.json`,
+      JSON.stringify({
+        lint: { executionWrapper: [process.execPath, "../tools/lint wrapper.mjs", `${name} service`] },
+      }),
+    );
+    await writeProjectFile(
+      root,
+      `${name}/eslint.config.js`,
+      `export default [{ files: ["**/*.js"], rules: ${JSON.stringify(name === "api" ? { "no-unused-vars": "error" } : { eqeqeq: "error" })} }];\n`,
+    );
     await writeProjectFile(root, `${name}/src/selected file.js`, "export const selected = true;\n");
     await installProjectEslint(join(root, name));
   }
@@ -277,15 +253,21 @@ process.exit(result.status ?? 2);
   return root;
 }
 
-test("when npm lint is delegated, API and web use their own cwd, rules, and intact wrapper arguments", async t => {
+test("when npm lint is delegated, API and web use their own cwd, rules, and intact wrapper arguments", async (t) => {
   // Arrange
   const root = await wrappedNpmProjects(t);
   await writeProjectFile(root, "api/src/selected file.js", "export const equal = value => value == 1;\n");
 
   // Act
-  const passing = await verifyProjectLint({ cwd: root, changedPaths: ["api/src/selected file.js", "web/src/selected file.js"] });
+  const passing = await verifyProjectLint({
+    cwd: root,
+    changedPaths: ["api/src/selected file.js", "web/src/selected file.js"],
+  });
   await writeProjectFile(root, "web/src/selected file.js", "export const equal = value => value == 1;\n");
-  const failing = await verifyProjectLint({ cwd: root, changedPaths: ["api/src/selected file.js", "web/src/selected file.js"] });
+  const failing = await verifyProjectLint({
+    cwd: root,
+    changedPaths: ["api/src/selected file.js", "web/src/selected file.js"],
+  });
 
   // Assert
   assert.equal(passing.status, "PASS");
@@ -301,12 +283,16 @@ for (const binding of ["commands", "executionWrapper"]) {
     "Service unavailable",
     "",
   ]) {
-    test(`when ${binding} exits before ESLint with ${diagnostic || "no output"}, lint remains unverified`, async t => {
+    test(`when ${binding} exits before ESLint with ${diagnostic || "no output"}, lint remains unverified`, async (t) => {
       // Arrange
       const root = await projectFixture(t);
       await writeProjectFile(root, "source.js", "export const source = true;\n");
       await writeProjectFile(root, "package.json", JSON.stringify({ scripts: { lint: "eslint source.js" } }));
-      await writeProjectFile(root, "wrapper.mjs", `console.error(${JSON.stringify(diagnostic)}); process.exitCode = 1;\n`);
+      await writeProjectFile(
+        root,
+        "wrapper.mjs",
+        `console.error(${JSON.stringify(diagnostic)}); process.exitCode = 1;\n`,
+      );
       const command = [process.execPath, "wrapper.mjs"];
       if (binding === "commands") await bindLint(root, "javascript", command);
       else await writeProjectFile(root, ".omp-verifier.json", JSON.stringify({ lint: { executionWrapper: command } }));
@@ -324,7 +310,7 @@ for (const binding of ["commands", "executionWrapper"]) {
 }
 
 for (const format of ["stylish", "json", "json-with-metadata"]) {
-  test(`when a bound ESLint command reports real findings as ${format}, violations remain FAIL`, async t => {
+  test(`when a bound ESLint command reports real findings as ${format}, violations remain FAIL`, async (t) => {
     // Arrange
     const root = await wrappedNpmProjects(t);
     const project = join(root, "api");
@@ -344,15 +330,19 @@ for (const format of ["stylish", "json", "json-with-metadata"]) {
   });
 }
 
-test("when a lint diagnostic lacks an unambiguous file header, the verdict does not invent a citation", async t => {
+test("when a lint diagnostic lacks an unambiguous file header, the verdict does not invent a citation", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   await writeProjectFile(root, "source.js", "export const source = true;\n");
-  await writeProjectFile(root, "lint-wrapper.mjs", `
+  await writeProjectFile(
+    root,
+    "lint-wrapper.mjs",
+    `
 console.log("selected files: source.js");
 console.log("  1:7  error  A reported problem  no-unused-vars");
 process.exitCode = 1;
-`);
+`,
+  );
   await bindLint(root, "javascript", [process.execPath, "lint-wrapper.mjs"]);
 
   // Act
@@ -368,24 +358,47 @@ process.exitCode = 1;
   assert.ok(result.evidence.includes("selected files: source.js\n  1:7  error  A reported problem  no-unused-vars"));
 });
 
-test("when a binding appends selected JavaScript paths, real ESLint scopes to intact nested-cwd arguments", async t => {
+test("when a binding appends selected JavaScript paths, real ESLint scopes to intact nested-cwd arguments", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   const nested = join(root, "web");
   await writeProjectFile(root, "web/src/selected file.js", "export const selected = true;\n");
   await writeProjectFile(root, "web/-selected.js", "export const optionLookingName = true;\n");
   await writeProjectFile(root, "web/src/unrelated.js", "const unused = true;\n");
-  await writeProjectFile(root, "web/eslint.config.js", `export default [{ files: ["**/*.js"], rules: { "no-unused-vars": "error" } }];\n`);
-  await writeProjectFile(root, "web/tools/lint-wrapper.mjs", `
+  await writeProjectFile(
+    root,
+    "web/eslint.config.js",
+    `export default [{ files: ["**/*.js"], rules: { "no-unused-vars": "error" } }];\n`,
+  );
+  await writeProjectFile(
+    root,
+    "web/tools/lint-wrapper.mjs",
+    `
 import { spawnSync } from "node:child_process";
 const result = spawnSync(process.argv[2], process.argv.slice(3), { cwd: process.cwd(), stdio: "inherit" });
 process.exit(result.status ?? 2);
-`);
+`,
+  );
   await installProjectEslint(nested);
-  await bindLint(nested, "javascript", [process.execPath, "tools/lint-wrapper.mjs", join(nested, "node_modules/.bin/eslint"), "--no-fix", "--max-warnings", "0"], { appendPaths: true });
+  await bindLint(
+    nested,
+    "javascript",
+    [
+      process.execPath,
+      "tools/lint-wrapper.mjs",
+      join(nested, "node_modules/.bin/eslint"),
+      "--no-fix",
+      "--max-warnings",
+      "0",
+    ],
+    { appendPaths: true },
+  );
 
   // Act
-  const selected = await verifyProjectLint({ cwd: root, changedPaths: ["web/src/selected file.js", "web/-selected.js"] });
+  const selected = await verifyProjectLint({
+    cwd: root,
+    changedPaths: ["web/src/selected file.js", "web/-selected.js"],
+  });
   const violating = await verifyProjectLint({ cwd: root, changedPaths: ["web/src/unrelated.js"] });
 
   // Assert
@@ -394,12 +407,16 @@ process.exit(result.status ?? 2);
   assert.match(violating.evidence, /no-unused-vars/);
 });
 
-test("when an append-path binding changes, it still checks the owning project's broader source", async t => {
+test("when an append-path binding changes, it still checks the owning project's broader source", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   await writeProjectFile(root, "src/selected.js", "export const selected = true;\n");
   await writeProjectFile(root, "src/unrelated.js", "const unused = true;\n");
-  await writeProjectFile(root, "eslint.config.mjs", `export default [{ files: ["**/*.js"], rules: { "no-unused-vars": "error" } }];\n`);
+  await writeProjectFile(
+    root,
+    "eslint.config.mjs",
+    `export default [{ files: ["**/*.js"], rules: { "no-unused-vars": "error" } }];\n`,
+  );
   await installProjectEslint(root);
   await bindLint(root, "javascript", [join(root, "node_modules/.bin/eslint"), "--no-fix", "--"], { appendPaths: true });
 
@@ -413,7 +430,10 @@ test("when an append-path binding changes, it still checks the owning project's 
 
 async function bindVerboseLint(root, project, command) {
   const wrapper = "tools/verbose-lint-wrapper.mjs";
-  await writeProjectFile(root, wrapper, `
+  await writeProjectFile(
+    root,
+    wrapper,
+    `
 import { spawnSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 
@@ -434,20 +454,24 @@ if (lint.signal) {
   process.kill(process.pid, lint.signal);
 }
 process.exitCode = lint.status ?? 2;
-`);
+`,
+  );
   await bindLint(project, "javascript", [process.execPath, join(root, wrapper), ...command], {
     appendPaths: true,
   });
 }
 
-test("when a verbose wrapper forwards lint paths, changed-file lint passes and expanded lint retains a late real finding", async t => {
+test("when a verbose wrapper forwards lint paths, changed-file lint passes and expanded lint retains a late real finding", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   const project = join(root, "web");
   const eslintCommand = ["node_modules/.bin/eslint", "--no-fix", "--max-warnings", "0", "--"];
-  const generatedPaths = Array.from({
-    length: 40,
-  }, (_, index) => `src/generated/expanded-${index}-${"path".repeat(30)}.js`);
+  const generatedPaths = Array.from(
+    {
+      length: 40,
+    },
+    (_, index) => `src/generated/expanded-${index}-${"path".repeat(30)}.js`,
+  );
   const violatingPath = "src/z finding.js";
   const expectedExpandedPaths = [
     "./-selected.js",
@@ -456,14 +480,18 @@ test("when a verbose wrapper forwards lint paths, changed-file lint passes and e
     ...generatedPaths,
     violatingPath,
   ];
-  await writeProjectFile(project, "eslint.config.mjs", `
+  await writeProjectFile(
+    project,
+    "eslint.config.mjs",
+    `
 export default [{
   files: ["**/*.js", "**/*.mjs"],
   rules: {
     "no-unused-vars": "error",
   },
 }];
-`);
+`,
+  );
   for (const path of ["-selected.js", "src/selected file.js", ...generatedPaths]) {
     await writeProjectFile(project, path, "export const selected = true;\n");
   }
@@ -499,7 +527,10 @@ export default [{
   assert.ok(expanded.evidence.length <= 3_900);
 
   const argvLog = await readFile(join(project, "lint-argv.jsonl"), "utf8");
-  const invocations = argvLog.trimEnd().split("\n").map(line => JSON.parse(line));
+  const invocations = argvLog
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line));
   assert.equal(invocations.length, 2);
   const [selectedArgv, expandedArgv] = invocations;
   assert.deepEqual(selectedArgv, [...eslintCommand, "src/selected file.js", "./-selected.js"]);
@@ -519,7 +550,7 @@ for (const termination of [
     evidence: /Lint command terminated by SIGTERM/,
   },
 ]) {
-  test(`when a noisy lint invocation ${termination.description}, the completion cause comes before clipped output`, async t => {
+  test(`when a noisy lint invocation ${termination.description}, the completion cause comes before clipped output`, async (t) => {
     // Arrange
     const root = await projectFixture(t);
     await writeProjectFile(root, "source.js", "export const selected = true;\n");
@@ -547,7 +578,7 @@ for (const termination of [
   });
 }
 
-test("when a selected binding path escapes the checkout, verification blocks rather than invoking the wrapper", async t => {
+test("when a selected binding path escapes the checkout, verification blocks rather than invoking the wrapper", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   await writeProjectFile(root, "src/selected.js", "export const selected = true;\n");
@@ -561,7 +592,7 @@ test("when a selected binding path escapes the checkout, verification blocks rat
   assert.match(result.evidence, /outside the owning checkout/);
 });
 
-test("when a binding appendPaths value is not boolean, verification blocks before execution", async t => {
+test("when a binding appendPaths value is not boolean, verification blocks before execution", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   await writeProjectFile(root, "src/policy.js", "export const policy = true;\n");
@@ -575,13 +606,17 @@ test("when a binding appendPaths value is not boolean, verification blocks befor
   assert.match(result.evidence, /appendPaths/);
 });
 
-test("when a binding does not append paths, its fixed full-project command still checks baseline violations", async t => {
+test("when a binding does not append paths, its fixed full-project command still checks baseline violations", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   const nested = join(root, "web");
   await writeProjectFile(root, "web/src/selected file.js", "export const selected = true;\n");
   await writeProjectFile(root, "web/src/unrelated.js", "const unused = true;\n");
-  await writeProjectFile(root, "web/eslint.config.js", `export default [{ files: ["**/*.js"], rules: { "no-unused-vars": "error" } }];\n`);
+  await writeProjectFile(
+    root,
+    "web/eslint.config.js",
+    `export default [{ files: ["**/*.js"], rules: { "no-unused-vars": "error" } }];\n`,
+  );
   await installProjectEslint(nested);
   await bindLint(nested, "javascript", [join(nested, "node_modules/.bin/eslint"), "--no-fix"]);
 
@@ -593,7 +628,7 @@ test("when a binding does not append paths, its fixed full-project command still
   assert.match(result.evidence, /unrelated\.js/);
 });
 
-test("when wrapper configuration changes, the npm script retains its broader project scope", async t => {
+test("when wrapper configuration changes, the npm script retains its broader project scope", async (t) => {
   // Arrange
   const root = await wrappedNpmProjects(t);
   await writeProjectFile(root, "api/src/unrelated.js", "const unused = true;\n");
@@ -607,7 +642,7 @@ test("when wrapper configuration changes, the npm script retains its broader pro
   assert.match(result.evidence, /no-unused-vars/);
 });
 
-test("when the delegated linter cannot load its configuration, verification stays BLOCKED", async t => {
+test("when the delegated linter cannot load its configuration, verification stays BLOCKED", async (t) => {
   // Arrange
   const root = await wrappedNpmProjects(t);
   await writeProjectFile(root, "api/eslint.config.js", "throw new Error('missing container lint prerequisite');\n");
@@ -620,7 +655,7 @@ test("when the delegated linter cannot load its configuration, verification stay
   assert.match(result.evidence, /missing container lint prerequisite/);
 });
 
-test("when an execution wrapper or its discovered script is unsafe or unavailable, host lint is not substituted", async t => {
+test("when an execution wrapper or its discovered script is unsafe or unavailable, host lint is not substituted", async (t) => {
   for (const { wrapper, script = "eslint src", packageManager } of [
     { wrapper: ["./missing-wrapper"] },
     { wrapper: [] },
@@ -640,7 +675,11 @@ test("when an execution wrapper or its discovered script is unsafe or unavailabl
     await makeTool(root, "eslint", { marker: "should-not-run\n" });
 
     // Act
-    const result = await verifyProjectLint({ cwd: root, changedPaths: ["src/app.js"], env: { ...process.env, PATH: `${join(root, "tools")}:${process.env.PATH}` } });
+    const result = await verifyProjectLint({
+      cwd: root,
+      changedPaths: ["src/app.js"],
+      env: { ...process.env, PATH: `${join(root, "tools")}:${process.env.PATH}` },
+    });
 
     // Assert
     assert.equal(result.status, "BLOCKED");
@@ -648,7 +687,7 @@ test("when an execution wrapper or its discovered script is unsafe or unavailabl
   }
 });
 
-test("when a fixed binding also has an execution wrapper, the existing fixed command keeps precedence", async t => {
+test("when a fixed binding also has an execution wrapper, the existing fixed command keeps precedence", async (t) => {
   // Arrange
   const root = await wrappedNpmProjects(t);
   await bindLint(join(root, "api"), "javascript", ["./missing-fixed-command"]);
@@ -661,7 +700,7 @@ test("when a fixed binding also has an execution wrapper, the existing fixed com
   assert.match(result.evidence, /declared project lint command is unavailable/);
 });
 
-test("when a project wrapper exists without an explicit safe binding, host lint is not bypassed", async t => {
+test("when a project wrapper exists without an explicit safe binding, host lint is not bypassed", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   await writeProjectFile(root, "src/policy.js", "export const policy = true;\n");
@@ -669,14 +708,18 @@ test("when a project wrapper exists without an explicit safe binding, host lint 
   await makeTool(root, "eslint", { marker: "should-not-run\n" });
 
   // Act
-  const discovered = await discoverProjectLinters({ cwd: root, changedPaths: ["src/policy.js"], env: { ...process.env, PATH: `${join(root, "tools")}:${process.env.PATH}` } });
+  const discovered = await discoverProjectLinters({
+    cwd: root,
+    changedPaths: ["src/policy.js"],
+    env: { ...process.env, PATH: `${join(root, "tools")}:${process.env.PATH}` },
+  });
 
   // Assert
   assert.equal(discovered.plans.length, 0);
-  assert.ok(discovered.results.some(result => result.status === "BLOCKED"));
+  assert.ok(discovered.results.some((result) => result.status === "BLOCKED"));
 });
 
-test("when a trusted binding requests an autofix flag, verification blocks without invoking it", async t => {
+test("when a trusted binding requests an autofix flag, verification blocks without invoking it", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   await writeProjectFile(root, "src/policy.js", "export const policy = true;\n");
@@ -684,14 +727,18 @@ test("when a trusted binding requests an autofix flag, verification blocks witho
   await makeTool(root, "eslint", { marker: "should-not-run\n" });
 
   // Act
-  const result = await verifyProjectLint({ cwd: root, changedPaths: ["src/policy.js"], env: { ...process.env, PATH: `${join(root, "tools")}:${process.env.PATH}` } });
+  const result = await verifyProjectLint({
+    cwd: root,
+    changedPaths: ["src/policy.js"],
+    env: { ...process.env, PATH: `${join(root, "tools")}:${process.env.PATH}` },
+  });
 
   // Assert
   assert.equal(result.status, "BLOCKED");
   await assert.rejects(access(join(root, "invocations.log")));
 });
 
-test("when root lint configuration changes, source owned by a nested project stays outside its scope", async t => {
+test("when root lint configuration changes, source owned by a nested project stays outside its scope", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   await writeProjectFile(root, "src/root.js", "export const root = true;\n");
@@ -708,11 +755,14 @@ test("when root lint configuration changes, source owned by a nested project sta
   });
 
   // Assert
-  assert.deepEqual(discovered.plans.map(plan => plan.paths), [["src/root.js"]]);
+  assert.deepEqual(
+    discovered.plans.map((plan) => plan.paths),
+    [["src/root.js"]],
+  );
   assert.deepEqual(discovered.plans[0].command.slice(1), ["--no-fix", "--", "src/root.js"]);
 });
 
-test("when changed lint configuration owns no source, verification does not invoke a linter", async t => {
+test("when changed lint configuration owns no source, verification does not invoke a linter", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   await writeProjectFile(root, ".eslintrc.json", "{}\n");
@@ -730,7 +780,7 @@ test("when changed lint configuration owns no source, verification does not invo
   await assert.rejects(access(join(root, "invocations.log")));
 });
 
-test("when a Ruff script can enable fixes from configuration, discovery blocks before executing it", async t => {
+test("when a Ruff script can enable fixes from configuration, discovery blocks before executing it", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   await writeProjectFile(root, "src/task.py", "import unused\n");
@@ -752,13 +802,21 @@ test("when a Ruff script can enable fixes from configuration, discovery blocks b
 });
 
 function recoverLint(root, budget, paths, options = []) {
-  return spawnSync(process.execPath, [
-    fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url)),
-    "lint", "--budget-ms", String(budget), ...options, ...paths,
-  ], { cwd: root, encoding: "utf8", timeout: 15_000 });
+  return spawnSync(
+    process.execPath,
+    [
+      fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url)),
+      "lint",
+      "--budget-ms",
+      String(budget),
+      ...options,
+      ...paths,
+    ],
+    { cwd: root, encoding: "utf8", timeout: 15_000 },
+  );
 }
 
-test("when a later project's lint exceeds the shared budget, bounded recovery completes both whole-project commands", async t => {
+test("when a later project's lint exceeds the shared budget, bounded recovery completes both whole-project commands", async (t) => {
   // Arrange
   const root = await wrappedNpmProjects(t, { webDelayMs: 3_000 });
   const paths = ["api/package.json", "web/package.json"];
@@ -774,7 +832,10 @@ test("when a later project's lint exceeds the shared budget, bounded recovery co
   assert.match(blocked.summary, /Shared project lint budget of 2000 ms expired/);
   assert.match(blocked.summary, /Interrupted: javascript \(web\)/);
   assert.match(blocked.summary, /Finished PASS: javascript \(api\)/);
-  assert.match(blocked.summary, /Whole-project lint selected by manifest.*javascript \(api\) via package\.json.*javascript \(web\) via package\.json/);
+  assert.match(
+    blocked.summary,
+    /Whole-project lint selected by manifest.*javascript \(api\) via package\.json.*javascript \(web\) via package\.json/,
+  );
   assert.match(blocked.summary, /No findings recognized in the interrupted output/);
   assert.match(blocked.nextCheck, /lint --budget-ms.*same lint-selected paths/);
   assert.match(blocked.evidence, /javascript \(api\): PASS/);
@@ -789,18 +850,25 @@ test("when a later project's lint exceeds the shared budget, bounded recovery co
   assert.match(passed.evidence, /javascript \(web\): PASS/);
 });
 
-test("when a child lint command reports findings before timing out, only the completed failure determines FAIL", async t => {
+test("when a child lint command reports findings before timing out, only the completed failure determines FAIL", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   await installProjectEslint(root);
-  await writeProjectFile(root, "eslint.config.mjs", `
+  await writeProjectFile(
+    root,
+    "eslint.config.mjs",
+    `
 export default [{
   rules: {
     "no-unused-vars": "error",
   },
 }];
-`);
-  await writeProjectFile(root, "lint-wrapper.mjs", `
+`,
+  );
+  await writeProjectFile(
+    root,
+    "lint-wrapper.mjs",
+    `
 import { spawnSync } from "node:child_process";
 import { setTimeout } from "node:timers/promises";
 
@@ -817,10 +885,16 @@ const lint = spawnSync(command, args, {
 });
 if (isInterruptedProject) await setTimeout(6_000);
 process.exitCode = lint.status ?? 2;
-`);
-  await bindLint(root, "javascript", [process.execPath, "lint-wrapper.mjs", "node_modules/.bin/eslint", "--no-fix", "--"], {
-    appendPaths: true,
-  });
+`,
+  );
+  await bindLint(
+    root,
+    "javascript",
+    [process.execPath, "lint-wrapper.mjs", "node_modules/.bin/eslint", "--no-fix", "--"],
+    {
+      appendPaths: true,
+    },
+  );
 
   const projects = ["api", "web", "worker"];
   for (const project of projects) {
@@ -829,7 +903,11 @@ process.exitCode = lint.status ?? 2;
   }
 
   // Act
-  const result = recoverLint(root, 2_000, projects.map(project => `${project}/package.json`));
+  const result = recoverLint(
+    root,
+    2_000,
+    projects.map((project) => `${project}/package.json`),
+  );
 
   // Assert
   assert.equal(result.status, 1, result.stderr);
@@ -845,20 +923,28 @@ process.exitCode = lint.status ?? 2;
   assert.match(lint.lintVerdicts, /Partial diagnostics do not establish a completed lint verdict/);
   assert.match(lint.lintVerdicts, /BLOCKED — lint did not complete · javascript \(worker\)/);
   assert.match(lint.evidence, /javascript \(api\): FAIL[^\n]*\n[\s\S]*apiUnused/);
-  assert.match(lint.evidence, /javascript \(web\): BLOCKED[^\n]*eslint reported findings before interruption[\s\S]*webUnused/);
+  assert.match(
+    lint.evidence,
+    /javascript \(web\): BLOCKED[^\n]*eslint reported findings before interruption[\s\S]*webUnused/,
+  );
   assert.match(lint.evidence, /javascript \(web\): BLOCKED[^\n]*overall time budget/);
   assert.match(lint.evidence, /output truncated.*64000-byte retention limit/);
   assert.doesNotMatch(lint.evidence, /workerUnused/);
   assert.match(lint.nextCheck, /Resolve the reported lint violations.*lint --budget-ms/);
 });
 
-test("when recovery finds a violation outside selected files, full-project lint still fails", async t => {
+test("when recovery finds a violation outside selected files, full-project lint still fails", async (t) => {
   // Arrange
   const root = await wrappedNpmProjects(t);
   await writeProjectFile(root, "web/src/baseline.js", "export const equal = value => value == 1;\n");
 
   // Act
-  const result = recoverLint(root, 10_000, ["api/src/selected file.js", "web/src/selected file.js"], ["--reporter", "text"]);
+  const result = recoverLint(
+    root,
+    10_000,
+    ["api/src/selected file.js", "web/src/selected file.js"],
+    ["--reporter", "text"],
+  );
 
   // Assert
   assert.equal(result.status, 1);
@@ -869,7 +955,7 @@ test("when recovery finds a violation outside selected files, full-project lint 
   assert.match(result.stdout, /eqeqeq/);
 });
 
-test("when recovery cannot start the declared wrapper, it remains blocked instead of using host lint", async t => {
+test("when recovery cannot start the declared wrapper, it remains blocked instead of using host lint", async (t) => {
   // Arrange
   const root = await wrappedNpmProjects(t);
   await rm(join(root, "tools/lint wrapper.mjs"));
@@ -884,14 +970,14 @@ test("when recovery cannot start the declared wrapper, it remains blocked instea
   assert.match(blocked.evidence, /Cannot find module/);
 });
 
-test("when a recovery budget is invalid or scope is absent, the CLI rejects it before lint execution", async t => {
+test("when a recovery budget is invalid or scope is absent, the CLI rejects it before lint execution", async (t) => {
   // Arrange
   const root = await wrappedNpmProjects(t);
   await writeProjectFile(root, "tools/lint wrapper.mjs", 'throw new Error("must not execute");\n');
   const paths = ["web/src/selected file.js"];
 
   // Act
-  const rejected = ["0", "-1", "600001", "Infinity", "1.5", ""].map(budget => recoverLint(root, budget, paths));
+  const rejected = ["0", "-1", "600001", "Infinity", "1.5", ""].map((budget) => recoverLint(root, budget, paths));
   const unscoped = recoverLint(root, 10_000, []);
 
   // Assert
@@ -902,8 +988,11 @@ test("when a recovery budget is invalid or scope is absent, the CLI rejects it b
   }
 });
 
-for (const [language, tool, source] of [["python", "pyflakes", "task.py"], ["javascript", "oxlint", "source.ts"]]) {
-  test(`when a ${tool} wrapper fails before linting, the failure remains BLOCKED`, async t => {
+for (const [language, tool, source] of [
+  ["python", "pyflakes", "task.py"],
+  ["javascript", "oxlint", "source.ts"],
+]) {
+  test(`when a ${tool} wrapper fails before linting, the failure remains BLOCKED`, async (t) => {
     // Arrange
     const root = await projectFixture(t);
     await writeProjectFile(root, source, language === "python" ? "value = 1\n" : "export const value = 1;\n");
@@ -918,7 +1007,7 @@ for (const [language, tool, source] of [["python", "pyflakes", "task.py"], ["jav
     assert.doesNotMatch(result.evidence, /reported lint violations/);
   });
 
-  test(`when a ${tool} binding is unavailable, empty and deleted scopes still invoke nothing`, async t => {
+  test(`when a ${tool} binding is unavailable, empty and deleted scopes still invoke nothing`, async (t) => {
     // Arrange
     const root = await projectFixture(t);
     await writeProjectFile(root, source, "value = 1\n");
@@ -938,11 +1027,15 @@ for (const [language, tool, source] of [["python", "pyflakes", "task.py"], ["jav
   });
 }
 
-test("when Python scripts select Ruff and Pyflakes, discovery does not silently drop a tool", async t => {
+test("when Python scripts select Ruff and Pyflakes, discovery does not silently drop a tool", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   await writeProjectFile(root, "task.py", "import os\n");
-  await writeProjectFile(root, "package.json", JSON.stringify({ scripts: { lint: "ruff check --no-fix .", "lint:python": "pyflakes task.py" } }));
+  await writeProjectFile(
+    root,
+    "package.json",
+    JSON.stringify({ scripts: { lint: "ruff check --no-fix .", "lint:python": "pyflakes task.py" } }),
+  );
 
   // Act
   const result = await verifyProjectLint({ cwd: root, changedPaths: ["task.py"] });
@@ -952,7 +1045,7 @@ test("when Python scripts select Ruff and Pyflakes, discovery does not silently 
   assert.match(result.evidence, /Multiple lint tools/);
 });
 
-test("when JavaScript has both linter configurations without a selection, neither is silently preferred", async t => {
+test("when JavaScript has both linter configurations without a selection, neither is silently preferred", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   await writeProjectFile(root, "source.ts", "const unused = 1;\n");
@@ -967,14 +1060,18 @@ test("when JavaScript has both linter configurations without a selection, neithe
   assert.match(result.evidence, /Multiple lint tools/);
 });
 
-test("when Pyflakes is merely available on PATH, it does not replace unconfigured Python tooling", async t => {
+test("when Pyflakes is merely available on PATH, it does not replace unconfigured Python tooling", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   await writeProjectFile(root, "task.py", "import os\n");
   await makeTool(root, "pyflakes", { marker: "unexpected\n" });
 
   // Act
-  const result = await verifyProjectLint({ cwd: root, changedPaths: ["task.py"], env: { ...process.env, PATH: `${join(root, "tools")}:${process.env.PATH}` } });
+  const result = await verifyProjectLint({
+    cwd: root,
+    changedPaths: ["task.py"],
+    env: { ...process.env, PATH: `${join(root, "tools")}:${process.env.PATH}` },
+  });
 
   // Assert
   assert.equal(result.status, "BLOCKED");
@@ -982,7 +1079,7 @@ test("when Pyflakes is merely available on PATH, it does not replace unconfigure
 });
 
 for (const argument of ["--fix-suggestions", "--fix-dangerously", "--init", "--print-config", "--debug=files"]) {
-  test(`when an Oxlint binding requests ${argument}, verification rejects mutation or non-lint execution`, async t => {
+  test(`when an Oxlint binding requests ${argument}, verification rejects mutation or non-lint execution`, async (t) => {
     // Arrange
     const root = await projectFixture(t);
     await writeProjectFile(root, "source.ts", "const unused = 1;\n");
@@ -990,7 +1087,11 @@ for (const argument of ["--fix-suggestions", "--fix-dangerously", "--init", "--p
     await makeTool(root, "oxlint", { marker: "unexpected\n" });
 
     // Act
-    const result = await verifyProjectLint({ cwd: root, changedPaths: ["source.ts"], env: { ...process.env, PATH: `${join(root, "tools")}:${process.env.PATH}` } });
+    const result = await verifyProjectLint({
+      cwd: root,
+      changedPaths: ["source.ts"],
+      env: { ...process.env, PATH: `${join(root, "tools")}:${process.env.PATH}` },
+    });
 
     // Assert
     assert.equal(result.status, "BLOCKED");
@@ -1001,10 +1102,20 @@ for (const argument of ["--fix-suggestions", "--fix-dangerously", "--init", "--p
 for (const [tool, output] of [
   ["pyflakes", "source.py:1:1: 'os' imported but unused\n"],
   ["oxlint", "source.ts:1:7: warning eslint(no-unused-vars): Variable 'unused' is declared but never used.\n"],
-  ["oxlint", "  ! eslint(no-unused-vars): Variable 'unused' is declared but never used.\n   ,-[source.ts:1:7]\nFound 1 warning and 0 errors.\n"],
-  ["oxlint", JSON.stringify({ diagnostics: [{ filename: "source.ts", severity: "warning", message: "Variable 'unused' is declared but never used." }] })],
+  [
+    "oxlint",
+    "  ! eslint(no-unused-vars): Variable 'unused' is declared but never used.\n   ,-[source.ts:1:7]\nFound 1 warning and 0 errors.\n",
+  ],
+  [
+    "oxlint",
+    JSON.stringify({
+      diagnostics: [
+        { filename: "source.ts", severity: "warning", message: "Variable 'unused' is declared but never used." },
+      ],
+    }),
+  ],
 ]) {
-  test(`when ${tool} emits supported findings in ${output.startsWith("{") ? "JSON" : output.startsWith(" ") ? "default" : "line"} format, exit 1 is FAIL`, async t => {
+  test(`when ${tool} emits supported findings in ${output.startsWith("{") ? "JSON" : output.startsWith(" ") ? "default" : "line"} format, exit 1 is FAIL`, async (t) => {
     // Arrange
     const root = await projectFixture(t);
     const language = tool === "pyflakes" ? "python" : "javascript";

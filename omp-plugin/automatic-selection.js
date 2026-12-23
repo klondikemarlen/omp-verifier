@@ -1,6 +1,6 @@
 import { isAbsolute, relative, resolve } from "node:path";
 
-function matchesGlob(path, pattern) {
+export function matchesGlob(path, pattern) {
   let expression = "^";
   for (let index = 0; index < pattern.length; index += 1) {
     const character = pattern[index];
@@ -20,7 +20,7 @@ function matchesGlob(path, pattern) {
       expression += "\\^$+?.()|{}[]".includes(character) ? `\\${character}` : character;
     }
   }
-  return new RegExp(`${expression}$`).test(path);
+  return new RegExp(`${expression}$`, "s").test(path);
 }
 
 function matchesProjectRule(rule, repositoryRoot, changedPath) {
@@ -30,8 +30,9 @@ function matchesProjectRule(rule, repositoryRoot, changedPath) {
 }
 
 function suppressionFor(checkId, repositoryRoot, changedPath, suppressions) {
-  return suppressions.find(suppression => suppression.id === checkId
-    && matchesProjectRule(suppression, repositoryRoot, changedPath));
+  return suppressions.find(
+    (suppression) => suppression.id === checkId && matchesProjectRule(suppression, repositoryRoot, changedPath),
+  );
 }
 
 function suppressedResult(id, match, suppression) {
@@ -67,16 +68,21 @@ function viewedResult(checkId, matches) {
   };
 }
 
-function selectCheckMatches({ check, matches }, { repositoryRoot, suppressions, requiredPathKeys, executionScope, viewedPaths }) {
-  const lacksDeliveryScope = executionScope !== undefined && check.mode !== "agentic" && check.executionScope !== executionScope;
+function selectCheckMatches(
+  { check, matches },
+  { repositoryRoot, suppressions, requiredPathKeys, executionScope, viewedPaths, collection },
+) {
+  const lacksDeliveryScope =
+    executionScope !== undefined && check.mode !== "agentic" && check.executionScope !== executionScope;
   const runnableMatches = [];
   const skippedResults = [];
   const optionalUnscopedMatches = [];
   const requiredUnscopedMatches = [];
   let viewedMatches;
+  let requiredPaths;
   let hasRequiredMatch = false;
 
-  for (const match of matches) {
+  for (const match of matches.values()) {
     const isRequired = requiredPathKeys.has(`${check.id}\0${match.path}`);
     hasRequiredMatch ||= isRequired;
     const suppression = suppressionFor(check.id, repositoryRoot, match.path, suppressions);
@@ -87,6 +93,7 @@ function selectCheckMatches({ check, matches }, { repositoryRoot, suppressions, 
         (viewedMatches ??= []).push(match);
       } else {
         runnableMatches.push(match);
+        if (collection && isRequired) (requiredPaths ??= new Set()).add(match.path);
       }
     } else if (isRequired) {
       requiredUnscopedMatches.push(match);
@@ -106,14 +113,13 @@ function selectCheckMatches({ check, matches }, { repositoryRoot, suppressions, 
   if (viewedMatches) {
     skippedResults.push(viewedResult(check.id, viewedMatches));
   }
-
-  // Keep these results beside their check so execution preserves reporting order and waivers.
   const selection = { check, matches: runnableMatches, skippedResults };
+  if (requiredPaths) selection.requiredPaths = requiredPaths;
   if (hasRequiredMatch) {
     selection.hasRequiredMatch = true;
   }
   if (viewedMatches && check.mode === "agentic" && runnableMatches.length) {
-    selection.viewedPaths = viewedMatches.map(match => match.path);
+    selection.viewedPaths = viewedMatches.map((match) => match.path);
   }
   return selection;
 }
@@ -127,17 +133,17 @@ export function planAutomaticVerification({
   requirements,
   suppressions,
   blockedResults,
-  workLevel = "normal",
   isDelivery = false,
   reviewScope,
   viewedPaths,
+  collection = false,
 }) {
-  const checksById = new Map(checks.map(check => [check.id, check]));
-  const declaredRequirementIds = new Set(requirements.map(requirement => requirement.id));
-  const blockedCheckIds = new Set(blockedResults.map(result => result.id));
+  const checksById = new Map(checks.map((check) => [check.id, check]));
+  const declaredRequirementIds = new Set(requirements.map((requirement) => requirement.id));
+  const blockedCheckIds = new Set(blockedResults.map((result) => result.id));
   const results = suppressions
-    .filter(suppression => !checksById.has(suppression.id) && !declaredRequirementIds.has(suppression.id))
-    .map(suppression => ({
+    .filter((suppression) => !checksById.has(suppression.id) && !declaredRequirementIds.has(suppression.id))
+    .map((suppression) => ({
       id: suppression.id,
       status: "BLOCKED",
       summary: "Invalid verification suppression configuration",
@@ -147,15 +153,20 @@ export function planAutomaticVerification({
   const missingProviders = new Map();
   const requiredPathKeys = new Set();
   const addSelection = (check, match) => {
-    const selected = selectedById.get(check.id) || { check, matches: [] };
-    if (!selected.matches.some(existing => existing.path === match.path)) selected.matches.push(match);
+    const selected = selectedById.get(check.id) || { check, matches: new Map() };
+    if (!selected.matches.has(match.path)) selected.matches.set(match.path, match);
     selectedById.set(check.id, selected);
   };
 
   for (const check of checks) {
-    if (workLevel === "quick-tweak" || !check.pathTriggers) continue;
+    if (!check.pathTriggers) {
+      if (collection) {
+        for (const path of changedPaths) addSelection(check, { path });
+      }
+      continue;
+    }
     for (const path of changedPaths) {
-      const trigger = check.pathTriggers.find(pattern => matchesGlob(path, pattern));
+      const trigger = check.pathTriggers.find((pattern) => matchesGlob(path, pattern));
       if (trigger) addSelection(check, { path, trigger });
     }
   }
@@ -186,7 +197,7 @@ export function planAutomaticVerification({
   }
 
   for (const [id, matches] of missingProviders) {
-    const matchingPaths = matches.map(match => match.path).join(", ");
+    const matchingPaths = matches.map((match) => match.path).join(", ");
     results.push({
       id,
       status: "BLOCKED",
@@ -203,8 +214,26 @@ export function planAutomaticVerification({
     executionScope = "changed-files";
   }
 
-  const selections = Array.from(selectedById.values(), selection => selectCheckMatches(selection, {
-    repositoryRoot, suppressions, requiredPathKeys, executionScope, viewedPaths,
-  }));
-  return { results, selections };
+  const selections = Array.from(selectedById.values(), (selection) =>
+    selectCheckMatches(selection, {
+      repositoryRoot,
+      suppressions,
+      requiredPathKeys,
+      executionScope,
+      viewedPaths,
+      collection,
+    }),
+  );
+  if (!collection) return { results, selections };
+
+  const suppressedCheckIds = new Set();
+  for (const suppression of suppressions) {
+    if (suppressedCheckIds.has(suppression.id)) continue;
+
+    if (changedPaths.some((path) => matchesProjectRule(suppression, repositoryRoot, path))) {
+      suppressedCheckIds.add(suppression.id);
+    }
+  }
+
+  return { results, selections, suppressedCheckIds };
 }

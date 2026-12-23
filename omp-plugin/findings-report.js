@@ -2,24 +2,28 @@ import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
 import { openFindingsReportStore } from "#root/omp-plugin/findings-report-store.js";
+import { revalidateVerificationResult } from "#root/omp-plugin/verification-freshness.js";
 
 const COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const TARGET_URL = /^https:\/\/([a-zA-Z0-9][a-zA-Z0-9.-]*)\/((?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*\/)+)(pull|-\/merge_requests)\/([1-9][0-9]*)\/?$/;
 const MAX_REPORT_CHECKS = 64;
 
 export async function retainFindingsResults(results) {
-  const blockers = results.filter(result => ["FAIL", "BLOCKED"].includes(result.status) && !result.reviewRequest);
+  const blockers = results.filter(result => ["FAIL", "BLOCKED"].includes(result.status) && !result.reviewRequest
+    && !lacksExecutableFreshness(result));
   if (blockers.length === 0) return [];
 
   const store = await openFindingsReportStore({ create: true });
   const references = [];
   for (const result of blockers) {
+    if (await revalidateVerificationResult(result) !== result) continue;
+
     const id = await store.write({
       version: 1,
       kind: "check",
       result,
     });
-    references.push({ id, checkId: result.id });
+    if (await revalidateVerificationResult(result) === result) references.push({ id, checkId: result.id });
   }
   return references;
 }
@@ -51,6 +55,7 @@ export async function composeFindingsReport(specification) {
     }
 
     const identity = validateTarget(target, checks);
+    await requireCurrentFindings(checks);
     groups.push({
       target: identity,
       checks,
@@ -67,6 +72,9 @@ export async function composeFindingsReport(specification) {
     detailCommand: `node '${coordinator.replaceAll("'", "'\"'\"'")}' report show`,
   };
   const id = await store.write(report);
+  for (const { checks } of groups) {
+    await requireCurrentFindings(checks);
+  }
   return findingsReportWithNote(id, report);
 }
 
@@ -77,8 +85,27 @@ export async function readFindingsReport(id) {
 }
 
 function findingsReportWithNote(id, report) {
+  // Source identity is for validating captures, not part of the public report.
+  for (const group of report.groups) {
+    for (const { result } of group.checks) delete result.freshness;
+  }
   const note = `${report.summary}\n\nDetails: ${report.detailCommand} ${id} --reporter text`;
   return { id, ...report, note };
+}
+
+async function requireCurrentFindings(checks) {
+  for (const { capture, result } of checks) {
+    if (lacksExecutableFreshness(result)) {
+      throw new Error(`Findings capture ${capture} cannot prove current executable evidence; rerun the check before composing advice`);
+    }
+    if (await revalidateVerificationResult(result) !== result) {
+      throw new Error(`Findings capture ${capture} is stale; rerun the check before composing advice`);
+    }
+  }
+}
+
+function lacksExecutableFreshness(result) {
+  return result.stale || (result.scope?.attribution === "provider-owned" && !result.freshness);
 }
 
 function validateTarget(target, checks) {

@@ -5,20 +5,18 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { isDeepStrictEqual, promisify } from "node:util";
 
-import {
-  runAutomaticVerificationForPaths,
-  validateProjectLintBudget,
-} from "#root/omp-plugin/verifications.js";
+import { runAutomaticVerificationForPaths, validateProjectLintBudget } from "#root/omp-plugin/verifications.js";
 import { defaultPackageDirectory } from "#root/omp-plugin/verification-catalog.js";
 import { claimOperationLock } from "#root/omp-plugin/file-lease.js";
 import { verificationCancellationSignal } from "#root/omp-plugin/run-timings.js";
 import { withVerificationRestart } from "#root/omp-plugin/verification-restart.js";
+import { revalidateVerificationResults } from "#root/omp-plugin/verification-freshness.js";
 
 const execFileAsync = promisify(execFile);
 const DELIVERY_DIRECTORY = resolve(tmpdir(), `omp-verifier-deliveries-${process.getuid?.() ?? "user"}`);
 const ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const COMMIT_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const CHECK_STATUSES = new Set(["PASS", "FAIL", "BLOCKED", "SUPPRESSED", "PENDING", "WAIVED"]);
+const CHECK_STATUSES = new Set(["PASS", "FAIL", "BLOCKED", "SUPPRESSED", "PENDING"]);
 const GIT_SCOPE_ENVIRONMENT = [
   "GIT_DIR",
   "GIT_WORK_TREE",
@@ -64,7 +62,9 @@ function identity(record) {
 }
 
 function identityMessage(record) {
-  const digest = createHash("sha256").update(JSON.stringify(identity(record))).digest("hex");
+  const digest = createHash("sha256")
+    .update(JSON.stringify(identity(record)))
+    .digest("hex");
   return `omp-verifier delivery identity ${digest}`;
 }
 
@@ -80,12 +80,16 @@ function result(record, handoffPath, checkoutPath = join(dirname(handoffPath), "
 
 async function privateEntry(path, directory) {
   const info = await lstat(path);
-  if (info.isSymbolicLink() || (directory ? !info.isDirectory() : !info.isFile()) ||
-      (info.mode & 0o077) !== 0 || (process.getuid && info.uid !== process.getuid()) ||
-      (!directory && info.nlink !== 1)) {
+  if (
+    info.isSymbolicLink() ||
+    (directory ? !info.isDirectory() : !info.isFile()) ||
+    (info.mode & 0o077) !== 0 ||
+    (process.getuid && info.uid !== process.getuid()) ||
+    (!directory && info.nlink !== 1)
+  ) {
     throw new Error(`delivery handoff path is not privately owned: ${path}`);
   }
-  if (await realpath(path) !== resolve(path)) throw new Error(`delivery handoff path is not canonical: ${path}`);
+  if ((await realpath(path)) !== resolve(path)) throw new Error(`delivery handoff path is not canonical: ${path}`);
 }
 
 async function storageDirectory() {
@@ -114,7 +118,18 @@ async function commit(directory, reference) {
 
 async function changedPaths(directory, baseCommit, tipCommit) {
   await git(directory, ["merge-base", "--is-ancestor", baseCommit, tipCommit]);
-  const output = await git(directory, ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=none", "--name-only", "-z", baseCommit, tipCommit, "--"]);
+  const output = await git(directory, [
+    "diff",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-renames",
+    "--ignore-submodules=none",
+    "--name-only",
+    "-z",
+    baseCommit,
+    tipCommit,
+    "--",
+  ]);
   return output ? output.slice(0, -1).split("\0") : [];
 }
 
@@ -129,16 +144,25 @@ function validIdentityNumber(value) {
 }
 
 function validCheckResult(result) {
-  return result && !Array.isArray(result) && CHECK_STATUSES.has(result.status) &&
-    typeof result.id === "string" && result.id.trim() &&
-    typeof result.summary === "string" && result.summary.trim() &&
+  return (
+    result &&
+    !Array.isArray(result) &&
+    CHECK_STATUSES.has(result.status) &&
+    typeof result.id === "string" &&
+    result.id.trim() &&
+    typeof result.summary === "string" &&
+    result.summary.trim() &&
     (result.evidence === undefined || typeof result.evidence === "string") &&
-    (result.nextCheck === undefined || typeof result.nextCheck === "string");
+    (result.nextCheck === undefined || typeof result.nextCheck === "string")
+  );
 }
 
 function isDeterministicBlocker(result) {
-  return (result.status === "FAIL" || result.status === "BLOCKED") &&
-    !result.evaluation && result.scope?.attribution !== "semantic-findings";
+  return (
+    (result.status === "FAIL" || result.status === "BLOCKED") &&
+    !result.evaluation &&
+    result.scope?.attribution !== "semantic-findings"
+  );
 }
 
 function validateCheckRecord(verification, record) {
@@ -146,50 +170,81 @@ function validateCheckRecord(verification, record) {
 
   const checkout = verification?.checkout;
   const recoveredPath = join(DELIVERY_DIRECTORY, record.id, "checkout");
-  if (!checkout || (checkout.path !== record.originalRoot && checkout.path !== recoveredPath) ||
-      !validIdentityNumber(checkout.device) || !validIdentityNumber(checkout.inode) ||
-      !validIdentityNumber(checkout.gitDevice) || !validIdentityNumber(checkout.gitInode) ||
-      typeof checkout.gitDirectory !== "string" || !isAbsolute(checkout.gitDirectory) ||
-      resolve(checkout.gitDirectory) !== checkout.gitDirectory ||
-      !["PENDING", "COMPLETE"].includes(verification.status) ||
-      typeof verification.generation !== "string" || !/^[a-f0-9]{64}$/.test(verification.generation) ||
-      !Array.isArray(verification.blockers) ||
-      !verification.blockers.every(result => validCheckResult(result) && isDeterministicBlocker(result))) {
+  if (
+    !checkout ||
+    (checkout.path !== record.originalRoot && checkout.path !== recoveredPath) ||
+    !validIdentityNumber(checkout.device) ||
+    !validIdentityNumber(checkout.inode) ||
+    !validIdentityNumber(checkout.gitDevice) ||
+    !validIdentityNumber(checkout.gitInode) ||
+    typeof checkout.gitDirectory !== "string" ||
+    !isAbsolute(checkout.gitDirectory) ||
+    resolve(checkout.gitDirectory) !== checkout.gitDirectory ||
+    !["PENDING", "COMPLETE"].includes(verification.status) ||
+    typeof verification.generation !== "string" ||
+    !/^[a-f0-9]{64}$/.test(verification.generation) ||
+    !Array.isArray(verification.blockers) ||
+    !verification.blockers.every((result) => validCheckResult(result) && isDeterministicBlocker(result))
+  ) {
     throw new Error("delivery handoff check has an invalid shape or identity");
   }
 }
 
 function validateRecord(record, id) {
-  const validPath = value => typeof value === "string" && isAbsolute(value) && resolve(value) === value;
-  const validChangedPath = value => typeof value === "string" && value.length > 0 && !value.includes("\0") &&
-    !isAbsolute(value) && !value.split("/").some(part => part === ".." || part === "." || part === "");
-  if (!record || record.version !== 1 || record.id !== id ||
-      !validPath(record.originalRoot) || !validPath(record.commonDirectory) ||
-      !validIdentityNumber(record.commonDevice) || !validIdentityNumber(record.commonInode) ||
-      typeof record.baseCommit !== "string" || !COMMIT_PATTERN.test(record.baseCommit) ||
-      typeof record.tipCommit !== "string" || !COMMIT_PATTERN.test(record.tipCommit) ||
-      !Array.isArray(record.changedPaths) || !record.changedPaths.every(validChangedPath) ||
-      new Set(record.changedPaths).size !== record.changedPaths.length ||
-      !["PREPARED", "RECOVERED", "RELEASING", "RELEASED", "CANCELLED"].includes(record.status) ||
-      (record.status === "CANCELLED" && (typeof record.cancellationReason !== "string" || !record.cancellationReason.trim())) ||
-      (record.status === "RELEASING" && !["RELEASED", "CANCELLED"].includes(record.releaseStatus)) ||
-      (record.releaseStatus === "CANCELLED" && (typeof record.cancellationReason !== "string" || !record.cancellationReason.trim()))) {
+  const validPath = (value) => typeof value === "string" && isAbsolute(value) && resolve(value) === value;
+  const validChangedPath = (value) =>
+    typeof value === "string" &&
+    value.length > 0 &&
+    !value.includes("\0") &&
+    !isAbsolute(value) &&
+    !value.split("/").some((part) => part === ".." || part === "." || part === "");
+  if (
+    !record ||
+    record.version !== 1 ||
+    record.id !== id ||
+    !validPath(record.originalRoot) ||
+    !validPath(record.commonDirectory) ||
+    !validIdentityNumber(record.commonDevice) ||
+    !validIdentityNumber(record.commonInode) ||
+    typeof record.baseCommit !== "string" ||
+    !COMMIT_PATTERN.test(record.baseCommit) ||
+    typeof record.tipCommit !== "string" ||
+    !COMMIT_PATTERN.test(record.tipCommit) ||
+    !Array.isArray(record.changedPaths) ||
+    !record.changedPaths.every(validChangedPath) ||
+    new Set(record.changedPaths).size !== record.changedPaths.length ||
+    !["PREPARED", "RECOVERED", "RELEASING", "RELEASED", "CANCELLED"].includes(record.status) ||
+    (record.status === "CANCELLED" &&
+      (typeof record.cancellationReason !== "string" || !record.cancellationReason.trim())) ||
+    (record.status === "RELEASING" && !["RELEASED", "CANCELLED"].includes(record.releaseStatus)) ||
+    (record.releaseStatus === "CANCELLED" &&
+      (typeof record.cancellationReason !== "string" || !record.cancellationReason.trim()))
+  ) {
     throw new Error("delivery handoff record has an invalid shape or identity");
   }
   validateCheckRecord(record.verification, record);
 }
 
 async function withHandoff(handoffPath, operation) {
-  if (typeof handoffPath !== "string" || !isAbsolute(handoffPath) || resolve(handoffPath) !== handoffPath ||
-      basename(handoffPath) !== "handoff.json" || dirname(dirname(handoffPath)) !== DELIVERY_DIRECTORY ||
-      !ID_PATTERN.test(basename(dirname(handoffPath)))) {
+  if (
+    typeof handoffPath !== "string" ||
+    !isAbsolute(handoffPath) ||
+    resolve(handoffPath) !== handoffPath ||
+    basename(handoffPath) !== "handoff.json" ||
+    dirname(dirname(handoffPath)) !== DELIVERY_DIRECTORY ||
+    !ID_PATTERN.test(basename(dirname(handoffPath)))
+  ) {
     throw new Error("delivery handoff must identify its canonical private handoff.json");
   }
   await privateEntry(DELIVERY_DIRECTORY, true);
   await privateEntry(dirname(handoffPath), true);
   await privateEntry(handoffPath, false);
   const lockPath = join(dirname(handoffPath), "operation.lock");
-  const release = await claimOperationLock(lockPath, 0, "delivery handoff operation is busy; preserve its resources until the owner finishes");
+  const release = await claimOperationLock(
+    lockPath,
+    0,
+    "delivery handoff operation is busy; preserve its resources until the owner finishes",
+  );
   try {
     const record = JSON.parse(await readFile(handoffPath, "utf8"));
     validateRecord(record, basename(dirname(handoffPath)));
@@ -206,20 +261,31 @@ async function writeRecord(handoffPath, record) {
 }
 
 async function validateRepository(record) {
-  if (await realpath(record.commonDirectory) !== record.commonDirectory) throw new Error("delivery repository location changed");
+  if ((await realpath(record.commonDirectory)) !== record.commonDirectory)
+    throw new Error("delivery repository location changed");
   const info = await stat(record.commonDirectory, { bigint: true });
   if (!info.isDirectory() || String(info.dev) !== record.commonDevice || String(info.ino) !== record.commonInode) {
     throw new Error("delivery repository identity changed");
   }
-  if (await commonDirectory(record.commonDirectory) !== record.commonDirectory) throw new Error("delivery Git database identity changed");
-  const references = await git(record.commonDirectory, ["for-each-ref", "--format=%(refname) %(objectname)", pinRef(record.id)]);
+  if ((await commonDirectory(record.commonDirectory)) !== record.commonDirectory)
+    throw new Error("delivery Git database identity changed");
+  const references = await git(record.commonDirectory, [
+    "for-each-ref",
+    "--format=%(refname) %(objectname)",
+    pinRef(record.id),
+  ]);
   const expected = `${pinRef(record.id)} ${record.tipCommit}\n`;
   if (references !== expected) throw new Error("delivery source pin is missing or changed");
-  const message = (await git(record.commonDirectory, ["reflog", "show", "-1", "--format=%gs", pinRef(record.id)])).trim();
+  const message = (
+    await git(record.commonDirectory, ["reflog", "show", "-1", "--format=%gs", pinRef(record.id)])
+  ).trim();
   if (message !== identityMessage(record)) throw new Error("delivery handoff identity was changed");
-  if (await commit(record.commonDirectory, record.tipCommit) !== record.tipCommit ||
-      await commit(record.commonDirectory, record.baseCommit) !== record.baseCommit ||
-      JSON.stringify(await changedPaths(record.commonDirectory, record.baseCommit, record.tipCommit)) !== JSON.stringify(record.changedPaths)) {
+  if (
+    (await commit(record.commonDirectory, record.tipCommit)) !== record.tipCommit ||
+    (await commit(record.commonDirectory, record.baseCommit)) !== record.baseCommit ||
+    JSON.stringify(await changedPaths(record.commonDirectory, record.baseCommit, record.tipCommit)) !==
+      JSON.stringify(record.changedPaths)
+  ) {
     throw new Error("delivery source commits or complete path scope changed");
   }
 }
@@ -252,13 +318,18 @@ async function validateOriginalCheckout(record) {
   const info = await lstat(record.originalRoot, {
     bigint: true,
   });
-  if (!info.isDirectory() || info.isSymbolicLink() || await realpath(record.originalRoot) !== record.originalRoot) {
+  if (!info.isDirectory() || info.isSymbolicLink() || (await realpath(record.originalRoot)) !== record.originalRoot) {
     throw new Error("retained delivery checkout is not its original canonical directory");
   }
   const root = await realpath((await git(record.originalRoot, ["rev-parse", "--show-toplevel"])).trim());
-  if (root !== record.originalRoot || await commonDirectory(root) !== record.commonDirectory ||
-      await commit(root, "HEAD") !== record.tipCommit) {
-    throw new Error("retained delivery checkout has a changed repository or tip identity; preserve it for reconciliation");
+  if (
+    root !== record.originalRoot ||
+    (await commonDirectory(root)) !== record.commonDirectory ||
+    (await commit(root, "HEAD")) !== record.tipCommit
+  ) {
+    throw new Error(
+      "retained delivery checkout has a changed repository or tip identity; preserve it for reconciliation",
+    );
   }
   await requireClean(root);
   const gitDirectory = await realpath((await git(root, ["rev-parse", "--absolute-git-dir"])).trim());
@@ -269,16 +340,20 @@ async function validateCheckout(record, checkoutPath, { includeIgnored = false }
   const info = await lstat(checkoutPath, {
     bigint: true,
   });
-  if (!info.isDirectory() || info.isSymbolicLink() || await realpath(checkoutPath) !== checkoutPath) {
+  if (!info.isDirectory() || info.isSymbolicLink() || (await realpath(checkoutPath)) !== checkoutPath) {
     throw new Error("delivery checkout is not its owned canonical directory");
   }
   const root = await realpath((await git(checkoutPath, ["rev-parse", "--show-toplevel"])).trim());
   const gitDirectory = await realpath((await git(checkoutPath, ["rev-parse", "--absolute-git-dir"])).trim());
   const pointer = (await readFile(join(gitDirectory, "gitdir"), "utf8")).trim();
-  if (root !== checkoutPath || await commonDirectory(checkoutPath) !== record.commonDirectory ||
-      dirname(gitDirectory) !== join(record.commonDirectory, "worktrees") || pointer !== join(checkoutPath, ".git") ||
-      (await git(checkoutPath, ["rev-parse", "HEAD"])).trim() !== record.tipCommit ||
-      (await readFile(join(gitDirectory, "HEAD"), "utf8")).trim() !== record.tipCommit) {
+  if (
+    root !== checkoutPath ||
+    (await commonDirectory(checkoutPath)) !== record.commonDirectory ||
+    dirname(gitDirectory) !== join(record.commonDirectory, "worktrees") ||
+    pointer !== join(checkoutPath, ".git") ||
+    (await git(checkoutPath, ["rev-parse", "HEAD"])).trim() !== record.tipCommit ||
+    (await readFile(join(gitDirectory, "HEAD"), "utf8")).trim() !== record.tipCommit
+  ) {
     throw new Error("delivery checkout is foreign, attached, or has a changed source identity");
   }
   await requireClean(checkoutPath, { includeIgnored });
@@ -312,17 +387,26 @@ export async function prepareDeliveryHandoff({ cwd, baseRef }) {
   await mkdir(directory, { mode: 0o700 });
   const handoffPath = join(directory, "handoff.json");
   await writeFile(handoffPath, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-  await git(common, ["update-ref", "--create-reflog", "-m", identityMessage(record), pinRef(record.id), tipCommit, "0".repeat(tipCommit.length)]);
+  await git(common, [
+    "update-ref",
+    "--create-reflog",
+    "-m",
+    identityMessage(record),
+    pinRef(record.id),
+    tipCommit,
+    "0".repeat(tipCommit.length),
+  ]);
   // Do not hand off a moving or newly dirty source tree.
   await requireClean(originalRoot);
-  if (await commit(originalRoot, "HEAD") !== tipCommit) throw new Error(`delivery source moved during preparation; preserve ${handoffPath}`);
+  if ((await commit(originalRoot, "HEAD")) !== tipCommit)
+    throw new Error(`delivery source moved during preparation; preserve ${handoffPath}`);
   return result(record, handoffPath);
 }
 
 async function selectDeliveryCheckout(record, handoffPath) {
   const recoveredPath = join(dirname(handoffPath), "checkout");
   // Once recovered, do not replace that checkout with a reappearing original.
-  if (record.status === "RECOVERED" && await checkoutExists(recoveredPath)) {
+  if (record.status === "RECOVERED" && (await checkoutExists(recoveredPath))) {
     return validateCheckout(record, recoveredPath);
   }
 
@@ -330,7 +414,7 @@ async function selectDeliveryCheckout(record, handoffPath) {
     return validateOriginalCheckout(record);
   }
 
-  if (!await checkoutExists(recoveredPath)) {
+  if (!(await checkoutExists(recoveredPath))) {
     await git(record.commonDirectory, ["worktree", "add", "--detach", recoveredPath, record.tipCommit]);
   }
 
@@ -341,7 +425,7 @@ async function selectDeliveryCheckout(record, handoffPath) {
 }
 
 export async function recoverDeliveryHandoff({ handoffPath }) {
-  return withHandoff(handoffPath, async record => {
+  return withHandoff(handoffPath, async (record) => {
     if (!["PREPARED", "RECOVERED"].includes(record.status)) {
       throw new Error(`cannot recover a ${record.status.toLowerCase()} delivery handoff`);
     }
@@ -353,13 +437,19 @@ export async function recoverDeliveryHandoff({ handoffPath }) {
 }
 
 async function validateAutomaticGitEnvironment(checkout) {
-  const overridden = GIT_SCOPE_ENVIRONMENT.find(name => process.env[name] !== undefined);
+  const overridden = GIT_SCOPE_ENVIRONMENT.find((name) => process.env[name] !== undefined);
   if (overridden) {
     throw new Error(`delivery handoff check refuses redirected Git scope; unset ${overridden}`);
   }
 
   // Automatic verification and providers inherit the Git environment.
-  const { stdout } = await execFileAsync("git", ["-C", checkout.path, "rev-parse", "--show-toplevel", "--absolute-git-dir"]);
+  const { stdout } = await execFileAsync("git", [
+    "-C",
+    checkout.path,
+    "rev-parse",
+    "--show-toplevel",
+    "--absolute-git-dir",
+  ]);
   if (stdout !== `${checkout.path}\n${checkout.gitDirectory}\n`) {
     throw new Error("delivery handoff check Git environment does not select the validated checkout");
   }
@@ -404,48 +494,66 @@ function validateCheckResults(results, record, checkout) {
   const changedPaths = new Set(record.changedPaths);
   for (const result of results) {
     const { reviewRequest, scope } = result;
-    if (scope && (scope.repositoryRoot !== checkout.path ||
+    if (
+      scope &&
+      (scope.repositoryRoot !== checkout.path ||
         scope.reviewScope !== "final" ||
-        scope.baseCommit !== record.baseCommit || scope.headCommit !== record.tipCommit ||
-        !Array.isArray(scope.changedPaths) || !scope.changedPaths.every(path => changedPaths.has(path)))) {
+        scope.baseCommit !== record.baseCommit ||
+        scope.headCommit !== record.tipCommit ||
+        !Array.isArray(scope.changedPaths) ||
+        !scope.changedPaths.every((path) => changedPaths.has(path)))
+    ) {
       throw new Error("delivery handoff check returned results for a different delivery scope");
     }
-    if (result.status === "PENDING" && (!reviewRequest || !scope ||
+    if (
+      result.status === "PENDING" &&
+      (!reviewRequest ||
+        !scope ||
         reviewRequest.scope?.repositoryRoot !== checkout.path ||
-        typeof reviewRequest.requestId !== "string" || !ID_PATTERN.test(reviewRequest.requestId) ||
-        typeof reviewRequest.path !== "string" || !isAbsolute(reviewRequest.path))) {
+        typeof reviewRequest.requestId !== "string" ||
+        !ID_PATTERN.test(reviewRequest.requestId) ||
+        typeof reviewRequest.path !== "string" ||
+        !isAbsolute(reviewRequest.path))
+    ) {
       throw new Error("delivery handoff check returned a pending result without an assessment request");
     }
   }
 }
 
 function supersedesLintTimeout(retained, result) {
-  return retained.id === "verifier:project-lint" && retained.status === "BLOCKED" &&
-    Number.isSafeInteger(retained.lintBudgetExhaustedMs) && result.lintBudgetMs !== undefined &&
+  return (
+    retained.id === "verifier:project-lint" &&
+    retained.status === "BLOCKED" &&
+    Number.isSafeInteger(retained.lintBudgetExhaustedMs) &&
+    result.lintBudgetMs !== undefined &&
     retained.lintBudgetExhaustedMs !== result.lintBudgetMs &&
-    result.id === retained.id && ["PASS", "FAIL", "BLOCKED"].includes(result.status) &&
-    retained.scope !== undefined && isDeepStrictEqual(retained.scope, result.scope);
+    result.id === retained.id &&
+    ["PASS", "FAIL", "BLOCKED"].includes(result.status) &&
+    retained.scope !== undefined &&
+    isDeepStrictEqual(retained.scope, result.scope)
+  );
 }
 
 function mergeCheckResults(results, retainedBlockers) {
-  const missingBlockers = retainedBlockers.filter(retained => !results.some(result =>
-    isDeepStrictEqual(retained, result) || supersedesLintTimeout(retained, result),
-  ));
+  const missingBlockers = retainedBlockers.filter(
+    (retained) =>
+      !results.some((result) => isDeepStrictEqual(retained, result) || supersedesLintTimeout(retained, result)),
+  );
   return [...missingBlockers, ...results];
 }
 
-export async function checkDeliveryHandoff({ handoffPath, fresh = false, lintBudgetMs, waiver }) {
+export async function checkDeliveryHandoff({ handoffPath, fresh = false, lintBudgetMs }) {
   if (lintBudgetMs !== undefined) {
     validateProjectLintBudget(lintBudgetMs);
   }
 
-  return withHandoff(handoffPath, async record => {
+  return withHandoff(handoffPath, async (record) => {
     if (!["PREPARED", "RECOVERED"].includes(record.status)) {
       throw new Error(`cannot check a ${record.status.toLowerCase()} delivery handoff`);
     }
 
     const previous = record.verification;
-    if (previous?.status === "COMPLETE" && !waiver) {
+    if (previous?.status === "COMPLETE") {
       delete record.verification;
       await writeRecord(handoffPath, record);
     }
@@ -457,22 +565,18 @@ export async function checkDeliveryHandoff({ handoffPath, fresh = false, lintBud
     const packageDirectory = resolve(defaultPackageDirectory());
     const generation = await verificationGeneration(packageDirectory);
     const continuesDelivery = previous?.status === "PENDING" && isDeepStrictEqual(previous.checkout, checkout);
-    const execute = () => runAutomaticVerificationForPaths({
-      cwd: checkout.path,
-      reviewScope: "final",
-      baseRef: record.baseCommit,
-      packageDirectory,
-      lintBudgetMs,
-      workLevel: "normal",
-      reuseExisting: !fresh && continuesDelivery && previous.generation === generation,
-      selectionReason: "full-delivery",
-      waiver,
-    });
-    let results;
-    if (waiver) {
-      results = await execute();
-    } else {
-      results = await withVerificationRestart({
+    const execute = () =>
+      runAutomaticVerificationForPaths({
+        cwd: checkout.path,
+        reviewScope: "final",
+        baseRef: record.baseCommit,
+        packageDirectory,
+        lintBudgetMs,
+        reuseExisting: !fresh && continuesDelivery && previous.generation === generation,
+        selectionReason: "full-delivery",
+      });
+    const results = await withVerificationRestart(
+      {
         cwd: checkout.path,
         command: "handoff check",
         scope: {
@@ -484,23 +588,32 @@ export async function checkDeliveryHandoff({ handoffPath, fresh = false, lintBud
         packageDirectory,
         signal: verificationCancellationSignal(),
         fresh,
-      }, execute);
-    }
-    validateCheckResults(results, record, checkout);
+      },
+      execute,
+    );
     await validateRepository(record);
     await validateCheckedCheckout(record, checkout);
-    if (generation !== await verificationGeneration(packageDirectory)) {
+    if (generation !== (await verificationGeneration(packageDirectory))) {
       throw new Error("delivery handoff verifier generation changed during the check");
     }
 
-    const hasPendingAssessment = results.some(result => result.status === "PENDING");
-    const retainedBlockers = continuesDelivery ? previous.blockers : [];
-    const report = mergeCheckResults(results, retainedBlockers);
-    if (report.some(result => result.status === "WAIVED")) {
-      // An invocation waiver is not a completion receipt. Keep prior evidence
-      // on disk, but don't return it as a current blocker for the waived gate.
-      return report.filter(result => result.id !== waiver.id || result.status === "WAIVED");
+    const hasPendingAssessment = results.some((result) => result.status === "PENDING");
+    const priorBlockers = continuesDelivery ? previous.blockers : [];
+    validateCheckResults(priorBlockers, record, checkout);
+    const retainedBlockers = [];
+    for (const prior of await revalidateVerificationResults(priorBlockers)) {
+      if (!prior.stale && (prior.scope?.attribution !== "provider-owned" || prior.freshness)) {
+        retainedBlockers.push(prior);
+      } else if (!results.some((result) => result.id === prior.id && result.freshness)) {
+        throw new Error("delivery handoff needs fresh executable evidence for a previously blocked check");
+      }
     }
+    const revalidatedResults = await revalidateVerificationResults(results);
+    if (revalidatedResults.some((result) => result.stale)) {
+      throw new Error("delivery handoff source changed during verification; rerun handoff check");
+    }
+    validateCheckResults(revalidatedResults, record, checkout);
+    const report = mergeCheckResults(revalidatedResults, retainedBlockers);
 
     record.verification = {
       status: hasPendingAssessment ? "PENDING" : "COMPLETE",
@@ -527,7 +640,7 @@ async function requireReleaseCheck(record, recoveredPath, hasRecoveredCheckout) 
     // A prior release removed the owned checkout but has not disposed of the pin.
     return;
   }
-  if (!await checkoutExists(checkout.path)) {
+  if (!(await checkoutExists(checkout.path))) {
     throw new Error("delivery handoff checked checkout is missing; preserve the pin and run handoff check again");
   }
 
@@ -541,14 +654,17 @@ export async function releaseDeliveryHandoff({ handoffPath, cancellationReason }
     throw new Error("delivery cancellation requires a nonempty explicit reason");
   }
   const status = cancellationReason === undefined ? "RELEASED" : "CANCELLED";
-  return withHandoff(handoffPath, async record => {
+  return withHandoff(handoffPath, async (record) => {
     if (["RELEASED", "CANCELLED"].includes(record.status)) {
       if (record.status !== status || (status === "CANCELLED" && record.cancellationReason !== cancellationReason)) {
         throw new Error("delivery handoff already has a different final disposition");
       }
       return result(record, handoffPath);
     }
-    if (record.status === "RELEASING" && (record.releaseStatus !== status || record.cancellationReason !== cancellationReason)) {
+    if (
+      record.status === "RELEASING" &&
+      (record.releaseStatus !== status || record.cancellationReason !== cancellationReason)
+    ) {
       throw new Error("delivery release is already in progress with a different disposition");
     }
     await validateRepository(record);

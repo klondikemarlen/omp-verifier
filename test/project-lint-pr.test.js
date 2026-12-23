@@ -7,7 +7,14 @@ import test from "node:test";
 
 import { captureDeliveryScope } from "#root/omp-plugin/delivery-scope.js";
 import { verifyProjectLint } from "#root/omp-plugin/project-lint.js";
-import { bindLint, installProjectEslint, makeTool, projectFixture, projectLintAdapter, writeProjectFile } from "#root/test/project-lint-fixture.js";
+import {
+  bindLint,
+  installProjectEslint,
+  makeTool,
+  projectFixture,
+  projectLintAdapter,
+  writeProjectFile,
+} from "#root/test/project-lint-fixture.js";
 
 async function captureLintDelivery(root, paths) {
   return captureDeliveryScope({ repositoryRoot: root, baseRef: "HEAD", candidatePaths: paths });
@@ -37,7 +44,90 @@ function runPrLint(root, delivery, { changedPaths = delivery.changedPaths, budge
   return result;
 }
 
-test("when a PR changes ESLint source and config, lint narrows a broad script while retaining warning policy", async t => {
+test("when Compose owns two packages, PR lint passes only their selected files alongside root ESLint", async (t) => {
+  // Arrange
+  const root = await projectFixture(t);
+  await installProjectEslint(root);
+  await bindLint(root, "javascript", ["eslint"], { appendPaths: true });
+  await writeProjectFile(root, "eslint.config.mjs", `export default [{ rules: { "no-unused-vars": "error" } }];\n`);
+  await writeProjectFile(root, "selected.js", "export const enabled = true;\n");
+  for (const service of ["api", "web"]) {
+    await writeProjectFile(root, `${service}/package.json`, "{}");
+    await bindLint(
+      join(root, service),
+      "javascript",
+      ["docker", "compose", "exec", "-T", service, "eslint", "--max-warnings", "0"],
+      { appendPaths: true },
+    );
+    await writeProjectFile(root, `${service}/one file.js`, "export const enabled = true;\n");
+    await writeProjectFile(root, `${service}/unrelated.js`, "const broken = ;\n");
+  }
+  await writeProjectFile(
+    root,
+    "tools/docker",
+    `#!/bin/sh
+printf '%s\\n' "$@" > called
+shift 5
+exec ../node_modules/.bin/eslint "$@"
+`,
+  );
+  await chmod(join(root, "tools/docker"), 0o755);
+  const delivery = await captureLintDelivery(root, ["selected.js", "api/one file.js", "web/one file.js"]);
+
+  // Act
+  const result = runPrLint(root, delivery);
+
+  // Assert
+  assert.equal(result.status, "PASS", result.evidence);
+  assert.match(result.evidence, /eslint --no-fix -- selected\.js/);
+  for (const service of ["api", "web"]) {
+    assert.equal(
+      await readFile(join(root, service, "called"), "utf8"),
+      `compose\nexec\n-T\n${service}\neslint\n--max-warnings\n0\n--no-fix\n--\none file.js\n`,
+    );
+  }
+});
+
+for (const args of [
+  ["eslint", "."],
+  ["sh", "-c", "eslint"],
+  ["eslint", "--fix"],
+  ["npm", "run", "lint"],
+]) {
+  test(`when Compose delegates to ${args.join(" ")}, PR lint blocks before invoking Docker`, async (t) => {
+    // Arrange
+    const root = await projectFixture(t);
+    await bindLint(root, "javascript", ["docker", "compose", "exec", "-T", "api", ...args], { appendPaths: true });
+    await makeTool(root, "docker", { marker: "unexpected" });
+    await writeProjectFile(root, "user.js", "export const user = true;\n");
+    const delivery = await captureLintDelivery(root, ["user.js"]);
+
+    // Act
+    const result = runPrLint(root, delivery);
+
+    // Assert
+    assert.equal(result.status, "BLOCKED");
+    await assert.rejects(access(join(root, "invocations.log")), { code: "ENOENT" });
+  });
+}
+
+test("when a Compose service is down, PR lint reports the runtime error rather than a violation", async (t) => {
+  // Arrange
+  const root = await projectFixture(t);
+  await bindLint(root, "javascript", ["docker", "compose", "exec", "-T", "api", "eslint"], { appendPaths: true });
+  await makeTool(root, "docker", { exitCode: 1, stderr: "service api is not running" });
+  await writeProjectFile(root, "user.js", "export const user = true;\n");
+  const delivery = await captureLintDelivery(root, ["user.js"]);
+
+  // Act
+  const result = runPrLint(root, delivery);
+
+  // Assert
+  assert.equal(result.status, "BLOCKED");
+  assert.match(result.evidence, /service api is not running/);
+});
+
+test("when a PR changes ESLint source and config, lint narrows a broad script while retaining warning policy", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   const selectedPath = "- selected file.js";
@@ -47,10 +137,14 @@ test("when a PR changes ESLint source and config, lint narrows a broad script wh
   execFileSync("git", ["-C", root, "add", unrelatedPath]);
   execFileSync("git", ["-C", root, "commit", "--quiet", "-m", "track unrelated invalid source"]);
   await writeProjectFile(root, "package.json", JSON.stringify({ scripts: { lint: "eslint . --max-warnings 0" } }));
-  await writeProjectFile(root, "eslint.config.mjs", `export default [
+  await writeProjectFile(
+    root,
+    "eslint.config.mjs",
+    `export default [
     { ignores: [${JSON.stringify(ignoredPath)}] },
     { files: ["**/*.js", "**/*.mjs"], rules: { "no-unused-vars": "warn" } },
-  ];\n`);
+  ];\n`,
+  );
   await writeProjectFile(root, selectedPath, "export const selected = true;\n");
   await writeProjectFile(root, ignoredPath, "const broken = ;\n");
   await installProjectEslint(root);
@@ -74,7 +168,7 @@ test("when a PR changes ESLint source and config, lint narrows a broad script wh
   await assert.rejects(access(join(root, "invocations.log")));
 });
 
-test("when a PR lint script selects a directory, lint only passes changed files within that directory", async t => {
+test("when a PR lint script selects a directory, lint only passes changed files within that directory", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   const selectedPath = "scripts/selected script.sh";
@@ -83,7 +177,11 @@ test("when a PR lint script selects a directory, lint only passes changed files 
   await writeProjectFile(root, excludedPath, "#!/bin/sh\n");
   await writeProjectFile(root, "tools/shellcheck", `#!/bin/sh\nprintf '%s\\n' "$@" > invocations.log\n`);
   await chmod(join(root, "tools/shellcheck"), 0o755);
-  await writeProjectFile(root, "package.json", JSON.stringify({ scripts: { lint: "shellcheck scripts --exclude SC2034" } }));
+  await writeProjectFile(
+    root,
+    "package.json",
+    JSON.stringify({ scripts: { lint: "shellcheck scripts --exclude SC2034" } }),
+  );
   const delivery = await captureLintDelivery(root, [selectedPath, excludedPath]);
 
   // Act
@@ -91,10 +189,13 @@ test("when a PR lint script selects a directory, lint only passes changed files 
 
   // Assert
   assert.equal(result.status, "PASS");
-  assert.equal(await readFile(join(root, "invocations.log"), "utf8"), "--exclude\nSC2034\n--\nscripts/selected script.sh\n");
+  assert.equal(
+    await readFile(join(root, "invocations.log"), "utf8"),
+    "--exclude\nSC2034\n--\nscripts/selected script.sh\n",
+  );
 });
 
-test("when a PR changes only lint config, lint returns N/A without starting a command", async t => {
+test("when a PR changes only lint config, lint returns N/A without starting a command", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   await writeProjectFile(root, "unrelated.js", "const broken = ;\n");
@@ -119,7 +220,7 @@ for (const [kind, expectedReason] of [
   ["package glob", /Cannot safely narrow lint target/],
   ["native Go", /package-level analysis/],
 ]) {
-  test(`when PR lint cannot narrow a ${kind}, it reports BLOCKED without executing the command`, async t => {
+  test(`when PR lint cannot narrow a ${kind}, it reports BLOCKED without executing the command`, async (t) => {
     // Arrange
     const root = await projectFixture(t);
     const source = kind === "native Go" ? "main.go" : "src/app.js";
@@ -132,7 +233,11 @@ for (const [kind, expectedReason] of [
       await writeProjectFile(root, ".golangci.yml", "version: '2'\n");
       await makeTool(root, "golangci-lint", { marker });
     } else if (kind === "package lifecycle") {
-      await writeProjectFile(root, "package.json", JSON.stringify({ scripts: { lint: "eslint .", prelint: "exit 2" } }));
+      await writeProjectFile(
+        root,
+        "package.json",
+        JSON.stringify({ scripts: { lint: "eslint .", prelint: "exit 2" } }),
+      );
     } else if (kind === "execution wrapper") {
       await writeProjectFile(root, "package.json", JSON.stringify({ scripts: { lint: "eslint src" } }));
       await writeProjectFile(root, ".omp-verifier.json", JSON.stringify({ lint: { executionWrapper: [wrapper] } }));
@@ -154,7 +259,7 @@ for (const [kind, expectedReason] of [
   });
 }
 
-test("when a direct PR lint binding appends selected paths, it preserves each argv and excludes deletions", async t => {
+test("when a direct PR lint binding appends selected paths, it preserves each argv and excludes deletions", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   const selectedPath = "- selected file.sh";
@@ -182,10 +287,16 @@ test("when a direct PR lint binding appends selected paths, it preserves each ar
 for (const [source, bindingArguments, config, env, reason] of [
   ["a ShellCheck external-sources flag", ["-x"], {}, {}, /Lint option -x/],
   ["a ShellCheck file-list flag", ["--files-from=paths.txt"], {}, {}, /Lint option --files-from/],
-  ["a ShellCheck rc file", [], { ".shellcheckrc": "external-sources=true\n" }, {}, /enables ShellCheck external sources/],
+  [
+    "a ShellCheck rc file",
+    [],
+    { ".shellcheckrc": "external-sources=true\n" },
+    {},
+    /enables ShellCheck external sources/,
+  ],
   ["SHELLCHECK_OPTS", [], {}, { SHELLCHECK_OPTS: "--files-from paths.txt" }, /SHELLCHECK_OPTS adds opaque argv/],
 ]) {
-  test(`when ${source} can add PR lint targets, ShellCheck is not started`, async t => {
+  test(`when ${source} can add PR lint targets, ShellCheck is not started`, async (t) => {
     // Arrange
     const root = await projectFixture(t);
     await writeProjectFile(root, "script.sh", "#!/bin/sh\n. ./unrelated.sh\n");
@@ -204,7 +315,7 @@ for (const [source, bindingArguments, config, env, reason] of [
   });
 }
 
-test("when .rubocop supplies implicit targets, PR lint refuses to start RuboCop", async t => {
+test("when .rubocop supplies implicit targets, PR lint refuses to start RuboCop", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   await writeProjectFile(root, "selected.rb", "puts 'selected'\n");
@@ -222,7 +333,7 @@ test("when .rubocop supplies implicit targets, PR lint refuses to start RuboCop"
   await assert.rejects(access(join(root, "invocations.log")));
 });
 
-test("when PR lint times out, retry guidance preserves the original delivery scope", async t => {
+test("when PR lint times out, retry guidance preserves the original delivery scope", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   await writeProjectFile(root, "script.sh", "#!/bin/sh\n");
@@ -236,8 +347,7 @@ test("when PR lint times out, retry guidance preserves the original delivery sco
   // Assert
   assert.equal(result.status, "BLOCKED");
   assert.equal(result.lintBudgetExhaustedMs, 500);
-  assert.match(result.nextCheck, /automatic --full.*same request and scope.*--lint-budget-ms/);
+  assert.match(result.nextCheck, /automatic --full.*same scope.*--lint-budget-ms/);
   assert.match(result.nextCheck, /handoff check/);
   assert.doesNotMatch(result.nextCheck, /lint --budget-ms/);
 });
-

@@ -8,7 +8,9 @@ import test from "node:test";
 import { captureDeliveryScope } from "#root/omp-plugin/delivery-scope.js";
 
 function git(repositoryRoot, ...args) {
-  return execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-C", repositoryRoot, ...args], { encoding: "utf8" }).trim();
+  return execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-C", repositoryRoot, ...args], {
+    encoding: "utf8",
+  }).trim();
 }
 
 async function repositoryFixture(t) {
@@ -28,7 +30,7 @@ async function repositoryFixture(t) {
   return { repositoryRoot, baseCommit };
 }
 
-test("when candidates are restored or temporary additions disappear, only net changes remain", async t => {
+test("when candidates are restored or temporary additions disappear, only net changes remain", async (t) => {
   // Arrange
   const { repositoryRoot } = await repositoryFixture(t);
   await writeFile(join(repositoryRoot, "tracked.txt"), "temporary edit\n");
@@ -54,7 +56,7 @@ test("when candidates are restored or temporary additions disappear, only net ch
   assert.deepEqual(scope.candidatePaths, ["staged-new.txt", "staged.txt", "temporary.txt", "tracked.txt"]);
 });
 
-test("when a deletion is committed, its missing path remains even without candidates", async t => {
+test("when a deletion is committed, its missing path remains even without candidates", async (t) => {
   // Arrange
   const { repositoryRoot, baseCommit } = await repositoryFixture(t);
   await rm(join(repositoryRoot, "removed.txt"));
@@ -76,7 +78,7 @@ test("when a deletion is committed, its missing path remains even without candid
   assert.equal(scope.headCommit, headCommit);
 });
 
-test("when a committed rename is detected, both its removed and added paths remain", async t => {
+test("when a committed rename is detected, both its removed and added paths remain", async (t) => {
   // Arrange
   const { repositoryRoot } = await repositoryFixture(t);
   await rename(join(repositoryRoot, "removed.txt"), join(repositoryRoot, "renamed.txt"));
@@ -84,7 +86,11 @@ test("when a committed rename is detected, both its removed and added paths rema
   git(repositoryRoot, "commit", "--quiet", "-m", "rename file");
 
   // Act
-  const scope = await captureDeliveryScope({ repositoryRoot, baseRef: "delivery-base", candidatePaths: ["renamed.txt"] });
+  const scope = await captureDeliveryScope({
+    repositoryRoot,
+    baseRef: "delivery-base",
+    candidatePaths: ["renamed.txt"],
+  });
 
   // Assert
   assert.deepEqual(scope.changedPaths, ["removed.txt", "renamed.txt"]);
@@ -94,7 +100,7 @@ test("when a committed rename is detected, both its removed and added paths rema
   });
 });
 
-test("when candidates have live tracked or untracked changes, staged and working tree edits are included", async t => {
+test("when candidates have live tracked or untracked changes, staged and working tree edits are included", async (t) => {
   // Arrange
   const { repositoryRoot } = await repositoryFixture(t);
   await writeFile(join(repositoryRoot, "tracked.txt"), "working tree edit\n");
@@ -122,7 +128,7 @@ test("when candidates have live tracked or untracked changes, staged and working
   });
 });
 
-test("when untracked or tracked changes are unrelated to candidates, they are excluded and ignored candidates stay excluded", async t => {
+test("when untracked or tracked changes are unrelated to candidates, they are excluded and ignored candidates stay excluded", async (t) => {
   // Arrange
   const { repositoryRoot } = await repositoryFixture(t);
   await writeFile(join(repositoryRoot, "tracked.txt"), "unrelated tracked edit\n");
@@ -131,26 +137,34 @@ test("when untracked or tracked changes are unrelated to candidates, they are ex
   await writeFile(join(repositoryRoot, "candidate.txt"), "selected untracked addition\n");
 
   // Act
-  const scope = await captureDeliveryScope({ repositoryRoot, baseRef: "delivery-base", candidatePaths: ["ignored.txt", "candidate.txt"] });
+  const scope = await captureDeliveryScope({
+    repositoryRoot,
+    baseRef: "delivery-base",
+    candidatePaths: ["ignored.txt", "candidate.txt"],
+  });
 
   // Assert
   assert.deepEqual(scope.changedPaths, ["candidate.txt"]);
 });
 
-test("when a candidate contains Git pathspec metacharacters, only the literal candidate is included", async t => {
+test("when a candidate contains Git pathspec metacharacters, only the literal candidate is included", async (t) => {
   // Arrange
   const { repositoryRoot } = await repositoryFixture(t);
   await writeFile(join(repositoryRoot, "[candidate].txt"), "literal candidate\n");
   await writeFile(join(repositoryRoot, "c.txt"), "not the literal candidate\n");
 
   // Act
-  const scope = await captureDeliveryScope({ repositoryRoot, baseRef: "delivery-base", candidatePaths: ["[candidate].txt"] });
+  const scope = await captureDeliveryScope({
+    repositoryRoot,
+    baseRef: "delivery-base",
+    candidatePaths: ["[candidate].txt"],
+  });
 
   // Assert
   assert.deepEqual(scope.changedPaths, ["[candidate].txt"]);
 });
 
-test("when the named base has diverged, capture uses the common ancestor and records immutable commit identities", async t => {
+test("when the named base has diverged, capture uses the common ancestor and records immutable commit identities", async (t) => {
   // Arrange
   const { repositoryRoot, baseCommit: commonCommit } = await repositoryFixture(t);
   git(repositoryRoot, "checkout", "--quiet", "-b", "upstream");
@@ -177,7 +191,7 @@ test("when the named base has diverged, capture uses the common ancestor and rec
 });
 
 for (const baseRef of [undefined, "", "missing-base", "--all"]) {
-  test(`when the base is ${JSON.stringify(baseRef)}, capture rejects instead of returning an empty scope`, async t => {
+  test(`when the base is ${JSON.stringify(baseRef)}, capture rejects instead of returning an empty scope`, async (t) => {
     // Arrange
     const { repositoryRoot } = await repositoryFixture(t);
 
@@ -186,7 +200,7 @@ for (const baseRef of [undefined, "", "missing-base", "--all"]) {
   });
 }
 
-test("when the base has unrelated history, capture rejects instead of returning an empty scope", async t => {
+test("when the base has unrelated history, capture rejects instead of returning an empty scope", async (t) => {
   // Arrange
   const { repositoryRoot, baseCommit } = await repositoryFixture(t);
   const unrelatedCommit = git(repositoryRoot, "commit-tree", `${baseCommit}^{tree}`, "-m", "unrelated root");
@@ -195,14 +209,17 @@ test("when the base has unrelated history, capture rejects instead of returning 
   await assert.rejects(captureDeliveryScope({ repositoryRoot, baseRef: unrelatedCommit }));
 });
 
-test("when a committed rename edits source, only changed destination lines are eligible", async t => {
+test("when a committed rename edits source, only changed destination lines are eligible", async (t) => {
   // Arrange
   const { repositoryRoot } = await repositoryFixture(t);
   const oldPath = "old name.txt";
   const newPath = "new name\n@@ -12,0 +12 @@.txt";
-  const lines = Array.from({
-    length: 12,
-  }, (_, index) => `line ${index + 1}: keeps the rename recognizable`);
+  const lines = Array.from(
+    {
+      length: 12,
+    },
+    (_, index) => `line ${index + 1}: keeps the rename recognizable`,
+  );
   await writeFile(join(repositoryRoot, oldPath), `${lines.join("\n")}\n`);
   git(repositoryRoot, "add", ".");
   git(repositoryRoot, "commit", "--quiet", "-m", "parent implementation");
@@ -225,11 +242,14 @@ test("when a committed rename edits source, only changed destination lines are e
   assert.deepEqual(scope.deletedPaths, []);
   assert.deepEqual(scope.renames, [{ from: oldPath, to: newPath }]);
   assert.deepEqual(scope.lineRanges, {
-    [newPath]: [[4, 4], [10, 10]],
+    [newPath]: [
+      [4, 4],
+      [10, 10],
+    ],
   });
 });
 
-test("when a committed file has a dirty noncandidate overlay, capture rejects misaligned coordinates", async t => {
+test("when a committed file has a dirty noncandidate overlay, capture rejects misaligned coordinates", async (t) => {
   // Arrange
   const { repositoryRoot } = await repositoryFixture(t);
   const path = "tracked.txt";
@@ -257,11 +277,14 @@ test("when a committed file has a dirty noncandidate overlay, capture rejects mi
   assert.match(unowned.reason.message, /commit or restore it before PR review/);
   assert.equal(authored.status, "fulfilled");
   assert.deepEqual(authored.value.lineRanges, {
-    [path]: [[1, 1], [3, 3]],
+    [path]: [
+      [1, 1],
+      [3, 3],
+    ],
   });
 });
 
-test("when candidates delete lines or add untracked files, capture uses their current coordinates", async t => {
+test("when candidates delete lines or add untracked files, capture uses their current coordinates", async (t) => {
   // Arrange
   const { repositoryRoot } = await repositoryFixture(t);
   await writeFile(join(repositoryRoot, "tracked.txt"), "first\nremoved\nthird\nfourth\n");
@@ -286,7 +309,7 @@ test("when candidates delete lines or add untracked files, capture uses their cu
   });
 });
 
-test("when a pure rename is still untracked, neither its unchanged lines nor its former path are eligible", async t => {
+test("when a pure rename is still untracked, neither its unchanged lines nor its former path are eligible", async (t) => {
   // Arrange
   const { repositoryRoot } = await repositoryFixture(t);
   await rename(join(repositoryRoot, "removed.txt"), join(repositoryRoot, "renamed.txt"));
@@ -306,7 +329,7 @@ test("when a pure rename is still untracked, neither its unchanged lines nor its
   });
 });
 
-test("when a staged rename has later edits, capture uses working coordinates against the source baseline", async t => {
+test("when a staged rename has later edits, capture uses working coordinates against the source baseline", async (t) => {
   // Arrange
   const { repositoryRoot } = await repositoryFixture(t);
   const oldPath = "source.txt";
@@ -318,7 +341,10 @@ test("when a staged rename has later edits, capture uses working coordinates aga
   git(repositoryRoot, "tag", "rename-base");
   await rename(join(repositoryRoot, oldPath), join(repositoryRoot, newPath));
   git(repositoryRoot, "add", oldPath, newPath);
-  await writeFile(join(repositoryRoot, newPath), `inserted line\n${lines.slice(0, 2).join("\n")}\nreplacement line\n${lines[3]}\n`);
+  await writeFile(
+    join(repositoryRoot, newPath),
+    `inserted line\n${lines.slice(0, 2).join("\n")}\nreplacement line\n${lines[3]}\n`,
+  );
 
   // Act
   const scope = await captureDeliveryScope({
@@ -331,11 +357,14 @@ test("when a staged rename has later edits, capture uses working coordinates aga
   assert.deepEqual(scope.changedPaths, [newPath, oldPath]);
   assert.deepEqual(scope.deletedPaths, []);
   assert.deepEqual(scope.lineRanges, {
-    [newPath]: [[1, 1], [4, 4]],
+    [newPath]: [
+      [1, 1],
+      [4, 4],
+    ],
   });
 });
 
-test("when cleanup paths are selected, only changed delivery files can be opted in", async t => {
+test("when cleanup paths are selected, only changed delivery files can be opted in", async (t) => {
   // Arrange
   const { repositoryRoot } = await repositoryFixture(t);
   await writeFile(join(repositoryRoot, "tracked.txt"), "baseline\ncleanup target\n");
@@ -357,19 +386,25 @@ test("when cleanup paths are selected, only changed delivery files can be opted 
     "tracked.txt": [[2, 2]],
   });
 
-  await assert.rejects(captureDeliveryScope({
-    repositoryRoot,
-    baseRef: "delivery-base",
-    wholeFilePaths: ["staged.txt"],
-  }), /whole-file cleanup must target a changed delivery path/);
-  await assert.rejects(captureDeliveryScope({
-    repositoryRoot,
-    baseRef: "delivery-base",
-    wholeFilePaths: ["../outside.txt"],
-  }), /project-relative file paths without traversal/);
+  await assert.rejects(
+    captureDeliveryScope({
+      repositoryRoot,
+      baseRef: "delivery-base",
+      wholeFilePaths: ["staged.txt"],
+    }),
+    /whole-file cleanup must target a changed delivery path/,
+  );
+  await assert.rejects(
+    captureDeliveryScope({
+      repositoryRoot,
+      baseRef: "delivery-base",
+      wholeFilePaths: ["../outside.txt"],
+    }),
+    /project-relative file paths without traversal/,
+  );
 });
 
-test("when changed lines are large, capture does not buffer the whole patch", async t => {
+test("when changed lines are large, capture does not buffer the whole patch", async (t) => {
   // Arrange
   const { repositoryRoot } = await repositoryFixture(t);
   await writeFile(join(repositoryRoot, "tracked.txt"), `${"a".repeat(2_100_000)}\n`);
@@ -388,7 +423,7 @@ test("when changed lines are large, capture does not buffer the whole patch", as
   });
 });
 
-test("when a candidate restores committed source to its base, whole-file cleanup is unavailable", async t => {
+test("when a candidate restores committed source to its base, whole-file cleanup is unavailable", async (t) => {
   // Arrange
   const { repositoryRoot } = await repositoryFixture(t);
   const path = "tracked.txt";
@@ -419,7 +454,7 @@ test("when a candidate restores committed source to its base, whole-file cleanup
   assert.match(cleanup.reason.message, /whole-file cleanup must target a changed delivery path/);
 });
 
-test("when a PR spans commits, routine review uses only tip changes still in the PR and final review is cumulative", async t => {
+test("when a PR spans commits, routine review uses only tip changes still in the PR and final review is cumulative", async (t) => {
   // Arrange
   const { repositoryRoot } = await repositoryFixture(t);
   const path = "multi-commit.txt";
@@ -483,23 +518,36 @@ test("when a PR spans commits, routine review uses only tip changes still in the
     [path]: [[19, 19]],
   });
   assert.deepEqual(routine.removedLineRanges, {
-    [path]: [[19, 19], [23, 23]],
+    [path]: [
+      [19, 19],
+      [23, 23],
+    ],
     "removed.txt": [[1, 1]],
   });
   assert.deepEqual(final.changedPaths, ["earlier.txt", "latest.txt", path, "removed.txt"]);
   assert.deepEqual(final.lineRanges, {
     "earlier.txt": [[1, 1]],
     "latest.txt": [[1, 1]],
-    [path]: [[3, 3], [19, 19]],
+    [path]: [
+      [3, 3],
+      [19, 19],
+    ],
   });
   assert.deepEqual(final.removedLineRanges, {
-    [path]: [[3, 3], [19, 19], [23, 23]],
+    [path]: [
+      [3, 3],
+      [19, 19],
+      [23, 23],
+    ],
     "removed.txt": [[1, 1]],
   });
-  await assert.rejects(captureDeliveryScope({ ...request, reviewScope: "final" }), /committed delivery at earlier\.txt/);
+  await assert.rejects(
+    captureDeliveryScope({ ...request, reviewScope: "final" }),
+    /committed delivery at earlier\.txt/,
+  );
 });
 
-test("when a rename spans commits, each review preserves its actual old name and keys removed hunks by destination", async t => {
+test("when a rename spans commits, each review preserves its actual old name and keys removed hunks by destination", async (t) => {
   // Arrange
   const { repositoryRoot } = await repositoryFixture(t);
   const oldPath = "original.txt";
@@ -526,7 +574,10 @@ test("when a rename spans commits, each review preserves its actual old name and
   const final = await captureDeliveryScope({ ...request, reviewScope: "final" });
 
   // Assert
-  for (const [scope, renameSource] of [[routine, intermediatePath], [final, oldPath]]) {
+  for (const [scope, renameSource] of [
+    [routine, intermediatePath],
+    [final, oldPath],
+  ]) {
     assert.deepEqual(scope.changedPaths, ["empty-hunk-rename.txt", renameSource, newPath, "staged.txt"]);
     assert.deepEqual(scope.renames, [
       { from: "staged.txt", to: "empty-hunk-rename.txt" },
@@ -541,7 +592,7 @@ test("when a rename spans commits, each review preserves its actual old name and
   }
 });
 
-test("when a selected path has staged or working overlays, committed review rejects even explicit candidates", async t => {
+test("when a selected path has staged or working overlays, committed review rejects even explicit candidates", async (t) => {
   // Arrange
   const { repositoryRoot } = await repositoryFixture(t);
   const path = "tracked.txt";
@@ -554,7 +605,7 @@ test("when a selected path has staged or working overlays, committed review reje
   git(repositoryRoot, "update-index", "--assume-unchanged", path);
   const request = { repositoryRoot, baseRef: "delivery-base", candidatePaths: [path] };
 
-  // Act and assert
+  // Act and Assert
   await writeFile(workingPath, "dirty candidate\n");
   for (const reviewScope of ["commit", "final"]) {
     await assert.rejects(captureDeliveryScope({ ...request, reviewScope }), /committed delivery at tracked\.txt/);
@@ -563,22 +614,33 @@ test("when a selected path has staged or working overlays, committed review reje
   git(repositoryRoot, "update-index", "--no-assume-unchanged", path);
   git(repositoryRoot, "add", path);
   await writeFile(workingPath, committedSource);
-  await assert.rejects(captureDeliveryScope({ ...request, reviewScope: "commit" }), /committed delivery at tracked\.txt/);
+  await assert.rejects(
+    captureDeliveryScope({ ...request, reviewScope: "commit" }),
+    /committed delivery at tracked\.txt/,
+  );
 
   git(repositoryRoot, "restore", "--staged", path);
   await writeFile(join(repositoryRoot, "removed.txt"), "recreated deletion\n");
-  await assert.rejects(captureDeliveryScope({ ...request, reviewScope: "commit" }), /committed delivery at removed\.txt/);
-  await assert.rejects(captureDeliveryScope({
-    ...request,
-    reviewScope: "commit",
-    wholeFilePaths: [path],
-  }), /whole-file cleanup requires an explicit manual audit/);
+  await assert.rejects(
+    captureDeliveryScope({ ...request, reviewScope: "commit" }),
+    /committed delivery at removed\.txt/,
+  );
+  await assert.rejects(
+    captureDeliveryScope({
+      ...request,
+      reviewScope: "commit",
+      wholeFilePaths: [path],
+    }),
+    /whole-file cleanup requires an explicit manual audit/,
+  );
 });
 
-test("when there is no first parent, routine review cannot fall back to the final comparator", async t => {
+test("when there is no first parent, routine review cannot fall back to the final comparator", async (t) => {
+  // Arrange
   const { repositoryRoot } = await repositoryFixture(t);
   const request = { repositoryRoot, baseRef: "delivery-base" };
 
+  // Act and Assert
   await assert.rejects(captureDeliveryScope({ ...request, reviewScope: "commit" }), /rev-parse.*\^1/);
   const final = await captureDeliveryScope({ ...request, reviewScope: "final" });
   assert.deepEqual(final.changedPaths, []);

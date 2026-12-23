@@ -6,43 +6,72 @@ import { isOneShotModelSelector } from "#root/omp-plugin/one-shot-reviewer-proce
 import { selectedRequestPath } from "#root/omp-plugin/semantic-request-store.js";
 
 export function addAssessmentOptions(command, { required = false } = {}) {
-  const model = new Option("--model <selector>", "use an exact provider/model or 'advisor' for OMP's configured advisor role")
-    .argParser(value => {
-      if (value !== "advisor" && !isOneShotModelSelector(value)) {
-        throw new InvalidArgumentError("Use an exact provider/model or 'advisor', not a pattern or fallback list");
-      }
-      return value;
-    });
-  return command.addOption(model.makeOptionMandatory(required))
-    .option("--handoff <text>", "task scope and authorized runtime proof for the reviewer; requires --model", value => {
-      if (Buffer.byteLength(value) > 8192) throw new InvalidArgumentError("Handoff exceeds 8192 bytes");
-      return value;
-    });
+  const model = new Option(
+    "--model <selector>",
+    "use an exact provider/model or 'advisor' for OMP's configured advisor role",
+  ).argParser((value) => {
+    if (value !== "advisor" && !isOneShotModelSelector(value)) {
+      throw new InvalidArgumentError("Use an exact provider/model or 'advisor', not a pattern or fallback list");
+    }
+    return value;
+  });
+  return command
+    .addOption(model.makeOptionMandatory(required))
+    .option(
+      "--handoff <text>",
+      "task scope and authorized runtime proof for the reviewer; requires --model",
+      (value) => {
+        if (Buffer.byteLength(value) > 8192) throw new InvalidArgumentError("Handoff exceeds 8192 bytes");
+        return value;
+      },
+    );
 }
 
-export function assessRequest(requestPath, options, waiver) {
+export function assessRequest(requestPath, options, onDispatch) {
   return assessSemanticRequest({
-    cwd: process.cwd(),
+    cwd: options.cwd ?? process.cwd(),
     requestPath,
     model: options.model,
     handoff: options.handoff,
+    externalContextPaths: options.externalContext,
+    onDispatch,
+    retainedOnly: options.retainedOnly,
     pullRequest: options.pullRequest ?? options.githubPr,
     targetBranch: options.targetBranch,
-    waiver,
   });
 }
 
-export async function reportSelectedChecks(results, options, waiver) {
+export async function reportSelectedChecks(results, options, progress) {
   if (!options.model) return writeResults(results, options);
 
-  // Run reviewers serially. Selection and deterministic results remain unchanged.
+  const queue = [];
   for (const [index, result] of results.entries()) {
-    let requestPath = result.reviewRequest?.path;
-    if (!requestPath && result.evaluation?.mode === "agentic" && result.evaluation.reused) {
-      requestPath = await selectedRequestPath(process.cwd(), result.id, result.evaluation.requestId);
+    if (result.reviewRequest?.path || (result.evaluation?.mode === "agentic" && result.evaluation.reused)) {
+      queue.push(index);
     }
-    if (requestPath) {
-      const assessed = await assessRequest(requestPath, options, waiver);
+  }
+
+  const cwd = options.cwd ?? process.cwd();
+  let next = 0;
+  let interrupted;
+  function cancel(signal) {
+    interrupted = signal;
+  }
+
+  async function worker() {
+    while (!interrupted && next < queue.length) {
+      const index = queue[next++];
+      const result = results[index];
+      const path =
+        result.reviewRequest?.path ?? (await selectedRequestPath(cwd, result.id, result.evaluation.requestId));
+      const run = (observe) =>
+        assessRequest(path, options, (readProgress) => {
+          if (interrupted) throw new Error(`Review cancelled by ${interrupted}`);
+          observe?.(readProgress);
+        });
+      const assessed = progress
+        ? await progress.assess(result.id, { waiting: () => queue.length - next, recheck: queue.length > 1 }, run)
+        : await run();
       if (result.matches) assessed.matches = result.matches;
       if (result.evaluation?.reused && result.evaluation.requestId === assessed.evaluation?.requestId) {
         assessed.evaluation.reused = true;
@@ -50,12 +79,38 @@ export async function reportSelectedChecks(results, options, waiver) {
       results[index] = assessed;
     }
   }
-  return reportOneShotResults(results, options);
+
+  if (queue.length) {
+    process.on("SIGINT", cancel);
+    process.on("SIGTERM", cancel);
+    try {
+      await Promise.all(Array.from({ length: Math.min(2, queue.length) }, worker));
+      // A sibling may have outlived the head or evidence that an earlier PASS covered.
+      if (queue.length > 1) {
+        for (const index of queue) {
+          const result = results[index];
+          if (result.status !== "PASS") continue;
+          const path = await selectedRequestPath(cwd, result.id, result.evaluation.requestId);
+          const current = await assessRequest(path, { ...options, retainedOnly: true });
+          if (current.status !== "PASS") {
+            results[index] = current;
+            progress?.withdrawPass(result.id, current);
+          }
+        }
+      }
+    } finally {
+      process.off("SIGINT", cancel);
+      process.off("SIGTERM", cancel);
+    }
+  }
+  if (interrupted) progress?.interrupted(interrupted);
+  await reportOneShotResults(results, options);
+  if (interrupted) process.exitCode = 1;
 }
 
 export async function reportOneShotResults(results, options) {
   await writeResults(results, { ...options, inlineReviewPage: false });
-  if (results.some(result => result.status === "PENDING" || result.status === "SUPERSEDED")) {
+  if (results.some((result) => result.status === "PENDING" || result.status === "SUPERSEDED")) {
     process.exitCode = 1;
   }
 }

@@ -1,9 +1,21 @@
 import { spawn } from "node:child_process";
 
-const REVIEW_TIMEOUT_MS = 10 * 60_000;
+export const REVIEW_TIMEOUT_MS = 10 * 60_000;
 const TERMINATION_GRACE_MS = 5_000;
 
-export async function runReviewerProcess({ cwd, env, args, name, stdout = "ignore", exchange }) {
+export class ReviewerTimeout extends Error {}
+
+export async function runReviewerProcess({
+  cwd,
+  env,
+  args,
+  name,
+  stdout = "ignore",
+  exchange,
+  timeoutMs = REVIEW_TIMEOUT_MS,
+  signal,
+}) {
+  signal?.throwIfAborted();
   const grouped = process.platform !== "win32";
   const child = spawn("omp", args, {
     cwd,
@@ -19,6 +31,7 @@ export async function runReviewerProcess({ cwd, env, args, name, stdout = "ignor
     let terminationError;
     let exited = false;
     let stdinError;
+    let optionalDrainDeadline;
 
     function terminate(signal) {
       if (!child.pid) return;
@@ -46,13 +59,30 @@ export async function runReviewerProcess({ cwd, env, args, name, stdout = "ignor
       stop(signal, new Error(`${name} was cancelled (${signal})`));
     }
 
+    function finishOptionalExchange({ input, response, timeoutMs }) {
+      // OMP drains accepted RPC commands after EOF. Bound that drain without waiving a clean exit.
+      optionalDrainDeadline = setTimeout(() => {
+        stop("SIGTERM", new Error(`${name} did not exit after requesting optional session stats`));
+      }, timeoutMs);
+      child.stdin.end(input);
+      return response.catch(() => undefined);
+    }
+
+    const abort = () => stop("SIGTERM", signal.reason);
+    signal?.addEventListener("abort", abort, { once: true });
     const deadline = setTimeout(() => {
-      stop("SIGTERM", new Error(`${name} timed out after 10 minutes`));
-    }, REVIEW_TIMEOUT_MS);
-    process.on("SIGINT", cancel);
-    process.on("SIGTERM", cancel);
-    child.once("error", error => { launchError = error; });
-    child.stdin.on("error", error => {
+      stop("SIGTERM", new ReviewerTimeout(`${name} timed out after ${timeoutMs / 1000} seconds`));
+    }, timeoutMs);
+    if (!signal) {
+      process.on("SIGINT", cancel);
+      process.on("SIGTERM", cancel);
+    }
+    child.once("error", (error) => {
+      launchError = error;
+    });
+    child.stdin.on("error", (error) => {
+      if (optionalDrainDeadline) return;
+
       stdinError = new Error(`Could not deliver the ${name.toLowerCase()} handoff (${error.code})`);
       if (error.code !== "EPIPE") stop("SIGTERM", stdinError);
     });
@@ -62,16 +92,20 @@ export async function runReviewerProcess({ cwd, env, args, name, stdout = "ignor
       terminate("SIGKILL");
     });
 
-    const protocol = Promise.resolve().then(() => exchange(child)).catch(error => {
-      stop("SIGTERM", error);
-      return error;
-    });
-    child.once("close", async (code, signal) => {
+    const protocol = Promise.resolve()
+      .then(() => exchange(child, finishOptionalExchange))
+      .catch((error) => {
+        stop("SIGTERM", error);
+        return error;
+      });
+    child.once("close", async (code, exitSignal) => {
       exited = true;
       process.off("SIGINT", cancel);
       process.off("SIGTERM", cancel);
+      signal?.removeEventListener("abort", abort);
       clearTimeout(deadline);
       clearTimeout(forceTermination);
+      clearTimeout(optionalDrainDeadline);
       const protocolError = await protocol;
 
       if (launchError) {
@@ -80,8 +114,8 @@ export async function runReviewerProcess({ cwd, env, args, name, stdout = "ignor
         reject(new Error(`Could not terminate the ${name.toLowerCase()}: ${terminationError.code}`));
       } else if (failure) {
         reject(failure);
-      } else if (signal) {
-        reject(new Error(`${name} ended with signal ${signal}`));
+      } else if (exitSignal) {
+        reject(new Error(`${name} ended with signal ${exitSignal}`));
       } else if (code !== 0) {
         reject(new Error(`${name} exited with status ${code}`));
       } else if (stdinError) {
@@ -93,6 +127,33 @@ export async function runReviewerProcess({ cwd, env, args, name, stdout = "ignor
       }
     });
   });
+}
+
+export async function readReviewerFrame(frames, matches) {
+  while (true) {
+    const { value, done } = await frames.next();
+    if (done) throw new Error("Reviewer exited without completing its OMP protocol");
+
+    let frame;
+    try {
+      frame = JSON.parse(value);
+    } catch {
+      continue;
+    }
+    if (frame && matches(frame)) return frame;
+  }
+}
+
+export function readReviewerPromptOutcome(frames, id) {
+  return readReviewerFrame(
+    frames,
+    (frame) =>
+      frame.id === id &&
+      (frame.type === "prompt_result" ||
+        (frame.type === "response" &&
+          frame.command === "prompt" &&
+          (!frame.success || frame.data?.agentInvoked === false))),
+  );
 }
 
 export function reviewerEnvironment() {

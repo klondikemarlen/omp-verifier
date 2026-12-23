@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Verifier · Automatic findings wireframes</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --surface: #221721;
+        --terminal: #281027;
+        --background: #191319;
+        --text: #faf1f8;
+        --muted: #c7b1c3;
+        --line: #63495f;
+        --accent: #f6c0f1;
+        --fail: #ffb0b7;
+        --blocked: #ffda96;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: var(--text);
+        background: var(--background);
+        font:
+          1rem/1.55 system-ui,
+          sans-serif;
+      }
+      main {
+        max-width: 88rem;
+        margin: 0 auto;
+        padding: clamp(1rem, 4vw, 3rem);
+      }
+      h1 {
+        margin: 0.25rem 0;
+        font-size: clamp(1.85rem, 4vw, 3rem);
+        line-height: 1.12;
+      }
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h2 {
+        font-size: 1.2rem;
+      }
+      h3 {
+        font-size: 1rem;
+      }
+      header > p {
+        max-width: 64ch;
+        margin-top: 0.6rem;
+      }
+      .kicker {
+        color: var(--accent);
+        font-size: 0.82rem;
+        letter-spacing: 0.09em;
+        text-transform: uppercase;
+        font-weight: 700;
+      }
+      .muted,
+      figcaption {
+        color: var(--muted);
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 1rem;
+        margin: 1.5rem 0 2rem;
+      }
+      .option {
+        min-width: 0;
+        display: grid;
+        grid-template-rows: auto 1fr;
+        gap: 0.75rem;
+        border: 1px solid var(--line);
+        background: var(--surface);
+        border-radius: 0.75rem;
+        padding: 1rem;
+      }
+      .recommended {
+        border-color: var(--accent);
+      }
+      .option .muted {
+        font-size: 0.89rem;
+        margin-top: 0.3rem;
+      }
+      .tag {
+        color: var(--accent);
+        font-size: 0.75rem;
+      }
+      figure {
+        margin: 0;
+        min-width: 0;
+      }
+      .terminal {
+        font:
+          0.82rem/1.5 ui-monospace,
+          monospace;
+        background: var(--terminal);
+        border: 1px solid var(--line);
+        border-radius: 0.45rem;
+        padding: 0.8rem;
+        overflow-wrap: anywhere;
+      }
+      .terminal p + p,
+      .terminal ul,
+      .terminal pre {
+        margin-top: 0.5rem;
+      }
+      .terminal ul {
+        padding-left: 1.2em;
+        margin-bottom: 0.5rem;
+      }
+      .terminal li + li {
+        margin-top: 0.2rem;
+      }
+      .fail {
+        color: var(--fail);
+        font-weight: 700;
+      }
+      .blocked {
+        color: var(--blocked);
+        font-weight: 700;
+      }
+      .location {
+        color: var(--accent);
+      }
+      .terminal .more {
+        color: var(--muted);
+        display: block;
+        padding-top: 0.48rem;
+        border-top: 1px solid var(--line);
+      }
+      .composer {
+        color: var(--muted);
+        border-top: 1px solid var(--line);
+        margin: 0.7rem -0.8rem -0.8rem;
+        padding: 0.25rem 0.8rem;
+      }
+      pre {
+        white-space: pre-wrap;
+        font: inherit;
+        margin-bottom: 0.5rem;
+      }
+      .controls {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 1rem;
+        margin-top: 0.75rem;
+      }
+      figcaption {
+        font-size: 0.88rem;
+        margin-top: 0.4rem;
+      }
+      footer {
+        margin-top: 1.4rem;
+        max-width: 78ch;
+      }
+      @media (max-width: 56rem) {
+        .grid {
+          grid-template-columns: 1fr;
+        }
+      }
+      @media (max-width: 38rem) {
+        .controls {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <p class="kicker">Design preview · not shipped</p>
+        <h1>Make automatic findings easy to scan</h1>
+        <p class="muted">
+          Each option uses the same reported check: five test-alignment violations. Only two are visible in the
+          screenshot. The previews do not invent the other three.
+        </p>
+      </header>
+      <section class="grid" aria-label="Three automatic findings layouts">
+        <article class="option">
+          <div>
+            <h2>A · Check first <span class="tag">Recommended</span></h2>
+            <p class="muted">Keeps the check name and gives the first place to fix. Best when a few checks fail.</p>
+          </div>
+          <div class="terminal">
+            <p><span class="fail">FAIL</span> Test alignment · 5 findings</p>
+            <p class="location">test/project-format.test.js:41</p>
+            <ul>
+              <li>Name this test “when [condition], [behavior]”.</li>
+              <li>Add ordered Arrange, Act, and Assert comments.</li>
+            </ul>
+            <p class="more">3 not shown · Recheck: /verifier run</p>
+            <p class="composer" aria-hidden="true">›</p>
+          </div>
+        </article>
+        <article class="option">
+          <div>
+            <h2>B · File first</h2>
+            <p class="muted">Puts the edit location up front. Better when you fix several checks in one file.</p>
+          </div>
+          <div class="terminal">
+            <p><span class="fail">FAIL</span> 5 findings after edits</p>
+            <p class="location">test/project-format.test.js:41</p>
+            <ul>
+              <li>Test alignment: rename to “when [condition], [behavior]”.</li>
+              <li>Test alignment: add ordered Arrange, Act, and Assert comments.</li>
+            </ul>
+            <p class="more">3 not shown · Recheck: /verifier run</p>
+            <p class="composer" aria-hidden="true">›</p>
+          </div>
+        </article>
+        <article class="option">
+          <div>
+            <h2>C · One-line alert</h2>
+            <p class="muted">Uses the least space. Tells you where to start but not how to fix it.</p>
+          </div>
+          <div class="terminal">
+            <p>
+              <span class="fail">FAIL</span> Test alignment · 5 findings ·
+              <span class="location">test/project-format.test.js:41</span> · /verifier run
+            </p>
+            <p class="composer" aria-hidden="true">›</p>
+          </div>
+        </article>
+      </section>
+      <section aria-labelledby="states">
+        <h2 id="states">How A handles the neighboring states</h2>
+        <div class="controls">
+          <figure>
+            <div class="terminal">
+              <p><span class="blocked">BLOCKED</span> Formatting · Prettier unavailable</p>
+              <p class="location">.prettierrc.yaml</p>
+              <p>Restore the project’s Prettier installation.</p>
+              <p class="composer" aria-hidden="true">›</p>
+            </div>
+            <figcaption>Illustrative setup warning. Name the remedy, not a code violation.</figcaption>
+          </figure>
+          <figure>
+            <div class="terminal"><p class="composer" aria-hidden="true">›</p></div>
+            <figcaption>After a clean recheck, clear the finding and leave the composer alone.</figcaption>
+          </figure>
+        </div>
+      </section>
+      <footer class="muted">
+        <p>
+          Static wireframes. Commands are text, not controls. Recheck starts a fresh on-demand run; it does not open the
+          previous result. These early examples predate automatic model checks.
+        </p>
+      </footer>
+    </main>
+  </body>
+</html>
