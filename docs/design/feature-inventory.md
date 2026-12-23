@@ -137,7 +137,7 @@ Example: `Change A2 — run after commits instead of edits. Delete U5 — I don'
 - **P7 · Python.** Ruff or explicitly selected Pyflakes.
 - **P8 · Shell.** ShellCheck.
 - **P9 · Project bindings.** `.omp-verifier.json` can select a supported tool and its invocation rather than relying on discovery.
-- **P10 · Development wrappers.** Run through a declared project wrapper, including compatible npm scripts. Don't guess wrapper arguments or silently bypass a required environment.
+- **P10 · Development wrappers.** Run through a declared project wrapper, including compatible npm scripts. File-scoped ESLint supports `docker compose exec -T <service> eslint` with `appendPaths: true`. Opaque wrappers stay blocked for file-scoped checks.
 - **P11 · File targeting.** Pass exact selected files where the tool allows. Don't pretend that appending filenames to a whole-project command narrows it. File lint is not hunk-only PR proof.
 - **P12 · Standalone lint.** CLI `lint --budget-ms 100000 src/example.js` runs lint independently. An explicit time budget doesn't widen the source scope.
 

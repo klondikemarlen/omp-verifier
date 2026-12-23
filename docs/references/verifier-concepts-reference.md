@@ -379,6 +379,20 @@ Each selected existing source is appended as one argv entry relative to the decl
 
 The wrapper must preserve non-fixing rules and warnings and run only the supplied sources. Missing prerequisites remain BLOCKED and selected-file violations remain FAIL. Outside PR mode, configuration edits can expand to current owning-project sources. Omitted or false `appendPaths` preserves fixed argv in that mode. Existing full-project bindings and npm execution wrappers remain available for deliberately broader checks; appending filenames or increasing the timeout is not authority to run them on a PR.
 
+### File-scoped ESLint in Docker Compose
+
+For a running Compose service whose working directory maps to the declaring package in this checkout, set `lint.commands.javascript` in that package's `.omp-verifier.json`:
+
+```json
+{
+  "tool": "eslint",
+  "command": ["docker", "compose", "exec", "-T", "api", "./node_modules/.bin/eslint", "--max-warnings", "0"],
+  "appendPaths": true
+}
+```
+
+Use the service name for that package and either `eslint` on its PATH or the local binary shown. For file and PR checks, Verifier preserves supported ESLint options, adds `--no-fix --` and forwards only selected package-relative filenames. Do not include a fixed target such as `.`. Shell commands, npm scripts and opaque wrappers such as `../bin/dev lint api` cannot establish file scope. Verifier does not start services or retry on the host. Use this binding only if the project supports direct Compose execution with the same lint policy.
+
 ### Composing npm Scripts with an Execution Wrapper
 
 When the repository wrapper can execute a supplied command, declare `lint.executionWrapper` in the owning package's `.omp-verifier.json` instead of repeating npm's lint invocation in a language binding. For example, `api/.omp-verifier.json` can contain:

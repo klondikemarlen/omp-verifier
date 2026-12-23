@@ -44,6 +44,89 @@ function runPrLint(root, delivery, { changedPaths = delivery.changedPaths, budge
   return result;
 }
 
+test("when Compose owns two packages, PR lint passes only their selected files alongside root ESLint", async (t) => {
+  // Arrange
+  const root = await projectFixture(t);
+  await installProjectEslint(root);
+  await bindLint(root, "javascript", ["eslint"], { appendPaths: true });
+  await writeProjectFile(root, "eslint.config.mjs", `export default [{ rules: { "no-unused-vars": "error" } }];\n`);
+  await writeProjectFile(root, "selected.js", "export const enabled = true;\n");
+  for (const service of ["api", "web"]) {
+    await writeProjectFile(root, `${service}/package.json`, "{}");
+    await bindLint(
+      join(root, service),
+      "javascript",
+      ["docker", "compose", "exec", "-T", service, "eslint", "--max-warnings", "0"],
+      { appendPaths: true },
+    );
+    await writeProjectFile(root, `${service}/one file.js`, "export const enabled = true;\n");
+    await writeProjectFile(root, `${service}/unrelated.js`, "const broken = ;\n");
+  }
+  await writeProjectFile(
+    root,
+    "tools/docker",
+    `#!/bin/sh
+printf '%s\\n' "$@" > called
+shift 5
+exec ../node_modules/.bin/eslint "$@"
+`,
+  );
+  await chmod(join(root, "tools/docker"), 0o755);
+  const delivery = await captureLintDelivery(root, ["selected.js", "api/one file.js", "web/one file.js"]);
+
+  // Act
+  const result = runPrLint(root, delivery);
+
+  // Assert
+  assert.equal(result.status, "PASS", result.evidence);
+  assert.match(result.evidence, /eslint --no-fix -- selected\.js/);
+  for (const service of ["api", "web"]) {
+    assert.equal(
+      await readFile(join(root, service, "called"), "utf8"),
+      `compose\nexec\n-T\n${service}\neslint\n--max-warnings\n0\n--no-fix\n--\none file.js\n`,
+    );
+  }
+});
+
+for (const args of [
+  ["eslint", "."],
+  ["sh", "-c", "eslint"],
+  ["eslint", "--fix"],
+  ["npm", "run", "lint"],
+]) {
+  test(`when Compose delegates to ${args.join(" ")}, PR lint blocks before invoking Docker`, async (t) => {
+    // Arrange
+    const root = await projectFixture(t);
+    await bindLint(root, "javascript", ["docker", "compose", "exec", "-T", "api", ...args], { appendPaths: true });
+    await makeTool(root, "docker", { marker: "unexpected" });
+    await writeProjectFile(root, "user.js", "export const user = true;\n");
+    const delivery = await captureLintDelivery(root, ["user.js"]);
+
+    // Act
+    const result = runPrLint(root, delivery);
+
+    // Assert
+    assert.equal(result.status, "BLOCKED");
+    await assert.rejects(access(join(root, "invocations.log")), { code: "ENOENT" });
+  });
+}
+
+test("when a Compose service is down, PR lint reports the runtime error rather than a violation", async (t) => {
+  // Arrange
+  const root = await projectFixture(t);
+  await bindLint(root, "javascript", ["docker", "compose", "exec", "-T", "api", "eslint"], { appendPaths: true });
+  await makeTool(root, "docker", { exitCode: 1, stderr: "service api is not running" });
+  await writeProjectFile(root, "user.js", "export const user = true;\n");
+  const delivery = await captureLintDelivery(root, ["user.js"]);
+
+  // Act
+  const result = runPrLint(root, delivery);
+
+  // Assert
+  assert.equal(result.status, "BLOCKED");
+  assert.match(result.evidence, /service api is not running/);
+});
+
 test("when a PR changes ESLint source and config, lint narrows a broad script while retaining warning policy", async (t) => {
   // Arrange
   const root = await projectFixture(t);

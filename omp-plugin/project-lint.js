@@ -618,8 +618,8 @@ function lintExecutionEvidence(plan, streams, { completedSuccessfully }) {
     ]
       .filter(Boolean)
       .join("\n");
-  } else if (!output) {
-    evidence = lintCommandSummary(plan);
+  } else if (!output || plan.prScoped) {
+    evidence = output ? `${lintCommandSummary(plan)}\n${output}` : lintCommandSummary(plan);
   }
   return {
     outputTruncated,
