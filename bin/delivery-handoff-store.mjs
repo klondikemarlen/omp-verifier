@@ -1,0 +1,155 @@
+import { lstat, readFile, readdir, realpath } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+
+export const DELIVERY_DIRECTORY = resolve(tmpdir(), `omp-verifier-deliveries-${process.getuid?.() ?? "user"}`);
+export const ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const COMMIT_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const CHECK_STATUSES = new Set(["PASS", "FAIL", "BLOCKED", "SUPPRESSED", "PENDING"]);
+
+export async function privateEntry(path, directory) {
+  const info = await lstat(path);
+  if (
+    info.isSymbolicLink() ||
+    (directory ? !info.isDirectory() : !info.isFile()) ||
+    (info.mode & 0o077) !== 0 ||
+    (process.getuid && info.uid !== process.getuid()) ||
+    (!directory && info.nlink !== 1)
+  ) {
+    throw new Error(`delivery handoff path is not privately owned: ${path}`);
+  }
+  if ((await realpath(path)) !== resolve(path)) throw new Error(`delivery handoff path is not canonical: ${path}`);
+}
+
+function validIdentityNumber(value) {
+  return typeof value === "string" && /^\d+$/.test(value);
+}
+
+export function validCheckResult(result) {
+  return (
+    result &&
+    !Array.isArray(result) &&
+    CHECK_STATUSES.has(result.status) &&
+    typeof result.id === "string" &&
+    result.id.trim() &&
+    typeof result.summary === "string" &&
+    result.summary.trim() &&
+    (result.evidence === undefined || typeof result.evidence === "string") &&
+    (result.nextCheck === undefined || typeof result.nextCheck === "string")
+  );
+}
+
+export function isDeterministicBlocker(result) {
+  return (
+    (result.status === "FAIL" || result.status === "BLOCKED") &&
+    !result.evaluation &&
+    result.scope?.attribution !== "semantic-findings"
+  );
+}
+
+function validateCheckRecord(verification, record) {
+  if (verification === undefined) return;
+
+  const checkout = verification?.checkout;
+  const recoveredPath = join(DELIVERY_DIRECTORY, record.id, "checkout");
+  if (
+    !checkout ||
+    (checkout.path !== record.originalRoot && checkout.path !== recoveredPath) ||
+    !validIdentityNumber(checkout.device) ||
+    !validIdentityNumber(checkout.inode) ||
+    !validIdentityNumber(checkout.gitDevice) ||
+    !validIdentityNumber(checkout.gitInode) ||
+    typeof checkout.gitDirectory !== "string" ||
+    !isAbsolute(checkout.gitDirectory) ||
+    resolve(checkout.gitDirectory) !== checkout.gitDirectory ||
+    !["PENDING", "COMPLETE"].includes(verification.status) ||
+    typeof verification.generation !== "string" ||
+    !/^[a-f0-9]{64}$/.test(verification.generation) ||
+    !Array.isArray(verification.blockers) ||
+    !verification.blockers.every((result) => validCheckResult(result) && isDeterministicBlocker(result))
+  ) {
+    throw new Error("delivery handoff check has an invalid shape or identity");
+  }
+}
+
+function validateRecord(record, id) {
+  const validPath = (value) => typeof value === "string" && isAbsolute(value) && resolve(value) === value;
+  const validChangedPath = (value) =>
+    typeof value === "string" &&
+    value.length > 0 &&
+    !value.includes("\0") &&
+    !isAbsolute(value) &&
+    !value.split("/").some((part) => part === ".." || part === "." || part === "");
+  if (
+    !record ||
+    record.version !== 1 ||
+    record.id !== id ||
+    !validPath(record.originalRoot) ||
+    !validPath(record.commonDirectory) ||
+    !validIdentityNumber(record.commonDevice) ||
+    !validIdentityNumber(record.commonInode) ||
+    typeof record.baseCommit !== "string" ||
+    !COMMIT_PATTERN.test(record.baseCommit) ||
+    typeof record.tipCommit !== "string" ||
+    !COMMIT_PATTERN.test(record.tipCommit) ||
+    !Array.isArray(record.changedPaths) ||
+    !record.changedPaths.every(validChangedPath) ||
+    new Set(record.changedPaths).size !== record.changedPaths.length ||
+    !["PREPARED", "RECOVERED", "RELEASING", "RELEASED", "CANCELLED"].includes(record.status) ||
+    (record.status === "CANCELLED" &&
+      (typeof record.cancellationReason !== "string" || !record.cancellationReason.trim())) ||
+    (record.status === "RELEASING" && !["RELEASED", "CANCELLED"].includes(record.releaseStatus)) ||
+    (record.releaseStatus === "CANCELLED" &&
+      (typeof record.cancellationReason !== "string" || !record.cancellationReason.trim()))
+  ) {
+    throw new Error("delivery handoff record has an invalid shape or identity");
+  }
+  validateCheckRecord(record.verification, record);
+}
+
+export async function validateHandoffPath(handoffPath) {
+  if (
+    typeof handoffPath !== "string" ||
+    !isAbsolute(handoffPath) ||
+    resolve(handoffPath) !== handoffPath ||
+    basename(handoffPath) !== "handoff.json" ||
+    dirname(dirname(handoffPath)) !== DELIVERY_DIRECTORY ||
+    !ID_PATTERN.test(basename(dirname(handoffPath)))
+  ) {
+    throw new Error("delivery handoff must identify its canonical private handoff.json");
+  }
+  await privateEntry(DELIVERY_DIRECTORY, true);
+  await privateEntry(dirname(handoffPath), true);
+  await privateEntry(handoffPath, false);
+}
+
+export async function readHandoff(handoffPath) {
+  const record = JSON.parse(await readFile(handoffPath, "utf8"));
+  validateRecord(record, basename(dirname(handoffPath)));
+  return record;
+}
+
+export function outsideDeliveryStore(path) {
+  return path.includes(`/${basename(DELIVERY_DIRECTORY)}/`) && !path.startsWith(`${DELIVERY_DIRECTORY}/`);
+}
+
+export async function protectedDeliveryCheckouts() {
+  const roots = new Set();
+  try {
+    await privateEntry(DELIVERY_DIRECTORY, true);
+  } catch (error) {
+    if (error.code === "ENOENT") return roots;
+    throw error;
+  }
+  // Handoff updates replace the record atomically. Only terminal states release a pin.
+  for (const id of await readdir(DELIVERY_DIRECTORY)) {
+    const directory = join(DELIVERY_DIRECTORY, id);
+    const path = join(directory, "handoff.json");
+    await validateHandoffPath(path);
+    const record = await readHandoff(path);
+    if (["RELEASED", "CANCELLED"].includes(record.status)) continue;
+    roots.add(record.originalRoot);
+    roots.add(join(directory, "checkout"));
+  }
+  return roots;
+}

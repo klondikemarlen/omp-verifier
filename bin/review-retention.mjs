@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { lstat, readFile, readdir, unlink } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { outsideDeliveryStore, protectedDeliveryCheckouts } from "./delivery-handoff-store.mjs";
 import { basename, dirname, join } from "node:path";
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
@@ -37,20 +37,7 @@ async function record(path) {
 }
 
 export async function protectedCheckouts() {
-  const root = join(tmpdir(), `omp-verifier-deliveries-${process.getuid()}`);
-  const protectedRoots = new Set();
-  for (const id of await entries(root)) {
-    if (!UUID.test(id)) continue;
-    const directory = join(root, id);
-    await owned(directory, true);
-    const handoff = await record(join(directory, "handoff.json"));
-    if (handoff.id !== id || typeof handoff.originalRoot !== "string") throw new Error("Unknown handoff ownership");
-    if (["RELEASED", "CANCELLED"].includes(handoff.status)) continue;
-    protectedRoots.add(hash(handoff.originalRoot));
-    protectedRoots.add(hash(join(directory, "checkout")));
-    if (handoff.verification) protectedRoots.add(hash(handoff.verification.checkout.path));
-  }
-  return protectedRoots;
+  return new Set(Array.from(await protectedDeliveryCheckouts(), hash));
 }
 
 function requestIdentity(name) {
@@ -116,11 +103,7 @@ async function retentionReason(project, state, request, cutoff) {
   )
     return "uncertain";
   if (!state.consumed && payload.continuation) return "checkpoint";
-  if (
-    payload.scope.repositoryRoot.includes(`/omp-verifier-deliveries-${process.getuid()}/`) &&
-    !payload.scope.repositoryRoot.startsWith(`${tmpdir()}/`)
-  )
-    return "uncertain";
+  if (outsideDeliveryStore(payload.scope.repositoryRoot)) return "uncertain";
   return null;
 }
 
