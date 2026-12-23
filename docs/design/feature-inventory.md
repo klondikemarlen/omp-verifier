@@ -213,7 +213,7 @@ The CLI command `automatic` selects checks by change scope. It is separate from 
 - **E4 · Caller evidence.** `--caller-context` supplies known runtime entrypoints that discovery missed where supported.
 - **E5 · Nearby lines.** `--surrounding` retrieves up to three unchanged lines on either side of a selected changed or deleted line.
 - **E6 · Distant lines.** In commit, final and explicit file reviews, `--find-support` locates tracked paths and text at the pinned head. `--supporting-range` retrieves citable lines. Neither adds finding targets.
-- **E7 · Public dependencies.** `--external-context` admits explicit commit-pinned raw GitHub evidence. Delivery reviews require line ranges.
+- **E7 · Public dependencies.** `--external-context` admits explicit commit-pinned raw GitHub evidence. For commit or final review, repeat it on `assess` to supply the required line ranges and assess the renewed request in one command. Only the owner can add sources.
 - **E8 · Private dependencies.** Manual audits can use pinned committed files in an existing local Git repository via `git+file`. Local retrieval doesn't guarantee local inference.
 - **E9 · Replace evidence.** `--remove-context` drops a retained selector. Renewing context replaces the request; old page receipts don't cover new inputs.
 - **E10 · Capture controls.** `--max-source-bytes` and `--max-context-paths` adjust request-specific allowances. Missing required material is disclosed rather than silently counted as reviewed.
