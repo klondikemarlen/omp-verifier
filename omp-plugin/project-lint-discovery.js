@@ -184,6 +184,25 @@ async function projectBinding(projectRoot, repositoryRoot, family) {
   return undefined;
 }
 
+function scopedBindingArguments(tool, command) {
+  if (command[0] !== "docker") return prLintInvocation(tool, command).args;
+
+  const [, compose, action, tty, service, binary, ...options] = command;
+  if (
+    tool !== "eslint" ||
+    compose !== "compose" ||
+    action !== "exec" ||
+    tty !== "-T" ||
+    !service ||
+    !/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(service) ||
+    !["eslint", "./node_modules/.bin/eslint"].includes(binary)
+  ) {
+    throw new Error("Scoped Docker lint requires docker compose exec -T <service> eslint with no fixed targets");
+  }
+  const { args } = prLintInvocation(tool, [binary, ...options]);
+  return [compose, action, tty, service, binary, ...args];
+}
+
 async function wrapperIn(projectRoot, repositoryRoot) {
   for (const directory of ancestorDirectories(projectRoot, repositoryRoot)) {
     const wrapper = await firstFile(directory, ["bin/dev", "dev"]);
@@ -288,7 +307,7 @@ async function lintPlan(group, repositoryRoot, env) {
           ),
         };
       }
-      scopedArguments = prLintInvocation(tool, command).args;
+      scopedArguments = scopedBindingArguments(tool, command);
     }
     const program = await executable(command[0], binding.directory, repositoryRoot, env);
     if (!program)
@@ -311,6 +330,8 @@ async function lintPlan(group, repositoryRoot, env) {
         wholeProject,
         prScoped,
         configuration: "project binding",
+        // The Docker launcher identity cannot establish the running container's tool identity.
+        restartDisabled: command[0] === "docker",
         requiresDiagnostics: ["eslint", "oxlint", "pyflakes"].includes(tool),
         restartArguments,
       },
