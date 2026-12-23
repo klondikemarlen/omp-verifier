@@ -198,7 +198,7 @@ The CLI command `automatic` selects checks by change scope. It is separate from 
 
 - **V1 · Prepare without inference.** Save an applicable semantic request with its standard, scope and captured evidence. PENDING means no accepted verdict yet.
 - **V2 · One-shot dispatch.** `run --model provider/model` or `assess <request> --model provider/model` launches a separate OMP reviewer. The latter finishes an existing request.
-- **V3 · Model selection.** Exact selector with optional effort, or `--model advisor` to resolve the configured role. That role name doesn't start a background advisor. The worker disables automatic fallback.
+- **V3 · Model selection.** An exact selector with optional effort or `--model advisor` selects the starting reviewer. OMP can retry on another configured model, including a different provider. After-edit checks stay on their selected model.
 - **V4 · Task handoff.** `--handoff` passes task scope or authorized runtime proof to the model. This is text, not the checkout preservation feature below.
 - **V5 · Worker isolation.** Restrict the one-shot reviewer to its assigned review flow, Bash and the selected model. Prevent subagent launches. Bash access is not an OS sandbox.
 - **V6 · Manual assessment.** `evaluate <request> --assessment -` reads a structured judgment from stdin. Inline JSON also works. The coordinator decides whether to accept it.

@@ -9,6 +9,7 @@ import {
 } from "#root/omp-plugin/reviewer-process.js";
 
 const CONFIG_PATH = fileURLToPath(new URL("./one-shot-reviewer.omp.yml", import.meta.url));
+const AUTOMATIC_CONFIG_PATH = fileURLToPath(new URL("./automatic-review.omp.yml", import.meta.url));
 
 export async function runAutomaticReviewWorker({
   cwd,
@@ -40,6 +41,7 @@ export async function runAutomaticReviewWorker({
       "--no-title",
       "--no-extensions",
       `--config=${CONFIG_PATH}`,
+      `--config=${AUTOMATIC_CONFIG_PATH}`,
       `--model=${selector}:${effort}`,
       `--system-prompt=${instructions}`,
     ],

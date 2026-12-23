@@ -1,0 +1,4 @@
+# After-edit evidence is authorized for the selected worker only.
+retry:
+  enabled: false
+  modelFallback: false

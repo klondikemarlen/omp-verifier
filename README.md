@@ -124,6 +124,8 @@ The installed Verifier package supplies its own lint manifest; additional plugin
 
 A person or an agent can run the same checks. Use `run --rule=provider:id` to select one rule, `automatic` to select by change scope, or `assess` to finish an existing request without preparing another one. To name the worker explicitly, pass `--model provider/model`. Use `--handoff '…'` to include the accepted task or authorized runtime proof when the standard needs it. The CLI returns the coordinator result, not the worker's final message. Use the default JSON for automation, `--reporter text` for the terminal, or `/verifier run … --model provider/model` for an OMP report.
 
+`--model` selects the **starting** reviewer. If OMP retries through your configured `retry.fallbackChains`, the next provider may receive the review evidence. Set `retry.modelFallback` to `false` in OMP to prevent switching. Automatic after-edit checks stay on their selected model.
+
 Use `verifier tier budget`, `verifier tier balanced`, or `verifier tier quality` to save the profile-wide tier for `run` and after-edit feedback. `verifier tier` shows the saved choice, which defaults to Balanced. The same commands are available as `omp-verifier tier` and `/verifier tier`. Changing the tier does not change mode, start checks, or use model tokens. `verifier run --tier quality` works in either mode and overrides the tier for that run only. Explicit delivery selection through the `automatic` CLI command, including `--final-review`, does not use the shared tier.
 
 Tiers are cumulative. A rule's minimum capability doesn't require a particular provider.

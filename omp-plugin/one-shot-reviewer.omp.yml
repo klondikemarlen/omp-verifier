@@ -1,9 +1,7 @@
-# Loaded last for this process only. Keep discovery and tool policies intact.
+# Shared reviewer restrictions. Only the after-edit worker disables configured retry chains.
 advisor:
   enabled: false
 retry:
-  enabled: false
-  modelFallback: false
   usageAwareFallback: false
 contextPromotion:
   enabled: false

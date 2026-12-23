@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.88.0 - 2026-12-23
+
+- Continue one-shot reviews on OMP's configured fallback models after eligible provider errors. After-edit checks still use only their selected model.
+
 ## 1.87.0 - 2026-12-23
 
 - Open completed agent-run and automatic reports with Ctrl+O in OMP. See the results in your theme without rerunning checks or leaving the editor.

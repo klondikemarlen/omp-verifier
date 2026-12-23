@@ -5,12 +5,14 @@ export default function registerOneShotReviewerGuard(pi) {
     type: "string",
   });
 
+  const fallbackModels = new Set();
+
   pi.on("session_start", async () => {
     // --tools=bash alone does not exclude registered extension and MCP tools.
     await pi.setActiveTools(["bash"]);
   });
 
-  pi.on("tool_call", event => {
+  pi.on("tool_call", (event) => {
     if (event.toolName !== "bash") {
       return { block: true, reason: "The one-shot verifier may only use Bash." };
     }
@@ -21,8 +23,16 @@ export default function registerOneShotReviewerGuard(pi) {
     reason: "The one-shot verifier may not launch subagents.",
   }));
 
+  pi.on("retry_fallback_applied", ({ role, to }, { model }) => {
+    // OMP switches before announcing the hop. Use its resolved ID: a colon can be part of a local model tag.
+    // Fireworks Fast degradation emits the same event without consulting a configured chain.
+    if (!role || role === "fireworks-fast" || !to || !model) return;
+    fallbackModels.add(`${model.provider}/${model.id}`);
+  });
+
   pi.on("before_provider_request", (_event, { model }) => {
-    if (!model || `${model.provider}/${model.id}` !== pi.getFlag(exactModelFlag)) {
+    const selector = model && `${model.provider}/${model.id}`;
+    if (!selector || (selector !== pi.getFlag(exactModelFlag) && !fallbackModels.has(selector))) {
       // Extension handler exceptions are not a guaranteed veto on provider requests.
       process.exit(78);
     }

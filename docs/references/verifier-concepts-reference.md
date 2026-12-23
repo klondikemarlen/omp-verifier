@@ -615,6 +615,8 @@ After all checkpoints, assess the whole original scope and cross-batch interacti
 
 After an accepted checkpoint, `assess <current-request-file> --model <provider/model>` starts a fresh one-shot reviewer in the owning checkout. It can reopen original pages and assess the entire scope. For delivery-backed requests, include `--pull-request <url> --target-branch <branch>` to confirm the open target and exact revisions. While the reviewer owns the request, another reviewer cannot settle it. An exit without an accepted verdict does not approve the request.
 
+The requested model and effort apply at startup. If OMP enables both `retry.enabled` and `retry.modelFallback`, a one-shot review can continue on a model in `retry.fallbackChains`. This can send review evidence to another provider. Disable model fallback in OMP to keep the review on the starting model. After-edit workers do not switch models.
+
 `review <current-request-file> --resume --reporter text` reads saved progress without launching a reviewer. Do not repeat `--continue` to resume: it discards accepted checkpoints.
 
 ### Transient Source Handoff
