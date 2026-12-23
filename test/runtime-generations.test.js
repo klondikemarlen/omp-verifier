@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { setTimeout } from "node:timers/promises";
@@ -11,6 +11,7 @@ import { promisify } from "node:util";
 
 import { activeGeneration, generationDirectory, withRuntimeLock } from "#root/bin/omp-verifier-runtime.mjs";
 
+import { acquireFileLease } from "#root/omp-plugin/file-lease.js";
 import verifierPlugin from "#root/omp-plugin/index.js";
 import {
   activateGeneration,
@@ -878,6 +879,28 @@ test("when expiry stops after removing a packet, the next run reclaims only its 
   await assert.rejects(lstat(state), { code: "ENOENT" });
   await assert.rejects(lstat(generationDirectory(current.paths.root, current.initial.id)), { code: "ENOENT" });
   await assert.rejects(current.cli(["review", requestId]), /expired.*--fresh/);
+});
+
+test("when a handoff is being published, collection defers removing an unleased generation", async (context) => {
+  // Arrange
+  const current = await fixture(context);
+  const candidate = await current.replacement();
+  await activateGeneration(candidate.id, { agentDir: current.agentDir });
+  const directory = join(current.root, `omp-verifier-deliveries-${process.getuid()}`);
+  await mkdir(directory, { mode: 0o700 });
+  const publisher = await open(directory, "r");
+  context.after(() => publisher.close());
+  if (!(await acquireFileLease(publisher))) throw new Error("Could not start the isolated publisher");
+
+  // Act
+  const busy = JSON.parse(await current.cli(["generation", "collect"]));
+  await publisher.close();
+  const finished = JSON.parse(await current.cli(["generation", "collect"]));
+
+  // Assert
+  assert.equal(busy.retained.locked, 1);
+  assert.deepEqual(busy.removed, []);
+  assert.deepEqual(finished.removed, [current.initial.id]);
 });
 
 test("when finished generations are collected, the active artifact remains available", async (context) => {
