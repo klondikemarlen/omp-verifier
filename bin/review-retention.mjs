@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { lstat, readFile, readdir, unlink } from "node:fs/promises";
-import { outsideDeliveryStore, protectedDeliveryCheckouts } from "./delivery-handoff-store.mjs";
+import { outsideDeliveryStore } from "./delivery-handoff-store.mjs";
 import { basename, dirname, join } from "node:path";
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
@@ -36,8 +36,8 @@ async function record(path) {
   return JSON.parse(await readFile(path, "utf8"));
 }
 
-export async function protectedCheckouts() {
-  return new Set(Array.from(await protectedDeliveryCheckouts(), hash));
+export function protectedCheckouts(roots) {
+  return new Set(Array.from(roots, hash));
 }
 
 function requestIdentity(name) {

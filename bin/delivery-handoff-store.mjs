@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { lstat, mkdir, open, readFile, readdir, realpath, rename, rmdir, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { withStorageLock } from "./storage-lock.mjs";
 
 const DELIVERY_DIRECTORY = resolve(tmpdir(), `omp-verifier-deliveries-${process.getuid?.() ?? "user"}`);
 export const ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -134,7 +135,7 @@ export function outsideDeliveryStore(path) {
   return path.includes(`/${basename(DELIVERY_DIRECTORY)}/`) && !path.startsWith(`${DELIVERY_DIRECTORY}/`);
 }
 
-export async function openDeliveryDirectory() {
+async function openDeliveryDirectory() {
   try {
     await mkdir(DELIVERY_DIRECTORY, { mode: 0o700 });
   } catch (error) {
@@ -151,6 +152,10 @@ const STAGING = ".preparing-";
 export async function publishDeliveryHandoff(record) {
   if (!ID_PATTERN.test(record.id)) throw new Error("Invalid delivery handoff ID");
   validateRecord(record, record.id);
+  return withStorageLock(await openDeliveryDirectory(), () => publish(record));
+}
+
+async function publish(record) {
   const staging = join(DELIVERY_DIRECTORY, STAGING + record.id);
   const directory = join(DELIVERY_DIRECTORY, record.id);
   await mkdir(staging, { mode: 0o700 });
@@ -171,7 +176,17 @@ async function retireUnpublished(directory) {
   await rmdir(directory);
 }
 
-export async function protectedDeliveryCheckouts() {
+// The snapshot must remain protected until the last deletion. A collector
+// holding a runtime lock never waits for a publisher from another profile.
+export async function withProtectedDeliveryCheckouts(collect, onBusy) {
+  return withStorageLock(
+    await openDeliveryDirectory(),
+    async () => collect(await protectedDeliveryCheckouts()),
+    onBusy,
+  );
+}
+
+async function protectedDeliveryCheckouts() {
   const roots = new Set();
   // Handoff updates replace the record atomically. Only terminal states release a pin.
   for (const id of await readdir(DELIVERY_DIRECTORY)) {

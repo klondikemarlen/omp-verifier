@@ -6,7 +6,8 @@ import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, writeFile 
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { openDeliveryDirectory } from "./delivery-handoff-store.mjs";
+import { withProtectedDeliveryCheckouts } from "./delivery-handoff-store.mjs";
+import { withStorageLock } from "./storage-lock.mjs";
 import { collectReviews, protectedCheckouts, rejectExpired } from "./review-retention.mjs";
 
 const GENERATION_ID = /^[a-f0-9-]{36}$/;
@@ -41,31 +42,6 @@ export async function readJson(path) {
 export async function withRuntimeLock(root, action) {
   await privateDirectory(root);
   return withStorageLock(await open(join(root, "lock"), "a", 0o600), action);
-}
-
-// The delivery directory spans profiles. Publishers never take the runtime
-// lock while holding this lock, and a sweep never waits for a publisher.
-export async function withDeliveryPublicationLock(action, onBusy) {
-  return withStorageLock(await openDeliveryDirectory(), action, onBusy);
-}
-
-async function withStorageLock(handle, action, onBusy) {
-  try {
-    const lock = spawn("flock", ["--exclusive", "--wait", onBusy ? "0" : "15", "3"], {
-      stdio: ["ignore", "ignore", "ignore", handle.fd],
-    });
-    const status = await new Promise((accept, reject) => {
-      lock.once("error", reject);
-      lock.once("exit", accept);
-    });
-    if (status === 1 && onBusy) return onBusy();
-    if (status !== 0) {
-      throw new Error("Storage lock unavailable; install flock or finish the owning operation");
-    }
-    return await action();
-  } finally {
-    await handle.close();
-  }
 }
 
 export function generationDirectory(root, id) {
@@ -125,8 +101,29 @@ export async function collectGenerations(root, { automatic = false } = {}) {
       uncertain: 0,
     },
   };
-  return withDeliveryPublicationLock(
-    () => sweepGenerations(root, active, report, full, now, reportPath),
+  // An older coordinator can publish without the delivery lock. The runtime
+  // lock prevents new leases until this entire collection has finished.
+  const generations = join(root, "generations");
+  await privateDirectory(generations);
+  const installed = await directories(generations);
+  for (const entry of installed) {
+    if (!entry.isDirectory() || !REQUEST_ID.test(entry.name)) continue;
+    const directory = generationDirectory(root, entry.name);
+    const leases = await directories(join(directory, "leases"));
+    if (!leases.some((lease) => join(directory, "leases", lease.name) !== process.env.OMP_VERIFIER_COLLECTION_LEASE)) {
+      continue;
+    }
+    const store = join(directory, "node_modules", "omp-verifier", "bin", "delivery-handoff-store.mjs");
+    const info = await lstat(store).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    if (!info?.isFile()) {
+      report.retained.leased++;
+      return report;
+    }
+  }
+  return withProtectedDeliveryCheckouts(
+    (roots) => sweepGenerations(root, active, report, full, now, reportPath, installed, protectedCheckouts(roots)),
     () => {
       report.retained.locked++;
       return report;
@@ -134,16 +131,13 @@ export async function collectGenerations(root, { automatic = false } = {}) {
   );
 }
 
-async function sweepGenerations(root, active, report, full, now, reportPath) {
+async function sweepGenerations(root, active, report, full, now, reportPath, installedEntries, protectedRoots) {
   const reviews = join(root, "reviews");
   await privateDirectory(reviews);
-  const protectedRoots = await protectedCheckouts();
-  const generations = join(root, "generations");
-  await privateDirectory(generations);
   const ids = new Set([active.id]);
   if (full) {
-    for (const directory of [generations, reviews]) {
-      for (const entry of await directories(directory)) {
+    for (const entries of [installedEntries, await directories(reviews)]) {
+      for (const entry of entries) {
         if (entry.isDirectory() && REQUEST_ID.test(entry.name)) ids.add(entry.name);
       }
     }
