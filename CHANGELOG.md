@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.85.1 - 2026-12-23
+
+- Inspect running reviewers and the latest recorded assessment with `timings --explain` without mistaking a completed check for a finished job.
+
 ## 1.85.0 - 2026-12-23
 
 - Supply pinned public dependency ranges directly to `assess` with `--external-context`. The reviewer receives the renewed commit or final review without a manual request handoff.

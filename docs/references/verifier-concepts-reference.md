@@ -248,7 +248,9 @@ Timing percentiles use nearest rank; they include retries, not just successful v
 
 To answer “did these checks restart?”, use `/verifier timings <run-id|full-head-sha>` or `omp-verifier timings --explain <run-id|full-head-sha> --reporter text`. The explanation compares retained invocations in this directory, grouping requests by check. Repeated appearances of the same handle are not new reviews. A linked successor says why evidence changed; an initial request in another generation has no such link. A later head or different confirmed target is not evidence about the selected review's outcome.
 
-Capture time measures preparing evidence. The interval to a recorded assessment can include waits between operations; the last recorded operation is not a live progress signal. Missing records, queue time, reviewer ownership, and provider delay cannot be inferred from elapsed time. Reading the explanation neither resumes a reviewer nor approves a result.
+The summary covers the selected run and its linked same-scope requests, or all matches for a head. It separates the latest timestamped assessment from reviewers observed holding a request lease on Linux. No confirmed lease means activity is unknown, not that work stopped. Verifier cannot link those requests to an enclosing OMP job; check that job in OMP for completion.
+
+Capture time measures preparing evidence. The interval to a recorded assessment can include waits between operations; the last recorded operation is not a live progress signal. Reading the explanation neither resumes a reviewer nor approves a result.
 
 For a slow prompt or session start, inspect the affected OMP process's local debug log rather than adding up check durations:
 

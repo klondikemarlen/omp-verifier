@@ -237,7 +237,7 @@ The CLI command `automatic` selects checks by change scope. It is separate from 
 - **H2 · Literal evidence.** `report show <id> --evidence 1` returns one check's original evidence, numbered from one.
 - **H3 · Report composition.** `report compose` combines retained results by delivery and location. Explicit capture mode can emit result IDs for automation.
 - **H4 · Recent runs.** `timings` lists durations and outcomes for the current invocation directory. CLI `--limit` controls how many runs appear.
-- **H5 · Explain waits.** `timings --explain <run-id-or-head>` compares repeated requests, renewals and observed waits. OMP accepts the ID after `timings`. This isn't an ETA.
+- **H5 · Explain waits.** `timings --explain <run-id-or-head>` shows confirmed running reviewers, the latest timed assessment and related attempts. OMP accepts the ID after `timings`. A finished check doesn't mean the parent job finished.
 - **H6 · Rule analytics.** `timings --rules` groups one-shot attempts, durations, retries, outcomes and observed token/cache use by rule. Missing usage isn't zero.
 - **H7 · Analytics retention.** Per-profile SQLite separates checkouts and keeps 90 days of rule attempts. Recording prunes old attempts; ordinary run history is separate.
 - **H8 · Request diagnostics.** `diagnostics <request>` reports progress, ownership, settlement, renewal history and packet costs without reading evidence pages. A held lease isn't proof of inference.
