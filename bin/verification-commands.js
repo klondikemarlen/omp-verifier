@@ -262,8 +262,7 @@ async function runChecks(selectors, options, command) {
     }
     return;
   }
-  const onDemandReport = options.reporter === "text" ? { tier, startedAt, labels: new Map() } : undefined;
-  const reportOptions = onDemandReport ? { ...options, onDemandReport } : options;
+  const onDemandReport = { tier, startedAt, labels: new Map() };
   async function execute(cwd, resolvedTarget) {
     const selection = {
       target: resolvedTarget,
@@ -276,11 +275,11 @@ async function runChecks(selectors, options, command) {
       runInstalledVerificationChecks({
         cwd,
         ...selection,
-        reportLabels: onDemandReport?.labels,
+        reportLabels: onDemandReport.labels,
         fresh: options.fresh,
       }),
     );
-    await reportSelectedChecks(results, { ...reportOptions, cwd });
+    await reportSelectedChecks(results, { ...options, onDemandReport, cwd });
   }
 
   return withRunTarget(process.cwd(), target, execute);
