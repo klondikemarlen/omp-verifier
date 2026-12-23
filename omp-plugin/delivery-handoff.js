@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { lstat, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { isDeepStrictEqual, promisify } from "node:util";
 
@@ -13,9 +13,9 @@ import { revalidateVerificationResults } from "#root/omp-plugin/verification-fre
 
 import {
   COMMIT_PATTERN,
-  DELIVERY_DIRECTORY,
   ID_PATTERN,
   isDeterministicBlocker,
+  publishDeliveryHandoff,
   readHandoff,
   validCheckResult,
   validateHandoffPath,
@@ -261,12 +261,7 @@ export async function prepareDeliveryHandoff({ cwd, baseRef }) {
     changedPaths: paths,
     status: "PREPARED",
   };
-  const directory = join(DELIVERY_DIRECTORY, record.id);
-  const handoffPath = join(directory, "handoff.json");
-  await withDeliveryPublicationLock(async () => {
-    await mkdir(directory, { mode: 0o700 });
-    await writeFile(handoffPath, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-  });
+  const handoffPath = await withDeliveryPublicationLock(() => publishDeliveryHandoff(record));
   await git(common, [
     "update-ref",
     "--create-reflog",
