@@ -45,21 +45,21 @@ function projectLintCheckSource() {
   return `await import(${JSON.stringify(projectLintAdapter)});\n`;
 }
 
-async function lintProject(t) {
+async function lintProject(t, { ignores = [] } = {}) {
   const root = await projectFixture(t);
   const packageDirectory = await verificationPackage(t, projectLintCheckSource());
-  await writeProjectFile(root, "package.json", JSON.stringify({ name: "ignored-lint-fixture", type: "module" }));
+  await writeProjectFile(root, "package.json", JSON.stringify({ name: "lint-consumer-fixture", type: "module" }));
   await writeProjectFile(
     root,
     "eslint.config.mjs",
     `export default [
-  { ignores: ["src/ignored.js"] },
+  { ignores: ${JSON.stringify(ignores)} },
   { files: ["**/*.js"], rules: { "no-unused-vars": "error" } },
 ];
 `,
   );
   execFileSync("git", ["-C", root, "add", "package.json", "eslint.config.mjs"]);
-  execFileSync("git", ["-C", root, "commit", "--quiet", "-m", "add ignored lint configuration"]);
+  execFileSync("git", ["-C", root, "commit", "--quiet", "-m", "add lint configuration"]);
 
   await installProjectEslint(root);
   return { root, packageDirectory };
@@ -97,7 +97,7 @@ test("when a selected file passes ESLint, automatic and manual verification repo
 
 test("when lint ignores the selected source, automatic omits the result and manual reports no applicable checks", async (t) => {
   // Arrange
-  const { root, packageDirectory } = await lintProject(t);
+  const { root, packageDirectory } = await lintProject(t, { ignores: ["src/ignored.js"] });
   await writeProjectFile(root, "src/ignored.js", "const unused = true;\n");
 
   // Act
