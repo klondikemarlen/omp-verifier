@@ -33,6 +33,8 @@ export async function explainReviewWait(cwd, selector) {
   }
 
   const checks = new Map();
+  const activity = { parent: "unknown", running: [], latestAssessment: null };
+  const selectedRequests = new Set();
   for (const run of history) {
     const isSelectedRun = run === selectedRun;
     if (!isSelectedRun && selectedHeads.size === 0) continue;
@@ -55,7 +57,12 @@ export async function explainReviewWait(cwd, selector) {
         ...(finalReview ? { finalReview } : {}),
       });
       if (origin) {
-        collectLineage(group, origin, observations);
+        const selected = !isRunId || isSelectedRun;
+        collectLineage(group, origin, observations, (request) => {
+          if (!selected || selectedRequests.has(request)) return;
+          selectedRequests.add(request);
+          recordActivity(activity, check.id, request);
+        });
       } else if (requestId) {
         const unavailable = {
           requestId,
@@ -102,7 +109,15 @@ export async function explainReviewWait(cwd, selector) {
     });
   }
 
+  report.activity = activity;
   return report;
+}
+
+function recordActivity(activity, checkId, { requestId, status, completedAt, pickup }) {
+  if (pickup === "running") activity.running.push({ checkId, requestId });
+  if (completedAt !== null && (!activity.latestAssessment || completedAt > activity.latestAssessment.completedAt)) {
+    activity.latestAssessment = { checkId, requestId, status, completedAt };
+  }
 }
 
 function cacheRecordedOrigins(readObservation) {
@@ -126,7 +141,7 @@ function requestKey({ generation, requestId }) {
   return `${generation}:${requestId}`;
 }
 
-function collectLineage(group, origin, observations) {
+function collectLineage(group, origin, observations, observe) {
   const byId = new Map(observations.map((request) => [request.requestId, request]));
   const successors = new Map();
   for (const request of observations) {
@@ -147,6 +162,8 @@ function collectLineage(group, origin, observations) {
     if (!group.requests.has(key)) {
       group.requests.set(key, describeRequest(request, byId));
     }
+
+    observe(group.requests.get(key));
 
     const predecessor = byId.get(request.previousRequestId);
     if (predecessor) {
@@ -223,6 +240,7 @@ function describeRequest(request, byId) {
 
   return {
     ...requestIdentity(request),
+    pickup: status === "PENDING" ? (request.running ? "running" : "unconfirmed") : null,
     previousRequestId,
     reason,
     relationship,
@@ -265,7 +283,20 @@ export function formatReviewWait(report) {
     return `${title}\nNo matching run in retained timing history. Head matching requires a retained original request.\n`;
   }
 
-  const lines = [title, "Coordinator invocations (newest first):"];
+  const lines = [title, "Parent job: unknown. Coordinator times and check results do not establish job completion."];
+  const { running, latestAssessment } = report.activity;
+  for (const { checkId, requestId } of running) {
+    lines.push(`Reviewer running: ${checkId} · ${requestId} (lease held)`);
+  }
+  if (!running.length) lines.push("No active reviewer confirmed.");
+  if (latestAssessment) {
+    const { checkId, requestId, status, completedAt } = latestAssessment;
+    lines.push(`Latest recorded assessment: ${status} ${checkId} at ${formatTimestamp(completedAt)} · ${requestId}`);
+  } else {
+    lines.push("No timed assessment recorded.");
+  }
+
+  lines.push("", "Coordinator invocations (newest first):");
   for (const run of report.runs) {
     let timing = `coordinator ${formatDuration(run.coordinatorMs)}`;
     if (run.cancellationSignal) {
@@ -320,7 +351,7 @@ export function formatReviewWait(report) {
     }
   }
 
-  lines.push("", "Live owner, dispatch, queue and provider waits: unknown. Overlapping durations are not added.");
+  lines.push("", "Queue and provider waits: unknown. Overlapping durations are not added.");
   return `${lines.join("\n")}\n`;
 }
 

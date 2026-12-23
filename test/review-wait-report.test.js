@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import { tryClaimRequestLease } from "#root/omp-plugin/file-lease.js";
 import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
 import { persistRequest, readCurrentState, writeCurrentState } from "#root/omp-plugin/semantic-request-store.js";
 import { retainReviewPredecessor } from "#root/omp-plugin/semantic-review-diagnostics.js";
@@ -120,7 +121,7 @@ async function waitFixture(t) {
       return runId;
     }
 
-    return { id, prepare, run };
+    return { id, prepare, run, cacheDirectory };
   }
 
   return { cwd, agentDirectory, generation };
@@ -161,9 +162,46 @@ test("when one invocation runs independent checks, the report counts it once", a
   );
   assert.match(text, /coordinator 2\.352 s/);
   assert.match(text, /last recorded operation 1970-01-01T00:00:05\.300Z; recorded status PENDING/);
-  assert.match(text, /Live owner, dispatch, queue and provider waits: unknown/);
+  assert.match(text, /No active reviewer confirmed/);
   assert.doesNotMatch(text, /renewed from|same handle reused/);
 });
+
+test(
+  "when a reviewer holds a renewed request, a blocked check does not imply parent completion",
+  {
+    skip: process.platform !== "linux",
+  },
+  async (t) => {
+    // Arrange
+    const { cwd, generation } = await waitFixture(t);
+    const runtime = await generation();
+    const blocked = await runtime.prepare({ checkId: "publisher:fixture", status: "BLOCKED", completedAt: 2500 });
+    const initial = await runtime.prepare();
+    const runId = await runtime.run(1000, 374, blocked, initial);
+    const successor = await runtime.prepare({
+      previous: initial,
+      reason: "supporting-range-evidence",
+      createdAt: 3000,
+    });
+    const lease = await tryClaimRequestLease(initial.requestPath);
+    t.after(() => lease.close());
+    const state = await readCurrentState(runtime.cacheDirectory, CHECK);
+    state.oneShotAssessment = { ownerPid: process.pid, leaseFd: lease.fd, leaseRequestId: initial.requestId };
+    await writeCurrentState(runtime.cacheDirectory, CHECK, state);
+
+    // Act
+    const live = await explainReviewWait(cwd, runId);
+    await lease.close();
+    const released = await explainReviewWait(cwd, runId);
+
+    // Assert
+    assert.deepEqual(live.activity.running, [{ checkId: CHECK, requestId: successor.requestId }]);
+    assert.match(formatReviewWait(live), /Latest recorded assessment: BLOCKED publisher:fixture/);
+    assert.deepEqual(released.activity.running, []);
+    assert.match(formatReviewWait(released), /Parent job: unknown/);
+    assert.deepEqual(await readCurrentState(runtime.cacheDirectory, CHECK), state);
+  },
+);
 
 test("when a run includes renewals and separate preparations, the report keeps their clocks distinct", async (t) => {
   // Arrange
@@ -183,16 +221,20 @@ test("when a run includes renewals and separate preparations, the report keeps t
   });
   const replacement = await generation();
   const separate = await replacement.prepare({ target: null, createdAt: 160100, captureMs: 61 });
+  const later = await replacement.prepare({ checkId: "publisher:other", completedAt: 165000, status: "FAIL" });
+  const laterRun = await replacement.run(161000, 500, later);
   const separateRun = await replacement.run(160000, 2471, separate);
 
   // Act
   const report = await explainReviewWait(cwd, initialRun);
-  const [check] = report.checks;
+  const check = report.checks.find(({ checkId }) => checkId === CHECK);
 
   // Assert
+  assert.equal(report.activity.latestAssessment.requestId, renewed.requestId);
   assert.deepEqual(
     report.runs.map((run) => [run.id, run.coordinatorMs]),
     [
+      [laterRun, 500],
       [separateRun, 2471],
       [repeatedRun, 2164],
       [initialRun, 2606],

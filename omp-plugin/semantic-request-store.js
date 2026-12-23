@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
-import { claimOperationLock } from "#root/omp-plugin/file-lease.js";
+import { claimOperationLock, hasActiveRequestLease } from "#root/omp-plugin/file-lease.js";
 import { MissingSemanticRequestState } from "#root/omp-plugin/semantic-request-errors.js";
 import { saveTimingAssessment } from "#root/omp-plugin/timing-history.js";
 
@@ -185,6 +185,13 @@ export async function createRetainedSemanticStore(cwd, runtimeRoot) {
         if (!requests || !RETAINED_UUID.test(requestId)) return null;
 
         return readRetainedRecord(join(requests, requestFileName(checkId, requestId)), requestHash);
+      },
+      async hasAssessmentLease(checkId, state) {
+        const owner = state.oneShotAssessment;
+        const requestId = owner?.leaseRequestId ?? state.requestId;
+        if (!requests || !owner || !RETAINED_UUID.test(requestId)) return false;
+
+        return hasActiveRequestLease(storedRequestPath(cacheDirectory, checkId, requestId), owner);
       },
       readArchive(checkId, requestId) {
         if (!history || !RETAINED_UUID.test(requestId)) return null;
