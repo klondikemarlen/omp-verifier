@@ -1,7 +1,13 @@
 import { styleText } from "node:util";
 
 import { composeFindingsReport, retainFindingsResults } from "#root/omp-plugin/findings-report.js";
-import { formatOnDemandReport, formatVerificationResults, isFailureReportResult } from "#root/omp-plugin/reporters.js";
+import { publishAgentReport } from "#root/omp-plugin/agent-run-report.js";
+import {
+  formatOnDemandReport,
+  formatAgentRunReport,
+  formatVerificationResults,
+  isFailureReportResult,
+} from "#root/omp-plugin/reporters.js";
 import { recordSemanticReviewPage } from "#root/omp-plugin/semantic-evaluations.js";
 import {
   buildSemanticReviewPage,
@@ -64,6 +70,14 @@ export async function writeFinalResults(
     reported = results.filter(isFailureReportResult);
   }
 
+  const agentRun = onDemandReport && !nativeReport && process.env.OMP_BASH_SESSION && process.env.PI_TOOL_CALL_ID;
+  const presentation = onDemandReport && {
+    ...onDemandReport,
+    durationMs: Math.round(performance.now() - onDemandReport.startedAt),
+    failuresOnly,
+  };
+  const rows = onDemandReport?.collection ? results : reported;
+
   let output;
   let reviewPage;
   if (inlineReviewPage && reporter === "text" && reported.length === 1 && reported[0]?.reviewRequest) {
@@ -77,14 +91,7 @@ export async function writeFinalResults(
       resumed: result.reviewPage !== undefined,
     });
   } else if (reporter === "text" && onDemandReport) {
-    const report = formatOnDemandReport(onDemandReport.collection ? results : reported, {
-      tier: onDemandReport.tier,
-      labels: onDemandReport.labels,
-      durationMs: Math.round(performance.now() - onDemandReport.startedAt),
-      failuresOnly,
-      collection: onDemandReport.collection,
-    });
-    output = renderRunReport(report);
+    output = renderRunReport(formatOnDemandReport(rows, presentation));
   } else if (reporter === "text") {
     output = formatVerificationResults(reported);
   } else {
@@ -113,6 +120,9 @@ export async function writeFinalResults(
     if (process.env.OMP_VERIFIER_RETAIN_FINDINGS === "1") {
       await retainFindingsForAdvice(reported, reporter);
     }
+  }
+  if (agentRun && reported.length) {
+    await publishAgentReport(formatAgentRunReport(rows, presentation));
   }
   process.exitCode = hasFailures ? 1 : 0;
 }
