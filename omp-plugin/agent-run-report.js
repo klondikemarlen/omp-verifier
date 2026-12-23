@@ -77,7 +77,19 @@ function receive(socket, deliver) {
 export function registerAgentReports(pi, agentDir, show) {
   const { root } = runtimePaths(agentDir);
   let listener;
-  const calls = new Set();
+  const calls = new Map();
+
+  function retireJobs(ctx, turnEnded = false) {
+    let running;
+    for (const [call, jobs] of calls) {
+      if (!jobs) {
+        if (turnEnded) calls.delete(call);
+        continue;
+      }
+      running ??= ctx.getAsyncJobSnapshot()?.running ?? [];
+      if (!running.some(({ id }) => jobs.includes(id))) calls.delete(call);
+    }
+  }
   function stop() {
     calls.clear();
     listener?.close();
@@ -86,15 +98,29 @@ export function registerAgentReports(pi, agentDir, show) {
   for (const event of ["session_switch", "session_clear", "session_branch", "session_tree", "session_shutdown"]) {
     pi.on(event, stop);
   }
+  pi.on("tool_execution_end", ({ toolCallId, toolName, result }) => {
+    if (toolName !== "bash" || !calls.has(toolCallId)) return;
+    const details = result?.details;
+    const jobs = details?.backgroundJobs?.map(({ id }) => id) ?? [];
+    if (details?.async?.state === "running") jobs.push(details.async.jobId);
+    if (jobs.length) calls.set(toolCallId, jobs);
+    else calls.delete(toolCallId);
+  });
+  pi.on("agent_end", (_event, ctx) => {
+    if (ctx.agent?.kind !== "sub") retireJobs(ctx, true);
+  });
   pi.on("tool_call", async (event, ctx) => {
     if (event.toolName !== "bash" || ctx.mode !== "tui" || ctx.agent?.kind === "sub") return;
     const session = ctx.sessionManager.getSessionId();
     if (!session || !event.toolCallId) return;
-    calls.add(event.toolCallId);
+    retireJobs(ctx);
+    calls.set(event.toolCallId, null);
     if (listener) return;
     const server = createServer((socket) =>
       receive(socket, ({ call, preview, expanded }) => {
-        if (listener === server && calls.has(call)) show(preview, expanded);
+        if (listener !== server) return;
+        retireJobs(ctx);
+        if (calls.has(call)) show(preview, expanded);
       }),
     );
     listener = server;
