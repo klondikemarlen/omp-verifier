@@ -1,3 +1,4 @@
+import { registerAgentReports } from "#root/omp-plugin/agent-run-report.js";
 import { formatAutomaticEditReport } from "#root/omp-plugin/reporters.js";
 
 const REPORT_TYPE = "verifier-automatic";
@@ -7,10 +8,15 @@ export function showAutomaticReport(pi, results, { tier, durationMs }) {
   if (!preview) return;
 
   const expanded = formatAutomaticEditReport(results, { tier, durationMs, expanded: true });
+  showExpandableReport(pi, REPORT_TYPE, preview, expanded);
+}
+
+function showExpandableReport(pi, customType, preview, expanded) {
   pi.sendMessage(
     {
-      customType: REPORT_TYPE,
-      content: preview.text,
+      customType,
+      content: `${preview.text}\nCtrl+O · Show details`,
+      excludeFromContext: true,
       details: { expanded: expanded.text, previewStyles: preview.styles, expandedStyles: expanded.styles },
       display: true,
     },
@@ -37,6 +43,9 @@ export async function registerReportRenderers(pi) {
 
   pi.registerMessageRenderer(REPORT_TYPE, renderReport);
   pi.registerMessageRenderer("verifier-run", renderReport);
+  registerAgentReports(pi, pi.pi.getAgentDir(), (preview, expanded) =>
+    showExpandableReport(pi, "verifier-run", preview, expanded),
+  );
 }
 
 export function reportSpans(text, styles = []) {

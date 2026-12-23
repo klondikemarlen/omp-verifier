@@ -30,7 +30,7 @@ function findingLocation(path, line, state) {
   return location;
 }
 
-function formatVerificationResult(result, { compact = false, label = result.id } = {}) {
+function formatVerificationResult(result, { compact = false, transcript = false, label = result.id } = {}) {
   const lines = [`${result.status} ${label}`, `  ${indented(result.summary)}`];
   if (result.evaluation?.reused) {
     lines.push(`  Retained assessment: ${result.evaluation.requestId} (not evaluated again)`);
@@ -63,7 +63,7 @@ function formatVerificationResult(result, { compact = false, label = result.id }
     }
   }
 
-  if (result.reviewRequest) {
+  if (result.reviewRequest && !transcript) {
     let requestArgument = result.reviewRequest.path;
     if (result.status === "PENDING") {
       requestArgument = shortReviewRequestId(result.reviewRequest) ?? requestArgument;
@@ -175,7 +175,7 @@ function collectionResultLabel({ id, collection, scope }) {
   return id;
 }
 
-function formatCollectionReport(results, { tier, labels, durationMs, failuresOnly, collection }) {
+function formatCollectionReport(results, { tier, labels, durationMs, failuresOnly, collection, transcript }) {
   const report = createReport();
   const heading = tier ? ` · ${tier[0].toUpperCase()}${tier.slice(1)}` : "";
   report.append("Verifier", "accent");
@@ -208,6 +208,7 @@ function formatCollectionReport(results, { tier, labels, durationMs, failuresOnl
     report.append("\n\n");
     report.detail(result, {
       compact: true,
+      transcript,
       label: collectionResultLabel(result),
     });
   }
@@ -222,11 +223,7 @@ function formatCollectionReport(results, { tier, labels, durationMs, failuresOnl
   return report.finish(failuresOnly ? details : results, durationMs, failuresOnly);
 }
 
-export function formatOnDemandReport(results, { tier, labels, durationMs, failuresOnly, collection }) {
-  if (collection) return formatCollectionReport(results, { tier, labels, durationMs, failuresOnly, collection });
-  if (!results.length) return;
-
-  const report = createReport();
+function appendRunHeading(report, results, tier) {
   const heading = tier ? `On demand · ${tier[0].toUpperCase()}${tier.slice(1)}` : "On demand";
   const commit = results.find(({ scope }) => scope?.reviewScope === "commit")?.scope.headCommit;
   report.append("Verifier", "accent");
@@ -238,7 +235,30 @@ export function formatOnDemandReport(results, { tier, labels, durationMs, failur
     if (paths.size === 1) report.append(`\nFile     ${stripVTControlCharacters([...paths][0])}`);
     if (paths.size > 1) report.append(`\nFiles    ${paths.size} in the working tree`);
   }
+}
 
+export function formatAgentRunReport(results, options) {
+  const { tier, durationMs, failuresOnly, collection } = options;
+  const visible = failuresOnly ? results.filter(isFailureReportResult) : results;
+  if (!visible.length) return;
+
+  const report = createReport();
+  appendRunHeading(report, collection ? [] : visible, tier);
+  if (collection) report.append(`\nTarget   ${checkLabel(collection.target)}`);
+
+  return {
+    preview: report.finish(visible, durationMs, failuresOnly),
+    expanded: formatOnDemandReport(collection ? results : visible, { ...options, transcript: true }),
+  };
+}
+
+export function formatOnDemandReport(results, options) {
+  const { tier, labels, durationMs, failuresOnly, collection, transcript = false } = options;
+  if (collection) return formatCollectionReport(results, options);
+  if (!results.length) return;
+
+  const report = createReport();
+  appendRunHeading(report, results, tier);
   report.append("\n");
   for (const result of results) {
     const label = labels.get(result.id);
@@ -255,7 +275,7 @@ export function formatOnDemandReport(results, { tier, labels, durationMs, failur
   if (details.length) report.append("\n\nCheck details", "strong");
   for (const result of details) {
     report.append("\n\n");
-    report.detail(result);
+    report.detail(result, { compact: transcript, transcript });
   }
   return report.finish(results, durationMs, failuresOnly);
 }
@@ -301,7 +321,7 @@ export function formatAutomaticEditReport(results, { tier, durationMs, expanded 
   for (const result of [...visibleFailures, ...visibleBlockers]) {
     report.append("\n\n");
     if (expanded) {
-      report.detail(result);
+      report.detail(result, { compact: true, transcript: true });
       continue;
     }
     report.row(result.status, result.label ?? result.id);
