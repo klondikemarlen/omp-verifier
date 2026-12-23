@@ -929,6 +929,34 @@ test("when a handoff is being published, collection defers removing an unleased 
   await assert.rejects(lstat(staging), { code: "ENOENT" });
 });
 
+test("when activation overtakes manual collection, its original runtime survives until exit", async (context) => {
+  // Arrange
+  const current = await fixture(context);
+  const candidate = await current.replacement();
+  const original = generationDirectory(current.paths.root, current.initial.id);
+  const lease = join(original, "leases", "collector.json");
+  await writeJson(lease, { pid: process.pid });
+  await activateGeneration(candidate.id, { agentDir: current.agentDir });
+
+  // Act
+  const coordinator = join(original, "node_modules", "omp-verifier", "bin", "omp-verifier.js");
+  const { stdout } = await execute(process.execPath, [coordinator, "generation", "collect"], {
+    cwd: current.project,
+    env: {
+      ...process.env,
+      TMPDIR: current.root,
+      PI_CODING_AGENT_DIR: current.agentDir,
+      OMP_VERIFIER_COLLECTION_LEASE: lease,
+    },
+  });
+  await rm(lease);
+  const later = JSON.parse(await current.cli(["generation", "collect"]));
+
+  // Assert
+  assert.deepEqual(JSON.parse(stdout).removed, []);
+  assert.deepEqual(later.removed, [current.initial.id]);
+});
+
 test("when finished generations are collected, the active artifact remains available", async (context) => {
   // Arrange
   const current = await fixture(context);
