@@ -33,6 +33,7 @@ export function assessRequest(requestPath, options, onDispatch) {
     requestPath,
     model: options.model,
     handoff: options.handoff,
+    externalContextPaths: options.externalContext,
     onDispatch,
     retainedOnly: options.retainedOnly,
     pullRequest: options.pullRequest ?? options.githubPr,
