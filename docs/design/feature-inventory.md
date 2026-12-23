@@ -251,7 +251,7 @@ The CLI command `automatic` selects checks by change scope. It is separate from 
 - **G3 · Runtime snapshot.** `generation prepare` captures the coordinator, providers and dependencies together so an upgrade can't silently change a review in progress.
 - **G4 · Activation.** `generation activate <id>` switches new work to a prepared snapshot. Existing requests stay bound to their original runtime.
 - **G5 · Runtime status.** `generation status` identifies the active snapshot and versions.
-- **G6 · Collection.** `generation collect` explicitly removes eligible inactive generations while protecting running or pending work.
+- **G6 · Collection.** Runs automatically retire superseded evidence and reviews idle for seven days. Active work, handoffs and checkpoints stay protected. `generation collect` forces a full sweep and reports what was removed or kept.
 - **G7 · Upgrade cleanup.** Remove only the retired managed advisor block and unchanged generated guidance. Leave independent advisors and custom guidance alone.
 
 ### W — Worktree handoff
