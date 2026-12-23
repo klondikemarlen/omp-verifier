@@ -1,7 +1,39 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { formatOnDemandReport, formatVerificationResults } from "#root/omp-plugin/reporters.js";
+import { formatAgentRunReport, formatOnDemandReport, formatVerificationResults } from "#root/omp-plugin/reporters.js";
+
+test("when a Quality run has a finding and a pending review, the card expands without private review inputs", () => {
+  // Arrange
+  const scope = { changedPaths: ["src/item.js"], repositoryRoot: "/private/checkout" };
+  const results = [
+    {
+      id: "publisher:review",
+      status: "FAIL",
+      summary: "Incorrect total",
+      scope,
+      findings: [{ path: "src/item.js", line: 12, summary: "The last item is omitted" }],
+      nextCheck: "Check the loop boundary",
+    },
+    {
+      id: "publisher:other",
+      status: "PENDING",
+      summary: "Waiting for review",
+      scope,
+      standard: { source: "/private/standard", gold: "private rubric" },
+      reviewRequest: { path: "/private/request.json", context: { changedCode: "private source" } },
+    },
+  ];
+
+  // Act
+  const { preview, expanded } = formatAgentRunReport(results, { tier: "quality", labels: new Map(), durationMs: 120 });
+
+  // Assert
+  assert.match(preview.text, /Quality[\s\S]*src\/item\.js[\s\S]*1 failed.*1 pending/);
+  assert.doesNotMatch(preview.text, /omitted|private/);
+  assert.match(expanded.text, /src\/item\.js:12.*last item is omitted[\s\S]*Check the loop boundary/);
+  assert.doesNotMatch(expanded.text, /private|Reviewer action/);
+});
 
 test("when a directory run mixes file results, groups passes and identifies failures by file", () => {
   // Arrange
