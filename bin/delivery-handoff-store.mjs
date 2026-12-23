@@ -1,4 +1,5 @@
-import { lstat, readFile, readdir, realpath } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, mkdir, open, readFile, readdir, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
@@ -7,7 +8,7 @@ export const ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{
 export const COMMIT_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const CHECK_STATUSES = new Set(["PASS", "FAIL", "BLOCKED", "SUPPRESSED", "PENDING"]);
 
-export async function privateEntry(path, directory) {
+async function privateEntry(path, directory) {
   const info = await lstat(path);
   if (
     info.isSymbolicLink() ||
@@ -133,14 +134,18 @@ export function outsideDeliveryStore(path) {
   return path.includes(`/${basename(DELIVERY_DIRECTORY)}/`) && !path.startsWith(`${DELIVERY_DIRECTORY}/`);
 }
 
+export async function openDeliveryDirectory() {
+  try {
+    await mkdir(DELIVERY_DIRECTORY, { mode: 0o700 });
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+  }
+  await privateEntry(DELIVERY_DIRECTORY, true);
+  return open(DELIVERY_DIRECTORY, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+}
+
 export async function protectedDeliveryCheckouts() {
   const roots = new Set();
-  try {
-    await privateEntry(DELIVERY_DIRECTORY, true);
-  } catch (error) {
-    if (error.code === "ENOENT") return roots;
-    throw error;
-  }
   // Handoff updates replace the record atomically. Only terminal states release a pin.
   for (const id of await readdir(DELIVERY_DIRECTORY)) {
     const directory = join(DELIVERY_DIRECTORY, id);

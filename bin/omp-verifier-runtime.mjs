@@ -6,6 +6,7 @@ import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, writeFile 
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { openDeliveryDirectory } from "./delivery-handoff-store.mjs";
 import { collectReviews, protectedCheckouts, rejectExpired } from "./review-retention.mjs";
 
 const GENERATION_ID = /^[a-f0-9-]{36}$/;
@@ -39,17 +40,27 @@ export async function readJson(path) {
 // releases it after a crash; activation never depends on stale-lock deletion.
 export async function withRuntimeLock(root, action) {
   await privateDirectory(root);
-  const handle = await open(join(root, "lock"), "a", 0o600);
+  return withStorageLock(await open(join(root, "lock"), "a", 0o600), action);
+}
+
+// The delivery directory spans profiles. Publishers never take the runtime
+// lock while holding this lock, and a sweep never waits for a publisher.
+export async function withDeliveryPublicationLock(action, onBusy) {
+  return withStorageLock(await openDeliveryDirectory(), action, onBusy);
+}
+
+async function withStorageLock(handle, action, onBusy) {
   try {
-    const lock = spawn("flock", ["--exclusive", "--wait", "15", "3"], {
+    const lock = spawn("flock", ["--exclusive", "--wait", onBusy ? "0" : "15", "3"], {
       stdio: ["ignore", "ignore", "ignore", handle.fd],
     });
     const status = await new Promise((accept, reject) => {
       lock.once("error", reject);
       lock.once("exit", accept);
     });
+    if (status === 1 && onBusy) return onBusy();
     if (status !== 0) {
-      throw new Error("Generation lock unavailable; install flock or finish the owning operation");
+      throw new Error("Storage lock unavailable; install flock or finish the owning operation");
     }
     return await action();
   } finally {
@@ -114,6 +125,16 @@ export async function collectGenerations(root, { automatic = false } = {}) {
       uncertain: 0,
     },
   };
+  return withDeliveryPublicationLock(
+    () => sweepGenerations(root, active, report, full, now, reportPath),
+    () => {
+      report.retained.locked++;
+      return report;
+    },
+  );
+}
+
+async function sweepGenerations(root, active, report, full, now, reportPath) {
   const reviews = join(root, "reviews");
   await privateDirectory(reviews);
   const protectedRoots = await protectedCheckouts();
