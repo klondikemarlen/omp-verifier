@@ -809,6 +809,43 @@ await withRuntimeLock(${JSON.stringify(current.paths.root)}, async () => {
   assert.equal(result.summary, "1.0.0");
 });
 
+test("when an idle review loses its last lease, the next run expires it without breaking a newer review", async (context) => {
+  // Arrange
+  const current = await fixture(context);
+  const [old] = await current.prepareReview();
+  const { path, requestId } = old.reviewRequest;
+  const states = join(dirname(dirname(path)), "states");
+  const [name] = await readdir(states);
+  const state = JSON.parse(await readFile(join(states, name), "utf8"));
+  state.diagnostics.lastOperationAt = Date.now() - 8 * 86400000;
+  await writeJson(join(states, name), state);
+  const directory = generationDirectory(current.paths.root, current.initial.id);
+  const lease = join(directory, "leases", "busy.json");
+  await writeJson(lease, { pid: process.pid });
+  const candidate = await current.replacement();
+  await activateGeneration(candidate.id, { agentDir: current.agentDir });
+  const [recent] = await current.prepareReview();
+  const held = JSON.parse(await current.cli(["generation", "collect"]));
+
+  // Act
+  await rm(lease);
+  const collected = JSON.parse(await current.cli(["generation", "collect"]));
+  const repeated = JSON.parse(await current.cli(["generation", "collect"]));
+  const resumed = JSON.parse(await current.cli(["review", recent.reviewRequest.requestId]));
+
+  // Assert
+  assert.equal(held.retained.leased, 1);
+  assert.equal(collected.expired, 1);
+  assert.deepEqual(collected.removed, [current.initial.id]);
+  assert.equal(repeated.expired, 0);
+  assert.deepEqual(repeated.removed, []);
+  assert.equal(resumed[0].reviewRequest.requestId, recent.reviewRequest.requestId);
+  await assert.rejects(lstat(directory), { code: "ENOENT" });
+  await assert.rejects(lstat(path), { code: "ENOENT" });
+  await assert.rejects(current.cli(["diagnostics", requestId]), /expired.*--fresh/);
+  await assert.rejects(current.cli(["review", path]), /expired.*--fresh/);
+});
+
 test("when finished generations are collected, the active artifact remains available", async (context) => {
   // Arrange
   const current = await fixture(context);
