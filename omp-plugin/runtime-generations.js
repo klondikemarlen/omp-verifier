@@ -1,7 +1,19 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { copyFile, lstat, mkdir, readFile, readdir, readlink, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  lstat,
+  mkdir,
+  readFile,
+  readdir,
+  readlink,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,11 +48,11 @@ export function runtimePaths(agentDir = process.env.PI_CODING_AGENT_DIR || join(
 async function packageEntries(directory, coordinator) {
   const entries = await readdir(directory);
   if (!coordinator) {
-    return entries.filter(name => name !== "node_modules" && name !== ".git").sort();
+    return entries.filter((name) => name !== "node_modules" && name !== ".git").sort();
   }
   const manifest = await readJson(join(directory, "package.json"));
-  const names = ["package.json", ...manifest.files.map(name => name.replace(/\/$/, ""))];
-  if (names.some(name => name.includes("*") || name.includes("..") || isAbsolute(name))) {
+  const names = ["package.json", ...manifest.files.map((name) => name.replace(/\/$/, ""))];
+  if (names.some((name) => name.includes("*") || name.includes("..") || isAbsolute(name))) {
     throw new Error("Coordinator package files must be explicit package-relative files or directories");
   }
   return [...new Set(names)].sort();
@@ -212,7 +224,9 @@ async function copyPackage(source, directory, copied, role = "dependency") {
       continue;
     }
 
-    const optional = Object.hasOwn(manifest.optionalDependencies ?? {}, name) || manifest.peerDependenciesMeta?.[name]?.optional === true;
+    const optional =
+      Object.hasOwn(manifest.optionalDependencies ?? {}, name) ||
+      manifest.peerDependenciesMeta?.[name]?.optional === true;
     const dependency = await dependencyDirectory(source, name, optional);
     if (!dependency) {
       continue;
@@ -339,7 +353,7 @@ export async function prepareGeneration({ agentDir, packageDirectory, coordinato
     if (registryBefore !== registryAfter) {
       throw new Error("Plugin registration changed while preparing the generation");
     }
-    const dependencies = Object.fromEntries([...providers.keys()].map(name => [name, "snapshot"]));
+    const dependencies = Object.fromEntries([...providers.keys()].map((name) => [name, "snapshot"]));
     const sourcePackagePath = resolve(coordinatorPackage);
     const providerPackageDirectory = resolve(providersDirectory);
     const registry = {
@@ -389,7 +403,11 @@ async function validateGeneration(root, generation) {
     maxBuffer: 1_000_000,
   });
   const catalog = JSON.parse(result.stdout);
-  if (result.stderr || catalog.blockedResults.length || !catalog.checks.some(check => check.id === "verifier:project-lint")) {
+  if (
+    result.stderr ||
+    catalog.blockedResults.length ||
+    !catalog.checks.some((check) => check.id === "verifier:project-lint")
+  ) {
     throw new Error("Candidate verification catalog failed validation");
   }
   const captured = await discoverVerificationChecks({ packageDirectory });
@@ -435,41 +453,49 @@ export async function installRuntime(agentDir) {
   const parent = dirname(paths.root);
   await mkdir(parent, { recursive: true, mode: 0o700 });
   const parentInfo = await lstat(parent);
-  if (!parentInfo.isDirectory() || parentInfo.isSymbolicLink() || parentInfo.uid !== process.getuid() || (parentInfo.mode & 0o022)) {
+  if (
+    !parentInfo.isDirectory() ||
+    parentInfo.isSymbolicLink() ||
+    parentInfo.uid !== process.getuid() ||
+    parentInfo.mode & 0o022
+  ) {
     throw new Error(`Runtime parent must be owned by the current user and not writable by others: ${parent}`);
   }
-  const launcherSource = await readFile(new URL("../bin/omp-verifier-runtime.mjs", import.meta.url));
+  await installLauncherFile("review-retention.mjs", join(parent, "review-retention.mjs"));
+  await installLauncherFile("omp-verifier-runtime.mjs", paths.launcher);
+  try {
+    return await activeGeneration(paths.root);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  const prepared = await prepareGeneration({ agentDir });
+  return activateGeneration(prepared.id, { agentDir, onlyIfAbsent: true });
+}
+
+async function installLauncherFile(name, destination) {
+  const launcherSource = await readFile(new URL(`../bin/${name}`, import.meta.url));
   let installedSource;
   try {
-    installedSource = await readFile(paths.launcher);
+    installedSource = await readFile(destination);
   } catch (error) {
     if (error.code !== "ENOENT") {
       throw error;
     }
   }
   if (!installedSource?.equals(launcherSource)) {
-    const temporary = `${paths.launcher}.${randomUUID()}.tmp`;
+    const temporary = `${destination}.${randomUUID()}.tmp`;
     await writeFile(temporary, launcherSource, {
       flag: "wx",
       mode: 0o700,
     });
     try {
-      await rename(temporary, paths.launcher);
+      await rename(temporary, destination);
     } finally {
       await rm(temporary, {
         force: true,
       });
     }
   }
-  try {
-    return await activeGeneration(paths.root);
-  } catch (error) {
-    if (error.code !== "ENOENT") {
-      throw error;
-    }
-  }
-  const prepared = await prepareGeneration({ agentDir });
-  return activateGeneration(prepared.id, { agentDir, onlyIfAbsent: true });
 }
 
 export async function generationCommand(args, agentDir) {
