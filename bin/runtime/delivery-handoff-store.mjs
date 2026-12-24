@@ -169,10 +169,14 @@ export async function withHandoff(handoffPath, claimOperationLock, operation) {
   );
   try {
     const record = await readHandoff(handoffPath, validateRecord);
+    let publishedCheck = record.verification;
     async function save() {
       validateRecord(record, basename(directory));
-      if (record.verification && process.env.OMP_VERIFIER_RUNTIME_ROOT) {
+      // A check replaces verification. Disposal must not need a writable index
+      // once it starts removing the checkout and source pin.
+      if (record.verification && record.verification !== publishedCheck && process.env.OMP_VERIFIER_RUNTIME_ROOT) {
         await rememberHandoff(process.env.OMP_VERIFIER_RUNTIME_ROOT, record);
+        publishedCheck = record.verification;
       }
       const temporaryPath = join(directory, `${randomUUID()}.tmp`);
       await writeRecord(temporaryPath, record);
