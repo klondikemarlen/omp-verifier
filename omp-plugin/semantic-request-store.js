@@ -4,7 +4,16 @@ import { constants } from "node:fs";
 import { chmod, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { hash, REQUEST_ID, requestFileName, requestIdentity, statePath } from "#root/bin/runtime/review-storage.mjs";
+import {
+  decodeReview,
+  hash,
+  initialReviewState,
+  repositoryFileStateKey,
+  REQUEST_ID,
+  requestFileName,
+  requestIdentity,
+  statePath,
+} from "#root/bin/runtime/review-storage.mjs";
 import { promisify } from "node:util";
 
 import { claimOperationLock, hasActiveRequestLease } from "#root/omp-plugin/file-lease.js";
@@ -26,10 +35,6 @@ const MAX_RETAINED_RECORD_BYTES = 64 * 1024 * 1024;
 
 function projectCacheDirectory(repositoryRoot) {
   return join(CACHE_DIRECTORY, hash(repositoryRoot));
-}
-
-export function repositoryFileStateKey(checkId, path) {
-  return `${checkId}\0${hash(path)}`;
 }
 
 function lockPath(cacheDirectory, stateKey) {
@@ -347,23 +352,7 @@ export async function readStoredRequest(
   } catch (error) {
     throw new Error(`semantic request file is unavailable: ${error.message}`, { cause: error });
   }
-  if (hash(contents) !== currentState.requestHash) throw new Error("semantic request file was tampered with");
-
-  let stored;
-  try {
-    stored = JSON.parse(contents.toString("utf8"));
-  } catch {
-    throw new Error("semantic request file is not valid JSON");
-  }
-  if (stored?.payload?.requestId !== requestId || stored?.payload?.check?.id !== checkId) {
-    throw new Error("semantic request identity does not match its cache entry");
-  }
-  if (stateKey !== checkId) {
-    const paths = stored.payload.scope.changedPaths;
-    if (paths.length !== 1 || stateKey !== repositoryFileStateKey(checkId, paths[0])) {
-      throw new Error("semantic request file does not match its repository file scope");
-    }
-  }
+  const stored = decodeReview(contents, currentState, checkId, requestId, stateKey);
   return { requestPath, currentState, stored };
 }
 
@@ -395,18 +384,7 @@ export async function persistRequest(
   const requestPath = storedRequestPath(cacheDirectory, stateKey, requestId);
   const requestContents = JSON.stringify(stored);
   await atomicWrite(requestPath, requestContents);
-  const state = {
-    requestId,
-    requestHash: hash(requestContents),
-    consumed: false,
-    ...(reviewHistory ? { reviewHistory } : {}),
-    ...(oneShotAssessment ? { oneShotAssessment, requiresReviewDelivery: true } : {}),
-    diagnostics: {
-      ...stored.diagnostics,
-      coordinatorMs: 0,
-      operations: 0,
-    },
-  };
+  const state = initialReviewState(stored, requestContents, reviewHistory, oneShotAssessment);
   if (previousResult) {
     const historyDirectory = join(cacheDirectory, "history");
     await ensurePrivateDirectory(historyDirectory);
