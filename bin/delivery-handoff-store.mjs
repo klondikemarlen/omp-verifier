@@ -211,7 +211,14 @@ async function protectedDeliveryCheckouts() {
       continue;
     }
     const path = join(directory, "handoff.json");
-    await validateHandoffPath(path);
+    try {
+      await validateHandoffPath(path);
+    } catch (error) {
+      // Older publishers created the UUID directory before writing the record.
+      // An empty slot owns no review. Leave it to its publisher.
+      if (error.code !== "ENOENT" || (await readdir(directory)).length) throw error;
+      continue;
+    }
     const record = await readHandoff(path, validatePin);
     if (!record.verification || ["RELEASED", "CANCELLED"].includes(record.status)) continue;
     roots.add(record.verification.checkout.path);
