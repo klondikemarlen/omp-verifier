@@ -1,5 +1,6 @@
 import { hash, MAX_PREDECESSORS, REQUEST_ID, requestIdentity, statePath } from "./review-storage.mjs";
 import { lstat, readFile, readdir, unlink } from "node:fs/promises";
+import { legacyDeliveryPinned } from "./delivery-handoff-store.mjs";
 import { basename, dirname, join } from "node:path";
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
@@ -60,7 +61,7 @@ export async function rejectExpired(root, generation, namespace, id) {
   }
 }
 
-async function retentionReason(project, state, request, cutoff) {
+async function retentionReason(project, state, request, cutoff, legacyPin) {
   if (typeof state.consumed !== "boolean" || !HASH.test(state.requestHash)) return "uncertain";
   if (state.oneShotAssessment) return "assessment";
   if (!state.consumed && (state.batchAssessments || state.batchPagePresentations)) return "checkpoint";
@@ -82,10 +83,19 @@ async function retentionReason(project, state, request, cutoff) {
   )
     return "uncertain";
   if (!state.consumed && payload.continuation) return "checkpoint";
+  if (
+    legacyPin &&
+    payload.scope.automatic?.delivery?.reviewScope === "final" &&
+    (await legacyPin(payload.scope.repositoryRoot))
+  ) {
+    return "handoff";
+  }
   return null;
 }
 
-async function collectProject(project, report, now, atomicJson) {
+async function collectProject(project, report, now, atomicJson, indexedHandoffs) {
+  let legacyPinned;
+  const legacyPin = indexedHandoffs ? undefined : (checkout) => (legacyPinned ??= legacyDeliveryPinned(checkout));
   const requests = join(project, "requests");
   const states = join(project, "states");
   const history = join(project, "history");
@@ -129,7 +139,7 @@ async function collectProject(project, report, now, atomicJson) {
       continue;
     }
     groups.delete(name);
-    const reason = await retentionReason(project, state, current, now - WEEK);
+    const reason = await retentionReason(project, state, current, now - WEEK, legacyPin);
     if (reason) {
       pinned = true;
       report.retained[reason]++;
@@ -192,7 +202,7 @@ export function reviewCounts() {
   };
 }
 
-export async function collectReviews(directory, protectedRoots, now, atomicJson) {
+export async function collectReviews(directory, protectedRoots, now, atomicJson, indexedHandoffs) {
   const report = reviewCounts();
   let pinned = false;
   for (const namespace of await entries(directory)) {
@@ -206,7 +216,7 @@ export async function collectReviews(directory, protectedRoots, now, atomicJson)
       ) {
         report.retained.handoff++;
         pinned = true;
-      } else if (await collectProject(project, report, now, atomicJson)) {
+      } else if (await collectProject(project, report, now, atomicJson, indexedHandoffs)) {
         pinned = true;
       }
     } catch {

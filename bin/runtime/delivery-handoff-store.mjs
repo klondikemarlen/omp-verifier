@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, readFile, readdir, realpath, rename, rmdir, unlink, writeFile } from "node:fs/promises";
@@ -6,6 +8,25 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { privateDirectory } from "./private-directory.mjs";
 import { withStorageLock } from "./storage-lock.mjs";
 import { validateRecordedBlockers } from "./delivery-verification.mjs";
+
+const execute = promisify(execFile);
+const PIN_PREFIX = "refs/omp-verifier/deliveries/";
+
+export function pinRef(id) {
+  return PIN_PREFIX + id;
+}
+
+// Before the profile index, the only durable link across temporary directories
+// was the Git pin. A failed lookup cannot establish that a delivery was released.
+export async function legacyDeliveryPinned(checkout) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+  const { stdout } = await execute("git", ["for-each-ref", "--count=1", "--format=%(refname)", PIN_PREFIX], {
+    cwd: checkout,
+    env,
+    timeout: 5000,
+  });
+  return Boolean(stdout);
+}
 
 const DELIVERY_DIRECTORY = resolve(tmpdir(), `omp-verifier-deliveries-${process.getuid?.() ?? "user"}`);
 const ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -255,24 +276,11 @@ async function protectedDeliveryCheckouts(root) {
       pin(generation, checkout);
     }
   }
-  // Preparation pins Git source, not prior reviews. Even an older publisher
-  // cannot adopt existing evidence: the first check always starts fresh.
+  // Never interpret another profile's published records to decide local expiry.
   for (const id of await readdir(DELIVERY_DIRECTORY)) {
-    const directory = join(DELIVERY_DIRECTORY, id);
     if (id.startsWith(STAGING) && ID_PATTERN.test(id.slice(STAGING.length))) {
-      await retireUnpublished(directory);
-      continue;
+      await retireUnpublished(join(DELIVERY_DIRECTORY, id));
     }
-    const path = join(directory, "handoff.json");
-    try {
-      await validateHandoffPath(path);
-    } catch (error) {
-      // Older publishers created the UUID directory before writing the record.
-      // An empty slot owns no review. Leave it to its publisher.
-      if (error.code !== "ENOENT" || (await readdir(directory)).length) throw error;
-      continue;
-    }
-    protect(await readHandoff(path, validatePin));
   }
   return (directory, identity) => {
     if (!pins.size) return [];

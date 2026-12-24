@@ -115,9 +115,11 @@ async function sweepGenerations(root, active, report, full, now, reportPath, roo
         throw new Error("Unknown generation owner");
       }
       let identity;
+      let indexedHandoffs = false;
       if (installed) {
         const generation = await readJson(join(directory, "generation.json"));
         identity = generation.identity;
+        indexedHandoffs = generation.indexedHandoffs === true;
         if (generation.id !== id || generation.protocol !== 1 || generation.identity?.id !== id) {
           throw new Error("Unknown generation");
         }
@@ -135,7 +137,7 @@ async function sweepGenerations(root, active, report, full, now, reportPath, roo
         }
       }
       const protectedRoots = protectedCheckouts(rootsForGeneration(directory, identity));
-      const result = await collectReviews(join(reviews, id), protectedRoots, now, atomicJson);
+      const result = await collectReviews(join(reviews, id), protectedRoots, now, atomicJson, indexedHandoffs);
       report.expired += result.expired;
       report.payloadBytes += result.payloadBytes;
       for (const [reason, count] of Object.entries(result.retained)) report.retained[reason] += count;
