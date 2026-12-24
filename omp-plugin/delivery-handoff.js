@@ -13,12 +13,12 @@ import { revalidateVerificationResults } from "#root/omp-plugin/verification-fre
 
 import {
   COMMIT_PATTERN,
-  frozenVerificationGeneration,
   pinRef,
   publishDeliveryHandoff,
   recoveryCheckout,
   withHandoff,
 } from "#root/bin/runtime/delivery-handoff-store.mjs";
+import { frozenVerificationGeneration } from "#root/bin/runtime/generation-store.mjs";
 import { isDeterministicBlocker, validCheckResult } from "#root/bin/runtime/delivery-verification.mjs";
 import { REQUEST_ID } from "#root/bin/runtime/review-storage.mjs";
 
@@ -307,7 +307,8 @@ async function validateAutomaticGitEnvironment(checkout) {
 }
 
 async function verificationGeneration(packageDirectory) {
-  if (FROZEN_GENERATION !== undefined) return frozenVerificationGeneration(packageDirectory, FROZEN_GENERATION);
+  if (FROZEN_GENERATION !== undefined)
+    return frozenVerificationGeneration({ packageDirectory, identity: FROZEN_GENERATION });
   const hash = createHash("sha256").update(packageDirectory);
 
   try {
