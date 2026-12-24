@@ -54,7 +54,7 @@ export function recoveryCheckout(id) {
   return join(DELIVERY_DIRECTORY, id, "checkout");
 }
 
-function validateCheckRecord(verification, record) {
+function validateCheckoutPin(verification, record) {
   if (verification === undefined) return;
 
   const checkout = verification?.checkout;
@@ -71,15 +71,25 @@ function validateCheckRecord(verification, record) {
     resolve(checkout.gitDirectory) !== checkout.gitDirectory ||
     !["PENDING", "COMPLETE"].includes(verification.status) ||
     typeof verification.generation !== "string" ||
-    !/^[a-f0-9]{64}$/.test(verification.generation) ||
-    !Array.isArray(verification.blockers) ||
-    !verification.blockers.every((result) => validCheckResult(result) && isDeterministicBlocker(result))
+    !/^[a-f0-9]{64}$/.test(verification.generation)
   ) {
     throw new Error("delivery handoff check has an invalid shape or identity");
   }
 }
 
 function validateRecord(record, id) {
+  validatePin(record, id);
+  if (!record.verification) return;
+  const { blockers } = record.verification;
+  if (
+    !Array.isArray(blockers) ||
+    !blockers.every((result) => validCheckResult(result) && isDeterministicBlocker(result))
+  ) {
+    throw new Error("delivery handoff check has an invalid shape or identity");
+  }
+}
+
+function validatePin(record, id) {
   const validPath = (value) => typeof value === "string" && isAbsolute(value) && resolve(value) === value;
   const validChangedPath = (value) =>
     typeof value === "string" &&
@@ -111,7 +121,7 @@ function validateRecord(record, id) {
   ) {
     throw new Error("delivery handoff record has an invalid shape or identity");
   }
-  validateCheckRecord(record.verification, record);
+  validateCheckoutPin(record.verification, record);
 }
 
 async function validateHandoffPath(handoffPath) {
@@ -130,9 +140,9 @@ async function validateHandoffPath(handoffPath) {
   await privateEntry(handoffPath, false);
 }
 
-async function readHandoff(handoffPath) {
+async function readHandoff(handoffPath, validate) {
   const record = JSON.parse(await readFile(handoffPath, "utf8"));
-  validateRecord(record, basename(dirname(handoffPath)));
+  validate(record, basename(dirname(handoffPath)));
   return record;
 }
 
@@ -151,7 +161,7 @@ export async function withHandoff(handoffPath, claimOperationLock, operation) {
     "delivery handoff operation is busy; preserve its resources until the owner finishes",
   );
   try {
-    const record = await readHandoff(handoffPath);
+    const record = await readHandoff(handoffPath, validateRecord);
     async function save() {
       validateRecord(record, basename(directory));
       const temporaryPath = join(directory, `${randomUUID()}.tmp`);
@@ -231,7 +241,7 @@ async function protectedDeliveryCheckouts() {
     }
     const path = join(directory, "handoff.json");
     await validateHandoffPath(path);
-    const record = await readHandoff(path);
+    const record = await readHandoff(path, validatePin);
     if (!record.verification || ["RELEASED", "CANCELLED"].includes(record.status)) continue;
     roots.add(record.verification.checkout.path);
   }

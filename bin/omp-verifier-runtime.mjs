@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { execFile, spawn } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import { hash, requestIdentity } from "./review-storage.mjs";
 import { lstatSync } from "node:fs";
 import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
@@ -220,7 +221,7 @@ async function checkoutNamespace() {
   } catch {
     // Non-git projects use the canonical working directory itself.
   }
-  return createHash("sha256").update(root).digest("hex");
+  return hash(root);
 }
 
 async function isDirectory(path) {
@@ -241,7 +242,6 @@ async function findReviewRequest(root, namespace, requestId) {
     throw new InvalidReviewRequestPath();
   }
 
-  const fileName = new RegExp(`^[A-Za-z0-9_-]+\\.${requestId}\\.json$`);
   let match;
   for (const generation of await directories(generations)) {
     if (!generation.isDirectory() || !GENERATION_ID.test(generation.name)) continue;
@@ -258,7 +258,8 @@ async function findReviewRequest(root, namespace, requestId) {
     }
 
     for (const entry of await directories(requests)) {
-      if (!entry.isFile() || !fileName.test(entry.name)) continue;
+      if (!entry.isFile() || !entry.name.includes(requestId) || requestIdentity(entry.name)?.requestId !== requestId)
+        continue;
 
       if (match) {
         throw new InvalidReviewRequestPath("Ambiguous review request UUID in this checkout.");
@@ -316,10 +317,15 @@ export async function dispatchGeneration(root, args) {
     }
 
     if (requested) {
-      const [checkout, folder, file] = relative(join(root, "reviews", requested), resolve(coordinatorArgs[1])).split(
-        "/",
-      );
-      if (folder === "requests" && file) await rejectExpired(root, requested, checkout, file.split(".")[1]);
+      const [checkout, folder, file, extra] = relative(
+        join(root, "reviews", requested),
+        resolve(coordinatorArgs[1]),
+      ).split("/");
+      if (folder === "requests") {
+        const identity = file && requestIdentity(file);
+        if (!identity || extra !== undefined) throw new InvalidReviewRequestPath();
+        await rejectExpired(root, requested, checkout, identity.requestId);
+      }
     }
     const active = await activeGeneration(root);
     const id = requested ?? active.id;
