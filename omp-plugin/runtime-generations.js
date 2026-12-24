@@ -1,19 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import {
-  copyFile,
-  lstat,
-  mkdir,
-  readFile,
-  readdir,
-  readlink,
-  realpath,
-  rename,
-  rm,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
+import { copyFile, lstat, mkdir, readFile, readdir, readlink, realpath, rm, symlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,6 +16,7 @@ import {
   readJson,
   withRuntimeLock,
 } from "#root/bin/omp-verifier-runtime.mjs";
+import { installLauncher } from "#root/omp-plugin/install-launcher.js";
 import { discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";
 
 const execute = promisify(execFile);
@@ -461,12 +450,7 @@ export async function installRuntime(agentDir) {
   ) {
     throw new Error(`Runtime parent must be owned by the current user and not writable by others: ${parent}`);
   }
-  await installLauncherFile("storage-lock.mjs", join(parent, "storage-lock.mjs"));
-  await installLauncherFile("delivery-verification.mjs", join(parent, "delivery-verification.mjs"));
-  await installLauncherFile("delivery-handoff-store.mjs", join(parent, "delivery-handoff-store.mjs"));
-  await installLauncherFile("review-storage.mjs", join(parent, "review-storage.mjs"));
-  await installLauncherFile("review-retention.mjs", join(parent, "review-retention.mjs"));
-  await installLauncherFile("omp-verifier-runtime.mjs", paths.launcher);
+  await installLauncher(paths.launcher);
   try {
     return await activeGeneration(paths.root);
   } catch (error) {
@@ -474,32 +458,6 @@ export async function installRuntime(agentDir) {
   }
   const prepared = await prepareGeneration({ agentDir });
   return activateGeneration(prepared.id, { agentDir, onlyIfAbsent: true });
-}
-
-async function installLauncherFile(name, destination) {
-  const launcherSource = await readFile(new URL(`../bin/${name}`, import.meta.url));
-  let installedSource;
-  try {
-    installedSource = await readFile(destination);
-  } catch (error) {
-    if (error.code !== "ENOENT") {
-      throw error;
-    }
-  }
-  if (!installedSource?.equals(launcherSource)) {
-    const temporary = `${destination}.${randomUUID()}.tmp`;
-    await writeFile(temporary, launcherSource, {
-      flag: "wx",
-      mode: 0o700,
-    });
-    try {
-      await rename(temporary, destination);
-    } finally {
-      await rm(temporary, {
-        force: true,
-      });
-    }
-  }
 }
 
 export async function generationCommand(args, agentDir) {
