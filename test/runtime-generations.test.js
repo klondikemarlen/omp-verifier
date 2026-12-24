@@ -11,7 +11,7 @@ import { promisify } from "node:util";
 
 import { activeGeneration, generationDirectory, withRuntimeLock } from "#root/bin/omp-verifier-runtime.mjs";
 
-import { acquireFileLease } from "#root/omp-plugin/file-lease.js";
+import { acquireFileLease } from "#root/bin/storage-lock.mjs";
 import verifierPlugin from "#root/omp-plugin/index.js";
 import {
   activateGeneration,
@@ -847,6 +847,28 @@ test("when an idle review loses its last lease, the next run expires it without 
   await assert.rejects(lstat(path), { code: "ENOENT" });
   await assert.rejects(current.cli(["diagnostics", requestId]), /expired.*--fresh/);
   await assert.rejects(current.cli(["review", path]), /expired.*--fresh/);
+});
+
+test("when first publication stops before state exists, collection preserves the packet until a fresh run", async (context) => {
+  // Arrange
+  const current = await fixture(context);
+  const [initial] = await current.prepareReview();
+  const path = initial.reviewRequest.path;
+  const states = join(dirname(dirname(path)), "states");
+  const [name] = await readdir(states);
+  await rm(join(states, name));
+
+  // Act
+  const held = JSON.parse(await current.cli(["generation", "collect"]));
+  const packet = JSON.parse(await readFile(path, "utf8"));
+  const [fresh] = await current.prepareReview();
+  const [resumed] = JSON.parse(await current.cli(["review", fresh.reviewRequest.requestId]));
+
+  // Assert
+  assert.equal(held.retained.uncertain, 1);
+  assert.equal(packet.payload.requestId, initial.reviewRequest.requestId);
+  assert.equal(resumed.status, "PENDING");
+  await assert.rejects(lstat(path), { code: "ENOENT" });
 });
 
 test("when expiry stops after removing a packet, the next run reclaims only its recorded state", async (context) => {
