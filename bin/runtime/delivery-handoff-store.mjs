@@ -110,6 +110,8 @@ function validatePin(record, id, store) {
     (record.status === "CANCELLED" &&
       (typeof record.cancellationReason !== "string" || !record.cancellationReason.trim())) ||
     (record.status === "RELEASING" && !["RELEASED", "CANCELLED"].includes(record.releaseStatus)) ||
+    (record.sourceRemovalStarted !== undefined &&
+      (record.status !== "RELEASING" || record.sourceRemovalStarted !== true)) ||
     (record.releaseStatus === "CANCELLED" &&
       (typeof record.cancellationReason !== "string" || !record.cancellationReason.trim()))
   ) {
@@ -309,6 +311,7 @@ export function frozenVerificationGeneration(packageDirectory, identity) {
 export async function protectedDeliveryCheckouts(root) {
   const pins = new Map();
   let deferred = 0;
+  let inaccessible = 0;
   function pin(generation, path) {
     if (!pins.has(generation)) pins.set(generation, new Set());
     pins.get(generation).add(path);
@@ -349,8 +352,9 @@ export async function protectedDeliveryCheckouts(root) {
         await validateHandoffPath(path, store);
         record = await readHandoff(path, validatePin);
       } catch (error) {
-        if (error.code !== "ENOENT") throw error;
-        // A cleared temporary directory is not proof of release.
+        if (["EACCES", "EPERM"].includes(error.code)) inaccessible++;
+        else if (error.code !== "ENOENT") throw error;
+        // An inaccessible or cleared temporary directory is not proof of release.
         pin(generation, checkout);
         if (prior) pin(prior.generation, prior.checkout);
         continue;
@@ -381,7 +385,7 @@ export async function protectedDeliveryCheckouts(root) {
       if (error.code !== "ENOENT") deferred++;
     }
   }
-  return { deferred, rootsForGeneration };
+  return { deferred, inaccessible, rootsForGeneration };
 
   function rootsForGeneration(directory, identity) {
     if (!pins.size) return [];
