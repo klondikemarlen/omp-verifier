@@ -95,8 +95,13 @@ async function collectProject(project, report, now, preIndex, checks) {
     report.retained.locked++;
     return true;
   }
+  const packets = await collectReviewEntries(requests);
+  const snapshots = await collectReviewEntries(states);
+  const historical = await collectReviewEntries(history);
+  const foreign = packets.foreign + snapshots.foreign + historical.foreign;
+  report.retained.uncertain += foreign;
   const groups = new Map();
-  for (const name of await collectReviewEntries(requests)) {
+  for (const name of packets.committed) {
     const identity = requestIdentity(name);
     const request = {
       name,
@@ -108,13 +113,13 @@ async function collectProject(project, report, now, preIndex, checks) {
     if (!groups.has(request.state)) groups.set(request.state, []);
     groups.get(request.state).push(request);
   }
-  const archives = new Set(await collectReviewEntries(history));
+  const archives = new Set(historical.committed);
   const expired = [];
   const previous = await notices(project);
   const interrupted = new Map(previous.filter((item) => item.state).map((item) => [item.state, item]));
   const staleStates = [];
-  let pinned = false;
-  for (const name of await collectReviewEntries(states)) {
+  let pinned = foreign > 0;
+  for (const name of snapshots.committed) {
     const path = join(states, name);
     const state = await record(path);
     const group = groups.get(name);

@@ -23,17 +23,21 @@ export async function collectReviewEntries(directory) {
   try {
     info = await lstat(directory);
   } catch (error) {
-    if (error.code === "ENOENT") return [];
+    if (error.code === "ENOENT") return { committed: [], foreign: 0 };
     throw error;
   }
   if (!info.isDirectory() || info.uid !== process.getuid() || info.mode & 0o077)
     throw new Error("Unknown review directory");
   const committed = [];
+  let foreign = 0;
   for (const name of await readdir(directory)) {
     const temporary = name.match(/^(.+\.json)\.([^.]+)\.tmp$/);
     const target = temporary?.[1] ?? name;
     const valid = basename(directory) === "states" ? /^[a-f0-9]{64}\.json$/.test(target) : requestIdentity(target);
-    if (!valid || (temporary && !REQUEST_ID.test(temporary[2]))) throw new Error("Unknown review entry");
+    if (!valid || (temporary && !REQUEST_ID.test(temporary[2]))) {
+      foreign++;
+      continue;
+    }
     if (!temporary) {
       committed.push(name);
       continue;
@@ -44,7 +48,7 @@ export async function collectReviewEntries(directory) {
       throw new Error("Unknown review staging file");
     await unlink(path);
   }
-  return committed;
+  return { committed, foreign };
 }
 
 export function hash(value) {
