@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, readFile, readdir, realpath, rename, rmdir, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -109,7 +110,7 @@ function validateRecord(record, id) {
   validateCheckRecord(record.verification, record);
 }
 
-export async function validateHandoffPath(handoffPath) {
+async function validateHandoffPath(handoffPath) {
   if (
     typeof handoffPath !== "string" ||
     !isAbsolute(handoffPath) ||
@@ -125,10 +126,38 @@ export async function validateHandoffPath(handoffPath) {
   await privateEntry(handoffPath, false);
 }
 
-export async function readHandoff(handoffPath) {
+async function readHandoff(handoffPath) {
   const record = JSON.parse(await readFile(handoffPath, "utf8"));
   validateRecord(record, basename(dirname(handoffPath)));
   return record;
+}
+
+function writeRecord(path, record) {
+  return writeFile(path, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+}
+
+// The standalone launcher only scans records. The coordinator supplies its
+// operation lease primitive for updates, including intermediate checkpoints.
+export async function withHandoff(handoffPath, claimOperationLock, operation) {
+  await validateHandoffPath(handoffPath);
+  const directory = dirname(handoffPath);
+  const release = await claimOperationLock(
+    join(directory, "operation.lock"),
+    0,
+    "delivery handoff operation is busy; preserve its resources until the owner finishes",
+  );
+  try {
+    const record = await readHandoff(handoffPath);
+    async function save() {
+      validateRecord(record, basename(directory));
+      const temporaryPath = join(directory, `${randomUUID()}.tmp`);
+      await writeRecord(temporaryPath, record);
+      await rename(temporaryPath, handoffPath);
+    }
+    return await operation(record, save);
+  } finally {
+    await release();
+  }
 }
 
 export function outsideDeliveryStore(path) {
@@ -159,7 +188,7 @@ async function publish(record) {
   const staging = join(DELIVERY_DIRECTORY, STAGING + record.id);
   const directory = join(DELIVERY_DIRECTORY, record.id);
   await mkdir(staging, { mode: 0o700 });
-  await writeFile(join(staging, "handoff.json"), `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+  await writeRecord(join(staging, "handoff.json"), record);
   await rename(staging, directory);
   return join(directory, "handoff.json");
 }
