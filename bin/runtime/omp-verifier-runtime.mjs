@@ -119,7 +119,7 @@ async function findReviewRequest(root, namespace, requestId) {
 
   if (!match) {
     for (const generation of await directories(reviews)) {
-      if (generation.isDirectory() && REQUEST_ID.test(generation.name)) {
+      if (generation.isDirectory() && GENERATION_ID.test(generation.name)) {
         await rejectExpired(root, generation.name, namespace, requestId);
       }
     }

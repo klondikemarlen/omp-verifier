@@ -235,7 +235,7 @@ export async function withHandoff(handoffPath, claimOperationLock, operation) {
     async function save() {
       validateRecord(record, basename(directory));
       const root = process.env.OMP_VERIFIER_RUNTIME_ROOT;
-      if (root && terminal(record) && record.verification) return closePin(root, record.id, commitRecord);
+      if (root && terminal(record)) return closePin(root, record.id, commitRecord);
       await commitRecord();
     }
 

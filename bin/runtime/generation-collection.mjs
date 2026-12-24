@@ -5,11 +5,11 @@ import {
   atomicJson,
   directories,
   generationDirectory,
+  GENERATION_ID,
   isDirectory,
   readJson,
 } from "./generation-store.mjs";
 import { privateDirectory } from "./private-directory.mjs";
-import { REQUEST_ID } from "./review-storage.mjs";
 import { collectDeliveryStaging, protectedDeliveryCheckouts } from "./delivery-handoff-store.mjs";
 import { collectReviews, reviewCounts } from "./review-retention.mjs";
 
@@ -51,7 +51,7 @@ export async function collectGenerations(root, { automatic = false } = {}) {
   if (full) {
     for (const directory of [generations, reviews]) {
       for (const entry of await directories(directory)) {
-        if (entry.isDirectory() && REQUEST_ID.test(entry.name)) ids.add(entry.name);
+        if (entry.isDirectory() && GENERATION_ID.test(entry.name)) ids.add(entry.name);
       }
     }
   }
