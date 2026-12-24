@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, readFile, readdir, realpath, rename, rmdir, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -200,8 +200,12 @@ export async function withProtectedDeliveryCheckouts(collect, onBusy) {
   );
 }
 
+export function frozenVerificationGeneration(packageDirectory, identity) {
+  return createHash("sha256").update(packageDirectory).update(`\0${identity}`).digest("hex");
+}
+
 async function protectedDeliveryCheckouts() {
-  const roots = new Set();
+  const pins = new Map();
   // Preparation pins Git source, not prior reviews. Even an older publisher
   // cannot adopt existing evidence: the first check always starts fresh.
   for (const id of await readdir(DELIVERY_DIRECTORY)) {
@@ -221,7 +225,15 @@ async function protectedDeliveryCheckouts() {
     }
     const record = await readHandoff(path, validatePin);
     if (!record.verification || ["RELEASED", "CANCELLED"].includes(record.status)) continue;
-    roots.add(record.verification.checkout.path);
+    const { generation, checkout } = record.verification;
+    if (!pins.has(generation)) pins.set(generation, new Set());
+    pins.get(generation).add(checkout.path);
   }
-  return roots;
+  return (directory, identity) => {
+    if (!pins.size) return [];
+    // Without generation metadata, a matching checkout cannot be ruled out.
+    if (!identity) return [...pins.values()].flatMap((roots) => [...roots]);
+    const key = frozenVerificationGeneration(join(directory, "node_modules"), JSON.stringify(identity));
+    return pins.get(key) ?? [];
+  };
 }

@@ -202,7 +202,10 @@ export async function collectReviews(directory, protectedRoots, now, atomicJson)
     try {
       if (!HASH.test(namespace)) throw new Error("Unknown checkout");
       await owned(project, true);
-      if (protectedRoots.has(namespace)) {
+      if (
+        protectedRoots.has(namespace) &&
+        ((await entries(join(project, "requests"))).length || (await entries(join(project, "states"))).length)
+      ) {
         report.retained.handoff++;
         pinned = true;
       } else if (await collectProject(project, report, now, atomicJson)) {

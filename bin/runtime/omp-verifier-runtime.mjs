@@ -82,7 +82,7 @@ export async function collectGenerations(root, { automatic = false } = {}) {
   };
   Object.assign(report.retained, { active: 1, prepared: 0, leased: 0 });
   return withProtectedDeliveryCheckouts(
-    (roots) => sweepGenerations(root, active, report, full, now, reportPath, protectedCheckouts(roots)),
+    (rootsForGeneration) => sweepGenerations(root, active, report, full, now, reportPath, rootsForGeneration),
     () => {
       report.retained.locked++;
       return report;
@@ -90,7 +90,7 @@ export async function collectGenerations(root, { automatic = false } = {}) {
   );
 }
 
-async function sweepGenerations(root, active, report, full, now, reportPath, protectedRoots) {
+async function sweepGenerations(root, active, report, full, now, reportPath, rootsForGeneration) {
   const generations = join(root, "generations");
   await privateDirectory(generations);
   const reviews = join(root, "reviews");
@@ -113,8 +113,10 @@ async function sweepGenerations(root, active, report, full, now, reportPath, pro
       if (installed && (!info.isDirectory() || info.uid !== process.getuid() || info.mode & 0o077)) {
         throw new Error("Unknown generation owner");
       }
+      let identity;
       if (installed) {
         const generation = await readJson(join(directory, "generation.json"));
+        identity = generation.identity;
         if (generation.id !== id || generation.protocol !== 1 || generation.identity?.id !== id) {
           throw new Error("Unknown generation");
         }
@@ -131,6 +133,7 @@ async function sweepGenerations(root, active, report, full, now, reportPath, pro
           continue;
         }
       }
+      const protectedRoots = protectedCheckouts(rootsForGeneration(directory, identity));
       const result = await collectReviews(join(reviews, id), protectedRoots, now, atomicJson);
       report.expired += result.expired;
       report.payloadBytes += result.payloadBytes;
