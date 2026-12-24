@@ -101,43 +101,8 @@ export async function collectGenerations(root, { automatic = false } = {}) {
       uncertain: 0,
     },
   };
-  // An older coordinator can publish without the delivery lock. The runtime
-  // lock prevents new leases until this entire collection has finished.
-  const generations = join(root, "generations");
-  await privateDirectory(generations);
-  const installed = await directories(generations);
-  const leased = new Set();
-  for (const entry of installed) {
-    if (!entry.isDirectory() || !REQUEST_ID.test(entry.name)) continue;
-    const directory = generationDirectory(root, entry.name);
-    const leases = await directories(join(directory, "leases"));
-    // Only the active generation is already pinned independently of the
-    // collector. Activation may have changed since its launcher took a lease.
-    const ownLease = entry.name === active.id ? process.env.OMP_VERIFIER_COLLECTION_LEASE : undefined;
-    if (!leases.some((lease) => join(directory, "leases", lease.name) !== ownLease)) continue;
-    leased.add(entry.name);
-    const store = join(directory, "node_modules", "omp-verifier", "bin", "delivery-handoff-store.mjs");
-    const info = await lstat(store).catch((error) => {
-      if (error.code !== "ENOENT") throw error;
-    });
-    if (!info?.isFile()) {
-      report.retained.leased++;
-      return report;
-    }
-  }
   return withProtectedDeliveryCheckouts(
-    (roots) =>
-      sweepGenerations({
-        root,
-        active,
-        report,
-        full,
-        now,
-        reportPath,
-        installed,
-        leased,
-        protectedRoots: protectedCheckouts(roots),
-      }),
+    (roots) => sweepGenerations(root, active, report, full, now, reportPath, protectedCheckouts(roots)),
     () => {
       report.retained.locked++;
       return report;
@@ -145,23 +110,15 @@ export async function collectGenerations(root, { automatic = false } = {}) {
   );
 }
 
-async function sweepGenerations({
-  root,
-  active,
-  report,
-  full,
-  now,
-  reportPath,
-  installed: installedEntries,
-  leased,
-  protectedRoots,
-}) {
+async function sweepGenerations(root, active, report, full, now, reportPath, protectedRoots) {
+  const generations = join(root, "generations");
+  await privateDirectory(generations);
   const reviews = join(root, "reviews");
   await privateDirectory(reviews);
   const ids = new Set([active.id]);
   if (full) {
-    for (const entries of [installedEntries, await directories(reviews)]) {
-      for (const entry of entries) {
+    for (const directory of [generations, reviews]) {
+      for (const entry of await directories(directory)) {
         if (entry.isDirectory() && REQUEST_ID.test(entry.name)) ids.add(entry.name);
       }
     }
@@ -186,7 +143,10 @@ async function sweepGenerations({
           continue;
         }
         if (!(await isDirectory(join(directory, "leases")))) throw new Error("Unknown generation leases");
-        if (leased.has(id)) {
+        // Activation may have changed since the collector took its lease.
+        const ownLease = id === active.id ? process.env.OMP_VERIFIER_COLLECTION_LEASE : undefined;
+        const leases = await directories(join(directory, "leases"));
+        if (leases.some((entry) => join(directory, "leases", entry.name) !== ownLease)) {
           report.retained.leased++;
           continue;
         }

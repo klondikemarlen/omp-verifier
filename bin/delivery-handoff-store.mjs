@@ -50,11 +50,15 @@ export function isDeterministicBlocker(result) {
   );
 }
 
+export function recoveryCheckout(id) {
+  return join(DELIVERY_DIRECTORY, id, "checkout");
+}
+
 function validateCheckRecord(verification, record) {
   if (verification === undefined) return;
 
   const checkout = verification?.checkout;
-  const recoveredPath = join(DELIVERY_DIRECTORY, record.id, "checkout");
+  const recoveredPath = recoveryCheckout(record.id);
   if (
     !checkout ||
     (checkout.path !== record.originalRoot && checkout.path !== recoveredPath) ||
@@ -154,7 +158,7 @@ export async function withHandoff(handoffPath, claimOperationLock, operation) {
       await writeRecord(temporaryPath, record);
       await rename(temporaryPath, handoffPath);
     }
-    return await operation(record, save);
+    return await operation(record, save, recoveryCheckout(record.id));
   } finally {
     await release();
   }
@@ -217,7 +221,8 @@ export async function withProtectedDeliveryCheckouts(collect, onBusy) {
 
 async function protectedDeliveryCheckouts() {
   const roots = new Set();
-  // Handoff updates replace the record atomically. Only terminal states release a pin.
+  // Preparation pins Git source, not prior reviews. Even an older publisher
+  // cannot adopt existing evidence: the first check always starts fresh.
   for (const id of await readdir(DELIVERY_DIRECTORY)) {
     const directory = join(DELIVERY_DIRECTORY, id);
     if (id.startsWith(STAGING) && ID_PATTERN.test(id.slice(STAGING.length))) {
@@ -227,9 +232,8 @@ async function protectedDeliveryCheckouts() {
     const path = join(directory, "handoff.json");
     await validateHandoffPath(path);
     const record = await readHandoff(path);
-    if (["RELEASED", "CANCELLED"].includes(record.status)) continue;
-    roots.add(record.originalRoot);
-    roots.add(join(directory, "checkout"));
+    if (!record.verification || ["RELEASED", "CANCELLED"].includes(record.status)) continue;
+    roots.add(record.verification.checkout.path);
   }
   return roots;
 }
