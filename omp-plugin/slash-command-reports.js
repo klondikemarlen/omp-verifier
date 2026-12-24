@@ -116,6 +116,7 @@ export function formatSlashGeneration(action, result) {
     return [
       `Expired reviews: ${result.expired} (${result.payloadBytes} bytes of requests and history)`,
       `Retained: ${retained.join(", ")}`,
+      ...(result.stagingError ? [`Delivery staging cleanup failed: ${result.stagingError}`] : []),
       `Verifier generations removed: ${result.removed.length}`,
       ...result.removed,
     ].join("\n");

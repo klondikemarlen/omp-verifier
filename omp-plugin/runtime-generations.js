@@ -10,11 +10,11 @@ import { promisify } from "node:util";
 import {
   activeGeneration,
   atomicJson,
-  collectGenerations,
   generationDirectory,
   readJson,
   withRuntimeLock,
-} from "#root/bin/runtime/omp-verifier-runtime.mjs";
+} from "#root/bin/runtime/generation-store.mjs";
+import { collectGenerations } from "#root/bin/runtime/generation-collection.mjs";
 import { privateDirectory } from "#root/bin/runtime/private-directory.mjs";
 import { installLauncher } from "#root/omp-plugin/install-launcher.js";
 import { discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";
