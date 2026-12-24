@@ -947,7 +947,7 @@ test("when another profile stops before pinning Git source, preparation cannot r
   assert.equal(await readFile(join(truncated, "handoff.json"), "utf8"), "{");
 });
 
-test("when a handoff is being published, collection defers removing an unleased generation", async (context) => {
+test("when a handoff is being published, collection skips staging but retires unrelated generations", async (context) => {
   // Arrange
   const current = await fixture(context);
   const candidate = await current.replacement();
@@ -958,18 +958,21 @@ test("when a handoff is being published, collection defers removing an unleased 
   context.after(() => publisher.close());
   if (!(await acquireFileLease(publisher))) throw new Error("Could not start the isolated publisher");
 
-  // Act
-  const busy = JSON.parse(await current.cli(["generation", "collect"]));
   const staging = join(directory, `.preparing-${randomUUID()}`);
   await mkdir(staging, { mode: 0o700 });
   await writeFile(join(staging, "handoff.json"), "{", { mode: 0o600 });
+
+  // Act
+  const busy = JSON.parse(await current.cli(["generation", "collect"]));
+  const interrupted = await readFile(join(staging, "handoff.json"), "utf8");
   await publisher.close();
   const finished = JSON.parse(await current.cli(["generation", "collect"]));
 
   // Assert
   assert.equal(busy.retained.locked, 1);
-  assert.deepEqual(busy.removed, []);
-  assert.deepEqual(finished.removed, [current.initial.id]);
+  assert.equal(interrupted, "{");
+  assert.deepEqual(busy.removed, [current.initial.id]);
+  assert.deepEqual(finished.removed, []);
   await assert.rejects(lstat(staging), { code: "ENOENT" });
 });
 
