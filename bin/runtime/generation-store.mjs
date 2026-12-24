@@ -46,9 +46,12 @@ export function generationDirectory(root, id) {
 
 export async function activeGeneration(root) {
   const pointer = await readJson(join(root, "active.json"));
-  const directory = generationDirectory(root, pointer.id);
+  return readGeneration(generationDirectory(root, pointer.id), pointer.id);
+}
+
+export async function readGeneration(directory, id) {
   const generation = await readJson(join(directory, "generation.json"));
-  if (generation.id !== pointer.id || generation.protocol !== 1) {
+  if (generation.id !== id || generation.identity?.id !== id || generation.protocol !== 1) {
     throw new Error("Incompatible verifier generation");
   }
   return generation;

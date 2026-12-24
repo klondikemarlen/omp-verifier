@@ -9,6 +9,7 @@ import {
   generationDirectory,
   GENERATION_ID,
   isDirectory,
+  readGeneration,
   readJson,
 } from "./generation-store.mjs";
 import { privateDirectory } from "./private-directory.mjs";
@@ -70,12 +71,9 @@ export async function collectGenerations(root, { automatic = false } = {}) {
       let identity;
       let indexedHandoffs = false;
       if (installed) {
-        const generation = await readJson(join(directory, "generation.json"));
+        const generation = id === active.id ? active : await readGeneration(directory, id);
         identity = generation.identity;
         indexedHandoffs = generation.indexedHandoffs === true;
-        if (generation.id !== id || generation.protocol !== 1 || generation.identity?.id !== id) {
-          throw new Error("Unknown generation");
-        }
         if (!generation.activated) {
           report.retained.prepared++;
           continue;

@@ -15,7 +15,7 @@ import {
   generationDirectory,
   GENERATION_ID,
   isDirectory,
-  readJson,
+  readGeneration,
   withRuntimeLock,
 } from "./generation-store.mjs";
 import { collectGenerations } from "./generation-collection.mjs";
@@ -177,8 +177,8 @@ export async function dispatchGeneration(root, args) {
     const active = await activeGeneration(root);
     const id = requested ?? active.id;
     const directory = generationDirectory(root, id);
-    const generation = await readJson(join(directory, "generation.json"));
-    if (generation.id !== id || generation.protocol !== 1 || !generation.activated) {
+    const generation = requested ? await readGeneration(directory, id) : active;
+    if (!generation.activated) {
       throw new Error("Unavailable verifier generation");
     }
     const { identity, packageDirectory } = frozenGeneration(directory, generation.identity);

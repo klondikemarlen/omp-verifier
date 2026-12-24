@@ -20,6 +20,20 @@ export function pinRef(id) {
 // Before the profile index, the only durable link across temporary directories
 // was the Git pin. A failed lookup cannot establish that a delivery was released.
 export async function legacyDeliveryPinned(checkout) {
+  // A detached delivery loses its checkout during disposal. Its sibling
+  // handoff record, not a Git process in the removed directory, owns release.
+  const directory = dirname(checkout);
+  const store = dirname(directory);
+  const id = basename(directory);
+  if (
+    basename(store) === basename(DELIVERY_DIRECTORY) &&
+    ID_PATTERN.test(id) &&
+    checkout === recoveryCheckout(id, store)
+  ) {
+    const path = join(directory, "handoff.json");
+    await validateHandoffPath(path, store);
+    return !terminal(await readHandoff(path, validatePin));
+  }
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
   const { stdout } = await execute("git", ["for-each-ref", "--count=1", "--format=%(refname)", PIN_PREFIX], {
     cwd: checkout,
