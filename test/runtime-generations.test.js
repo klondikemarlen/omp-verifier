@@ -9,9 +9,9 @@ import { setTimeout } from "node:timers/promises";
 import test from "node:test";
 import { promisify } from "node:util";
 
-import { activeGeneration, generationDirectory, withRuntimeLock } from "#root/bin/omp-verifier-runtime.mjs";
+import { activeGeneration, generationDirectory, withRuntimeLock } from "#root/bin/runtime/omp-verifier-runtime.mjs";
 
-import { acquireFileLease } from "#root/bin/storage-lock.mjs";
+import { acquireFileLease } from "#root/bin/runtime/storage-lock.mjs";
 import verifierPlugin from "#root/omp-plugin/index.js";
 import {
   activateGeneration,
@@ -793,7 +793,7 @@ test("when candidate contents change after preparation, activation preserves the
 test("when the activation lock owner is interrupted, the working generation remains usable", async (context) => {
   // Arrange
   const current = await fixture(context);
-  const module = import.meta.resolve("#root/bin/omp-verifier-runtime.mjs");
+  const module = import.meta.resolve("#root/bin/runtime/omp-verifier-runtime.mjs");
   const script = `import { withRuntimeLock } from ${JSON.stringify(module)};
 await withRuntimeLock(${JSON.stringify(current.paths.root)}, async () => {
   console.log('locked');
