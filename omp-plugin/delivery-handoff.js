@@ -13,11 +13,11 @@ import { revalidateVerificationResults } from "#root/omp-plugin/verification-fre
 
 import {
   COMMIT_PATTERN,
-  pinRef,
   publishDeliveryHandoff,
   recoveryCheckout,
   withHandoff,
 } from "#root/bin/runtime/delivery-handoff-store.mjs";
+import { pinRef } from "#root/bin/runtime/delivery-git-pins.mjs";
 import { frozenVerificationGeneration } from "#root/bin/runtime/generation-store.mjs";
 import { isDeterministicBlocker, validCheckResult } from "#root/bin/runtime/delivery-verification.mjs";
 import { REQUEST_ID } from "#root/bin/runtime/review-storage.mjs";
