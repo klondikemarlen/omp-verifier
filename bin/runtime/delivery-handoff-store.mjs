@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { privateDirectory } from "./private-directory.mjs";
 import { withStorageLock } from "./storage-lock.mjs";
+import { withRuntimeLock } from "./generation-store.mjs";
 import { validateRecordedBlockers } from "./delivery-verification.mjs";
 
 const execute = promisify(execFile);
@@ -184,6 +185,30 @@ async function publishCheck(root, record, previous, commit) {
   }
 }
 
+function terminal(record) {
+  return ["RELEASED", "CANCELLED"].includes(record.status);
+}
+
+async function readPin(location) {
+  try {
+    await privateEntry(location, false);
+    return JSON.parse(await readFile(location, "utf8"));
+  } catch (error) {
+    // First publication may have rolled back after enumeration.
+    if (error.code !== "ENOENT") throw error;
+  }
+}
+
+async function closePin(root, id, commit) {
+  await withRuntimeLock(root, async () => {
+    const location = join(root, "handoffs", id);
+    // Disposal has removed the source pin. Publish proof before the final
+    // temporary record, even when the index directory is read-only.
+    if (await readPin(location)) await replaceRecord(root, join(root, `closed-${id}.json`), { id });
+    await commit();
+  });
+}
+
 // The standalone launcher only scans records. The coordinator supplies its
 // operation lease primitive for updates, including intermediate checkpoints.
 export async function withHandoff(handoffPath, claimOperationLock, operation) {
@@ -207,6 +232,8 @@ export async function withHandoff(handoffPath, claimOperationLock, operation) {
 
     async function save() {
       validateRecord(record, basename(directory));
+      const root = process.env.OMP_VERIFIER_RUNTIME_ROOT;
+      if (root && terminal(record) && record.verification) return closePin(root, record.id, commitRecord);
       await commitRecord();
     }
 
@@ -293,11 +320,17 @@ export async function protectedDeliveryCheckouts(root) {
 
   const index = join(root, "handoffs");
   await privateDirectory(index);
+  const receipts = new Set(
+    (await readdir(root)).filter(
+      (name) => name.startsWith("closed-") && name.endsWith(".json") && ID_PATTERN.test(name.slice(7, -5)),
+    ),
+  );
   for (const id of await readdir(index)) {
     if (!ID_PATTERN.test(id)) continue;
     const location = join(index, id);
-    await privateEntry(location, false);
-    const { store, generation, checkout, prior } = JSON.parse(await readFile(location, "utf8"));
+    const entry = await readPin(location);
+    if (entry === undefined) continue;
+    const { store, generation, checkout, prior } = entry;
     const valid = (key, path) => /^[a-f0-9]{64}$/.test(key) && isAbsolute(path);
     if (
       basename(store) !== basename(DELIVERY_DIRECTORY) ||
@@ -306,25 +339,44 @@ export async function protectedDeliveryCheckouts(root) {
     ) {
       throw new Error("Invalid delivery pin");
     }
-    const path = join(store, id, "handoff.json");
-    let record;
-    try {
-      await validateHandoffPath(path, store);
-      record = await readHandoff(path, validatePin);
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-      // A cleared temporary directory is not proof of release.
-      pin(generation, checkout);
-      if (prior) pin(prior.generation, prior.checkout);
-      continue;
-    }
-    if (!["RELEASED", "CANCELLED"].includes(record.status)) {
-      protect(record);
-      continue;
+    const name = `closed-${id}.json`;
+    const receipt = join(root, name);
+    const closed = receipts.delete(name) ? await readPin(receipt) : undefined;
+    if (closed === undefined) {
+      const path = join(store, id, "handoff.json");
+      let record;
+      try {
+        await validateHandoffPath(path, store);
+        record = await readHandoff(path, validatePin);
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+        // A cleared temporary directory is not proof of release.
+        pin(generation, checkout);
+        if (prior) pin(prior.generation, prior.checkout);
+        continue;
+      }
+      if (!terminal(record)) {
+        protect(record);
+        continue;
+      }
+    } else if (closed.id !== id) {
+      throw new Error("Invalid closed delivery identity");
     }
     // Terminal records own no evidence. Retry housekeeping on the next sweep.
     try {
       await unlink(location);
+      if (closed) await unlink(receipt);
+    } catch (error) {
+      if (error.code !== "ENOENT") deferred++;
+    }
+  }
+  // A prior sweep may have stopped after unlinking the index entry.
+  for (const name of receipts) {
+    const path = join(root, name);
+    const receipt = await readPin(path);
+    if (receipt?.id !== name.slice(7, -5)) throw new Error("Invalid closed delivery identity");
+    try {
+      await unlink(path);
     } catch (error) {
       if (error.code !== "ENOENT") deferred++;
     }
