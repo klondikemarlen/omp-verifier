@@ -225,13 +225,18 @@ async function retireUnpublished(directory) {
   await rmdir(directory);
 }
 
-// The snapshot must remain protected until the last deletion. A collector
-// holding a runtime lock never waits for a publisher from another profile.
-export async function withProtectedDeliveryCheckouts(root, collect, onBusy) {
+export async function collectDeliveryStaging() {
   return withStorageLock(
     await openDeliveryDirectory(),
-    async () => collect(await protectedDeliveryCheckouts(root)),
-    onBusy,
+    async () => {
+      for (const id of await readdir(DELIVERY_DIRECTORY)) {
+        if (id.startsWith(STAGING) && ID_PATTERN.test(id.slice(STAGING.length))) {
+          await retireUnpublished(join(DELIVERY_DIRECTORY, id));
+        }
+      }
+      return true;
+    },
+    () => false,
   );
 }
 
@@ -239,7 +244,7 @@ export function frozenVerificationGeneration(packageDirectory, identity) {
   return createHash("sha256").update(packageDirectory).update(`\0${identity}`).digest("hex");
 }
 
-async function protectedDeliveryCheckouts(root) {
+export async function protectedDeliveryCheckouts(root) {
   const pins = new Map();
   function pin(generation, path) {
     if (!pins.has(generation)) pins.set(generation, new Set());
@@ -274,12 +279,6 @@ async function protectedDeliveryCheckouts(root) {
       if (error.code !== "ENOENT") throw error;
       // A cleared temporary directory is not proof of release.
       pin(generation, checkout);
-    }
-  }
-  // Never interpret another profile's published records to decide local expiry.
-  for (const id of await readdir(DELIVERY_DIRECTORY)) {
-    if (id.startsWith(STAGING) && ID_PATTERN.test(id.slice(STAGING.length))) {
-      await retireUnpublished(join(DELIVERY_DIRECTORY, id));
     }
   }
   return (directory, identity) => {

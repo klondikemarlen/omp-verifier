@@ -8,7 +8,7 @@ import { privateDirectory } from "./private-directory.mjs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { withProtectedDeliveryCheckouts } from "./delivery-handoff-store.mjs";
+import { collectDeliveryStaging, protectedDeliveryCheckouts } from "./delivery-handoff-store.mjs";
 import { withStorageLock } from "./storage-lock.mjs";
 import { collectReviews, protectedCheckouts, rejectExpired, reviewCounts } from "./review-retention.mjs";
 
@@ -81,17 +81,10 @@ export async function collectGenerations(root, { automatic = false } = {}) {
     ...reviewCounts(),
   };
   Object.assign(report.retained, { active: 1, prepared: 0, leased: 0 });
-  return withProtectedDeliveryCheckouts(
-    root,
-    (rootsForGeneration) => sweepGenerations(root, active, report, full, now, reportPath, rootsForGeneration),
-    () => {
-      report.retained.locked++;
-      return report;
-    },
-  );
-}
-
-async function sweepGenerations(root, active, report, full, now, reportPath, rootsForGeneration) {
+  if (full && !(await collectDeliveryStaging())) report.retained.locked++;
+  // The profile lock prevents a checking coordinator from retiring its
+  // execution lease between the pin snapshot and generation removal.
+  const rootsForGeneration = await protectedDeliveryCheckouts(root);
   const generations = join(root, "generations");
   await privateDirectory(generations);
   const reviews = join(root, "reviews");
