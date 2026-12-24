@@ -17,7 +17,6 @@ import {
   recoveryCheckout,
   withHandoff,
 } from "#root/bin/runtime/delivery-handoff-store.mjs";
-import { pinRef } from "#root/bin/runtime/delivery-git-pins.mjs";
 import { frozenVerificationGeneration } from "#root/bin/runtime/generation-store.mjs";
 import { isDeterministicBlocker, validCheckResult } from "#root/bin/runtime/delivery-verification.mjs";
 import { REQUEST_ID } from "#root/bin/runtime/review-storage.mjs";
@@ -35,6 +34,10 @@ const GIT_SCOPE_ENVIRONMENT = [
   "GIT_REPLACE_REF_BASE",
 ];
 const FROZEN_GENERATION = process.env.OMP_VERIFIER_GENERATION;
+
+function pinRef(id) {
+  return `refs/omp-verifier/deliveries/${id}`;
+}
 
 async function git(directory, args) {
   // Caller Git environment must not redirect operations into another repository.
