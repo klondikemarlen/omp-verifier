@@ -4,11 +4,11 @@ import { lstat, mkdir, open, readFile, readdir, realpath, rename, rmdir, unlink,
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { withStorageLock } from "./storage-lock.mjs";
+import { validateRecordedBlockers } from "./delivery-verification.mjs";
 
 const DELIVERY_DIRECTORY = resolve(tmpdir(), `omp-verifier-deliveries-${process.getuid?.() ?? "user"}`);
-export const ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 export const COMMIT_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const CHECK_STATUSES = new Set(["PASS", "FAIL", "BLOCKED", "SUPPRESSED", "PENDING"]);
 
 async function privateEntry(path, directory) {
   const info = await lstat(path);
@@ -26,28 +26,6 @@ async function privateEntry(path, directory) {
 
 function validIdentityNumber(value) {
   return typeof value === "string" && /^\d+$/.test(value);
-}
-
-export function validCheckResult(result) {
-  return (
-    result &&
-    !Array.isArray(result) &&
-    CHECK_STATUSES.has(result.status) &&
-    typeof result.id === "string" &&
-    result.id.trim() &&
-    typeof result.summary === "string" &&
-    result.summary.trim() &&
-    (result.evidence === undefined || typeof result.evidence === "string") &&
-    (result.nextCheck === undefined || typeof result.nextCheck === "string")
-  );
-}
-
-export function isDeterministicBlocker(result) {
-  return (
-    (result.status === "FAIL" || result.status === "BLOCKED") &&
-    !result.evaluation &&
-    result.scope?.attribution !== "semantic-findings"
-  );
 }
 
 export function recoveryCheckout(id) {
@@ -79,14 +57,7 @@ function validateCheckoutPin(verification, record) {
 
 function validateRecord(record, id) {
   validatePin(record, id);
-  if (!record.verification) return;
-  const { blockers } = record.verification;
-  if (
-    !Array.isArray(blockers) ||
-    !blockers.every((result) => validCheckResult(result) && isDeterministicBlocker(result))
-  ) {
-    throw new Error("delivery handoff check has an invalid shape or identity");
-  }
+  if (record.verification) validateRecordedBlockers(record.verification.blockers);
 }
 
 function validatePin(record, id) {

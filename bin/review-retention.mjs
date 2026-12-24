@@ -1,11 +1,10 @@
-import { hash, MAX_PREDECESSORS, requestIdentity, statePath } from "./review-storage.mjs";
+import { hash, MAX_PREDECESSORS, REQUEST_ID, requestIdentity, statePath } from "./review-storage.mjs";
 import { lstat, readFile, readdir, unlink } from "node:fs/promises";
 import { outsideDeliveryStore } from "./delivery-handoff-store.mjs";
 import { basename, dirname, join } from "node:path";
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
 const HASH = /^[a-f0-9]{64}$/;
-const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const MAX_NOTICES = 128;
 
 // Never follow links from a cache or treat an unreadable directory as empty.
@@ -46,7 +45,7 @@ async function notices(project) {
 }
 
 export async function rejectExpired(root, generation, namespace, id) {
-  if (!HASH.test(namespace) || !UUID.test(id)) return;
+  if (!HASH.test(namespace) || !REQUEST_ID.test(id)) return;
   let directory = root;
   for (const part of ["reviews", generation, namespace]) {
     directory = join(directory, part);
@@ -100,7 +99,7 @@ async function collectProject(project, report, now, atomicJson) {
   const groups = new Map();
   for (const name of await entries(requests)) {
     const identity = requestIdentity(name);
-    if (!identity || !UUID.test(identity.requestId)) throw new Error("Unknown review identity");
+    if (!identity) throw new Error("Unknown review identity");
     const request = {
       name,
       check: identity.checkId,

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { hash, requestIdentity } from "./review-storage.mjs";
+import { hash, REQUEST_ID, requestIdentity } from "./review-storage.mjs";
 import { lstatSync } from "node:fs";
 import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
@@ -12,7 +12,6 @@ import { withStorageLock } from "./storage-lock.mjs";
 import { collectReviews, protectedCheckouts, rejectExpired } from "./review-retention.mjs";
 
 const GENERATION_ID = /^[a-f0-9-]{36}$/;
-const REQUEST_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const execute = promisify(execFile);
 const ownPath = fileURLToPath(import.meta.url);
 
