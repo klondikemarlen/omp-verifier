@@ -931,6 +931,8 @@ test("when another profile stops before pinning Git source, preparation cannot r
   const handoff = JSON.parse(stdout);
   // Recreate the published record left by a pre-lock writer before update-ref.
   git("update-ref", "-d", `refs/omp-verifier/deliveries/${handoff.id}`, handoff.tipCommit);
+  const emptySlot = join(dirname(dirname(handoff.handoffPath)), randomUUID());
+  await mkdir(emptySlot, { mode: 0o700 });
 
   // Act
   const collected = JSON.parse(await current.cli(["generation", "collect"]));
@@ -938,6 +940,7 @@ test("when another profile stops before pinning Git source, preparation cannot r
   // Assert
   assert.equal(collected.expired, 1);
   assert.equal(JSON.parse(await readFile(handoff.handoffPath, "utf8")).status, "PREPARED");
+  assert.deepEqual(await readdir(emptySlot), []);
 });
 
 test("when a handoff is being published, collection defers removing an unleased generation", async (context) => {
