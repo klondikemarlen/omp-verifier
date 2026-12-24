@@ -847,6 +847,8 @@ test("when an idle review loses its last lease, the next run expires it without 
   await assert.rejects(lstat(path), { code: "ENOENT" });
   await assert.rejects(current.cli(["diagnostics", requestId]), /expired.*--fresh/);
   await assert.rejects(current.cli(["review", path]), /expired.*--fresh/);
+  const malformed = join(dirname(path), `invalid.${requestId}.json`);
+  await assert.rejects(current.cli(["review", malformed]), /Invalid review request path/);
 });
 
 test("when first publication stops before state exists, collection preserves the packet until a fresh run", async (context) => {
