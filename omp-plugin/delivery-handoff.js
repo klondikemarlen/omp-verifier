@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { isDeepStrictEqual, promisify } from "node:util";
 
@@ -16,9 +16,8 @@ import {
   ID_PATTERN,
   isDeterministicBlocker,
   publishDeliveryHandoff,
-  readHandoff,
   validCheckResult,
-  validateHandoffPath,
+  withHandoff,
 } from "#root/bin/delivery-handoff-store.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -115,27 +114,6 @@ async function requireClean(directory, { includeIgnored = false } = {}) {
   const args = ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none"];
   if (includeIgnored) args.push("--ignored");
   if (await git(directory, args)) throw new Error(`delivery handoff refuses dirty or untracked source: ${directory}`);
-}
-
-async function withHandoff(handoffPath, operation) {
-  await validateHandoffPath(handoffPath);
-  const lockPath = join(dirname(handoffPath), "operation.lock");
-  const release = await claimOperationLock(
-    lockPath,
-    0,
-    "delivery handoff operation is busy; preserve its resources until the owner finishes",
-  );
-  try {
-    return await operation(await readHandoff(handoffPath));
-  } finally {
-    await release();
-  }
-}
-
-async function writeRecord(handoffPath, record) {
-  const temporaryPath = join(dirname(handoffPath), `${randomUUID()}.tmp`);
-  await writeFile(temporaryPath, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-  await rename(temporaryPath, handoffPath);
 }
 
 async function validateRepository(record) {
@@ -277,7 +255,7 @@ export async function prepareDeliveryHandoff({ cwd, baseRef }) {
   return result(record, handoffPath);
 }
 
-async function selectDeliveryCheckout(record, handoffPath) {
+async function selectDeliveryCheckout(record, handoffPath, save) {
   const recoveredPath = join(dirname(handoffPath), "checkout");
   // Once recovered, do not replace that checkout with a reappearing original.
   if (record.status === "RECOVERED" && (await checkoutExists(recoveredPath))) {
@@ -294,18 +272,18 @@ async function selectDeliveryCheckout(record, handoffPath) {
 
   const checkout = await validateCheckout(record, recoveredPath);
   record.status = "RECOVERED";
-  await writeRecord(handoffPath, record);
+  await save();
   return checkout;
 }
 
 export async function recoverDeliveryHandoff({ handoffPath }) {
-  return withHandoff(handoffPath, async (record) => {
+  return withHandoff(handoffPath, claimOperationLock, async (record, save) => {
     if (!["PREPARED", "RECOVERED"].includes(record.status)) {
       throw new Error(`cannot recover a ${record.status.toLowerCase()} delivery handoff`);
     }
 
     await validateRepository(record);
-    const checkout = await selectDeliveryCheckout(record, handoffPath);
+    const checkout = await selectDeliveryCheckout(record, handoffPath, save);
     return result(record, handoffPath, checkout.path);
   });
 }
@@ -421,7 +399,7 @@ export async function checkDeliveryHandoff({ handoffPath, fresh = false, lintBud
     validateProjectLintBudget(lintBudgetMs);
   }
 
-  return withHandoff(handoffPath, async (record) => {
+  return withHandoff(handoffPath, claimOperationLock, async (record, save) => {
     if (!["PREPARED", "RECOVERED"].includes(record.status)) {
       throw new Error(`cannot check a ${record.status.toLowerCase()} delivery handoff`);
     }
@@ -429,11 +407,11 @@ export async function checkDeliveryHandoff({ handoffPath, fresh = false, lintBud
     const previous = record.verification;
     if (previous?.status === "COMPLETE") {
       delete record.verification;
-      await writeRecord(handoffPath, record);
+      await save();
     }
 
     await validateRepository(record);
-    const checkout = await selectDeliveryCheckout(record, handoffPath);
+    const checkout = await selectDeliveryCheckout(record, handoffPath, save);
     await validateAutomaticGitEnvironment(checkout);
 
     const packageDirectory = resolve(defaultPackageDirectory());
@@ -495,7 +473,7 @@ export async function checkDeliveryHandoff({ handoffPath, fresh = false, lintBud
       generation,
       blockers: report.filter(isDeterministicBlocker),
     };
-    await writeRecord(handoffPath, record);
+    await save();
     return report;
   });
 }
@@ -528,7 +506,7 @@ export async function releaseDeliveryHandoff({ handoffPath, cancellationReason }
     throw new Error("delivery cancellation requires a nonempty explicit reason");
   }
   const status = cancellationReason === undefined ? "RELEASED" : "CANCELLED";
-  return withHandoff(handoffPath, async (record) => {
+  return withHandoff(handoffPath, claimOperationLock, async (record, save) => {
     if (["RELEASED", "CANCELLED"].includes(record.status)) {
       if (record.status !== status || (status === "CANCELLED" && record.cancellationReason !== cancellationReason)) {
         throw new Error("delivery handoff already has a different final disposition");
@@ -558,14 +536,14 @@ export async function releaseDeliveryHandoff({ handoffPath, cancellationReason }
     record.status = "RELEASING";
     record.releaseStatus = status;
     if (cancellationReason !== undefined) record.cancellationReason = cancellationReason;
-    await writeRecord(handoffPath, record);
+    await save();
     if (hasRecoveredCheckout) {
       await git(record.commonDirectory, ["worktree", "remove", checkoutPath]);
     }
     await git(record.commonDirectory, ["update-ref", "-d", pinRef(record.id), record.tipCommit]);
     record.status = status;
     delete record.releaseStatus;
-    await writeRecord(handoffPath, record);
+    await save();
     return result(record, handoffPath);
   });
 }
