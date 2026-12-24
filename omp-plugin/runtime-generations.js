@@ -11,6 +11,7 @@ import {
   activeGeneration,
   atomicJson,
   generationDirectory,
+  readGeneration,
   readJson,
   withRuntimeLock,
 } from "#root/bin/runtime/generation-store.mjs";
@@ -414,10 +415,7 @@ async function validateGeneration(root, generation) {
 export async function activateGeneration(id, { agentDir, onlyIfAbsent = false } = {}) {
   const paths = runtimePaths(agentDir);
   const directory = generationDirectory(paths.root, id);
-  const generation = await readJson(join(directory, "generation.json"));
-  if (generation.id !== id || generation.identity?.id !== id || generation.protocol !== 1) {
-    throw new Error("Candidate generation identity is invalid");
-  }
+  const generation = await readGeneration(directory, id);
   await validateGeneration(paths.root, generation);
   return withRuntimeLock(paths.root, async () => {
     if (onlyIfAbsent) {
