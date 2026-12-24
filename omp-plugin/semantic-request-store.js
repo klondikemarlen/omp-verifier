@@ -1,7 +1,6 @@
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { chmod, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readFile, readdir, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
@@ -13,6 +12,7 @@ import {
   requestFileName,
   requestIdentity,
   statePath,
+  writeReview,
 } from "#root/bin/runtime/review-storage.mjs";
 import { promisify } from "node:util";
 
@@ -62,19 +62,8 @@ async function ensurePrivateDirectory(directory) {
   await chmod(directory, 0o700);
 }
 
-async function atomicWrite(filePath, contents) {
-  const temporaryPath = `${filePath}.${randomUUID()}.tmp`;
-  await writeFile(temporaryPath, contents, { encoding: "utf8", mode: 0o600, flag: "wx" });
-  try {
-    await rename(temporaryPath, filePath);
-  } catch (error) {
-    await rm(temporaryPath, { force: true });
-    throw error;
-  }
-}
-
 export function writeCurrentState(cacheDirectory, stateKey, state) {
-  return atomicWrite(statePath(cacheDirectory, stateKey), JSON.stringify(state));
+  return writeReview(statePath(cacheDirectory, stateKey), JSON.stringify(state));
 }
 
 export async function withCheckLock(cacheDirectory, stateKey, callback, { recordTiming = true } = {}) {
@@ -383,7 +372,7 @@ export async function persistRequest(
   const { requestId } = stored.payload;
   const requestPath = storedRequestPath(cacheDirectory, stateKey, requestId);
   const requestContents = JSON.stringify(stored);
-  await atomicWrite(requestPath, requestContents);
+  await writeReview(requestPath, requestContents);
   const state = initialReviewState(stored, requestContents, reviewHistory, oneShotAssessment);
   if (previousResult) {
     const historyDirectory = join(cacheDirectory, "history");
@@ -393,7 +382,7 @@ export async function persistRequest(
     }
     const previousRequestId = previousResult.evaluation.requestId;
     const historyPath = join(historyDirectory, requestFileName(stateKey, previousRequestId));
-    await atomicWrite(
+    await writeReview(
       historyPath,
       JSON.stringify({
         result: previousResult,
