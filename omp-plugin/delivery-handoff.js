@@ -469,6 +469,7 @@ export async function checkDeliveryHandoff({ handoffPath, fresh = false, lintBud
         status: hasPendingAssessment ? "PENDING" : "COMPLETE",
         checkout,
         generation,
+        reviewChecks: report.filter((result) => result.reviewRequest || result.evaluation).map((result) => result.id),
         blockers: report.filter(isDeterministicBlocker),
       });
       return report;

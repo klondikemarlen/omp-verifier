@@ -9,12 +9,11 @@ import { promisify } from "node:util";
 
 import {
   activeGeneration,
-  atomicJson,
   generationDirectory,
   readGeneration,
-  readJson,
   withRuntimeLock,
 } from "#root/bin/runtime/generation-store.mjs";
+import { atomicJson, readJson } from "#root/bin/runtime/json-file.mjs";
 import { collectGenerations } from "#root/bin/runtime/generation-collection.mjs";
 import { privateDirectory } from "#root/bin/runtime/private-directory.mjs";
 import { installLauncher } from "#root/omp-plugin/install-launcher.js";
