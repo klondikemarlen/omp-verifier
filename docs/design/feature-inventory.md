@@ -88,7 +88,7 @@ Example: `Change A2 — run after commits instead of edits. Delete U5 — I don'
 - **A3 · Eligibility.** Skip unsupported sessions, subagents and directories outside Git. Only edits count toward 256 paths, not pre-existing drafts. Use `/verifier expand <code>` once for up to 2,000 edited paths. Local snapshots separately require at most 2,000 dirty paths.
 - **A4 · Nonblocking execution.** Let the next turn proceed, combine overlapping edits and discard obsolete work. Session changes and shutdown clear pending work.
 - **A5 · Live progress.** Show current activity in an OMP widget. Routine success stays quiet.
-- **A6 · Expandable findings.** Automatic reports use theme colors and text labels for failures, blockers and totals. Ctrl+O expands the evidence. A finding doesn't itself start a repair turn.
+- **A6 · Expandable findings.** Ctrl+O expands failures and blockers. The next prompt receives still-current findings as evidence without starting a repair turn.
 - **A8 · Model checks.** Review each eligible rule in sequence without tools. Use OMP's configured `tiny`, `smol` or `advisor` role according to that rule's minimum capability.
 - **A9 · Automatic worker limits.** Start with 24,000 evidence bytes and 8,000 reply bytes. After a minute, the widget shows elapsed minutes without restarting the review. At 10 minutes the rule stops. `/verifier expand <code>` can retry a timeout for up to 20 minutes, send a larger packet or validate an existing reply locally. One increase per blocked rule; no profile change.
 - **A10 · Freshness.** Recheck mode, tier and source before sending evidence. Cancel superseded model work and don't publish stale results as current.
@@ -118,7 +118,7 @@ Example: `Change A2 — run after commits instead of edits. Delete U5 — I don'
 - **U3 · Rule catalog.** `checks` lists installed IDs, descriptions and discovery problems without running rules. JSON exposes selection metadata.
 - **U4 · Command discovery.** OMP Tab completion for commands, targets and options. CLI `--help` also works on subcommands. Invalid combinations are rejected.
 - **U5 · Demo.** `/verifier demo` shows the same sample results in the automatic and on-demand reports. Tab switches views; Escape or Enter closes. No checks or saved verdicts.
-- **U6 · Human report.** `/verifier run` and interactive `run --reporter text` show color-coded checks, evidence and totals. Agent Bash runs also show a compact themed card in OMP; Ctrl+O expands the same results. Piped text stays plain. Use JSON for runtime generation IDs and digests. A lone pending model request can open its first evidence page instead.
+- **U6 · Human report.** `/verifier run` and interactive `run --reporter text` show color-coded checks, evidence and totals. Agent Bash runs add an expandable card only for results needing attention. Piped text stays plain. Use JSON for runtime generation IDs and digests. A lone pending model request can open its first evidence page instead.
 - **U7 · Machine report.** CLI JSON by default or `--reporter json`. Preserve check IDs, scope, evidence and next actions for automation.
 - **U8 · Failure filter.** `--failures-only` omits successes but retains failures, blockers, pending and superseded results where supported.
 - **U9 · Progressive CLI output.** `automatic --progress` sends transitions and provisional findings to stderr, including through a pipe. With `--model`, follow up to two concurrent reviews, page delivery, queue size, elapsed time and individual results. Interactive terminals show progress by default.

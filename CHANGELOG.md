@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.90.0 - 2026-12-23
+
+- Keep clean agent Bash runs out of the transcript cards. Share current after-edit findings with the next prompt without starting another turn.
+
 ## 1.89.0 - 2026-12-23
 
 - Reclaim obsolete review evidence and unused runtimes automatically. `generation collect` reports expired reviews, reclaimed payload bytes and reasons for keeping work.
