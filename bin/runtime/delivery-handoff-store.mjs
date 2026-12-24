@@ -7,6 +7,7 @@ import { privateDirectory } from "./private-directory.mjs";
 import { withStorageLock } from "./storage-lock.mjs";
 import { withRuntimeLock } from "./generation-store.mjs";
 import { validateRecordedBlockers } from "./delivery-verification.mjs";
+import { REQUEST_ID } from "./review-storage.mjs";
 
 export async function legacyDeliveryRetention(checkout, delivery) {
   // Handoff checks always pin the full base commit, never a branch or tag.
@@ -57,7 +58,14 @@ export function recoveryCheckout(id, store = DELIVERY_DIRECTORY) {
 }
 
 function validChecks(checks) {
-  return checks === undefined || (Array.isArray(checks) && checks.every((id) => typeof id === "string" && id.length));
+  if (checks === undefined) return true;
+  return (
+    Array.isArray(checks) &&
+    checks.every((check) => {
+      if (typeof check === "string") return check.length > 0;
+      return typeof check?.id === "string" && check.id.length > 0 && REQUEST_ID.test(check.requestId);
+    })
+  );
 }
 
 function validateCheckoutPin(verification, record, store) {

@@ -114,19 +114,21 @@ async function collectProject(project, report, now, preIndex, checks) {
     }
     groups.delete(name);
     const activity = reviewActivity(state);
-    const protectedCheck = checks?.has(current.stateKey) || checks?.has(undefined);
-    const reason = protectedCheck
+    const protectedPackets = checks?.get(current.stateKey) ?? checks?.get(undefined);
+    // Preserve the state anchor while a handoff owns any packet in this group.
+    const reason = protectedPackets
       ? "handoff"
       : await retentionReason(project, state, current, activity, now - WEEK, preIndex);
     if (reason) {
       pinned = true;
       report.retained[reason]++;
+      if (checks?.has(undefined) || protectedPackets?.has(undefined)) continue;
       if (!activity || activity.assessing || activity.checkpoint || reason === "uncertain" || reason === "checkpoint")
         continue;
       // Keep the same bounded predecessor window diagnostics can actually follow.
       const { keep } = activity;
       for (const item of group) {
-        if (item !== current && !keep.has(item.id)) expired.push(item);
+        if (item !== current && !keep.has(item.id) && !protectedPackets?.has(item.id)) expired.push(item);
       }
     } else {
       staleStates.push(path);
@@ -181,10 +183,14 @@ export async function collectReviews(directory, pins, now, preIndex) {
   const protectedChecks = new Map();
   for (const { checkout, checks } of pins) {
     const namespace = hash(checkout);
-    if (!protectedChecks.has(namespace)) protectedChecks.set(namespace, new Set());
+    if (!protectedChecks.has(namespace)) protectedChecks.set(namespace, new Map());
     const group = protectedChecks.get(namespace);
-    // Older records did not identify individual checks.
-    for (const check of checks ?? [undefined]) group.add(check);
+    // Older records identified only the checkout or check, not the packet.
+    for (const check of checks ?? [undefined]) {
+      const id = typeof check === "string" ? check : check?.id;
+      if (!group.has(id)) group.set(id, new Set());
+      group.get(id).add(check?.requestId);
+    }
   }
   const report = reviewCounts();
   let pinned = false;

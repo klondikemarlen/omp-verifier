@@ -81,8 +81,9 @@ export async function collectReviewInventory(project) {
     });
     archives.delete(name);
   }
-  if (archives.size) throw new Error("Review history without its packet");
-  return { groups, states: snapshots.committed, foreign: packets.foreign + snapshots.foreign + history.foreign };
+  // A lone archive has no packet proving ownership. Preserve it independently.
+  const foreign = packets.foreign + snapshots.foreign + history.foreign + archives.size;
+  return { groups, states: snapshots.committed, foreign };
 }
 
 export function hash(value) {
