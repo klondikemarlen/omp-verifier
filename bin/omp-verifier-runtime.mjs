@@ -13,7 +13,6 @@ import { collectReviews, protectedCheckouts, rejectExpired } from "./review-rete
 
 const GENERATION_ID = /^[a-f0-9-]{36}$/;
 const execute = promisify(execFile);
-const ownPath = fileURLToPath(import.meta.url);
 
 export async function privateDirectory(path) {
   await mkdir(path, { recursive: true, mode: 0o700 });
@@ -404,8 +403,8 @@ export async function dispatchGeneration(root, args) {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === ownPath) {
-  const root = join(dirname(ownPath), "runtime");
+export async function launch(launcherUrl) {
+  const root = join(dirname(fileURLToPath(launcherUrl)), "runtime");
   try {
     process.exitCode = await dispatchGeneration(root, process.argv.slice(2));
   } catch (error) {
