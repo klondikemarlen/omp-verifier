@@ -13,6 +13,7 @@ import { revalidateVerificationResults } from "#root/omp-plugin/verification-fre
 
 import {
   COMMIT_PATTERN,
+  frozenVerificationGeneration,
   publishDeliveryHandoff,
   recoveryCheckout,
   withHandoff,
@@ -307,10 +308,8 @@ async function validateAutomaticGitEnvironment(checkout) {
 }
 
 async function verificationGeneration(packageDirectory) {
+  if (FROZEN_GENERATION !== undefined) return frozenVerificationGeneration(packageDirectory, FROZEN_GENERATION);
   const hash = createHash("sha256").update(packageDirectory);
-  if (FROZEN_GENERATION !== undefined) {
-    return hash.update(`\0${FROZEN_GENERATION}`).digest("hex");
-  }
 
   try {
     const info = await stat(packageDirectory, {
