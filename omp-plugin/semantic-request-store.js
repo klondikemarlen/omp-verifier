@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { chmod, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { hash, requestFileName, requestIdentity, statePath } from "#root/bin/review-storage.mjs";
 import { promisify } from "node:util";
 
 import { claimOperationLock, hasActiveRequestLease } from "#root/omp-plugin/file-lease.js";
@@ -23,10 +24,6 @@ const RETAINED_UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]
 const RETAINED_READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 const MAX_RETAINED_RECORD_BYTES = 64 * 1024 * 1024;
 
-function hash(value) {
-  return createHash("sha256").update(value).digest("hex");
-}
-
 function projectCacheDirectory(repositoryRoot) {
   return join(CACHE_DIRECTORY, hash(repositoryRoot));
 }
@@ -35,16 +32,8 @@ export function repositoryFileStateKey(checkId, path) {
   return `${checkId}\0${hash(path)}`;
 }
 
-function statePath(cacheDirectory, stateKey) {
-  return join(cacheDirectory, "states", `${hash(stateKey)}.json`);
-}
-
 function lockPath(cacheDirectory, stateKey) {
   return join(cacheDirectory, "locks", `${hash(stateKey)}.lock`);
-}
-
-function requestFileName(stateKey, requestId) {
-  return `${Buffer.from(stateKey).toString("base64url")}.${requestId}.json`;
 }
 
 export function storedRequestPath(cacheDirectory, stateKey, requestId) {
@@ -58,18 +47,9 @@ export class InvalidSemanticRequestFilename extends Error {
 }
 
 function identityFromRequestPath(requestPath) {
-  const match = basename(requestPath).match(/^([A-Za-z0-9_-]+)\.([0-9a-f-]{36})\.json$/);
-  if (!match) {
-    throw new InvalidSemanticRequestFilename();
-  }
-
-  const stateKey = Buffer.from(match[1], "base64url").toString("utf8");
-  const identity = stateKey.match(/^([a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*)(?:\0[a-f0-9]{64})?$/);
-  if (!identity || requestFileName(stateKey, match[2]) !== basename(requestPath)) {
-    throw new InvalidSemanticRequestFilename();
-  }
-
-  return { checkId: identity[1], stateKey, requestId: match[2] };
+  const identity = requestIdentity(requestPath);
+  if (!identity) throw new InvalidSemanticRequestFilename();
+  return identity;
 }
 
 async function ensurePrivateDirectory(directory) {

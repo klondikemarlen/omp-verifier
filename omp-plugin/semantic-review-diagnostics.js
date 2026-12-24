@@ -1,10 +1,10 @@
-const MAX_PREDECESSORS = 8;
+import { MAX_PREDECESSORS } from "#root/bin/review-storage.mjs";
 
 export function unmatchedReviewDiagnostics({ requestId, checkId }, state) {
   if (requestId === state.requestId) return null;
 
   const history = state.reviewHistory;
-  const index = history?.predecessors.findIndex(entry => entry.requestId === requestId) ?? -1;
+  const index = history?.predecessors.findIndex((entry) => entry.requestId === requestId) ?? -1;
   if (index >= 0 && index < (history?.matchingPredecessors ?? 0)) return null;
 
   return {
@@ -159,7 +159,9 @@ export function retainReviewPredecessor({ payload, state, activeView, renewedAt 
 
 export function reviewLineage(requestedId, payload, state, activeView, timing) {
   const predecessors = state.reviewHistory?.predecessors ?? [];
-  const unavailablePredecessor = state.reviewHistory ? state.reviewHistory.unavailablePredecessor : missingPredecessor(state);
+  const unavailablePredecessor = state.reviewHistory
+    ? state.reviewHistory.unavailablePredecessor
+    : missingPredecessor(state);
   const requestedPredecessor = predecessors.find(({ requestId }) => requestId === requestedId);
   let requestedRelation = "not-in-retained-lineage";
   if (requestedId === state.requestId) {

@@ -3,7 +3,7 @@ import { lstat, open, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { privateDirectory } from "#root/bin/omp-verifier-runtime.mjs";
-import { acquireFileLease } from "#root/omp-plugin/file-lease.js";
+import { acquireFileLease } from "#root/bin/storage-lock.mjs";
 
 const IMPLICIT_STATUS = "implicit-status";
 const BACKFILLED_COUNT_KEYS = ["tier", "mode", "expand"];

@@ -463,6 +463,7 @@ export async function installRuntime(agentDir) {
   }
   await installLauncherFile("storage-lock.mjs", join(parent, "storage-lock.mjs"));
   await installLauncherFile("delivery-handoff-store.mjs", join(parent, "delivery-handoff-store.mjs"));
+  await installLauncherFile("review-storage.mjs", join(parent, "review-storage.mjs"));
   await installLauncherFile("review-retention.mjs", join(parent, "review-retention.mjs"));
   await installLauncherFile("omp-verifier-runtime.mjs", paths.launcher);
   try {
