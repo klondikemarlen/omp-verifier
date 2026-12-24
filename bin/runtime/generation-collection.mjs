@@ -87,12 +87,7 @@ export async function collectGenerations(root, { automatic = false } = {}) {
         }
       }
       const key = identity && frozenVerificationGeneration(frozenGeneration(directory, identity));
-      const result = await collectReviews(
-        join(reviews, id),
-        rootsForGeneration(key),
-        now,
-        indexedHandoffs ? undefined : directory,
-      );
+      const result = await collectReviews(join(reviews, id), rootsForGeneration(key), now, !indexedHandoffs);
       report.expired += result.expired;
       report.payloadBytes += result.payloadBytes;
       for (const [reason, count] of Object.entries(result.retained)) report.retained[reason] += count;

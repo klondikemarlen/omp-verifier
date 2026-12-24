@@ -58,7 +58,7 @@ export async function rejectExpired(root, generation, namespace, id) {
   }
 }
 
-async function retentionReason(project, state, request, activity, cutoff, legacyDirectory) {
+async function retentionReason(project, state, request, activity, cutoff, preIndex) {
   if (!activity) return "uncertain";
   if (activity.assessing) return "assessment";
   if (activity.checkpoint) return "checkpoint";
@@ -72,13 +72,13 @@ async function retentionReason(project, state, request, activity, cutoff, legacy
   if (payload.generation?.id !== basename(dirname(project)) || hash(payload.scope.repositoryRoot) !== basename(project))
     return "uncertain";
   if (!activity.completed && payload.continuation) return "checkpoint";
-  if (legacyDirectory && payload.scope.automatic?.delivery) {
-    return legacyDeliveryRetention(payload.scope.repositoryRoot, legacyDirectory, payload.scope.automatic.delivery);
+  if (preIndex && payload.scope.automatic?.delivery) {
+    return legacyDeliveryRetention(payload.scope.repositoryRoot, payload.scope.automatic.delivery);
   }
   return null;
 }
 
-async function collectProject(project, report, now, legacyDirectory, checks) {
+async function collectProject(project, report, now, preIndex, checks) {
   const requests = join(project, "requests");
   const states = join(project, "states");
   const history = join(project, "history");
@@ -127,7 +127,7 @@ async function collectProject(project, report, now, legacyDirectory, checks) {
     const protectedCheck = checks?.has(current.stateKey) || checks?.has(undefined);
     const reason = protectedCheck
       ? "handoff"
-      : await retentionReason(project, state, current, activity, now - WEEK, legacyDirectory);
+      : await retentionReason(project, state, current, activity, now - WEEK, preIndex);
     if (reason) {
       pinned = true;
       report.retained[reason]++;
@@ -188,7 +188,7 @@ export function reviewCounts() {
   };
 }
 
-export async function collectReviews(directory, pins, now, legacyDirectory) {
+export async function collectReviews(directory, pins, now, preIndex) {
   const protectedChecks = new Map();
   for (const { checkout, checks } of pins) {
     const namespace = hash(checkout);
@@ -204,7 +204,7 @@ export async function collectReviews(directory, pins, now, legacyDirectory) {
     try {
       if (!HASH.test(namespace)) throw new Error("Unknown checkout");
       await owned(project, true);
-      if (await collectProject(project, report, now, legacyDirectory, protectedChecks.get(namespace))) {
+      if (await collectProject(project, report, now, preIndex, protectedChecks.get(namespace))) {
         pinned = true;
       }
     } catch {

@@ -6,10 +6,9 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { privateDirectory } from "./private-directory.mjs";
 import { withStorageLock } from "./storage-lock.mjs";
 import { withRuntimeLock } from "./generation-store.mjs";
-import { legacyGitRetention, rememberLegacyRepository } from "./delivery-git-pins.mjs";
 import { validateRecordedBlockers } from "./delivery-verification.mjs";
 
-export async function legacyDeliveryRetention(checkout, generationDirectory, delivery) {
+export async function legacyDeliveryRetention(checkout, delivery) {
   // Handoff checks always pin the full base commit, never a branch or tag.
   if (delivery.reviewScope !== "final" || delivery.baseRef !== delivery.baseCommit) return null;
   // A detached delivery loses its checkout during disposal. Its sibling
@@ -26,7 +25,9 @@ export async function legacyDeliveryRetention(checkout, generationDirectory, del
     await validateHandoffPath(path, store);
     return terminal(await readHandoff(path, validatePin)) ? null : "handoff";
   }
-  return legacyGitRetention(checkout, generationDirectory);
+  // Original worktree paths can be reused across repositories. Pre-index
+  // packets carry no handoff ID, so even a terminal record cannot prove ownership.
+  return "uncertain";
 }
 
 const DELIVERY_DIRECTORY = resolve(tmpdir(), `omp-verifier-deliveries-${process.getuid?.() ?? "user"}`);
@@ -214,7 +215,6 @@ async function readPin(location) {
 async function closePin(root, record, commit) {
   const { id } = record;
   await withRuntimeLock(root, async () => {
-    await rememberLegacyRepository(root, record);
     const location = join(root, "handoffs", id);
     // Disposal has removed the source pin. Publish proof before the final
     // temporary record, even when the index directory is read-only.
