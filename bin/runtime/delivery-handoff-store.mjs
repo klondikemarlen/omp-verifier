@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { lstat, mkdir, open, readFile, readdir, realpath, rename, rmdir, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { privateDirectory } from "./private-directory.mjs";
 import { withStorageLock } from "./storage-lock.mjs";
 import { validateRecordedBlockers } from "./delivery-verification.mjs";
 
@@ -28,15 +29,15 @@ function validIdentityNumber(value) {
   return typeof value === "string" && /^\d+$/.test(value);
 }
 
-export function recoveryCheckout(id) {
-  return join(DELIVERY_DIRECTORY, id, "checkout");
+export function recoveryCheckout(id, store = DELIVERY_DIRECTORY) {
+  return join(store, id, "checkout");
 }
 
-function validateCheckoutPin(verification, record) {
+function validateCheckoutPin(verification, record, store) {
   if (verification === undefined) return;
 
   const checkout = verification?.checkout;
-  const recoveredPath = recoveryCheckout(record.id);
+  const recoveredPath = recoveryCheckout(record.id, store);
   if (
     !checkout ||
     (checkout.path !== record.originalRoot && checkout.path !== recoveredPath) ||
@@ -60,7 +61,7 @@ function validateRecord(record, id) {
   if (record.verification) validateRecordedBlockers(record.verification.blockers);
 }
 
-function validatePin(record, id) {
+function validatePin(record, id, store) {
   const validPath = (value) => typeof value === "string" && isAbsolute(value) && resolve(value) === value;
   const validChangedPath = (value) =>
     typeof value === "string" &&
@@ -92,33 +93,47 @@ function validatePin(record, id) {
   ) {
     throw new Error("delivery handoff record has an invalid shape or identity");
   }
-  validateCheckoutPin(record.verification, record);
+  validateCheckoutPin(record.verification, record, store);
 }
 
-async function validateHandoffPath(handoffPath) {
+async function validateHandoffPath(handoffPath, store = DELIVERY_DIRECTORY) {
   if (
     typeof handoffPath !== "string" ||
     !isAbsolute(handoffPath) ||
     resolve(handoffPath) !== handoffPath ||
     basename(handoffPath) !== "handoff.json" ||
-    dirname(dirname(handoffPath)) !== DELIVERY_DIRECTORY ||
+    dirname(dirname(handoffPath)) !== store ||
     !ID_PATTERN.test(basename(dirname(handoffPath)))
   ) {
     throw new Error("delivery handoff must identify its canonical private handoff.json");
   }
-  await privateEntry(DELIVERY_DIRECTORY, true);
+  await privateEntry(store, true);
   await privateEntry(dirname(handoffPath), true);
   await privateEntry(handoffPath, false);
 }
 
 async function readHandoff(handoffPath, validate) {
   const record = JSON.parse(await readFile(handoffPath, "utf8"));
-  validate(record, basename(dirname(handoffPath)));
+  validate(record, basename(dirname(handoffPath)), dirname(dirname(handoffPath)));
   return record;
 }
 
 function writeRecord(path, record) {
   return writeFile(path, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+}
+
+// A later invocation of this profile may have a different TMPDIR. Publish
+// the location before committing a check, while its generation is leased.
+async function rememberHandoff(root, { id, verification }) {
+  const index = join(root, "handoffs");
+  await privateDirectory(index);
+  const temporary = join(index, `${randomUUID()}.tmp`);
+  await writeRecord(temporary, {
+    store: DELIVERY_DIRECTORY,
+    generation: verification.generation,
+    checkout: verification.checkout.path,
+  });
+  await rename(temporary, join(index, id));
 }
 
 // The standalone launcher only scans records. The coordinator supplies its
@@ -135,6 +150,9 @@ export async function withHandoff(handoffPath, claimOperationLock, operation) {
     const record = await readHandoff(handoffPath, validateRecord);
     async function save() {
       validateRecord(record, basename(directory));
+      if (record.verification && process.env.OMP_VERIFIER_RUNTIME_ROOT) {
+        await rememberHandoff(process.env.OMP_VERIFIER_RUNTIME_ROOT, record);
+      }
       const temporaryPath = join(directory, `${randomUUID()}.tmp`);
       await writeRecord(temporaryPath, record);
       await rename(temporaryPath, handoffPath);
@@ -192,10 +210,10 @@ async function retireUnpublished(directory) {
 
 // The snapshot must remain protected until the last deletion. A collector
 // holding a runtime lock never waits for a publisher from another profile.
-export async function withProtectedDeliveryCheckouts(collect, onBusy) {
+export async function withProtectedDeliveryCheckouts(root, collect, onBusy) {
   return withStorageLock(
     await openDeliveryDirectory(),
-    async () => collect(await protectedDeliveryCheckouts()),
+    async () => collect(await protectedDeliveryCheckouts(root)),
     onBusy,
   );
 }
@@ -204,8 +222,43 @@ export function frozenVerificationGeneration(packageDirectory, identity) {
   return createHash("sha256").update(packageDirectory).update(`\0${identity}`).digest("hex");
 }
 
-async function protectedDeliveryCheckouts() {
+async function protectedDeliveryCheckouts(root) {
   const pins = new Map();
+  function pin(generation, path) {
+    if (!pins.has(generation)) pins.set(generation, new Set());
+    pins.get(generation).add(path);
+  }
+  function protect(record) {
+    if (!record.verification || ["RELEASED", "CANCELLED"].includes(record.status)) return;
+    pin(record.verification.generation, record.verification.checkout.path);
+  }
+
+  const index = join(root, "handoffs");
+  await privateDirectory(index);
+  for (const id of await readdir(index)) {
+    if (!ID_PATTERN.test(id)) continue;
+    const location = join(index, id);
+    await privateEntry(location, false);
+    const { store, generation, checkout } = JSON.parse(await readFile(location, "utf8"));
+    if (
+      basename(store) !== basename(DELIVERY_DIRECTORY) ||
+      !/^[a-f0-9]{64}$/.test(generation) ||
+      !isAbsolute(checkout)
+    ) {
+      throw new Error("Invalid delivery pin");
+    }
+    const path = join(store, id, "handoff.json");
+    try {
+      await validateHandoffPath(path, store);
+      const record = await readHandoff(path, validatePin);
+      if (["RELEASED", "CANCELLED"].includes(record.status)) await unlink(location);
+      else protect(record);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      // A cleared temporary directory is not proof of release.
+      pin(generation, checkout);
+    }
+  }
   // Preparation pins Git source, not prior reviews. Even an older publisher
   // cannot adopt existing evidence: the first check always starts fresh.
   for (const id of await readdir(DELIVERY_DIRECTORY)) {
@@ -223,11 +276,7 @@ async function protectedDeliveryCheckouts() {
       if (error.code !== "ENOENT" || (await readdir(directory)).length) throw error;
       continue;
     }
-    const record = await readHandoff(path, validatePin);
-    if (!record.verification || ["RELEASED", "CANCELLED"].includes(record.status)) continue;
-    const { generation, checkout } = record.verification;
-    if (!pins.has(generation)) pins.set(generation, new Set());
-    pins.get(generation).add(checkout.path);
+    protect(await readHandoff(path, validatePin));
   }
   return (directory, identity) => {
     if (!pins.size) return [];

@@ -82,6 +82,7 @@ export async function collectGenerations(root, { automatic = false } = {}) {
   };
   Object.assign(report.retained, { active: 1, prepared: 0, leased: 0 });
   return withProtectedDeliveryCheckouts(
+    root,
     (rootsForGeneration) => sweepGenerations(root, active, report, full, now, reportPath, rootsForGeneration),
     () => {
       report.retained.locked++;
