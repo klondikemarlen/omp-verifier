@@ -1,8 +1,51 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { lstat, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 
 export const MAX_PREDECESSORS = 8;
 export const REQUEST_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+
+export async function writeReview(path, contents) {
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  await writeFile(temporary, contents, { mode: 0o600, flag: "wx" });
+  try {
+    await rename(temporary, path);
+  } catch (error) {
+    await unlink(temporary);
+    throw error;
+  }
+}
+
+// Only the lease-free collector may retire unpublished writes. Foreign
+// artifacts are never deletion candidates, even if they end in .tmp.
+export async function collectReviewEntries(directory) {
+  let info;
+  try {
+    info = await lstat(directory);
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
+  if (!info.isDirectory() || info.uid !== process.getuid() || info.mode & 0o077)
+    throw new Error("Unknown review directory");
+  const committed = [];
+  for (const name of await readdir(directory)) {
+    const temporary = name.match(/^(.+\.json)\.([^.]+)\.tmp$/);
+    const target = temporary?.[1] ?? name;
+    const valid = basename(directory) === "states" ? /^[a-f0-9]{64}\.json$/.test(target) : requestIdentity(target);
+    if (!valid || (temporary && !REQUEST_ID.test(temporary[2]))) throw new Error("Unknown review entry");
+    if (!temporary) {
+      committed.push(name);
+      continue;
+    }
+    const path = join(directory, name);
+    const file = await lstat(path);
+    if (!file.isFile() || file.uid !== process.getuid() || file.mode & 0o077 || file.nlink !== 1)
+      throw new Error("Unknown review staging file");
+    await unlink(path);
+  }
+  return committed;
+}
 
 export function hash(value) {
   return createHash("sha256").update(value).digest("hex");
