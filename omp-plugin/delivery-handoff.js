@@ -13,13 +13,12 @@ import { revalidateVerificationResults } from "#root/omp-plugin/verification-fre
 
 import {
   COMMIT_PATTERN,
-  ID_PATTERN,
-  isDeterministicBlocker,
   publishDeliveryHandoff,
   recoveryCheckout,
-  validCheckResult,
   withHandoff,
 } from "#root/bin/delivery-handoff-store.mjs";
+import { isDeterministicBlocker, validCheckResult } from "#root/bin/delivery-verification.mjs";
+import { REQUEST_ID } from "#root/bin/review-storage.mjs";
 
 const execFileAsync = promisify(execFile);
 const GIT_SCOPE_ENVIRONMENT = [
@@ -363,7 +362,7 @@ function validateCheckResults(results, record, checkout) {
         !scope ||
         reviewRequest.scope?.repositoryRoot !== checkout.path ||
         typeof reviewRequest.requestId !== "string" ||
-        !ID_PATTERN.test(reviewRequest.requestId) ||
+        !REQUEST_ID.test(reviewRequest.requestId) ||
         typeof reviewRequest.path !== "string" ||
         !isAbsolute(reviewRequest.path))
     ) {

@@ -4,7 +4,7 @@ import { constants } from "node:fs";
 import { chmod, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { hash, requestFileName, requestIdentity, statePath } from "#root/bin/review-storage.mjs";
+import { hash, REQUEST_ID, requestFileName, requestIdentity, statePath } from "#root/bin/review-storage.mjs";
 import { promisify } from "node:util";
 
 import { claimOperationLock, hasActiveRequestLease } from "#root/omp-plugin/file-lease.js";
@@ -162,19 +162,19 @@ export async function createRetainedSemanticStore(cwd, runtimeRoot) {
         return readRetainedRecord(statePath(cacheDirectory, checkId));
       },
       readRequest(checkId, requestId, requestHash) {
-        if (!requests || !RETAINED_UUID.test(requestId)) return null;
+        if (!requests || !REQUEST_ID.test(requestId)) return null;
 
         return readRetainedRecord(join(requests, requestFileName(checkId, requestId)), requestHash);
       },
       async hasAssessmentLease(checkId, state) {
         const owner = state.oneShotAssessment;
         const requestId = owner?.leaseRequestId ?? state.requestId;
-        if (!requests || !owner || !RETAINED_UUID.test(requestId)) return false;
+        if (!requests || !owner || !REQUEST_ID.test(requestId)) return false;
 
         return hasActiveRequestLease(storedRequestPath(cacheDirectory, checkId, requestId), owner);
       },
       readArchive(checkId, requestId) {
-        if (!history || !RETAINED_UUID.test(requestId)) return null;
+        if (!history || !REQUEST_ID.test(requestId)) return null;
 
         return readRetainedRecord(join(history, requestFileName(checkId, requestId)));
       },
@@ -238,7 +238,7 @@ export async function selectedRequestPath(cwd, checkId, requestId, repositoryFil
   }
 
   const ordinaryPath = storedRequestPath(cacheDirectory, checkId, requestId);
-  if (!RETAINED_UUID.test(requestId)) return ordinaryPath;
+  if (!REQUEST_ID.test(requestId)) return ordinaryPath;
   const ordinaryRequest = await lstat(ordinaryPath).catch((error) => {
     if (error?.code === "ENOENT") return undefined;
     throw error;
