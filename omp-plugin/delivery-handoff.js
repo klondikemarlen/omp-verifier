@@ -16,6 +16,7 @@ import {
   ID_PATTERN,
   isDeterministicBlocker,
   publishDeliveryHandoff,
+  recoveryCheckout,
   validCheckResult,
   withHandoff,
 } from "#root/bin/delivery-handoff-store.mjs";
@@ -72,7 +73,7 @@ function identityMessage(record) {
   return `omp-verifier delivery identity ${digest}`;
 }
 
-function result(record, handoffPath, checkoutPath = join(dirname(handoffPath), "checkout")) {
+function result(record, handoffPath, checkoutPath = recoveryCheckout(record.id)) {
   return {
     ...identity(record),
     status: record.status,
@@ -255,8 +256,7 @@ export async function prepareDeliveryHandoff({ cwd, baseRef }) {
   return result(record, handoffPath);
 }
 
-async function selectDeliveryCheckout(record, handoffPath, save) {
-  const recoveredPath = join(dirname(handoffPath), "checkout");
+async function selectDeliveryCheckout(record, recoveredPath, save) {
   // Once recovered, do not replace that checkout with a reappearing original.
   if (record.status === "RECOVERED" && (await checkoutExists(recoveredPath))) {
     return validateCheckout(record, recoveredPath);
@@ -277,13 +277,13 @@ async function selectDeliveryCheckout(record, handoffPath, save) {
 }
 
 export async function recoverDeliveryHandoff({ handoffPath }) {
-  return withHandoff(handoffPath, claimOperationLock, async (record, save) => {
+  return withHandoff(handoffPath, claimOperationLock, async (record, save, checkoutPath) => {
     if (!["PREPARED", "RECOVERED"].includes(record.status)) {
       throw new Error(`cannot recover a ${record.status.toLowerCase()} delivery handoff`);
     }
 
     await validateRepository(record);
-    const checkout = await selectDeliveryCheckout(record, handoffPath, save);
+    const checkout = await selectDeliveryCheckout(record, checkoutPath, save);
     return result(record, handoffPath, checkout.path);
   });
 }
@@ -399,7 +399,7 @@ export async function checkDeliveryHandoff({ handoffPath, fresh = false, lintBud
     validateProjectLintBudget(lintBudgetMs);
   }
 
-  return withHandoff(handoffPath, claimOperationLock, async (record, save) => {
+  return withHandoff(handoffPath, claimOperationLock, async (record, save, checkoutPath) => {
     if (!["PREPARED", "RECOVERED"].includes(record.status)) {
       throw new Error(`cannot check a ${record.status.toLowerCase()} delivery handoff`);
     }
@@ -411,7 +411,7 @@ export async function checkDeliveryHandoff({ handoffPath, fresh = false, lintBud
     }
 
     await validateRepository(record);
-    const checkout = await selectDeliveryCheckout(record, handoffPath, save);
+    const checkout = await selectDeliveryCheckout(record, checkoutPath, save);
     await validateAutomaticGitEnvironment(checkout);
 
     const packageDirectory = resolve(defaultPackageDirectory());
@@ -506,7 +506,7 @@ export async function releaseDeliveryHandoff({ handoffPath, cancellationReason }
     throw new Error("delivery cancellation requires a nonempty explicit reason");
   }
   const status = cancellationReason === undefined ? "RELEASED" : "CANCELLED";
-  return withHandoff(handoffPath, claimOperationLock, async (record, save) => {
+  return withHandoff(handoffPath, claimOperationLock, async (record, save, checkoutPath) => {
     if (["RELEASED", "CANCELLED"].includes(record.status)) {
       if (record.status !== status || (status === "CANCELLED" && record.cancellationReason !== cancellationReason)) {
         throw new Error("delivery handoff already has a different final disposition");
@@ -520,7 +520,6 @@ export async function releaseDeliveryHandoff({ handoffPath, cancellationReason }
       throw new Error("delivery release is already in progress with a different disposition");
     }
     await validateRepository(record);
-    const checkoutPath = join(dirname(handoffPath), "checkout");
     const hasRecoveredCheckout = await checkoutExists(checkoutPath);
     if (status === "RELEASED") {
       await requireReleaseCheck(record, checkoutPath, hasRecoveredCheckout);
