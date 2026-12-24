@@ -8,6 +8,62 @@ export function hash(value) {
   return createHash("sha256").update(value).digest("hex");
 }
 
+export function repositoryFileStateKey(checkId, path) {
+  return `${checkId}\0${hash(path)}`;
+}
+
+export function initialReviewState(stored, contents, reviewHistory, oneShotAssessment) {
+  return {
+    requestId: stored.payload.requestId,
+    requestHash: hash(contents),
+    consumed: false,
+    ...(reviewHistory ? { reviewHistory } : {}),
+    ...(oneShotAssessment ? { oneShotAssessment, requiresReviewDelivery: true } : {}),
+    diagnostics: { ...stored.diagnostics, coordinatorMs: 0, operations: 0 },
+  };
+}
+
+export function decodeReview(contents, state, checkId, requestId, stateKey) {
+  if (hash(contents) !== state.requestHash) throw new Error("semantic request file was tampered with");
+  let stored;
+  try {
+    stored = JSON.parse(contents.toString("utf8"));
+  } catch {
+    throw new Error("semantic request file is not valid JSON");
+  }
+  if (stored?.payload?.requestId !== requestId || stored?.payload?.check?.id !== checkId) {
+    throw new Error("semantic request identity does not match its cache entry");
+  }
+  if (stateKey !== checkId) {
+    const paths = stored.payload.scope.changedPaths;
+    if (paths.length !== 1 || stateKey !== repositoryFileStateKey(checkId, paths[0])) {
+      throw new Error("semantic request file does not match its repository file scope");
+    }
+  }
+  return stored;
+}
+
+export function reviewActivity(state) {
+  const last = state.diagnostics?.lastOperationAt ?? state.diagnostics?.createdAt;
+  if (
+    typeof state.consumed !== "boolean" ||
+    !/^[a-f0-9]{64}$/.test(state.requestHash) ||
+    !Number.isSafeInteger(last) ||
+    last <= 0
+  )
+    return;
+  const predecessors = (state.reviewHistory?.predecessors ?? []).slice(0, MAX_PREDECESSORS);
+  const keep = new Set(predecessors.map((item) => item.requestId));
+  keep.add(state.diagnostics.previousRequestId);
+  return {
+    last,
+    keep,
+    completed: state.consumed,
+    assessing: Boolean(state.oneShotAssessment),
+    checkpoint: !state.consumed && Boolean(state.batchAssessments || state.batchPagePresentations),
+  };
+}
+
 export function statePath(cacheDirectory, stateKey) {
   return join(cacheDirectory, "states", `${hash(stateKey)}.json`);
 }

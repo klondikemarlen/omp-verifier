@@ -1,4 +1,4 @@
-import { hash, MAX_PREDECESSORS, REQUEST_ID, requestIdentity, statePath } from "./review-storage.mjs";
+import { decodeReview, hash, reviewActivity, REQUEST_ID, requestIdentity, statePath } from "./review-storage.mjs";
 import { lstat, readFile, readdir, unlink } from "node:fs/promises";
 import { legacyDeliveryPinned } from "./delivery-handoff-store.mjs";
 import { basename, dirname, join } from "node:path";
@@ -57,28 +57,20 @@ export async function rejectExpired(root, generation, namespace, id) {
   }
 }
 
-async function retentionReason(project, state, request, cutoff, legacyPin) {
-  if (typeof state.consumed !== "boolean" || !HASH.test(state.requestHash)) return "uncertain";
-  if (state.oneShotAssessment) return "assessment";
-  if (!state.consumed && (state.batchAssessments || state.batchPagePresentations)) return "checkpoint";
-  const last = state.diagnostics?.lastOperationAt ?? state.diagnostics?.createdAt;
-  if (!Number.isSafeInteger(last) || last <= 0) return "uncertain";
-  if (last > cutoff) return state.consumed ? "recent" : "pending";
+async function retentionReason(project, state, request, activity, cutoff, legacyPin) {
+  if (!activity) return "uncertain";
+  if (activity.assessing) return "assessment";
+  if (activity.checkpoint) return "checkpoint";
+  if (activity.last > cutoff) return activity.completed ? "recent" : "pending";
 
   // Read evidence only for expiry candidates. Continuations may not have submitted their first batch yet.
   const path = join(project, "requests", request.name);
   await owned(path, false);
   const bytes = await readFile(path);
-  if (hash(bytes) !== state.requestHash) return "uncertain";
-  const { payload } = JSON.parse(bytes);
-  if (
-    payload.requestId !== request.id ||
-    payload.check?.id !== request.check ||
-    payload.generation?.id !== basename(dirname(project)) ||
-    hash(payload.scope.repositoryRoot) !== basename(project)
-  )
+  const { payload } = decodeReview(bytes, state, request.check, request.id, request.stateKey);
+  if (payload.generation?.id !== basename(dirname(project)) || hash(payload.scope.repositoryRoot) !== basename(project))
     return "uncertain";
-  if (!state.consumed && payload.continuation) return "checkpoint";
+  if (!activity.completed && payload.continuation) return "checkpoint";
   if (
     legacyPin &&
     payload.scope.automatic?.delivery?.reviewScope === "final" &&
@@ -107,6 +99,7 @@ async function collectProject(project, report, now, atomicJson, indexedHandoffs)
     const request = {
       name,
       check: identity.checkId,
+      stateKey: identity.stateKey,
       id: identity.requestId,
       state: basename(statePath(project, identity.stateKey)),
     };
@@ -135,16 +128,14 @@ async function collectProject(project, report, now, atomicJson, indexedHandoffs)
       continue;
     }
     groups.delete(name);
-    const reason = await retentionReason(project, state, current, now - WEEK, legacyPin);
+    const activity = reviewActivity(state);
+    const reason = await retentionReason(project, state, current, activity, now - WEEK, legacyPin);
     if (reason) {
       pinned = true;
       report.retained[reason]++;
       if (reason === "uncertain" || reason === "assessment" || reason === "checkpoint") continue;
       // Keep the same bounded predecessor window diagnostics can actually follow.
-      const keep = new Set(
-        (state.reviewHistory?.predecessors ?? []).slice(0, MAX_PREDECESSORS).map((item) => item.requestId),
-      );
-      keep.add(state.diagnostics.previousRequestId);
+      const { keep } = activity;
       for (const item of group) {
         if (item !== current && !keep.has(item.id)) expired.push(item);
       }

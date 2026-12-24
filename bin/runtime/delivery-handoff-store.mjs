@@ -234,6 +234,18 @@ export async function withHandoff(handoffPath, claimOperationLock, operation) {
       throw new Error("Use the verifier profile that checked this delivery handoff");
     }
 
+    // Removal of the durable index commits invalidation. Replay an interrupted
+    // temporary write before any caller can reuse the completed result.
+    if (
+      record.runtimeOwner &&
+      record.verification?.status === "COMPLETE" &&
+      ["PREPARED", "RECOVERED"].includes(record.status) &&
+      !(await readPin(join(root, "handoffs", record.id)))
+    ) {
+      delete record.verification;
+      await save();
+    }
+
     async function recordCheck(verification) {
       if (owner) record.runtimeOwner = owner;
       const previous = record.verification;
@@ -244,16 +256,11 @@ export async function withHandoff(handoffPath, claimOperationLock, operation) {
     }
 
     async function invalidateCheck() {
+      if (root && record.runtimeOwner) {
+        await withRuntimeLock(root, () => unlink(join(root, "handoffs", record.id)));
+      }
       delete record.verification;
-      if (!root) return save();
-      await withRuntimeLock(root, async () => {
-        await save();
-        try {
-          await unlink(join(root, "handoffs", record.id));
-        } catch (error) {
-          if (error.code !== "ENOENT") throw error;
-        }
-      });
+      await save();
     }
 
     async function save() {
