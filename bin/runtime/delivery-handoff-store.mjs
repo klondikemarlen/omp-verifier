@@ -94,6 +94,7 @@ function validatePin(record, id, store) {
   if (
     !record ||
     record.version !== 1 ||
+    (record.runtimeOwner !== undefined && !/^[a-f0-9]{64}$/.test(record.runtimeOwner)) ||
     record.id !== id ||
     !validPath(record.originalRoot) ||
     !validPath(record.commonDirectory) ||
@@ -223,18 +224,27 @@ export async function withHandoff(handoffPath, claimOperationLock, operation) {
   );
   try {
     const record = await readHandoff(handoffPath, validateRecord);
+    const root = process.env.OMP_VERIFIER_RUNTIME_ROOT;
+    const owner =
+      root &&
+      createHash("sha256")
+        .update(await realpath(root))
+        .digest("hex");
+    if (record.runtimeOwner && record.runtimeOwner !== owner) {
+      throw new Error("Use the verifier profile that checked this delivery handoff");
+    }
+
     async function recordCheck(verification) {
+      if (owner) record.runtimeOwner = owner;
       const previous = record.verification;
       record.verification = verification;
       validateRecord(record, basename(directory));
-      const root = process.env.OMP_VERIFIER_RUNTIME_ROOT;
       if (!root) return commitRecord();
       await publishCheck(root, record, previous, commitRecord);
     }
 
     async function save() {
       validateRecord(record, basename(directory));
-      const root = process.env.OMP_VERIFIER_RUNTIME_ROOT;
       if (root && terminal(record)) return closePin(root, record.id, commitRecord);
       await commitRecord();
     }
@@ -352,9 +362,9 @@ export async function protectedDeliveryCheckouts(root) {
         await validateHandoffPath(path, store);
         record = await readHandoff(path, validatePin);
       } catch (error) {
-        if (["EACCES", "EPERM"].includes(error.code)) inaccessible++;
-        else if (error.code !== "ENOENT") throw error;
-        // An inaccessible or cleared temporary directory is not proof of release.
+        // A damaged or missing temporary record is not proof of release.
+        // The validated durable journal bounds uncertainty to these checks.
+        if (error.code !== "ENOENT") inaccessible++;
         pin(generation, checkout);
         if (prior) pin(prior.generation, prior.checkout);
         continue;
