@@ -1,6 +1,5 @@
 import { hash, MAX_PREDECESSORS, REQUEST_ID, requestIdentity, statePath } from "./review-storage.mjs";
 import { lstat, readFile, readdir, unlink } from "node:fs/promises";
-import { outsideDeliveryStore } from "./delivery-handoff-store.mjs";
 import { basename, dirname, join } from "node:path";
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
@@ -83,7 +82,6 @@ async function retentionReason(project, state, request, cutoff) {
   )
     return "uncertain";
   if (!state.consumed && payload.continuation) return "checkpoint";
-  if (outsideDeliveryStore(payload.scope.repositoryRoot)) return "uncertain";
   return null;
 }
 

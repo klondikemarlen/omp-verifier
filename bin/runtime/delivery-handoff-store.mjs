@@ -163,10 +163,6 @@ export async function withHandoff(handoffPath, claimOperationLock, operation) {
   }
 }
 
-export function outsideDeliveryStore(path) {
-  return path.includes(`/${basename(DELIVERY_DIRECTORY)}/`) && !path.startsWith(`${DELIVERY_DIRECTORY}/`);
-}
-
 async function openDeliveryDirectory() {
   try {
     await mkdir(DELIVERY_DIRECTORY, { mode: 0o700 });
