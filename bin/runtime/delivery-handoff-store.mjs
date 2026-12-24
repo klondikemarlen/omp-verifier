@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { privateDirectory } from "./private-directory.mjs";
 import { withStorageLock } from "./storage-lock.mjs";
-import { withRuntimeLock } from "./generation-store.mjs";
+import { legacyGenerationDirectory, withRuntimeLock } from "./generation-store.mjs";
+import { atomicJson } from "./json-file.mjs";
 import { validateRecordedBlockers } from "./delivery-verification.mjs";
 
 const execute = promisify(execFile);
@@ -19,7 +20,12 @@ export function pinRef(id) {
 
 // Before the profile index, the only durable link across temporary directories
 // was the Git pin. A failed lookup cannot establish that a delivery was released.
-export async function legacyDeliveryPinned(checkout) {
+function legacyRepositoryPath(directory, checkout) {
+  const key = createHash("sha256").update(checkout).digest("hex");
+  return join(directory, `repository-${key}.json`);
+}
+
+export async function legacyDeliveryPinned(checkout, generationDirectory) {
   // A detached delivery loses its checkout during disposal. Its sibling
   // handoff record, not a Git process in the removed directory, owns release.
   const directory = dirname(checkout);
@@ -34,9 +40,18 @@ export async function legacyDeliveryPinned(checkout) {
     await validateHandoffPath(path, store);
     return !terminal(await readHandoff(path, validatePin));
   }
+  // Cancellation may outlive the original Git worktree. Keep consulting the
+  // same repository, since another delivery can still own a live ref.
+  const repository = await readPin(legacyRepositoryPath(generationDirectory, checkout));
+  if (repository) {
+    const info = await lstat(repository.path, { bigint: true });
+    if (!info.isDirectory() || String(info.dev) !== repository.device || String(info.ino) !== repository.inode) {
+      throw new Error("Delivery repository location changed");
+    }
+  }
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
   const { stdout } = await execute("git", ["for-each-ref", "--count=1", "--format=%(refname)", PIN_PREFIX], {
-    cwd: checkout,
+    cwd: repository?.path ?? checkout,
     env,
     timeout: 5000,
   });
@@ -69,6 +84,10 @@ export function recoveryCheckout(id, store = DELIVERY_DIRECTORY) {
   return join(store, id, "checkout");
 }
 
+function validChecks(checks) {
+  return checks === undefined || (Array.isArray(checks) && checks.every((id) => typeof id === "string" && id.length));
+}
+
 function validateCheckoutPin(verification, record, store) {
   if (verification === undefined) return;
 
@@ -85,6 +104,7 @@ function validateCheckoutPin(verification, record, store) {
     !isAbsolute(checkout.gitDirectory) ||
     resolve(checkout.gitDirectory) !== checkout.gitDirectory ||
     !["PENDING", "COMPLETE"].includes(verification.status) ||
+    !validChecks(verification.reviewChecks) ||
     typeof verification.generation !== "string" ||
     !/^[a-f0-9]{64}$/.test(verification.generation)
   ) {
@@ -162,7 +182,11 @@ function writeRecord(path, record) {
 }
 
 function checkPin(verification) {
-  return { generation: verification.generation, checkout: verification.checkout.path };
+  return {
+    generation: verification.generation,
+    checkout: verification.checkout.path,
+    checks: verification.reviewChecks,
+  };
 }
 
 async function replaceRecord(directory, destination, value) {
@@ -216,8 +240,19 @@ async function readPin(location) {
   }
 }
 
-async function closePin(root, id, commit) {
+async function closePin(root, record, commit) {
+  const { id, verification } = record;
   await withRuntimeLock(root, async () => {
+    if (!record.runtimeOwner && verification?.checkout.path === record.originalRoot) {
+      const directory = await legacyGenerationDirectory(root, verification.generation);
+      if (directory) {
+        await atomicJson(legacyRepositoryPath(directory, record.originalRoot), {
+          path: record.commonDirectory,
+          device: record.commonDevice,
+          inode: record.commonInode,
+        });
+      }
+    }
     const location = join(root, "handoffs", id);
     // Disposal has removed the source pin. Publish proof before the final
     // temporary record, even when the index directory is read-only.
@@ -279,7 +314,7 @@ export async function withHandoff(handoffPath, claimOperationLock, operation) {
 
     async function save() {
       validateRecord(record, basename(directory));
-      if (root && terminal(record)) return closePin(root, record.id, commitRecord);
+      if (root && terminal(record)) return closePin(root, record, commitRecord);
       await commitRecord();
     }
 
@@ -352,13 +387,9 @@ export async function protectedDeliveryCheckouts(root) {
   const pins = new Map();
   let deferred = 0;
   let inaccessible = 0;
-  function pin(generation, path) {
-    if (!pins.has(generation)) pins.set(generation, new Set());
-    pins.get(generation).add(path);
-  }
-  function protect(record) {
-    if (!record.verification) return;
-    pin(record.verification.generation, record.verification.checkout.path);
+  function pin({ generation, checkout, checks }) {
+    if (!pins.has(generation)) pins.set(generation, []);
+    pins.get(generation).push({ checkout, checks });
   }
 
   const index = join(root, "handoffs");
@@ -378,7 +409,8 @@ export async function protectedDeliveryCheckouts(root) {
     if (
       basename(store) !== basename(DELIVERY_DIRECTORY) ||
       !valid(generation, checkout) ||
-      (prior !== undefined && !valid(prior.generation, prior.checkout))
+      !validChecks(entry.checks) ||
+      (prior !== undefined && (!valid(prior.generation, prior.checkout) || !validChecks(prior.checks)))
     ) {
       throw new Error("Invalid delivery pin");
     }
@@ -395,12 +427,12 @@ export async function protectedDeliveryCheckouts(root) {
         // A damaged or missing temporary record is not proof of release.
         // The validated durable journal bounds uncertainty to these checks.
         if (error.code !== "ENOENT") inaccessible++;
-        pin(generation, checkout);
-        if (prior) pin(prior.generation, prior.checkout);
+        pin(entry);
+        if (prior) pin(prior);
         continue;
       }
       if (!terminal(record)) {
-        protect(record);
+        if (record.verification) pin(checkPin(record.verification));
         continue;
       }
     } else if (closed.id !== id) {

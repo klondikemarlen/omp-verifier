@@ -2,7 +2,6 @@ import { lstat, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   activeGeneration,
-  atomicJson,
   directories,
   frozenGeneration,
   frozenVerificationGeneration,
@@ -10,8 +9,8 @@ import {
   GENERATION_ID,
   isDirectory,
   readGeneration,
-  readJson,
 } from "./generation-store.mjs";
+import { atomicJson, readJson } from "./json-file.mjs";
 import { privateDirectory } from "./private-directory.mjs";
 import { collectDeliveryStaging, protectedDeliveryCheckouts } from "./delivery-handoff-store.mjs";
 import { collectReviews, reviewCounts } from "./review-retention.mjs";
@@ -88,7 +87,12 @@ export async function collectGenerations(root, { automatic = false } = {}) {
         }
       }
       const key = identity && frozenVerificationGeneration(frozenGeneration(directory, identity));
-      const result = await collectReviews(join(reviews, id), rootsForGeneration(key), now, indexedHandoffs);
+      const result = await collectReviews(
+        join(reviews, id),
+        rootsForGeneration(key),
+        now,
+        indexedHandoffs ? undefined : directory,
+      );
       report.expired += result.expired;
       report.payloadBytes += result.payloadBytes;
       for (const [reason, count] of Object.entries(result.retained)) report.retained[reason] += count;

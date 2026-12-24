@@ -1,5 +1,6 @@
-import { createHash, randomUUID } from "node:crypto";
-import { lstat, open, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { lstat, open, readdir } from "node:fs/promises";
+import { readJson } from "./json-file.mjs";
 import { join } from "node:path";
 import { privateDirectory } from "./private-directory.mjs";
 import { withStorageLock } from "./storage-lock.mjs";
@@ -16,18 +17,14 @@ export function frozenVerificationGeneration({ packageDirectory, identity }) {
   return createHash("sha256").update(packageDirectory).update(`\0${identity}`).digest("hex");
 }
 
-export async function atomicJson(path, value) {
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  await writeFile(temporary, JSON.stringify(value), { flag: "wx", mode: 0o600 });
-  try {
-    await rename(temporary, path);
-  } finally {
-    await rm(temporary, { force: true });
+export async function legacyGenerationDirectory(root, key) {
+  for (const entry of await directories(join(root, "generations"))) {
+    if (!entry.isDirectory() || !GENERATION_ID.test(entry.name)) continue;
+    const directory = generationDirectory(root, entry.name);
+    const generation = await readGeneration(directory, entry.name);
+    if (generation.indexedHandoffs) continue;
+    if (frozenVerificationGeneration(frozenGeneration(directory, generation.identity)) === key) return directory;
   }
-}
-
-export async function readJson(path) {
-  return JSON.parse(await readFile(path, "utf8"));
 }
 
 // Linux flock binds the lock to this open file description. Kernel cleanup

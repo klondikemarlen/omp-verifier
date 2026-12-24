@@ -1,7 +1,7 @@
 import { decodeReview, hash, reviewActivity, REQUEST_ID, requestIdentity, statePath } from "./review-storage.mjs";
 import { lstat, readFile, readdir, unlink } from "node:fs/promises";
 import { legacyDeliveryPinned } from "./delivery-handoff-store.mjs";
-import { atomicJson } from "./generation-store.mjs";
+import { atomicJson } from "./json-file.mjs";
 import { basename, dirname, join } from "node:path";
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
@@ -82,9 +82,10 @@ async function retentionReason(project, state, request, activity, cutoff, legacy
   return null;
 }
 
-async function collectProject(project, report, now, indexedHandoffs) {
+async function collectProject(project, report, now, legacyDirectory, checks) {
   let legacyPinned;
-  const legacyPin = indexedHandoffs ? undefined : (checkout) => (legacyPinned ??= legacyDeliveryPinned(checkout));
+  const legacyPin =
+    legacyDirectory && ((checkout) => (legacyPinned ??= legacyDeliveryPinned(checkout, legacyDirectory)));
   const requests = join(project, "requests");
   const states = join(project, "states");
   const history = join(project, "history");
@@ -130,11 +131,15 @@ async function collectProject(project, report, now, indexedHandoffs) {
     }
     groups.delete(name);
     const activity = reviewActivity(state);
-    const reason = await retentionReason(project, state, current, activity, now - WEEK, legacyPin);
+    const protectedCheck = checks?.has(current.stateKey) || checks?.has(undefined);
+    const reason = protectedCheck
+      ? "handoff"
+      : await retentionReason(project, state, current, activity, now - WEEK, legacyPin);
     if (reason) {
       pinned = true;
       report.retained[reason]++;
-      if (reason === "uncertain" || reason === "assessment" || reason === "checkpoint") continue;
+      if (!activity || activity.assessing || activity.checkpoint || reason === "uncertain" || reason === "checkpoint")
+        continue;
       // Keep the same bounded predecessor window diagnostics can actually follow.
       const { keep } = activity;
       for (const item of group) {
@@ -190,8 +195,15 @@ export function reviewCounts() {
   };
 }
 
-export async function collectReviews(directory, roots, now, indexedHandoffs) {
-  const protectedRoots = new Set(Array.from(roots, hash));
+export async function collectReviews(directory, pins, now, legacyDirectory) {
+  const protectedChecks = new Map();
+  for (const { checkout, checks } of pins) {
+    const namespace = hash(checkout);
+    if (!protectedChecks.has(namespace)) protectedChecks.set(namespace, new Set());
+    const group = protectedChecks.get(namespace);
+    // Older records did not identify individual checks.
+    for (const check of checks ?? [undefined]) group.add(check);
+  }
   const report = reviewCounts();
   let pinned = false;
   for (const namespace of await entries(directory)) {
@@ -199,13 +211,7 @@ export async function collectReviews(directory, roots, now, indexedHandoffs) {
     try {
       if (!HASH.test(namespace)) throw new Error("Unknown checkout");
       await owned(project, true);
-      if (
-        protectedRoots.has(namespace) &&
-        ((await entries(join(project, "requests"))).length || (await entries(join(project, "states"))).length)
-      ) {
-        report.retained.handoff++;
-        pinned = true;
-      } else if (await collectProject(project, report, now, indexedHandoffs)) {
+      if (await collectProject(project, report, now, legacyDirectory, protectedChecks.get(namespace))) {
         pinned = true;
       }
     } catch {

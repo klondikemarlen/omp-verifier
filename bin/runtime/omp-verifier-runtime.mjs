@@ -9,7 +9,6 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
   activeGeneration,
-  atomicJson,
   directories,
   frozenGeneration,
   generationDirectory,
@@ -18,6 +17,7 @@ import {
   readGeneration,
   withRuntimeLock,
 } from "./generation-store.mjs";
+import { atomicJson } from "./json-file.mjs";
 import { collectGenerations } from "./generation-collection.mjs";
 import { rejectExpired } from "./review-retention.mjs";
 
