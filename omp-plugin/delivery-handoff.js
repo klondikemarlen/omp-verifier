@@ -129,6 +129,7 @@ async function validateRepository(record) {
     pinRef(record.id),
   ]);
   const expected = `${pinRef(record.id)} ${record.tipCommit}\n`;
+  if (!references && record.status === "RELEASING" && record.sourceRemovalStarted === true) return false;
   if (references !== expected) throw new Error("delivery source pin is missing or changed");
   const message = (
     await git(record.commonDirectory, ["reflog", "show", "-1", "--format=%gs", pinRef(record.id)])
@@ -142,6 +143,7 @@ async function validateRepository(record) {
   ) {
     throw new Error("delivery source commits or complete path scope changed");
   }
+  return true;
 }
 
 async function checkoutExists(checkoutPath) {
@@ -495,6 +497,20 @@ async function requireReleaseCheck(record, recoveredPath, hasRecoveredCheckout) 
   });
 }
 
+async function finishDisposal(record, save, pinned) {
+  // Only this checkpoint permits a retry after Git deletion. An absent
+  // pin on a prepared handoff is still an ownership failure.
+  if (!record.sourceRemovalStarted) {
+    record.sourceRemovalStarted = true;
+    await save();
+  }
+  if (pinned) await git(record.commonDirectory, ["update-ref", "-d", pinRef(record.id), record.tipCommit]);
+  record.status = record.releaseStatus;
+  delete record.releaseStatus;
+  delete record.sourceRemovalStarted;
+  await save();
+}
+
 export async function releaseDeliveryHandoff({ handoffPath, cancellationReason }) {
   if (cancellationReason !== undefined && (typeof cancellationReason !== "string" || !cancellationReason.trim())) {
     throw new Error("delivery cancellation requires a nonempty explicit reason");
@@ -513,8 +529,13 @@ export async function releaseDeliveryHandoff({ handoffPath, cancellationReason }
     ) {
       throw new Error("delivery release is already in progress with a different disposition");
     }
-    await validateRepository(record);
+    const pinned = await validateRepository(record);
     const hasRecoveredCheckout = await checkoutExists(checkoutPath);
+    if (record.sourceRemovalStarted) {
+      if (hasRecoveredCheckout) throw new Error("unexpected checkout after delivery disposal started");
+      await finishDisposal(record, save, pinned);
+      return result(record, handoffPath);
+    }
     if (status === "RELEASED") {
       await requireReleaseCheck(record, checkoutPath, hasRecoveredCheckout);
       if (hasRecoveredCheckout && record.verification.checkout.path !== checkoutPath) {
@@ -525,18 +546,14 @@ export async function releaseDeliveryHandoff({ handoffPath, cancellationReason }
         includeIgnored: true,
       });
     }
-    // An interrupted disposal stays nonrecoverable; retries still require its intact source pin.
     record.status = "RELEASING";
     record.releaseStatus = status;
     if (cancellationReason !== undefined) record.cancellationReason = cancellationReason;
-    await save();
     if (hasRecoveredCheckout) {
+      await save();
       await git(record.commonDirectory, ["worktree", "remove", checkoutPath]);
     }
-    await git(record.commonDirectory, ["update-ref", "-d", pinRef(record.id), record.tipCommit]);
-    record.status = status;
-    delete record.releaseStatus;
-    await save();
+    await finishDisposal(record, save, pinned);
     return result(record, handoffPath);
   });
 }
