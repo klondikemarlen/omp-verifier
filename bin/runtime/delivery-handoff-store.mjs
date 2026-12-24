@@ -6,10 +6,12 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { privateDirectory } from "./private-directory.mjs";
 import { withStorageLock } from "./storage-lock.mjs";
 import { withRuntimeLock } from "./generation-store.mjs";
-import { legacyGitPinned, rememberLegacyRepository } from "./delivery-git-pins.mjs";
+import { legacyGitRetention, rememberLegacyRepository } from "./delivery-git-pins.mjs";
 import { validateRecordedBlockers } from "./delivery-verification.mjs";
 
-export async function legacyDeliveryPinned(checkout, generationDirectory) {
+export async function legacyDeliveryRetention(checkout, generationDirectory, delivery) {
+  // Handoff checks always pin the full base commit, never a branch or tag.
+  if (delivery.reviewScope !== "final" || delivery.baseRef !== delivery.baseCommit) return null;
   // A detached delivery loses its checkout during disposal. Its sibling
   // handoff record, not a Git process in the removed directory, owns release.
   const directory = dirname(checkout);
@@ -22,9 +24,9 @@ export async function legacyDeliveryPinned(checkout, generationDirectory) {
   ) {
     const path = join(directory, "handoff.json");
     await validateHandoffPath(path, store);
-    return !terminal(await readHandoff(path, validatePin));
+    return terminal(await readHandoff(path, validatePin)) ? null : "handoff";
   }
-  return legacyGitPinned(checkout, generationDirectory);
+  return legacyGitRetention(checkout, generationDirectory);
 }
 
 const DELIVERY_DIRECTORY = resolve(tmpdir(), `omp-verifier-deliveries-${process.getuid?.() ?? "user"}`);

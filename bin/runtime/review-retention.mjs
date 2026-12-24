@@ -1,6 +1,6 @@
 import { decodeReview, hash, reviewActivity, REQUEST_ID, requestIdentity, statePath } from "./review-storage.mjs";
 import { lstat, readFile, readdir, unlink } from "node:fs/promises";
-import { legacyDeliveryPinned } from "./delivery-handoff-store.mjs";
+import { legacyDeliveryRetention } from "./delivery-handoff-store.mjs";
 import { atomicJson } from "./json-file.mjs";
 import { basename, dirname, join } from "node:path";
 
@@ -58,7 +58,7 @@ export async function rejectExpired(root, generation, namespace, id) {
   }
 }
 
-async function retentionReason(project, state, request, activity, cutoff, legacyPin) {
+async function retentionReason(project, state, request, activity, cutoff, legacyDirectory) {
   if (!activity) return "uncertain";
   if (activity.assessing) return "assessment";
   if (activity.checkpoint) return "checkpoint";
@@ -72,20 +72,13 @@ async function retentionReason(project, state, request, activity, cutoff, legacy
   if (payload.generation?.id !== basename(dirname(project)) || hash(payload.scope.repositoryRoot) !== basename(project))
     return "uncertain";
   if (!activity.completed && payload.continuation) return "checkpoint";
-  if (
-    legacyPin &&
-    payload.scope.automatic?.delivery?.reviewScope === "final" &&
-    (await legacyPin(payload.scope.repositoryRoot))
-  ) {
-    return "handoff";
+  if (legacyDirectory && payload.scope.automatic?.delivery) {
+    return legacyDeliveryRetention(payload.scope.repositoryRoot, legacyDirectory, payload.scope.automatic.delivery);
   }
   return null;
 }
 
 async function collectProject(project, report, now, legacyDirectory, checks) {
-  let legacyPinned;
-  const legacyPin =
-    legacyDirectory && ((checkout) => (legacyPinned ??= legacyDeliveryPinned(checkout, legacyDirectory)));
   const requests = join(project, "requests");
   const states = join(project, "states");
   const history = join(project, "history");
@@ -134,7 +127,7 @@ async function collectProject(project, report, now, legacyDirectory, checks) {
     const protectedCheck = checks?.has(current.stateKey) || checks?.has(undefined);
     const reason = protectedCheck
       ? "handoff"
-      : await retentionReason(project, state, current, activity, now - WEEK, legacyPin);
+      : await retentionReason(project, state, current, activity, now - WEEK, legacyDirectory);
     if (reason) {
       pinned = true;
       report.retained[reason]++;

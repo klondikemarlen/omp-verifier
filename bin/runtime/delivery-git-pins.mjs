@@ -37,7 +37,7 @@ async function repositoryDirectory(directory, checkout) {
   try {
     file = await lstat(path);
   } catch (error) {
-    if (error.code === "ENOENT") return checkout;
+    if (error.code === "ENOENT") return;
     throw error;
   }
   if (!file.isFile() || file.uid !== process.getuid() || file.mode & 0o077)
@@ -50,14 +50,18 @@ async function repositoryDirectory(directory, checkout) {
   return repository.path;
 }
 
-export async function legacyGitPinned(checkout, directory) {
+export async function legacyGitRetention(checkout, directory) {
   // Cancellation may outlive the original Git worktree. Another delivery
   // in the same repository can still own a live ref.
+  const repository = await repositoryDirectory(directory, checkout);
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
   const { stdout } = await execute("git", ["for-each-ref", "--count=1", "--format=%(refname)", PIN_PREFIX], {
-    cwd: await repositoryDirectory(directory, checkout),
+    cwd: repository ?? checkout,
     env,
     timeout: 5000,
   });
-  return Boolean(stdout);
+  if (stdout) return "handoff";
+  // A replacement worktree can have the same path and even the same HEAD.
+  // Only a recorded repository identity makes an empty ref list authoritative.
+  return repository ? null : "uncertain";
 }
