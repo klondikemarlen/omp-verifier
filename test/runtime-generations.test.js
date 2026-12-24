@@ -9,7 +9,7 @@ import { setTimeout } from "node:timers/promises";
 import test from "node:test";
 import { promisify } from "node:util";
 
-import { activeGeneration, generationDirectory, withRuntimeLock } from "#root/bin/runtime/omp-verifier-runtime.mjs";
+import { activeGeneration, generationDirectory, withRuntimeLock } from "#root/bin/runtime/generation-store.mjs";
 
 import { acquireFileLease } from "#root/bin/runtime/storage-lock.mjs";
 import verifierPlugin from "#root/omp-plugin/index.js";
@@ -793,7 +793,7 @@ test("when candidate contents change after preparation, activation preserves the
 test("when the activation lock owner is interrupted, the working generation remains usable", async (context) => {
   // Arrange
   const current = await fixture(context);
-  const module = import.meta.resolve("#root/bin/runtime/omp-verifier-runtime.mjs");
+  const module = import.meta.resolve("#root/bin/runtime/generation-store.mjs");
   const script = `import { withRuntimeLock } from ${JSON.stringify(module)};
 await withRuntimeLock(${JSON.stringify(current.paths.root)}, async () => {
   console.log('locked');
@@ -974,6 +974,23 @@ test("when a handoff is being published, collection skips staging but retires un
   assert.deepEqual(busy.removed, [current.initial.id]);
   assert.deepEqual(finished.removed, []);
   await assert.rejects(lstat(staging), { code: "ENOENT" });
+});
+
+test("when delivery staging is unreadable, collection reports it and still retires unrelated runtimes", async (context) => {
+  // Arrange
+  const current = await fixture(context);
+  const candidate = await current.replacement();
+  await activateGeneration(candidate.id, { agentDir: current.agentDir });
+  const invalid = join(current.root, "not-a-directory");
+  await writeFile(invalid, "keep");
+
+  // Act
+  const report = JSON.parse(await current.cli(["generation", "collect"], { TMPDIR: invalid }));
+
+  // Assert
+  assert.match(report.stagingError, /ENOTDIR/);
+  assert.deepEqual(report.removed, [current.initial.id]);
+  assert.equal(await readFile(invalid, "utf8"), "keep");
 });
 
 test("when activation overtakes manual collection, its original runtime survives until exit", async (context) => {
