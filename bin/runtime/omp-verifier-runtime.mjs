@@ -3,148 +3,24 @@ import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { hash, REQUEST_ID, requestIdentity } from "./review-storage.mjs";
 import { lstatSync } from "node:fs";
-import { lstat, open, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
-import { privateDirectory } from "./private-directory.mjs";
+import { realpath, rm } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { collectDeliveryStaging, protectedDeliveryCheckouts } from "./delivery-handoff-store.mjs";
-import { withStorageLock } from "./storage-lock.mjs";
-import { collectReviews, protectedCheckouts, rejectExpired, reviewCounts } from "./review-retention.mjs";
+import {
+  activeGeneration,
+  atomicJson,
+  directories,
+  generationDirectory,
+  GENERATION_ID,
+  isDirectory,
+  readJson,
+  withRuntimeLock,
+} from "./generation-store.mjs";
+import { collectGenerations } from "./generation-collection.mjs";
+import { rejectExpired } from "./review-retention.mjs";
 
-const GENERATION_ID = /^[a-f0-9-]{36}$/;
 const execute = promisify(execFile);
-
-export async function atomicJson(path, value) {
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  await writeFile(temporary, JSON.stringify(value), { flag: "wx", mode: 0o600 });
-  try {
-    await rename(temporary, path);
-  } finally {
-    await rm(temporary, { force: true });
-  }
-}
-
-export async function readJson(path) {
-  return JSON.parse(await readFile(path, "utf8"));
-}
-
-// Linux flock binds the lock to this open file description. Kernel cleanup
-// releases it after a crash; activation never depends on stale-lock deletion.
-export async function withRuntimeLock(root, action) {
-  await privateDirectory(root);
-  return withStorageLock(await open(join(root, "lock"), "a", 0o600), action);
-}
-
-export function generationDirectory(root, id) {
-  if (typeof id !== "string" || !GENERATION_ID.test(id)) {
-    throw new Error("Invalid verifier generation identity");
-  }
-  return join(root, "generations", id);
-}
-
-export async function activeGeneration(root) {
-  const pointer = await readJson(join(root, "active.json"));
-  const directory = generationDirectory(root, pointer.id);
-  const generation = await readJson(join(directory, "generation.json"));
-  if (generation.id !== pointer.id || generation.protocol !== 1) {
-    throw new Error("Incompatible verifier generation");
-  }
-  return generation;
-}
-
-async function directories(path) {
-  try {
-    return await readdir(path, { withFileTypes: true });
-  } catch (error) {
-    if (error.code === "ENOENT") {
-      return [];
-    }
-    throw error;
-  }
-}
-
-// The runtime lock excludes new coordinators. A lease also protects children
-// surviving a launcher crash; a PID or a pending flag alone cannot decide that.
-export async function collectGenerations(root, { automatic = false } = {}) {
-  const active = await activeGeneration(root);
-  const now = Date.now();
-  const reportPath = join(root, "collection.json");
-  const previous = await readJson(reportPath).catch((error) => {
-    if (error.code !== "ENOENT") throw error;
-  });
-  const full = !automatic || previous?.active !== active.id || now - previous.sweptAt >= 3600000;
-  const report = {
-    active: active.id,
-    sweptAt: full ? now : previous.sweptAt,
-    removed: [],
-    ...reviewCounts(),
-  };
-  Object.assign(report.retained, { active: 1, prepared: 0, leased: 0 });
-  if (full && !(await collectDeliveryStaging())) report.retained.locked++;
-  // The profile lock prevents a checking coordinator from retiring its
-  // execution lease between the pin snapshot and generation removal.
-  const rootsForGeneration = await protectedDeliveryCheckouts(root);
-  const generations = join(root, "generations");
-  await privateDirectory(generations);
-  const reviews = join(root, "reviews");
-  await privateDirectory(reviews);
-  const ids = new Set([active.id]);
-  if (full) {
-    for (const directory of [generations, reviews]) {
-      for (const entry of await directories(directory)) {
-        if (entry.isDirectory() && REQUEST_ID.test(entry.name)) ids.add(entry.name);
-      }
-    }
-  }
-  for (const id of ids) {
-    const directory = generationDirectory(root, id);
-    try {
-      const info = await lstat(directory).catch((error) => {
-        if (error.code !== "ENOENT") throw error;
-      });
-      const installed = Boolean(info);
-      if (installed && (!info.isDirectory() || info.uid !== process.getuid() || info.mode & 0o077)) {
-        throw new Error("Unknown generation owner");
-      }
-      let identity;
-      let indexedHandoffs = false;
-      if (installed) {
-        const generation = await readJson(join(directory, "generation.json"));
-        identity = generation.identity;
-        indexedHandoffs = generation.indexedHandoffs === true;
-        if (generation.id !== id || generation.protocol !== 1 || generation.identity?.id !== id) {
-          throw new Error("Unknown generation");
-        }
-        if (!generation.activated) {
-          report.retained.prepared++;
-          continue;
-        }
-        if (!(await isDirectory(join(directory, "leases")))) throw new Error("Unknown generation leases");
-        // Activation may have changed since the collector took its lease.
-        const ownLease = id === active.id ? process.env.OMP_VERIFIER_COLLECTION_LEASE : undefined;
-        const leases = await directories(join(directory, "leases"));
-        if (leases.some((entry) => join(directory, "leases", entry.name) !== ownLease)) {
-          report.retained.leased++;
-          continue;
-        }
-      }
-      const protectedRoots = protectedCheckouts(rootsForGeneration(directory, identity));
-      const result = await collectReviews(join(reviews, id), protectedRoots, now, atomicJson, indexedHandoffs);
-      report.expired += result.expired;
-      report.payloadBytes += result.payloadBytes;
-      for (const [reason, count] of Object.entries(result.retained)) report.retained[reason] += count;
-      if (installed && id !== active.id && !result.pinned) {
-        await rm(directory, { recursive: true });
-        report.removed.push(id);
-      }
-    } catch {
-      report.retained.uncertain++;
-    }
-  }
-  if (full || report.expired) await atomicJson(reportPath, report);
-  return report;
-}
 
 class InvalidReviewRequestPath extends Error {
   constructor(reason = "Invalid review request path or UUID.") {
@@ -203,17 +79,6 @@ async function checkoutNamespace() {
     // Non-git projects use the canonical working directory itself.
   }
   return hash(root);
-}
-
-async function isDirectory(path) {
-  try {
-    return (await lstat(path)).isDirectory();
-  } catch (error) {
-    if (error.code === "ENOENT") {
-      return false;
-    }
-    throw error;
-  }
 }
 
 async function findReviewRequest(root, namespace, requestId) {

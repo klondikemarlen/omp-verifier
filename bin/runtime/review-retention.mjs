@@ -31,10 +31,6 @@ async function record(path) {
   return JSON.parse(await readFile(path, "utf8"));
 }
 
-export function protectedCheckouts(roots) {
-  return new Set(Array.from(roots, hash));
-}
-
 async function notices(project) {
   try {
     return await record(join(project, "expired.json"));
@@ -202,7 +198,8 @@ export function reviewCounts() {
   };
 }
 
-export async function collectReviews(directory, protectedRoots, now, atomicJson, indexedHandoffs) {
+export async function collectReviews(directory, roots, now, atomicJson, indexedHandoffs) {
+  const protectedRoots = new Set(Array.from(roots, hash));
   const report = reviewCounts();
   let pinned = false;
   for (const namespace of await entries(directory)) {
