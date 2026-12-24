@@ -3,24 +3,17 @@ import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { hash, REQUEST_ID, requestIdentity } from "./review-storage.mjs";
 import { lstatSync } from "node:fs";
-import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, open, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { privateDirectory } from "./private-directory.mjs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { withProtectedDeliveryCheckouts } from "./delivery-handoff-store.mjs";
 import { withStorageLock } from "./storage-lock.mjs";
-import { collectReviews, protectedCheckouts, rejectExpired } from "./review-retention.mjs";
+import { collectReviews, protectedCheckouts, rejectExpired, reviewCounts } from "./review-retention.mjs";
 
 const GENERATION_ID = /^[a-f0-9-]{36}$/;
 const execute = promisify(execFile);
-
-export async function privateDirectory(path) {
-  await mkdir(path, { recursive: true, mode: 0o700 });
-  const info = await lstat(path);
-  if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== process.getuid() || info.mode & 0o077) {
-    throw new Error(`Runtime directory must be private and owned by the current user: ${path}`);
-  }
-}
 
 export async function atomicJson(path, value) {
   const temporary = `${path}.${randomUUID()}.tmp`;
@@ -85,21 +78,9 @@ export async function collectGenerations(root, { automatic = false } = {}) {
     active: active.id,
     sweptAt: full ? now : previous.sweptAt,
     removed: [],
-    expired: 0,
-    payloadBytes: 0,
-    retained: {
-      active: 1,
-      prepared: 0,
-      leased: 0,
-      locked: 0,
-      assessment: 0,
-      checkpoint: 0,
-      handoff: 0,
-      pending: 0,
-      recent: 0,
-      uncertain: 0,
-    },
+    ...reviewCounts(),
   };
+  Object.assign(report.retained, { active: 1, prepared: 0, leased: 0 });
   return withProtectedDeliveryCheckouts(
     (roots) => sweepGenerations(root, active, report, full, now, reportPath, protectedCheckouts(roots)),
     () => {
@@ -150,8 +131,11 @@ async function sweepGenerations(root, active, report, full, now, reportPath, pro
           continue;
         }
       }
-      const pinned = await collectReviews(join(reviews, id), protectedRoots, report, now, atomicJson);
-      if (installed && id !== active.id && !pinned) {
+      const result = await collectReviews(join(reviews, id), protectedRoots, now, atomicJson);
+      report.expired += result.expired;
+      report.payloadBytes += result.payloadBytes;
+      for (const [reason, count] of Object.entries(result.retained)) report.retained[reason] += count;
+      if (installed && id !== active.id && !result.pinned) {
         await rm(directory, { recursive: true });
         report.removed.push(id);
       }

@@ -186,7 +186,16 @@ async function collectProject(project, report, now, atomicJson) {
   return pinned;
 }
 
-export async function collectReviews(directory, protectedRoots, report, now, atomicJson) {
+export function reviewCounts() {
+  return {
+    expired: 0,
+    payloadBytes: 0,
+    retained: { locked: 0, assessment: 0, checkpoint: 0, handoff: 0, pending: 0, recent: 0, uncertain: 0 },
+  };
+}
+
+export async function collectReviews(directory, protectedRoots, now, atomicJson) {
+  const report = reviewCounts();
   let pinned = false;
   for (const namespace of await entries(directory)) {
     const project = join(directory, namespace);
@@ -204,5 +213,5 @@ export async function collectReviews(directory, protectedRoots, report, now, ato
       pinned = true;
     }
   }
-  return pinned;
+  return { pinned, ...report };
 }
