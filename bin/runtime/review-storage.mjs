@@ -107,6 +107,10 @@ export function initialReviewState(stored, contents, reviewHistory, oneShotAsses
 
 export function decodeReview(contents, state, checkId, requestId, stateKey) {
   if (hash(contents) !== state.requestHash) throw new Error("semantic request file was tampered with");
+  return decodePacket(contents, checkId, requestId, stateKey);
+}
+
+export function decodePacket(contents, checkId, requestId, stateKey) {
   let stored;
   try {
     stored = JSON.parse(contents.toString("utf8"));

@@ -1,5 +1,6 @@
 import {
   collectReviewInventory,
+  decodePacket,
   decodeReview,
   hash,
   reviewActivity,
@@ -72,17 +73,29 @@ async function retentionReason(project, state, request, activity, cutoff, preInd
   if (activity.last > cutoff) return activity.completed ? "recent" : "pending";
 
   // Read evidence only for expiry candidates. Continuations may not have submitted their first batch yet.
-  const { path } = request;
-  await owned(path, false);
-  const bytes = await readFile(path);
-  const { payload } = decodeReview(bytes, state, request.check, request.id, request.stateKey);
-  if (payload.generation?.id !== basename(dirname(project)) || hash(payload.scope.repositoryRoot) !== basename(project))
+  return packetRetention(project, request, preIndex, state, activity);
+}
+
+// Superseded packets no longer have a current-state digest. Check their own
+// delivery scope before retiring them, independently of the successor's age.
+async function packetRetention(project, item, preIndex, state, activity) {
+  try {
+    await owned(item.path, false);
+    const bytes = await readFile(item.path);
+    const { payload } = state
+      ? decodeReview(bytes, state, item.check, item.id, item.stateKey)
+      : decodePacket(bytes, item.check, item.id, item.stateKey);
+    if (
+      payload.generation?.id !== basename(dirname(project)) ||
+      hash(payload.scope.repositoryRoot) !== basename(project)
+    )
+      return "uncertain";
+    if (activity && !activity.completed && payload.continuation) return "checkpoint";
+    const delivery = preIndex && payload.scope.automatic?.delivery;
+    return delivery ? await legacyDeliveryRetention(payload.scope.repositoryRoot, delivery) : null;
+  } catch {
     return "uncertain";
-  if (!activity.completed && payload.continuation) return "checkpoint";
-  if (preIndex && payload.scope.automatic?.delivery) {
-    return legacyDeliveryRetention(payload.scope.repositoryRoot, payload.scope.automatic.delivery);
   }
-  return null;
 }
 
 async function collectProject(project, report, now, preIndex, checks) {
@@ -125,16 +138,21 @@ async function collectProject(project, report, now, preIndex, checks) {
       if (checks?.has(undefined) || protectedPackets?.has(undefined)) continue;
       if (!activity || activity.assessing || activity.checkpoint || reason === "uncertain" || reason === "checkpoint")
         continue;
-      // Keep the same bounded predecessor window diagnostics can actually follow.
-      const { keep } = activity;
-      for (const item of group) {
-        if (item !== current && !keep.has(item.id) && !protectedPackets?.has(item.id)) expired.push(item);
+    }
+    let retainAnchor = Boolean(reason);
+    for (const item of group) {
+      if (item === current || (reason && activity.keep.has(item.id)) || protectedPackets?.has(item.id)) continue;
+      const protection = preIndex && (await packetRetention(project, item, preIndex));
+      if (protection) {
+        pinned = true;
+        retainAnchor = true;
+        report.retained[protection]++;
+      } else {
+        expired.push(item);
       }
-    } else {
+    }
+    if (!retainAnchor) {
       staleStates.push(path);
-      for (const item of group) {
-        if (item !== current) expired.push(item);
-      }
       expired.push({ ...current, digest: hash(JSON.stringify(state)) });
     }
   }
