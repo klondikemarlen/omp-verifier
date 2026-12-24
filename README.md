@@ -163,7 +163,9 @@ Use `omp-verifier --help` for the command list and `omp-verifier <command> --hel
 
 For an on-demand run, `/verifier run` and `run --reporter text` list checks first, then actionable details, outcome totals, and elapsed time. OMP uses your theme. The terminal CLI colors failures red, blockers yellow and passes green. Set `NO_COLOR=1` or redirect output for plain text. A single pending semantic request still opens its evidence page directly.
 
-When your agent runs `verifier run` through Bash in the OMP terminal, look for the **Verifier · On demand** card at the end of the turn. Press **Ctrl+O** to expand the completed report, including findings and next checks. Press it again to collapse. This does not run checks, send another prompt or change your draft. Automatic findings use the same shortcut.
+When your agent runs `verifier run` through Bash, clean results stay in the command output. Failures, blockers, pending and superseded checks also get an expandable **Verifier · On demand** card. Press **Ctrl+O** for details. Explicit `/verifier run` still shows successful results.
+
+Automatic findings are also available to the agent on the next prompt if the checked files, revision and tier still match. They do not start a turn or authorize repairs.
 
 To start a new single-file Quality review yourself, use `/verifier run --tier quality --model advisor src/example.js`. This uses the configured reviewer for applicable model checks and leaves your saved tier alone. Outside the interactive session, use the CLI output. If the session disconnects or the report is too large for the native card, the original tool output remains the source of results.
 

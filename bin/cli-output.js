@@ -121,7 +121,7 @@ export async function writeFinalResults(
       await retainFindingsForAdvice(reported, reporter);
     }
   }
-  if (agentRun && reported.length) {
+  if (agentRun && (hasFailures || reported.some(isFailureReportResult)) && reported.length) {
     await publishAgentReport(formatAgentRunReport(rows, presentation));
   }
   process.exitCode = hasFailures ? 1 : 0;
