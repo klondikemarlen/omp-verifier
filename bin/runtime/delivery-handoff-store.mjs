@@ -1,5 +1,3 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, readFile, readdir, realpath, rename, rmdir, unlink, writeFile } from "node:fs/promises";
@@ -7,23 +5,9 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { privateDirectory } from "./private-directory.mjs";
 import { withStorageLock } from "./storage-lock.mjs";
-import { legacyGenerationDirectory, withRuntimeLock } from "./generation-store.mjs";
-import { atomicJson } from "./json-file.mjs";
+import { withRuntimeLock } from "./generation-store.mjs";
+import { legacyGitPinned, rememberLegacyRepository } from "./delivery-git-pins.mjs";
 import { validateRecordedBlockers } from "./delivery-verification.mjs";
-
-const execute = promisify(execFile);
-const PIN_PREFIX = "refs/omp-verifier/deliveries/";
-
-export function pinRef(id) {
-  return PIN_PREFIX + id;
-}
-
-// Before the profile index, the only durable link across temporary directories
-// was the Git pin. A failed lookup cannot establish that a delivery was released.
-function legacyRepositoryPath(directory, checkout) {
-  const key = createHash("sha256").update(checkout).digest("hex");
-  return join(directory, `repository-${key}.json`);
-}
 
 export async function legacyDeliveryPinned(checkout, generationDirectory) {
   // A detached delivery loses its checkout during disposal. Its sibling
@@ -40,22 +24,7 @@ export async function legacyDeliveryPinned(checkout, generationDirectory) {
     await validateHandoffPath(path, store);
     return !terminal(await readHandoff(path, validatePin));
   }
-  // Cancellation may outlive the original Git worktree. Keep consulting the
-  // same repository, since another delivery can still own a live ref.
-  const repository = await readPin(legacyRepositoryPath(generationDirectory, checkout));
-  if (repository) {
-    const info = await lstat(repository.path, { bigint: true });
-    if (!info.isDirectory() || String(info.dev) !== repository.device || String(info.ino) !== repository.inode) {
-      throw new Error("Delivery repository location changed");
-    }
-  }
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
-  const { stdout } = await execute("git", ["for-each-ref", "--count=1", "--format=%(refname)", PIN_PREFIX], {
-    cwd: repository?.path ?? checkout,
-    env,
-    timeout: 5000,
-  });
-  return Boolean(stdout);
+  return legacyGitPinned(checkout, generationDirectory);
 }
 
 const DELIVERY_DIRECTORY = resolve(tmpdir(), `omp-verifier-deliveries-${process.getuid?.() ?? "user"}`);
@@ -241,18 +210,9 @@ async function readPin(location) {
 }
 
 async function closePin(root, record, commit) {
-  const { id, verification } = record;
+  const { id } = record;
   await withRuntimeLock(root, async () => {
-    if (!record.runtimeOwner && verification?.checkout.path === record.originalRoot) {
-      const directory = await legacyGenerationDirectory(root, verification.generation);
-      if (directory) {
-        await atomicJson(legacyRepositoryPath(directory, record.originalRoot), {
-          path: record.commonDirectory,
-          device: record.commonDevice,
-          inode: record.commonInode,
-        });
-      }
-    }
+    await rememberLegacyRepository(root, record);
     const location = join(root, "handoffs", id);
     // Disposal has removed the source pin. Publish proof before the final
     // temporary record, even when the index directory is read-only.
