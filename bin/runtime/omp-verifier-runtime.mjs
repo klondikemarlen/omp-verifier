@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { hash, REQUEST_ID, requestIdentity } from "./review-storage.mjs";
+import { hash, REQUEST_ID, requestIdentity, reviewFolders } from "./review-storage.mjs";
 import { lstatSync } from "node:fs";
 import { realpath, rm } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
@@ -95,7 +95,7 @@ async function findReviewRequest(root, namespace, requestId) {
 
     const generationReviews = join(reviews, generation.name);
     const checkoutReviews = join(generationReviews, namespace);
-    const requests = join(checkoutReviews, "requests");
+    const requests = join(checkoutReviews, reviewFolders.requests);
     if (
       !(await isDirectory(generationReviews)) ||
       !(await isDirectory(checkoutReviews)) ||
@@ -168,7 +168,7 @@ export async function dispatchGeneration(root, args) {
         join(root, "reviews", requested),
         resolve(coordinatorArgs[1]),
       ).split("/");
-      if (folder === "requests") {
+      if (folder === reviewFolders.requests) {
         const identity = file && requestIdentity(file);
         if (!identity || extra !== undefined) throw new InvalidReviewRequestPath();
         await rejectExpired(root, requested, checkout, identity.requestId);

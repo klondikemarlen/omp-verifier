@@ -1,11 +1,10 @@
 import {
-  collectReviewEntries,
+  collectReviewInventory,
   decodeReview,
   hash,
   reviewActivity,
   REQUEST_ID,
-  requestIdentity,
-  statePath,
+  reviewFolders,
 } from "./review-storage.mjs";
 import { lstat, readFile, readdir, unlink } from "node:fs/promises";
 import { legacyDeliveryRetention } from "./delivery-handoff-store.mjs";
@@ -73,7 +72,7 @@ async function retentionReason(project, state, request, activity, cutoff, preInd
   if (activity.last > cutoff) return activity.completed ? "recent" : "pending";
 
   // Read evidence only for expiry candidates. Continuations may not have submitted their first batch yet.
-  const path = join(project, "requests", request.name);
+  const { path } = request;
   await owned(path, false);
   const bytes = await readFile(path);
   const { payload } = decodeReview(bytes, state, request.check, request.id, request.stateKey);
@@ -87,40 +86,19 @@ async function retentionReason(project, state, request, activity, cutoff, preInd
 }
 
 async function collectProject(project, report, now, preIndex, checks) {
-  const requests = join(project, "requests");
-  const states = join(project, "states");
-  const history = join(project, "history");
-  const locks = await entries(join(project, "locks"));
+  const locks = await entries(join(project, reviewFolders.locks));
   if (locks.some((name) => !name.endsWith(".lock.lease"))) {
     report.retained.locked++;
     return true;
   }
-  const packets = await collectReviewEntries(requests);
-  const snapshots = await collectReviewEntries(states);
-  const historical = await collectReviewEntries(history);
-  const foreign = packets.foreign + snapshots.foreign + historical.foreign;
+  const { groups, states, foreign } = await collectReviewInventory(project);
   report.retained.uncertain += foreign;
-  const groups = new Map();
-  for (const name of packets.committed) {
-    const identity = requestIdentity(name);
-    const request = {
-      name,
-      check: identity.checkId,
-      stateKey: identity.stateKey,
-      id: identity.requestId,
-      state: basename(statePath(project, identity.stateKey)),
-    };
-    if (!groups.has(request.state)) groups.set(request.state, []);
-    groups.get(request.state).push(request);
-  }
-  const archives = new Set(historical.committed);
   const expired = [];
   const previous = await notices(project);
   const interrupted = new Map(previous.filter((item) => item.state).map((item) => [item.state, item]));
   const staleStates = [];
   let pinned = foreign > 0;
-  for (const name of snapshots.committed) {
-    const path = join(states, name);
+  for (const { name, path } of states) {
     const state = await record(path);
     const group = groups.get(name);
     const current = group?.find((item) => item.id === state.requestId);
@@ -164,9 +142,9 @@ async function collectProject(project, report, now, preIndex, checks) {
     report.retained.uncertain += groups.size;
     pinned = true;
   }
-  for (const name of archives) {
-    await owned(join(requests, name), false);
-    await owned(join(history, name), false);
+  for (const item of expired) {
+    await owned(item.path, false);
+    if (item.archive) await owned(item.archive, false);
   }
 
   const noticePath = join(project, "expired.json");
@@ -179,8 +157,7 @@ async function collectProject(project, report, now, preIndex, checks) {
     for (const { id } of expired) recent.push({ id, at: now });
   }
   for (const item of expired) {
-    for (const directory of archives.has(item.name) ? [history, requests] : [requests]) {
-      const path = join(directory, item.name);
+    for (const path of item.archive ? [item.archive, item.path] : [item.path]) {
       const info = await owned(path, false);
       await unlink(path);
       report.payloadBytes += info.size;

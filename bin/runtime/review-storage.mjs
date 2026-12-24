@@ -5,6 +5,17 @@ import { basename, join } from "node:path";
 export const MAX_PREDECESSORS = 8;
 export const REQUEST_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 
+export const reviewFolders = Object.freeze({
+  requests: "requests",
+  history: "history",
+  states: "states",
+  locks: "locks",
+});
+
+export function reviewArtifact(directory, stateKey, requestId) {
+  return join(directory, requestFileName(stateKey, requestId));
+}
+
 export async function writeReview(path, contents) {
   const temporary = `${path}.${randomUUID()}.tmp`;
   await writeFile(temporary, contents, { mode: 0o600, flag: "wx" });
@@ -18,7 +29,7 @@ export async function writeReview(path, contents) {
 
 // Only the lease-free collector may retire unpublished writes. Foreign
 // artifacts are never deletion candidates, even if they end in .tmp.
-export async function collectReviewEntries(directory) {
+async function collectReviewEntries(directory, isState = false) {
   let info;
   try {
     info = await lstat(directory);
@@ -33,13 +44,13 @@ export async function collectReviewEntries(directory) {
   for (const name of await readdir(directory)) {
     const temporary = name.match(/^(.+\.json)\.([^.]+)\.tmp$/);
     const target = temporary?.[1] ?? name;
-    const valid = basename(directory) === "states" ? /^[a-f0-9]{64}\.json$/.test(target) : requestIdentity(target);
+    const valid = isState ? /^[a-f0-9]{64}\.json$/.test(target) : requestIdentity(target);
     if (!valid || (temporary && !REQUEST_ID.test(temporary[2]))) {
       foreign++;
       continue;
     }
     if (!temporary) {
-      committed.push(name);
+      committed.push({ name, path: join(directory, name), identity: valid });
       continue;
     }
     const path = join(directory, name);
@@ -49,6 +60,29 @@ export async function collectReviewEntries(directory) {
     await unlink(path);
   }
   return { committed, foreign };
+}
+
+export async function collectReviewInventory(project) {
+  const packets = await collectReviewEntries(join(project, reviewFolders.requests));
+  const snapshots = await collectReviewEntries(join(project, reviewFolders.states), true);
+  const history = await collectReviewEntries(join(project, reviewFolders.history));
+  const archives = new Map(history.committed.map(({ name, path }) => [name, path]));
+  const groups = new Map();
+  for (const { name, path, identity } of packets.committed) {
+    const state = basename(statePath(project, identity.stateKey));
+    if (!groups.has(state)) groups.set(state, []);
+    groups.get(state).push({
+      path,
+      state,
+      archive: archives.get(name),
+      check: identity.checkId,
+      stateKey: identity.stateKey,
+      id: identity.requestId,
+    });
+    archives.delete(name);
+  }
+  if (archives.size) throw new Error("Review history without its packet");
+  return { groups, states: snapshots.committed, foreign: packets.foreign + snapshots.foreign + history.foreign };
 }
 
 export function hash(value) {
@@ -112,7 +146,7 @@ export function reviewActivity(state) {
 }
 
 export function statePath(cacheDirectory, stateKey) {
-  return join(cacheDirectory, "states", `${hash(stateKey)}.json`);
+  return join(cacheDirectory, reviewFolders.states, `${hash(stateKey)}.json`);
 }
 
 export function requestFileName(stateKey, requestId) {
