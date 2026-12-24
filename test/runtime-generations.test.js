@@ -881,26 +881,37 @@ test("when expiry stops after removing a packet, the next run reclaims only its 
   await assert.rejects(current.cli(["review", requestId]), /expired.*--fresh/);
 });
 
-test("when a pre-lock publisher holds a lease, collection also preserves other generations", async (context) => {
+test("when another profile stops before pinning Git source, preparation cannot retain unrelated review evidence", async (context) => {
   // Arrange
   const current = await fixture(context);
-  const legacy = generationDirectory(current.paths.root, current.initial.id);
-  const lease = join(legacy, "leases", "publisher.json");
-  await rm(join(legacy, "node_modules", "omp-verifier", "bin", "delivery-handoff-store.mjs"));
-  await writeJson(lease, { pid: process.pid });
-  const candidate = await current.replacement();
-  await activateGeneration(candidate.id, { agentDir: current.agentDir });
-  const next = await current.replacement();
-  await activateGeneration(next.id, { agentDir: current.agentDir });
+  const publisher = await fixture(context);
+  const [review] = await current.prepareReview();
+  const states = join(dirname(dirname(review.reviewRequest.path)), "states");
+  const [name] = await readdir(states);
+  const state = JSON.parse(await readFile(join(states, name), "utf8"));
+  state.diagnostics.lastOperationAt = 1;
+  await writeJson(join(states, name), state);
+  const git = (...args) => execFileSync("git", args, { cwd: current.project });
+  git("add", "src/value.js");
+  git("-c", "user.name=Verifier Test", "-c", "user.email=verifier@example.com", "commit", "-qm", "Delivery");
+  const { stdout } = await execute(
+    process.execPath,
+    [publisher.paths.launcher, "handoff", "prepare", "--base", "HEAD~1"],
+    {
+      cwd: current.project,
+      env: { ...process.env, TMPDIR: current.root },
+    },
+  );
+  const handoff = JSON.parse(stdout);
+  // Recreate the published record left by a pre-lock writer before update-ref.
+  git("update-ref", "-d", `refs/omp-verifier/deliveries/${handoff.id}`, handoff.tipCommit);
 
   // Act
-  const busy = JSON.parse(await current.cli(["generation", "collect"]));
-  await rm(lease);
-  const finished = JSON.parse(await current.cli(["generation", "collect"]));
+  const collected = JSON.parse(await current.cli(["generation", "collect"]));
 
   // Assert
-  assert.deepEqual(busy.removed, []);
-  assert.deepEqual(finished.removed.sort(), [current.initial.id, candidate.id].sort());
+  assert.equal(collected.expired, 1);
+  assert.equal(JSON.parse(await readFile(handoff.handoffPath, "utf8")).status, "PREPARED");
 });
 
 test("when a handoff is being published, collection defers removing an unleased generation", async (context) => {
