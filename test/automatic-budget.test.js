@@ -90,6 +90,7 @@ export default [{ rules: { 'no-undef': 'error' } }];
     setMode,
     expand: (token, overrides) => expand(token, { ...ctx, ...overrides }),
     begin: (overrides) => events.get("before_agent_start")({ reason: "prompt" }, { ...ctx, ...overrides }),
+    context: () => events.get("context")({ messages: [{ role: "user", content: "Continue" }] }, ctx),
     end: (event = {}, overrides) => events.get("agent_end")(event, { ...ctx, ...overrides }),
     invocations: async () =>
       (
@@ -136,10 +137,17 @@ test("when lint finds a violation, shows the source location and rule instead of
   await writeFile(project.file, "export const answer = unknownValue;\n");
   project.end();
   const finding = await until(() => project.reports.find((lines) => lines.includes("× FAIL Project Lint")));
+  await project.begin();
+  const feedback = await project.context();
+  await writeFile(project.file, good);
+  const repaired = await project.context();
 
   // Assert
   assert.match(finding.join("\n"), /Finding: answer\.js:1:\d+ · no-undef[\s\S]*Message: 'unknownValue' is not defined/);
   assert.doesNotMatch(finding.join("\n"), /Inputs \(not findings\)|Command:/);
+  assert.match(feedback.messages[0].content, /verifier:project-lint.*answer\.js:1:.*no-undef/);
+  assert.equal(feedback.messages.at(-1).content, "Continue");
+  assert.equal(repaired, undefined);
 });
 
 test("when lint is slow, admits the next turn, coalesces edits and suppresses the obsolete failure", async (t) => {
