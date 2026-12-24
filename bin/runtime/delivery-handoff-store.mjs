@@ -243,6 +243,19 @@ export async function withHandoff(handoffPath, claimOperationLock, operation) {
       await publishCheck(root, record, previous, commitRecord);
     }
 
+    async function invalidateCheck() {
+      delete record.verification;
+      if (!root) return save();
+      await withRuntimeLock(root, async () => {
+        await save();
+        try {
+          await unlink(join(root, "handoffs", record.id));
+        } catch (error) {
+          if (error.code !== "ENOENT") throw error;
+        }
+      });
+    }
+
     async function save() {
       validateRecord(record, basename(directory));
       if (root && terminal(record)) return closePin(root, record.id, commitRecord);
@@ -252,7 +265,7 @@ export async function withHandoff(handoffPath, claimOperationLock, operation) {
     async function commitRecord() {
       await replaceRecord(directory, handoffPath, record);
     }
-    return await operation({ record, save, recordCheck, checkoutPath: recoveryCheckout(record.id) });
+    return await operation({ record, save, recordCheck, invalidateCheck, checkoutPath: recoveryCheckout(record.id) });
   } finally {
     await release();
   }
