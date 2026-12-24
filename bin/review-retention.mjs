@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { hash, MAX_PREDECESSORS, requestIdentity, statePath } from "./review-storage.mjs";
 import { lstat, readFile, readdir, unlink } from "node:fs/promises";
 import { outsideDeliveryStore } from "./delivery-handoff-store.mjs";
 import { basename, dirname, join } from "node:path";
@@ -7,10 +7,6 @@ const WEEK = 7 * 24 * 60 * 60 * 1000;
 const HASH = /^[a-f0-9]{64}$/;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const MAX_NOTICES = 128;
-
-function hash(value) {
-  return createHash("sha256").update(value).digest("hex");
-}
 
 // Never follow links from a cache or treat an unreadable directory as empty.
 async function owned(path, directory) {
@@ -38,21 +34,6 @@ async function record(path) {
 
 export function protectedCheckouts(roots) {
   return new Set(Array.from(roots, hash));
-}
-
-function requestIdentity(name) {
-  const [encoded, id, suffix, ...rest] = name.split(".");
-  const key = Buffer.from(encoded, "base64url");
-  if (
-    key.toString("base64url") !== encoded ||
-    !UUID.test(id) ||
-    suffix !== "json" ||
-    rest.length ||
-    !/^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*(?:\0[a-f0-9]{64})?$/.test(key.toString())
-  ) {
-    throw new Error("Unknown review identity");
-  }
-  return { name, id, check: key.toString().split("\0")[0], state: `${hash(key)}.json` };
 }
 
 async function notices(project) {
@@ -118,7 +99,14 @@ async function collectProject(project, report, now, atomicJson) {
   }
   const groups = new Map();
   for (const name of await entries(requests)) {
-    const request = requestIdentity(name);
+    const identity = requestIdentity(name);
+    if (!identity || !UUID.test(identity.requestId)) throw new Error("Unknown review identity");
+    const request = {
+      name,
+      check: identity.checkId,
+      id: identity.requestId,
+      state: basename(statePath(project, identity.stateKey)),
+    };
     if (!groups.has(request.state)) groups.set(request.state, []);
     groups.get(request.state).push(request);
   }
@@ -150,7 +138,9 @@ async function collectProject(project, report, now, atomicJson) {
       report.retained[reason]++;
       if (reason === "uncertain" || reason === "assessment" || reason === "checkpoint") continue;
       // Keep the same bounded predecessor window diagnostics can actually follow.
-      const keep = new Set((state.reviewHistory?.predecessors ?? []).slice(0, 8).map((item) => item.requestId));
+      const keep = new Set(
+        (state.reviewHistory?.predecessors ?? []).slice(0, MAX_PREDECESSORS).map((item) => item.requestId),
+      );
       keep.add(state.diagnostics.previousRequestId);
       for (const item of group) {
         if (item !== current && !keep.has(item.id)) expired.push(item);
@@ -163,7 +153,12 @@ async function collectProject(project, report, now, atomicJson) {
       expired.push({ ...current, digest: hash(JSON.stringify(state)) });
     }
   }
-  if (groups.size) throw new Error("Review without an owning state");
+  // An interrupted first publication has no state to establish ownership.
+  // Preserve that group without preventing cleanup of independent checks.
+  if (groups.size) {
+    report.retained.uncertain += groups.size;
+    pinned = true;
+  }
   for (const name of archives) {
     await owned(join(requests, name), false);
     await owned(join(history, name), false);
