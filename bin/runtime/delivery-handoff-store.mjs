@@ -143,18 +143,45 @@ function writeRecord(path, record) {
   return writeFile(path, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600, flag: "wx" });
 }
 
-// A later invocation of this profile may have a different TMPDIR. Publish
-// the location before committing a check, while its generation is leased.
-async function rememberHandoff(root, { id, verification }) {
+function checkPin(verification) {
+  return { generation: verification.generation, checkout: verification.checkout.path };
+}
+
+async function replaceRecord(directory, destination, value) {
+  const temporary = join(directory, `${randomUUID()}.tmp`);
+  await writeRecord(temporary, value);
+  try {
+    await rename(temporary, destination);
+  } catch (error) {
+    await unlink(temporary);
+    throw error;
+  }
+}
+
+// The profile and temporary store can be on different filesystems. Until
+// publication settles, either check may be the last committed one.
+async function publishCheck(root, record, previous, commit) {
   const index = join(root, "handoffs");
   await privateDirectory(index);
-  const temporary = join(index, `${randomUUID()}.tmp`);
-  await writeRecord(temporary, {
-    store: DELIVERY_DIRECTORY,
-    generation: verification.generation,
-    checkout: verification.checkout.path,
-  });
-  await rename(temporary, join(index, id));
+  const location = join(index, record.id);
+  const next = { store: DELIVERY_DIRECTORY, ...checkPin(record.verification) };
+  const prior = previous && checkPin(previous);
+  await replaceRecord(index, location, { ...next, prior });
+  try {
+    await commit();
+  } catch (error) {
+    if (prior) await replaceRecord(index, location, { store: DELIVERY_DIRECTORY, ...prior });
+    else await unlink(location);
+    throw error;
+  }
+  if (prior) {
+    try {
+      await replaceRecord(index, location, next);
+    } catch {
+      // Already committed. The journal still protects both checks if the
+      // temporary store disappears; otherwise the record decides ownership.
+    }
+  }
 }
 
 // The standalone launcher only scans records. The coordinator supplies its
@@ -170,11 +197,12 @@ export async function withHandoff(handoffPath, claimOperationLock, operation) {
   try {
     const record = await readHandoff(handoffPath, validateRecord);
     async function recordCheck(verification) {
+      const previous = record.verification;
       record.verification = verification;
       validateRecord(record, basename(directory));
       const root = process.env.OMP_VERIFIER_RUNTIME_ROOT;
-      if (root) await rememberHandoff(root, record);
-      await commitRecord();
+      if (!root) return commitRecord();
+      await publishCheck(root, record, previous, commitRecord);
     }
 
     async function save() {
@@ -183,9 +211,7 @@ export async function withHandoff(handoffPath, claimOperationLock, operation) {
     }
 
     async function commitRecord() {
-      const temporaryPath = join(directory, `${randomUUID()}.tmp`);
-      await writeRecord(temporaryPath, record);
-      await rename(temporaryPath, handoffPath);
+      await replaceRecord(directory, handoffPath, record);
     }
     return await operation({ record, save, recordCheck, checkoutPath: recoveryCheckout(record.id) });
   } finally {
@@ -271,11 +297,12 @@ export async function protectedDeliveryCheckouts(root) {
     if (!ID_PATTERN.test(id)) continue;
     const location = join(index, id);
     await privateEntry(location, false);
-    const { store, generation, checkout } = JSON.parse(await readFile(location, "utf8"));
+    const { store, generation, checkout, prior } = JSON.parse(await readFile(location, "utf8"));
+    const valid = (key, path) => /^[a-f0-9]{64}$/.test(key) && isAbsolute(path);
     if (
       basename(store) !== basename(DELIVERY_DIRECTORY) ||
-      !/^[a-f0-9]{64}$/.test(generation) ||
-      !isAbsolute(checkout)
+      !valid(generation, checkout) ||
+      (prior !== undefined && !valid(prior.generation, prior.checkout))
     ) {
       throw new Error("Invalid delivery pin");
     }
@@ -288,6 +315,7 @@ export async function protectedDeliveryCheckouts(root) {
       if (error.code !== "ENOENT") throw error;
       // A cleared temporary directory is not proof of release.
       pin(generation, checkout);
+      if (prior) pin(prior.generation, prior.checkout);
       continue;
     }
     if (!["RELEASED", "CANCELLED"].includes(record.status)) {
