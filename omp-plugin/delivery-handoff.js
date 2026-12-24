@@ -396,82 +396,83 @@ export async function checkDeliveryHandoff({ handoffPath, fresh = false, lintBud
     validateProjectLintBudget(lintBudgetMs);
   }
 
-  return withHandoff(handoffPath, claimOperationLock, async ({ record, save, recordCheck, checkoutPath }) => {
-    if (!["PREPARED", "RECOVERED"].includes(record.status)) {
-      throw new Error(`cannot check a ${record.status.toLowerCase()} delivery handoff`);
-    }
-
-    const previous = record.verification;
-    if (previous?.status === "COMPLETE") {
-      delete record.verification;
-      await save();
-    }
-
-    await validateRepository(record);
-    const checkout = await selectDeliveryCheckout(record, checkoutPath, save);
-    await validateAutomaticGitEnvironment(checkout);
-
-    const packageDirectory = resolve(defaultPackageDirectory());
-    const generation = await verificationGeneration(packageDirectory);
-    const continuesDelivery = previous?.status === "PENDING" && isDeepStrictEqual(previous.checkout, checkout);
-    const execute = () =>
-      runAutomaticVerificationForPaths({
-        cwd: checkout.path,
-        reviewScope: "final",
-        baseRef: record.baseCommit,
-        packageDirectory,
-        lintBudgetMs,
-        reuseExisting: !fresh && continuesDelivery && previous.generation === generation,
-        selectionReason: "full-delivery",
-      });
-    const results = await withVerificationRestart(
-      {
-        cwd: checkout.path,
-        command: "handoff check",
-        scope: {
-          base: record.baseCommit,
-          tip: record.tipCommit,
-          handoff: record.id,
-          lintBudgetMs,
-        },
-        packageDirectory,
-        signal: verificationCancellationSignal(),
-        fresh,
-      },
-      execute,
-    );
-    await validateRepository(record);
-    await validateCheckedCheckout(record, checkout);
-    if (generation !== (await verificationGeneration(packageDirectory))) {
-      throw new Error("delivery handoff verifier generation changed during the check");
-    }
-
-    const hasPendingAssessment = results.some((result) => result.status === "PENDING");
-    const priorBlockers = continuesDelivery ? previous.blockers : [];
-    validateCheckResults(priorBlockers, record, checkout);
-    const retainedBlockers = [];
-    for (const prior of await revalidateVerificationResults(priorBlockers)) {
-      if (!prior.stale && (prior.scope?.attribution !== "provider-owned" || prior.freshness)) {
-        retainedBlockers.push(prior);
-      } else if (!results.some((result) => result.id === prior.id && result.freshness)) {
-        throw new Error("delivery handoff needs fresh executable evidence for a previously blocked check");
+  return withHandoff(
+    handoffPath,
+    claimOperationLock,
+    async ({ record, save, recordCheck, invalidateCheck, checkoutPath }) => {
+      if (!["PREPARED", "RECOVERED"].includes(record.status)) {
+        throw new Error(`cannot check a ${record.status.toLowerCase()} delivery handoff`);
       }
-    }
-    const revalidatedResults = await revalidateVerificationResults(results);
-    if (revalidatedResults.some((result) => result.stale)) {
-      throw new Error("delivery handoff source changed during verification; rerun handoff check");
-    }
-    validateCheckResults(revalidatedResults, record, checkout);
-    const report = mergeCheckResults(revalidatedResults, retainedBlockers);
 
-    await recordCheck({
-      status: hasPendingAssessment ? "PENDING" : "COMPLETE",
-      checkout,
-      generation,
-      blockers: report.filter(isDeterministicBlocker),
-    });
-    return report;
-  });
+      const previous = record.verification;
+      if (previous?.status === "COMPLETE") await invalidateCheck();
+
+      await validateRepository(record);
+      const checkout = await selectDeliveryCheckout(record, checkoutPath, save);
+      await validateAutomaticGitEnvironment(checkout);
+
+      const packageDirectory = resolve(defaultPackageDirectory());
+      const generation = await verificationGeneration(packageDirectory);
+      const continuesDelivery = previous?.status === "PENDING" && isDeepStrictEqual(previous.checkout, checkout);
+      const execute = () =>
+        runAutomaticVerificationForPaths({
+          cwd: checkout.path,
+          reviewScope: "final",
+          baseRef: record.baseCommit,
+          packageDirectory,
+          lintBudgetMs,
+          reuseExisting: !fresh && continuesDelivery && previous.generation === generation,
+          selectionReason: "full-delivery",
+        });
+      const results = await withVerificationRestart(
+        {
+          cwd: checkout.path,
+          command: "handoff check",
+          scope: {
+            base: record.baseCommit,
+            tip: record.tipCommit,
+            handoff: record.id,
+            lintBudgetMs,
+          },
+          packageDirectory,
+          signal: verificationCancellationSignal(),
+          fresh,
+        },
+        execute,
+      );
+      await validateRepository(record);
+      await validateCheckedCheckout(record, checkout);
+      if (generation !== (await verificationGeneration(packageDirectory))) {
+        throw new Error("delivery handoff verifier generation changed during the check");
+      }
+
+      const hasPendingAssessment = results.some((result) => result.status === "PENDING");
+      const priorBlockers = continuesDelivery ? previous.blockers : [];
+      validateCheckResults(priorBlockers, record, checkout);
+      const retainedBlockers = [];
+      for (const prior of await revalidateVerificationResults(priorBlockers)) {
+        if (!prior.stale && (prior.scope?.attribution !== "provider-owned" || prior.freshness)) {
+          retainedBlockers.push(prior);
+        } else if (!results.some((result) => result.id === prior.id && result.freshness)) {
+          throw new Error("delivery handoff needs fresh executable evidence for a previously blocked check");
+        }
+      }
+      const revalidatedResults = await revalidateVerificationResults(results);
+      if (revalidatedResults.some((result) => result.stale)) {
+        throw new Error("delivery handoff source changed during verification; rerun handoff check");
+      }
+      validateCheckResults(revalidatedResults, record, checkout);
+      const report = mergeCheckResults(revalidatedResults, retainedBlockers);
+
+      await recordCheck({
+        status: hasPendingAssessment ? "PENDING" : "COMPLETE",
+        checkout,
+        generation,
+        blockers: report.filter(isDeterministicBlocker),
+      });
+      return report;
+    },
+  );
 }
 
 async function requireReleaseCheck(record, recoveredPath, hasRecoveredCheckout) {
