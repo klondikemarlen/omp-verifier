@@ -11,6 +11,7 @@ import {
   activeGeneration,
   atomicJson,
   directories,
+  frozenGeneration,
   generationDirectory,
   GENERATION_ID,
   isDirectory,
@@ -180,11 +181,10 @@ export async function dispatchGeneration(root, args) {
     if (generation.id !== id || generation.protocol !== 1 || !generation.activated) {
       throw new Error("Unavailable verifier generation");
     }
-    const coordinator = join(directory, "node_modules", "omp-verifier", "bin", "omp-verifier.js");
+    const { identity, packageDirectory } = frozenGeneration(directory, generation.identity);
+    const coordinator = join(packageDirectory, "omp-verifier", "bin", "omp-verifier.js");
     const cache = join(root, "reviews", id);
     const launcher = join(dirname(root), "omp-verifier.mjs");
-    const identity = JSON.stringify(generation.identity);
-    const packageDirectory = join(directory, "node_modules");
     const agentDir = dirname(dirname(root));
     const environment = {
       ...process.env,

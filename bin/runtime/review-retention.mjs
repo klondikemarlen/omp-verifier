@@ -1,6 +1,7 @@
 import { decodeReview, hash, reviewActivity, REQUEST_ID, requestIdentity, statePath } from "./review-storage.mjs";
 import { lstat, readFile, readdir, unlink } from "node:fs/promises";
 import { legacyDeliveryPinned } from "./delivery-handoff-store.mjs";
+import { atomicJson } from "./generation-store.mjs";
 import { basename, dirname, join } from "node:path";
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
@@ -81,7 +82,7 @@ async function retentionReason(project, state, request, activity, cutoff, legacy
   return null;
 }
 
-async function collectProject(project, report, now, atomicJson, indexedHandoffs) {
+async function collectProject(project, report, now, indexedHandoffs) {
   let legacyPinned;
   const legacyPin = indexedHandoffs ? undefined : (checkout) => (legacyPinned ??= legacyDeliveryPinned(checkout));
   const requests = join(project, "requests");
@@ -189,7 +190,7 @@ export function reviewCounts() {
   };
 }
 
-export async function collectReviews(directory, roots, now, atomicJson, indexedHandoffs) {
+export async function collectReviews(directory, roots, now, indexedHandoffs) {
   const protectedRoots = new Set(Array.from(roots, hash));
   const report = reviewCounts();
   let pinned = false;
@@ -204,7 +205,7 @@ export async function collectReviews(directory, roots, now, atomicJson, indexedH
       ) {
         report.retained.handoff++;
         pinned = true;
-      } else if (await collectProject(project, report, now, atomicJson, indexedHandoffs)) {
+      } else if (await collectProject(project, report, now, indexedHandoffs)) {
         pinned = true;
       }
     } catch {

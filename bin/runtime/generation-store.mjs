@@ -1,10 +1,20 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { lstat, open, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { privateDirectory } from "./private-directory.mjs";
 import { withStorageLock } from "./storage-lock.mjs";
 
 export const GENERATION_ID = /^[a-f0-9-]{36}$/;
+
+export function frozenGeneration(directory, metadata) {
+  const packageDirectory = join(directory, "node_modules");
+  const identity = JSON.stringify(metadata);
+  return { packageDirectory, identity };
+}
+
+export function frozenVerificationGeneration({ packageDirectory, identity }) {
+  return createHash("sha256").update(packageDirectory).update(`\0${identity}`).digest("hex");
+}
 
 export async function atomicJson(path, value) {
   const temporary = `${path}.${randomUUID()}.tmp`;

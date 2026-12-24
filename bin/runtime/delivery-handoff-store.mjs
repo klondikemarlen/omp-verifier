@@ -334,10 +334,6 @@ export async function collectDeliveryStaging() {
   );
 }
 
-export function frozenVerificationGeneration(packageDirectory, identity) {
-  return createHash("sha256").update(packageDirectory).update(`\0${identity}`).digest("hex");
-}
-
 export async function protectedDeliveryCheckouts(root) {
   const pins = new Map();
   let deferred = 0;
@@ -417,11 +413,10 @@ export async function protectedDeliveryCheckouts(root) {
   }
   return { deferred, inaccessible, rootsForGeneration };
 
-  function rootsForGeneration(directory, identity) {
+  function rootsForGeneration(key) {
     if (!pins.size) return [];
     // Without generation metadata, a matching checkout cannot be ruled out.
-    if (!identity) return [...pins.values()].flatMap((roots) => [...roots]);
-    const key = frozenVerificationGeneration(join(directory, "node_modules"), JSON.stringify(identity));
+    if (!key) return [...pins.values()].flatMap((roots) => [...roots]);
     return pins.get(key) ?? [];
   }
 }
