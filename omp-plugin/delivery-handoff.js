@@ -274,7 +274,7 @@ async function selectDeliveryCheckout(record, recoveredPath, save) {
 }
 
 export async function recoverDeliveryHandoff({ handoffPath }) {
-  return withHandoff(handoffPath, claimOperationLock, async (record, save, checkoutPath) => {
+  return withHandoff(handoffPath, claimOperationLock, async ({ record, save, checkoutPath }) => {
     if (!["PREPARED", "RECOVERED"].includes(record.status)) {
       throw new Error(`cannot recover a ${record.status.toLowerCase()} delivery handoff`);
     }
@@ -394,7 +394,7 @@ export async function checkDeliveryHandoff({ handoffPath, fresh = false, lintBud
     validateProjectLintBudget(lintBudgetMs);
   }
 
-  return withHandoff(handoffPath, claimOperationLock, async (record, save, checkoutPath) => {
+  return withHandoff(handoffPath, claimOperationLock, async ({ record, save, recordCheck, checkoutPath }) => {
     if (!["PREPARED", "RECOVERED"].includes(record.status)) {
       throw new Error(`cannot check a ${record.status.toLowerCase()} delivery handoff`);
     }
@@ -462,13 +462,12 @@ export async function checkDeliveryHandoff({ handoffPath, fresh = false, lintBud
     validateCheckResults(revalidatedResults, record, checkout);
     const report = mergeCheckResults(revalidatedResults, retainedBlockers);
 
-    record.verification = {
+    await recordCheck({
       status: hasPendingAssessment ? "PENDING" : "COMPLETE",
       checkout,
       generation,
       blockers: report.filter(isDeterministicBlocker),
-    };
-    await save();
+    });
     return report;
   });
 }
@@ -501,7 +500,7 @@ export async function releaseDeliveryHandoff({ handoffPath, cancellationReason }
     throw new Error("delivery cancellation requires a nonempty explicit reason");
   }
   const status = cancellationReason === undefined ? "RELEASED" : "CANCELLED";
-  return withHandoff(handoffPath, claimOperationLock, async (record, save, checkoutPath) => {
+  return withHandoff(handoffPath, claimOperationLock, async ({ record, save, checkoutPath }) => {
     if (["RELEASED", "CANCELLED"].includes(record.status)) {
       if (record.status !== status || (status === "CANCELLED" && record.cancellationReason !== cancellationReason)) {
         throw new Error("delivery handoff already has a different final disposition");
