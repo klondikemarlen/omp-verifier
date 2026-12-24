@@ -169,20 +169,25 @@ export async function withHandoff(handoffPath, claimOperationLock, operation) {
   );
   try {
     const record = await readHandoff(handoffPath, validateRecord);
-    let publishedCheck = record.verification;
+    async function recordCheck(verification) {
+      record.verification = verification;
+      validateRecord(record, basename(directory));
+      const root = process.env.OMP_VERIFIER_RUNTIME_ROOT;
+      if (root) await rememberHandoff(root, record);
+      await commitRecord();
+    }
+
     async function save() {
       validateRecord(record, basename(directory));
-      // A check replaces verification. Disposal must not need a writable index
-      // once it starts removing the checkout and source pin.
-      if (record.verification && record.verification !== publishedCheck && process.env.OMP_VERIFIER_RUNTIME_ROOT) {
-        await rememberHandoff(process.env.OMP_VERIFIER_RUNTIME_ROOT, record);
-        publishedCheck = record.verification;
-      }
+      await commitRecord();
+    }
+
+    async function commitRecord() {
       const temporaryPath = join(directory, `${randomUUID()}.tmp`);
       await writeRecord(temporaryPath, record);
       await rename(temporaryPath, handoffPath);
     }
-    return await operation(record, save, recoveryCheckout(record.id));
+    return await operation({ record, save, recordCheck, checkoutPath: recoveryCheckout(record.id) });
   } finally {
     await release();
   }
@@ -250,12 +255,13 @@ export function frozenVerificationGeneration(packageDirectory, identity) {
 
 export async function protectedDeliveryCheckouts(root) {
   const pins = new Map();
+  let deferred = 0;
   function pin(generation, path) {
     if (!pins.has(generation)) pins.set(generation, new Set());
     pins.get(generation).add(path);
   }
   function protect(record) {
-    if (!record.verification || ["RELEASED", "CANCELLED"].includes(record.status)) return;
+    if (!record.verification) return;
     pin(record.verification.generation, record.verification.checkout.path);
   }
 
@@ -274,22 +280,34 @@ export async function protectedDeliveryCheckouts(root) {
       throw new Error("Invalid delivery pin");
     }
     const path = join(store, id, "handoff.json");
+    let record;
     try {
       await validateHandoffPath(path, store);
-      const record = await readHandoff(path, validatePin);
-      if (["RELEASED", "CANCELLED"].includes(record.status)) await unlink(location);
-      else protect(record);
+      record = await readHandoff(path, validatePin);
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
       // A cleared temporary directory is not proof of release.
       pin(generation, checkout);
+      continue;
+    }
+    if (!["RELEASED", "CANCELLED"].includes(record.status)) {
+      protect(record);
+      continue;
+    }
+    // Terminal records own no evidence. Retry housekeeping on the next sweep.
+    try {
+      await unlink(location);
+    } catch (error) {
+      if (error.code !== "ENOENT") deferred++;
     }
   }
-  return (directory, identity) => {
+  return { deferred, rootsForGeneration };
+
+  function rootsForGeneration(directory, identity) {
     if (!pins.size) return [];
     // Without generation metadata, a matching checkout cannot be ruled out.
     if (!identity) return [...pins.values()].flatMap((roots) => [...roots]);
     const key = frozenVerificationGeneration(join(directory, "node_modules"), JSON.stringify(identity));
     return pins.get(key) ?? [];
-  };
+  }
 }

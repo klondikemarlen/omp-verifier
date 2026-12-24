@@ -40,7 +40,8 @@ export async function collectGenerations(root, { automatic = false } = {}) {
   }
   // The profile lock prevents a checking coordinator from retiring its
   // execution lease between the pin snapshot and generation removal.
-  const rootsForGeneration = await protectedDeliveryCheckouts(root);
+  const { rootsForGeneration, deferred } = await protectedDeliveryCheckouts(root);
+  if (deferred) report.retained.terminalIndexEntries = deferred;
   const generations = join(root, "generations");
   await privateDirectory(generations);
   const reviews = join(root, "reviews");
