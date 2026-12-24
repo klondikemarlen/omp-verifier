@@ -50,6 +50,7 @@ async function seedGeneration(runtimeRoot, id) {
   });
   const generation = {
     id,
+    identity: { id },
     protocol: 1,
     activated: true,
   };

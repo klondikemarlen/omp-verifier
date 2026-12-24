@@ -1,7 +1,8 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { atomicJson, readJson, withRuntimeLock } from "#root/bin/omp-verifier-runtime.mjs";
+import { withRuntimeLock } from "#root/bin/runtime/generation-store.mjs";
+import { atomicJson, readJson } from "#root/bin/runtime/json-file.mjs";
 
 export const verifierModes = ["manual", "automatic"];
 export const verifierTiers = ["budget", "balanced", "quality"];

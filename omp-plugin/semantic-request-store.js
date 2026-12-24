@@ -1,9 +1,20 @@
 import { execFile } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { chmod, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readFile, readdir, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import {
+  decodeReview,
+  hash,
+  initialReviewState,
+  repositoryFileStateKey,
+  REQUEST_ID,
+  requestIdentity,
+  reviewArtifact,
+  reviewFolders,
+  statePath,
+  writeReview,
+} from "#root/bin/runtime/review-storage.mjs";
 import { promisify } from "node:util";
 
 import { claimOperationLock, hasActiveRequestLease } from "#root/omp-plugin/file-lease.js";
@@ -23,32 +34,16 @@ const RETAINED_UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]
 const RETAINED_READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 const MAX_RETAINED_RECORD_BYTES = 64 * 1024 * 1024;
 
-function hash(value) {
-  return createHash("sha256").update(value).digest("hex");
-}
-
 function projectCacheDirectory(repositoryRoot) {
   return join(CACHE_DIRECTORY, hash(repositoryRoot));
 }
 
-export function repositoryFileStateKey(checkId, path) {
-  return `${checkId}\0${hash(path)}`;
-}
-
-function statePath(cacheDirectory, stateKey) {
-  return join(cacheDirectory, "states", `${hash(stateKey)}.json`);
-}
-
 function lockPath(cacheDirectory, stateKey) {
-  return join(cacheDirectory, "locks", `${hash(stateKey)}.lock`);
-}
-
-function requestFileName(stateKey, requestId) {
-  return `${Buffer.from(stateKey).toString("base64url")}.${requestId}.json`;
+  return join(cacheDirectory, reviewFolders.locks, `${hash(stateKey)}.lock`);
 }
 
 export function storedRequestPath(cacheDirectory, stateKey, requestId) {
-  return join(cacheDirectory, "requests", requestFileName(stateKey, requestId));
+  return reviewArtifact(join(cacheDirectory, reviewFolders.requests), stateKey, requestId);
 }
 
 export class InvalidSemanticRequestFilename extends Error {
@@ -58,18 +53,9 @@ export class InvalidSemanticRequestFilename extends Error {
 }
 
 function identityFromRequestPath(requestPath) {
-  const match = basename(requestPath).match(/^([A-Za-z0-9_-]+)\.([0-9a-f-]{36})\.json$/);
-  if (!match) {
-    throw new InvalidSemanticRequestFilename();
-  }
-
-  const stateKey = Buffer.from(match[1], "base64url").toString("utf8");
-  const identity = stateKey.match(/^([a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*)(?:\0[a-f0-9]{64})?$/);
-  if (!identity || requestFileName(stateKey, match[2]) !== basename(requestPath)) {
-    throw new InvalidSemanticRequestFilename();
-  }
-
-  return { checkId: identity[1], stateKey, requestId: match[2] };
+  const identity = requestIdentity(requestPath);
+  if (!identity) throw new InvalidSemanticRequestFilename();
+  return identity;
 }
 
 async function ensurePrivateDirectory(directory) {
@@ -77,23 +63,12 @@ async function ensurePrivateDirectory(directory) {
   await chmod(directory, 0o700);
 }
 
-async function atomicWrite(filePath, contents) {
-  const temporaryPath = `${filePath}.${randomUUID()}.tmp`;
-  await writeFile(temporaryPath, contents, { encoding: "utf8", mode: 0o600, flag: "wx" });
-  try {
-    await rename(temporaryPath, filePath);
-  } catch (error) {
-    await rm(temporaryPath, { force: true });
-    throw error;
-  }
-}
-
 export function writeCurrentState(cacheDirectory, stateKey, state) {
-  return atomicWrite(statePath(cacheDirectory, stateKey), JSON.stringify(state));
+  return writeReview(statePath(cacheDirectory, stateKey), JSON.stringify(state));
 }
 
 export async function withCheckLock(cacheDirectory, stateKey, callback, { recordTiming = true } = {}) {
-  const locksDirectory = join(cacheDirectory, "locks");
+  const locksDirectory = join(cacheDirectory, reviewFolders.locks);
   await ensurePrivateDirectory(locksDirectory);
   const filePath = lockPath(cacheDirectory, stateKey);
   const release = await claimOperationLock(
@@ -168,7 +143,7 @@ export async function createRetainedSemanticStore(cwd, runtimeRoot) {
 
     const cacheDirectory = directories.at(-1);
     const [requests, states, history] = await Promise.all(
-      ["requests", "states", "history"].map(async (name) => {
+      [reviewFolders.requests, reviewFolders.states, reviewFolders.history].map(async (name) => {
         const directory = join(cacheDirectory, name);
         return (await isPrivateDirectory(directory)) ? directory : null;
       }),
@@ -182,21 +157,21 @@ export async function createRetainedSemanticStore(cwd, runtimeRoot) {
         return readRetainedRecord(statePath(cacheDirectory, checkId));
       },
       readRequest(checkId, requestId, requestHash) {
-        if (!requests || !RETAINED_UUID.test(requestId)) return null;
+        if (!requests || !REQUEST_ID.test(requestId)) return null;
 
-        return readRetainedRecord(join(requests, requestFileName(checkId, requestId)), requestHash);
+        return readRetainedRecord(reviewArtifact(requests, checkId, requestId), requestHash);
       },
       async hasAssessmentLease(checkId, state) {
         const owner = state.oneShotAssessment;
         const requestId = owner?.leaseRequestId ?? state.requestId;
-        if (!requests || !owner || !RETAINED_UUID.test(requestId)) return false;
+        if (!requests || !owner || !REQUEST_ID.test(requestId)) return false;
 
         return hasActiveRequestLease(storedRequestPath(cacheDirectory, checkId, requestId), owner);
       },
       readArchive(checkId, requestId) {
-        if (!history || !RETAINED_UUID.test(requestId)) return null;
+        if (!history || !REQUEST_ID.test(requestId)) return null;
 
-        return readRetainedRecord(join(history, requestFileName(checkId, requestId)));
+        return readRetainedRecord(reviewArtifact(history, checkId, requestId));
       },
     };
   };
@@ -258,7 +233,7 @@ export async function selectedRequestPath(cwd, checkId, requestId, repositoryFil
   }
 
   const ordinaryPath = storedRequestPath(cacheDirectory, checkId, requestId);
-  if (!RETAINED_UUID.test(requestId)) return ordinaryPath;
+  if (!REQUEST_ID.test(requestId)) return ordinaryPath;
   const ordinaryRequest = await lstat(ordinaryPath).catch((error) => {
     if (error?.code === "ENOENT") return undefined;
     throw error;
@@ -287,7 +262,7 @@ export async function selectedRequestPath(cwd, checkId, requestId, repositoryFil
 export async function loadRequestForOperation({ cwd, requestPath }) {
   const repositoryRoot = await currentRepositoryRoot(cwd);
   const cacheDirectory = projectCacheDirectory(repositoryRoot);
-  const requestsDirectory = join(cacheDirectory, "requests");
+  const requestsDirectory = join(cacheDirectory, reviewFolders.requests);
   const absoluteRequestPath = resolve(cwd, requestPath);
   if (dirname(absoluteRequestPath) !== requestsDirectory) {
     throw new Error("request file is outside this project's private semantic request cache");
@@ -317,8 +292,8 @@ async function pruneDirectory(directory, maximumEntries) {
 export async function requestCacheRoot(repositoryRoot) {
   const cacheDirectory = projectCacheDirectory(repositoryRoot);
   await ensurePrivateDirectory(cacheDirectory);
-  const requestsDirectory = join(cacheDirectory, "requests");
-  const statesDirectory = join(cacheDirectory, "states");
+  const requestsDirectory = join(cacheDirectory, reviewFolders.requests);
+  const statesDirectory = join(cacheDirectory, reviewFolders.states);
   await ensurePrivateDirectory(requestsDirectory);
   await ensurePrivateDirectory(statesDirectory);
   // Generation collection needs every pending state, including quiet projects.
@@ -367,23 +342,7 @@ export async function readStoredRequest(
   } catch (error) {
     throw new Error(`semantic request file is unavailable: ${error.message}`, { cause: error });
   }
-  if (hash(contents) !== currentState.requestHash) throw new Error("semantic request file was tampered with");
-
-  let stored;
-  try {
-    stored = JSON.parse(contents.toString("utf8"));
-  } catch {
-    throw new Error("semantic request file is not valid JSON");
-  }
-  if (stored?.payload?.requestId !== requestId || stored?.payload?.check?.id !== checkId) {
-    throw new Error("semantic request identity does not match its cache entry");
-  }
-  if (stateKey !== checkId) {
-    const paths = stored.payload.scope.changedPaths;
-    if (paths.length !== 1 || stateKey !== repositoryFileStateKey(checkId, paths[0])) {
-      throw new Error("semantic request file does not match its repository file scope");
-    }
-  }
+  const stored = decodeReview(contents, currentState, checkId, requestId, stateKey);
   return { requestPath, currentState, stored };
 }
 
@@ -414,28 +373,17 @@ export async function persistRequest(
   const { requestId } = stored.payload;
   const requestPath = storedRequestPath(cacheDirectory, stateKey, requestId);
   const requestContents = JSON.stringify(stored);
-  await atomicWrite(requestPath, requestContents);
-  const state = {
-    requestId,
-    requestHash: hash(requestContents),
-    consumed: false,
-    ...(reviewHistory ? { reviewHistory } : {}),
-    ...(oneShotAssessment ? { oneShotAssessment, requiresReviewDelivery: true } : {}),
-    diagnostics: {
-      ...stored.diagnostics,
-      coordinatorMs: 0,
-      operations: 0,
-    },
-  };
+  await writeReview(requestPath, requestContents);
+  const state = initialReviewState(stored, requestContents, reviewHistory, oneShotAssessment);
   if (previousResult) {
-    const historyDirectory = join(cacheDirectory, "history");
+    const historyDirectory = join(cacheDirectory, reviewFolders.history);
     await ensurePrivateDirectory(historyDirectory);
     if (!GENERATION) {
       await pruneDirectory(historyDirectory, MAX_CACHED_REQUESTS);
     }
     const previousRequestId = previousResult.evaluation.requestId;
-    const historyPath = join(historyDirectory, requestFileName(stateKey, previousRequestId));
-    await atomicWrite(
+    const historyPath = reviewArtifact(historyDirectory, stateKey, previousRequestId);
+    await writeReview(
       historyPath,
       JSON.stringify({
         result: previousResult,
@@ -449,7 +397,7 @@ export async function persistRequest(
 }
 
 export async function readHistoricalRequest({ cacheDirectory, stateKey, requestId }) {
-  const historyPath = join(cacheDirectory, "history", requestFileName(stateKey, requestId));
+  const historyPath = reviewArtifact(join(cacheDirectory, reviewFolders.history), stateKey, requestId);
   let contents;
   try {
     contents = await readFile(historyPath, "utf8");

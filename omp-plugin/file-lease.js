@@ -1,27 +1,6 @@
-import { spawn } from "node:child_process";
+import { acquireFileLease } from "#root/bin/runtime/storage-lock.mjs";
 import { constants } from "node:fs";
 import { link, lstat, open, readFile, stat, unlink } from "node:fs/promises";
-
-// flock inherits the same open file description as the coordinator. The kernel
-// releases its lock when the owner exits, including an uncatchable SIGKILL.
-export async function acquireFileLease(handle, waitMs = 0) {
-  const lock = spawn("flock", ["--exclusive", "--wait", String(waitMs / 1000), "3"], {
-    stdio: ["ignore", "ignore", "ignore", handle.fd],
-  });
-  const status = await new Promise((accept, reject) => {
-    lock.once("error", reject);
-    lock.once("exit", accept);
-  });
-  if (status === 1) {
-    return false;
-  }
-
-  if (status !== 0) {
-    throw new Error("Could not acquire the verifier file lease; check the installed flock command");
-  }
-
-  return true;
-}
 
 // The saved request is immutable. Lock its inode without leaving another marker to clean up.
 export async function tryClaimRequestLease(requestPath) {
@@ -47,8 +26,14 @@ export async function tryClaimRequestLease(requestPath) {
 
 // Observe without taking even a shared lock: a concurrent assessor must remain free to claim it.
 export async function hasActiveRequestLease(requestPath, owner) {
-  if (process.platform !== "linux" || !Number.isSafeInteger(owner?.ownerPid) || owner.ownerPid < 1
-    || !Number.isSafeInteger(owner.leaseFd) || owner.leaseFd < 0) return false;
+  if (
+    process.platform !== "linux" ||
+    !Number.isSafeInteger(owner?.ownerPid) ||
+    owner.ownerPid < 1 ||
+    !Number.isSafeInteger(owner.leaseFd) ||
+    owner.leaseFd < 0
+  )
+    return false;
 
   const proc = `/proc/${owner.ownerPid}`;
   try {
@@ -73,7 +58,7 @@ export async function claimOperationLock(path, waitMs, busyMessage) {
   const stablePath = `${path}.lease`;
   const handle = await open(stablePath, constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW, 0o600);
   try {
-    if (!await acquireFileLease(handle, waitMs)) {
+    if (!(await acquireFileLease(handle, waitMs))) {
       throw new Error(busyMessage);
     }
 

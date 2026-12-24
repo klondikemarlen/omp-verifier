@@ -110,11 +110,16 @@ export function formatSlashTimings(runs, launcher) {
 
 export function formatSlashGeneration(action, result) {
   if (action === "collect") {
-    if (result.length === 0) {
-      return "No verifier generations were removed.";
-    }
-
-    return [`Verifier generations removed: ${result.length}`, ...result].join("\n");
+    const retained = Object.entries(result.retained)
+      .filter(([, count]) => count)
+      .map(([reason, count]) => `${reason}: ${count}`);
+    return [
+      `Expired reviews: ${result.expired} (${result.payloadBytes} bytes of requests and history)`,
+      `Retained: ${retained.join(", ")}`,
+      ...(result.stagingError ? [`Delivery staging cleanup failed: ${result.stagingError}`] : []),
+      `Verifier generations removed: ${result.removed.length}`,
+      ...result.removed,
+    ].join("\n");
   }
 
   const lines = [];

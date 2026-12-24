@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import test from "node:test";
 import { promisify } from "node:util";
 
-import { activeGeneration, generationDirectory, withRuntimeLock } from "#root/bin/omp-verifier-runtime.mjs";
+import { activeGeneration, generationDirectory, withRuntimeLock } from "#root/bin/runtime/generation-store.mjs";
 
+import { acquireFileLease } from "#root/bin/runtime/storage-lock.mjs";
 import verifierPlugin from "#root/omp-plugin/index.js";
 import {
   activateGeneration,
@@ -174,6 +176,7 @@ async function fixture(context, { verificationDependencies, agentDirectoryName =
   async function cli(args, extraEnvironment = {}) {
     const environment = {
       ...process.env,
+      TMPDIR: root,
       ...extraEnvironment,
     };
     const result = await execute(process.execPath, [paths.launcher, ...args], {
@@ -790,7 +793,7 @@ test("when candidate contents change after preparation, activation preserves the
 test("when the activation lock owner is interrupted, the working generation remains usable", async (context) => {
   // Arrange
   const current = await fixture(context);
-  const module = import.meta.resolve("#root/bin/omp-verifier-runtime.mjs");
+  const module = import.meta.resolve("#root/bin/runtime/generation-store.mjs");
   const script = `import { withRuntimeLock } from ${JSON.stringify(module)};
 await withRuntimeLock(${JSON.stringify(current.paths.root)}, async () => {
   console.log('locked');
@@ -807,6 +810,215 @@ await withRuntimeLock(${JSON.stringify(current.paths.root)}, async () => {
 
   // Assert
   assert.equal(result.summary, "1.0.0");
+});
+
+test("when an idle review loses its last lease, the next run expires it without breaking a newer review", async (context) => {
+  // Arrange
+  const current = await fixture(context);
+  const [old] = await current.prepareReview();
+  const { path, requestId } = old.reviewRequest;
+  const states = join(dirname(dirname(path)), "states");
+  const [name] = await readdir(states);
+  const state = JSON.parse(await readFile(join(states, name), "utf8"));
+  state.diagnostics.lastOperationAt = Date.now() - 8 * 86400000;
+  await writeJson(join(states, name), state);
+  const directory = generationDirectory(current.paths.root, current.initial.id);
+  const lease = join(directory, "leases", "busy.json");
+  await writeJson(lease, { pid: process.pid });
+  const candidate = await current.replacement();
+  await activateGeneration(candidate.id, { agentDir: current.agentDir });
+  const [recent] = await current.prepareReview();
+  const held = JSON.parse(await current.cli(["generation", "collect"]));
+
+  // Act
+  await rm(lease);
+  const collected = JSON.parse(await current.cli(["generation", "collect"]));
+  const repeated = JSON.parse(await current.cli(["generation", "collect"]));
+  const resumed = JSON.parse(await current.cli(["review", recent.reviewRequest.requestId]));
+
+  // Assert
+  assert.equal(held.retained.leased, 1);
+  assert.equal(collected.expired, 1);
+  assert.deepEqual(collected.removed, [current.initial.id]);
+  assert.equal(repeated.expired, 0);
+  assert.deepEqual(repeated.removed, []);
+  assert.equal(resumed[0].reviewRequest.requestId, recent.reviewRequest.requestId);
+  await assert.rejects(lstat(directory), { code: "ENOENT" });
+  await assert.rejects(lstat(path), { code: "ENOENT" });
+  await assert.rejects(current.cli(["diagnostics", requestId]), /expired.*--fresh/);
+  await assert.rejects(current.cli(["review", path]), /expired.*--fresh/);
+  const malformed = join(dirname(path), `invalid.${requestId}.json`);
+  await assert.rejects(current.cli(["review", malformed]), /Invalid review request path/);
+  const malformedId = path.replace(requestId, "-".repeat(36));
+  await assert.rejects(current.cli(["review", malformedId]), /Invalid review request path/);
+});
+
+test("when first publication stops before state exists, collection preserves the packet until a fresh run", async (context) => {
+  // Arrange
+  const current = await fixture(context);
+  const [initial] = await current.prepareReview();
+  const path = initial.reviewRequest.path;
+  const states = join(dirname(dirname(path)), "states");
+  const [name] = await readdir(states);
+  await rm(join(states, name));
+
+  // Act
+  const held = JSON.parse(await current.cli(["generation", "collect"]));
+  const packet = JSON.parse(await readFile(path, "utf8"));
+  const [fresh] = await current.prepareReview();
+  const [resumed] = JSON.parse(await current.cli(["review", fresh.reviewRequest.requestId]));
+
+  // Assert
+  assert.equal(held.retained.uncertain, 1);
+  assert.equal(packet.payload.requestId, initial.reviewRequest.requestId);
+  assert.equal(resumed.status, "PENDING");
+  await assert.rejects(lstat(path), { code: "ENOENT" });
+});
+
+test("when expiry stops after removing a packet, the next run reclaims only its recorded state", async (context) => {
+  // Arrange
+  const current = await fixture(context);
+  const [old] = await current.prepareReview();
+  const { path, requestId } = old.reviewRequest;
+  const project = dirname(dirname(path));
+  const [name] = await readdir(join(project, "states"));
+  const state = join(project, "states", name);
+  const digest = createHash("sha256")
+    .update(await readFile(state))
+    .digest("hex");
+  await writeFile(
+    join(project, "expired.json"),
+    JSON.stringify([{ id: requestId, at: Date.now(), state: name, digest }]),
+    { mode: 0o600 },
+  );
+  await rm(path);
+  const candidate = await current.replacement();
+  await activateGeneration(candidate.id, { agentDir: current.agentDir });
+
+  // Act
+  const [newer] = await current.prepareReview();
+  const diagnostics = JSON.parse(await current.cli(["diagnostics", newer.reviewRequest.requestId]));
+
+  // Assert
+  assert.equal(diagnostics.currentId, newer.reviewRequest.requestId);
+  assert.equal(diagnostics.status, "PENDING");
+  await assert.rejects(lstat(state), { code: "ENOENT" });
+  await assert.rejects(lstat(generationDirectory(current.paths.root, current.initial.id)), { code: "ENOENT" });
+  await assert.rejects(current.cli(["review", requestId]), /expired.*--fresh/);
+});
+
+test("when another profile stops before pinning Git source, preparation cannot retain unrelated review evidence", async (context) => {
+  // Arrange
+  const current = await fixture(context);
+  const publisher = await fixture(context);
+  const [review] = await current.prepareReview();
+  const states = join(dirname(dirname(review.reviewRequest.path)), "states");
+  const [name] = await readdir(states);
+  const state = JSON.parse(await readFile(join(states, name), "utf8"));
+  state.diagnostics.lastOperationAt = 1;
+  await writeJson(join(states, name), state);
+  const git = (...args) => execFileSync("git", args, { cwd: current.project });
+  git("add", "src/value.js");
+  git("-c", "user.name=Verifier Test", "-c", "user.email=verifier@example.com", "commit", "-qm", "Delivery");
+  const { stdout } = await execute(
+    process.execPath,
+    [publisher.paths.launcher, "handoff", "prepare", "--base", "HEAD~1"],
+    {
+      cwd: current.project,
+      env: { ...process.env, TMPDIR: current.root },
+    },
+  );
+  const handoff = JSON.parse(stdout);
+  // Recreate the published record left by a pre-lock writer before update-ref.
+  git("update-ref", "-d", `refs/omp-verifier/deliveries/${handoff.id}`, handoff.tipCommit);
+  const emptySlot = join(dirname(dirname(handoff.handoffPath)), randomUUID());
+  await mkdir(emptySlot, { mode: 0o700 });
+  const truncated = join(dirname(emptySlot), randomUUID());
+  await mkdir(truncated, { mode: 0o700 });
+  await writeFile(join(truncated, "handoff.json"), "{", { mode: 0o600 });
+
+  // Act
+  const collected = JSON.parse(await current.cli(["generation", "collect"]));
+
+  // Assert
+  assert.equal(collected.expired, 1);
+  assert.equal(JSON.parse(await readFile(handoff.handoffPath, "utf8")).status, "PREPARED");
+  assert.deepEqual(await readdir(emptySlot), []);
+  assert.equal(await readFile(join(truncated, "handoff.json"), "utf8"), "{");
+});
+
+test("when a handoff is being published, collection skips staging but retires unrelated generations", async (context) => {
+  // Arrange
+  const current = await fixture(context);
+  const candidate = await current.replacement();
+  await activateGeneration(candidate.id, { agentDir: current.agentDir });
+  const directory = join(current.root, `omp-verifier-deliveries-${process.getuid()}`);
+  await mkdir(directory, { mode: 0o700 });
+  const publisher = await open(directory, "r");
+  context.after(() => publisher.close());
+  if (!(await acquireFileLease(publisher))) throw new Error("Could not start the isolated publisher");
+
+  const staging = join(directory, `.preparing-${randomUUID()}`);
+  await mkdir(staging, { mode: 0o700 });
+  await writeFile(join(staging, "handoff.json"), "{", { mode: 0o600 });
+
+  // Act
+  const busy = JSON.parse(await current.cli(["generation", "collect"]));
+  const interrupted = await readFile(join(staging, "handoff.json"), "utf8");
+  await publisher.close();
+  const finished = JSON.parse(await current.cli(["generation", "collect"]));
+
+  // Assert
+  assert.equal(busy.retained.locked, 1);
+  assert.equal(interrupted, "{");
+  assert.deepEqual(busy.removed, [current.initial.id]);
+  assert.deepEqual(finished.removed, []);
+  await assert.rejects(lstat(staging), { code: "ENOENT" });
+});
+
+test("when delivery staging is unreadable, collection reports it and still retires unrelated runtimes", async (context) => {
+  // Arrange
+  const current = await fixture(context);
+  const candidate = await current.replacement();
+  await activateGeneration(candidate.id, { agentDir: current.agentDir });
+  const invalid = join(current.root, "not-a-directory");
+  await writeFile(invalid, "keep");
+
+  // Act
+  const report = JSON.parse(await current.cli(["generation", "collect"], { TMPDIR: invalid }));
+
+  // Assert
+  assert.match(report.stagingError, /ENOTDIR/);
+  assert.deepEqual(report.removed, [current.initial.id]);
+  assert.equal(await readFile(invalid, "utf8"), "keep");
+});
+
+test("when activation overtakes manual collection, its original runtime survives until exit", async (context) => {
+  // Arrange
+  const current = await fixture(context);
+  const candidate = await current.replacement();
+  const original = generationDirectory(current.paths.root, current.initial.id);
+  const lease = join(original, "leases", "collector.json");
+  await writeJson(lease, { pid: process.pid });
+  await activateGeneration(candidate.id, { agentDir: current.agentDir });
+
+  // Act
+  const coordinator = join(original, "node_modules", "omp-verifier", "bin", "omp-verifier.js");
+  const { stdout } = await execute(process.execPath, [coordinator, "generation", "collect"], {
+    cwd: current.project,
+    env: {
+      ...process.env,
+      TMPDIR: current.root,
+      PI_CODING_AGENT_DIR: current.agentDir,
+      OMP_VERIFIER_COLLECTION_LEASE: lease,
+    },
+  });
+  await rm(lease);
+  const later = JSON.parse(await current.cli(["generation", "collect"]));
+
+  // Assert
+  assert.deepEqual(JSON.parse(stdout).removed, []);
+  assert.deepEqual(later.removed, [current.initial.id]);
 });
 
 test("when finished generations are collected, the active artifact remains available", async (context) => {

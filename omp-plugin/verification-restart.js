@@ -5,7 +5,7 @@ import { lstat, mkdir, open, readdir, realpath, rename, rm, writeFile } from "no
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 
-import { acquireFileLease } from "#root/omp-plugin/file-lease.js";
+import { acquireFileLease } from "#root/bin/runtime/storage-lock.mjs";
 import { verificationRestartIdentity } from "#root/omp-plugin/verification-restart-identity.js";
 
 const restartContext = new AsyncLocalStorage();
@@ -35,7 +35,7 @@ function requirePrivateFile(info, maxBytes) {
 
 async function requirePrivateDirectory(path, excludedMode = 0o077) {
   const info = await lstat(path);
-  if (!info.isDirectory() || !owned(info, excludedMode) || await realpath(path) !== path) {
+  if (!info.isDirectory() || !owned(info, excludedMode) || (await realpath(path)) !== path) {
     throw new Error("Not a private verifier restart directory");
   }
 
@@ -59,7 +59,7 @@ async function requireOutsideCheckout(path) {
   let ancestor = path;
   for (;;) {
     try {
-      if (await realpath(ancestor) !== ancestor) {
+      if ((await realpath(ancestor)) !== ancestor) {
         throw new Error("Restart storage requires a canonical path");
       }
 
@@ -325,7 +325,7 @@ async function removeAttempts(workspace) {
 }
 
 async function beginAttempt(workspace, identity) {
-  const names = (await readdir(workspace)).filter(name => ATTEMPT_DIRECTORY.test(name));
+  const names = (await readdir(workspace)).filter((name) => ATTEMPT_DIRECTORY.test(name));
   const now = Date.now();
   if (names.length === 1) {
     const [name] = names;
@@ -365,7 +365,10 @@ async function clearWorkspace(directory) {
   }
 }
 
-export async function withVerificationRestart({ cwd, command, scope, packageDirectory, signal, fresh = false }, execute) {
+export async function withVerificationRestart(
+  { cwd, command, scope, packageDirectory, signal, fresh = false },
+  execute,
+) {
   let canonicalCwd;
   let workspace;
   try {

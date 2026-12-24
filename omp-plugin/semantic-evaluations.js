@@ -47,12 +47,12 @@ import {
   readCurrentState,
   readRequiredCurrentState,
   readStoredRequest,
-  repositoryFileStateKey,
   requestCacheRoot,
   storedRequestPath,
   withCheckLock,
   writeCurrentState,
 } from "#root/omp-plugin/semantic-request-store.js";
+import { repositoryFileStateKey } from "#root/bin/runtime/review-storage.mjs";
 
 export { InvalidSemanticRequestFilename };
 

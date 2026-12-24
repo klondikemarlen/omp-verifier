@@ -3,7 +3,7 @@ import { lstat } from "node:fs/promises";
 import { connect, createServer } from "node:net";
 import { join } from "node:path";
 
-import { privateDirectory } from "#root/bin/omp-verifier-runtime.mjs";
+import { privateDirectory } from "#root/bin/runtime/private-directory.mjs";
 import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
 
 // OMP stamps each Bash invocation with the owning session and process, including background jobs.

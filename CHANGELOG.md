@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.89.0 - 2026-12-23
+
+- Reclaim obsolete review evidence and unused runtimes automatically. `generation collect` reports expired reviews, reclaimed payload bytes and reasons for keeping work.
+
 ## 1.88.0 - 2026-12-23
 
 - Continue one-shot reviews on OMP's configured fallback models after eligible provider errors. After-edit checks still use only their selected model.

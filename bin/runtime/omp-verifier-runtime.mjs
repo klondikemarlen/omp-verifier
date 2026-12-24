@@ -1,136 +1,33 @@
 #!/usr/bin/env node
 import { execFile, spawn } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import { hash, REQUEST_ID, requestIdentity, reviewFolders } from "./review-storage.mjs";
 import { lstatSync } from "node:fs";
-import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { realpath, rm } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import {
+  activeGeneration,
+  directories,
+  frozenGeneration,
+  generationDirectory,
+  GENERATION_ID,
+  isDirectory,
+  readGeneration,
+  withRuntimeLock,
+} from "./generation-store.mjs";
+import { atomicJson } from "./json-file.mjs";
+import { collectGenerations } from "./generation-collection.mjs";
+import { rejectExpired } from "./review-retention.mjs";
 
-const GENERATION_ID = /^[a-f0-9-]{36}$/;
-const REQUEST_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const execute = promisify(execFile);
-const ownPath = fileURLToPath(import.meta.url);
-
-export async function privateDirectory(path) {
-  await mkdir(path, { recursive: true, mode: 0o700 });
-  const info = await lstat(path);
-  if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== process.getuid() || (info.mode & 0o077)) {
-    throw new Error(`Runtime directory must be private and owned by the current user: ${path}`);
-  }
-}
-
-export async function atomicJson(path, value) {
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  await writeFile(temporary, JSON.stringify(value), { flag: "wx", mode: 0o600 });
-  try {
-    await rename(temporary, path);
-  } finally {
-    await rm(temporary, { force: true });
-  }
-}
-
-export async function readJson(path) {
-  return JSON.parse(await readFile(path, "utf8"));
-}
-
-// Linux flock binds the lock to this open file description. Kernel cleanup
-// releases it after a crash; activation never depends on stale-lock deletion.
-export async function withRuntimeLock(root, action) {
-  await privateDirectory(root);
-  const handle = await open(join(root, "lock"), "a", 0o600);
-  try {
-    const lock = spawn("flock", ["--exclusive", "--wait", "15", "3"], {
-      stdio: ["ignore", "ignore", "ignore", handle.fd],
-    });
-    const status = await new Promise((accept, reject) => {
-      lock.once("error", reject);
-      lock.once("exit", accept);
-    });
-    if (status !== 0) {
-      throw new Error("Generation lock unavailable; install flock or finish the owning operation");
-    }
-    return await action();
-  } finally {
-    await handle.close();
-  }
-}
-
-export function generationDirectory(root, id) {
-  if (typeof id !== "string" || !GENERATION_ID.test(id)) {
-    throw new Error("Invalid verifier generation identity");
-  }
-  return join(root, "generations", id);
-}
-
-export async function activeGeneration(root) {
-  const pointer = await readJson(join(root, "active.json"));
-  const directory = generationDirectory(root, pointer.id);
-  const generation = await readJson(join(directory, "generation.json"));
-  if (generation.id !== pointer.id || generation.protocol !== 1) {
-    throw new Error("Incompatible verifier generation");
-  }
-  return generation;
-}
-
-async function directories(path) {
-  try {
-    return await readdir(path, { withFileTypes: true });
-  } catch (error) {
-    if (error.code === "ENOENT") {
-      return [];
-    }
-    throw error;
-  }
-}
-
-async function pendingReviews(root, id) {
-  for (const project of await directories(join(root, "reviews", id))) {
-    if (!project.isDirectory()) {
-      return true;
-    }
-    const states = join(root, "reviews", id, project.name, "states");
-    for (const entry of await directories(states)) {
-      if (!entry.isFile() || !entry.name.endsWith(".json")) {
-        return true;
-      }
-      const state = await readJson(join(states, entry.name));
-      if (state.consumed !== true) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-// Caller holds the runtime lock: selection + lease creation cannot race disposal.
-export async function collectGenerations(root) {
-  const active = await activeGeneration(root);
-  const removed = [];
-  for (const entry of await directories(join(root, "generations"))) {
-    if (!entry.isDirectory() || !GENERATION_ID.test(entry.name) || entry.name === active.id) {
-      continue;
-    }
-    const directory = generationDirectory(root, entry.name);
-    const generation = await readJson(join(directory, "generation.json"));
-    if (!generation.activated) {
-      continue;
-    }
-    // An abandoned lease can own surviving children. Retain it for explicit
-    // operator recovery rather than guessing from a dead or reused PID.
-    const leases = await directories(join(directory, "leases"));
-    if (leases.length || await pendingReviews(root, entry.name)) {
-      continue;
-    }
-    await rm(directory, { recursive: true });
-    removed.push(entry.name);
-  }
-  return removed;
-}
 
 class InvalidReviewRequestPath extends Error {
   constructor(reason = "Invalid review request path or UUID.") {
-    super(`${reason} Retry the last page footer's exact Next command, or copy the complete request path from the coordinator's response. Do not prepare a new review for this argument error.`);
+    super(
+      `${reason} Retry the last page footer's exact Next command, or copy the complete request path from the coordinator's response. Do not prepare a new review for this argument error.`,
+    );
   }
 }
 
@@ -160,7 +57,9 @@ function generationForRequestPath(root, requestPath) {
     if (!lstatSync(request, { throwIfNoEntry: false })?.isFile()) {
       throw new InvalidReviewRequestPath();
     }
-    throw new Error("Request predates generation isolation or belongs to another runtime; use its original coordinator or prepare a fresh complete review");
+    throw new Error(
+      "Request predates generation isolation or belongs to another runtime; use its original coordinator or prepare a fresh complete review",
+    );
   }
   // Only the generation prefix belongs to the launcher. Its coordinator owns the rest.
   if (!GENERATION_ID.test(parts[0]) || parts.length < 2) {
@@ -180,41 +79,34 @@ async function checkoutNamespace() {
   } catch {
     // Non-git projects use the canonical working directory itself.
   }
-  return createHash("sha256").update(root).digest("hex");
-}
-
-async function isDirectory(path) {
-  try {
-    return (await lstat(path)).isDirectory();
-  } catch (error) {
-    if (error.code === "ENOENT") {
-      return false;
-    }
-    throw error;
-  }
+  return hash(root);
 }
 
 async function findReviewRequest(root, namespace, requestId) {
   const generations = join(root, "generations");
   const reviews = join(root, "reviews");
-  if (!await isDirectory(generations) || !await isDirectory(reviews)) {
+  if (!(await isDirectory(generations)) || !(await isDirectory(reviews))) {
     throw new InvalidReviewRequestPath();
   }
 
-  const fileName = new RegExp(`^[A-Za-z0-9_-]+\\.${requestId}\\.json$`);
   let match;
   for (const generation of await directories(generations)) {
     if (!generation.isDirectory() || !GENERATION_ID.test(generation.name)) continue;
 
     const generationReviews = join(reviews, generation.name);
     const checkoutReviews = join(generationReviews, namespace);
-    const requests = join(checkoutReviews, "requests");
-    if (!await isDirectory(generationReviews) || !await isDirectory(checkoutReviews) || !await isDirectory(requests)) {
+    const requests = join(checkoutReviews, reviewFolders.requests);
+    if (
+      !(await isDirectory(generationReviews)) ||
+      !(await isDirectory(checkoutReviews)) ||
+      !(await isDirectory(requests))
+    ) {
       continue;
     }
 
     for (const entry of await directories(requests)) {
-      if (!entry.isFile() || !fileName.test(entry.name)) continue;
+      if (!entry.isFile() || !entry.name.includes(requestId) || requestIdentity(entry.name)?.requestId !== requestId)
+        continue;
 
       if (match) {
         throw new InvalidReviewRequestPath("Ambiguous review request UUID in this checkout.");
@@ -227,6 +119,11 @@ async function findReviewRequest(root, namespace, requestId) {
   }
 
   if (!match) {
+    for (const generation of await directories(reviews)) {
+      if (generation.isDirectory() && GENERATION_ID.test(generation.name)) {
+        await rejectExpired(root, generation.name, namespace, requestId);
+      }
+    }
     throw new InvalidReviewRequestPath("No exact review request UUID found in this checkout.");
   }
   return match;
@@ -266,18 +163,28 @@ export async function dispatchGeneration(root, args) {
       coordinatorArgs = [args[0], match.path, ...args.slice(2)];
     }
 
+    if (requested) {
+      const [checkout, folder, file, extra] = relative(
+        join(root, "reviews", requested),
+        resolve(coordinatorArgs[1]),
+      ).split("/");
+      if (folder === reviewFolders.requests) {
+        const identity = file && requestIdentity(file);
+        if (!identity || extra !== undefined) throw new InvalidReviewRequestPath();
+        await rejectExpired(root, requested, checkout, identity.requestId);
+      }
+    }
     const active = await activeGeneration(root);
     const id = requested ?? active.id;
     const directory = generationDirectory(root, id);
-    const generation = await readJson(join(directory, "generation.json"));
-    if (generation.id !== id || generation.protocol !== 1 || !generation.activated) {
+    const generation = requested ? await readGeneration(directory, id) : active;
+    if (!generation.activated) {
       throw new Error("Unavailable verifier generation");
     }
-    const coordinator = join(directory, "node_modules", "omp-verifier", "bin", "omp-verifier.js");
+    const { identity, packageDirectory } = frozenGeneration(directory, generation.identity);
+    const coordinator = join(packageDirectory, "omp-verifier", "bin", "omp-verifier.js");
     const cache = join(root, "reviews", id);
     const launcher = join(dirname(root), "omp-verifier.mjs");
-    const identity = JSON.stringify(generation.identity);
-    const packageDirectory = join(directory, "node_modules");
     const agentDir = dirname(dirname(root));
     const environment = {
       ...process.env,
@@ -290,6 +197,8 @@ export async function dispatchGeneration(root, args) {
       PI_CODING_AGENT_DIR: agentDir,
     };
     leasePath = join(directory, "leases", `${randomUUID()}.json`);
+    delete environment.OMP_VERIFIER_COLLECTION_LEASE;
+    if (args[0] === "generation" && args[1] === "collect") environment.OMP_VERIFIER_COLLECTION_LEASE = leasePath;
     await atomicJson(leasePath, {
       pid: process.pid,
     });
@@ -297,11 +206,13 @@ export async function dispatchGeneration(root, args) {
       env: environment,
       stdio: "inherit",
     });
-    completion = new Promise(accept => {
-      child.once("exit", (code, signal) => accept({
-        code,
-        signal,
-      }));
+    completion = new Promise((accept) => {
+      child.once("exit", (code, signal) =>
+        accept({
+          code,
+          signal,
+        }),
+      );
     });
     process.on("SIGINT", forwardCancellation);
     process.on("SIGTERM", forwardCancellation);
@@ -325,6 +236,11 @@ export async function dispatchGeneration(root, args) {
           await rm(leasePath, {
             force: true,
           });
+          if (["run", "automatic", "assess", "evaluate"].includes(args[0]) && !boundReviewer && !cancellationSignal) {
+            await collectGenerations(root, { automatic: true }).catch((error) => {
+              process.stderr.write(`Verifier storage cleanup deferred: ${error.message}\n`);
+            });
+          }
         });
       }
     } finally {
@@ -335,8 +251,8 @@ export async function dispatchGeneration(root, args) {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === ownPath) {
-  const root = join(dirname(ownPath), "runtime");
+export async function launch(launcherUrl) {
+  const root = join(dirname(fileURLToPath(launcherUrl)), "runtime");
   try {
     process.exitCode = await dispatchGeneration(root, process.argv.slice(2));
   } catch (error) {

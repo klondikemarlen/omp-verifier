@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { activeGeneration, generationDirectory, withRuntimeLock } from "#root/bin/omp-verifier-runtime.mjs";
+import { activeGeneration, generationDirectory, withRuntimeLock } from "#root/bin/runtime/generation-store.mjs";
 import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
 
 const guidanceFile = "WATCHDOG.md";
