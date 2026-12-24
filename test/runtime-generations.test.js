@@ -933,6 +933,9 @@ test("when another profile stops before pinning Git source, preparation cannot r
   git("update-ref", "-d", `refs/omp-verifier/deliveries/${handoff.id}`, handoff.tipCommit);
   const emptySlot = join(dirname(dirname(handoff.handoffPath)), randomUUID());
   await mkdir(emptySlot, { mode: 0o700 });
+  const truncated = join(dirname(emptySlot), randomUUID());
+  await mkdir(truncated, { mode: 0o700 });
+  await writeFile(join(truncated, "handoff.json"), "{", { mode: 0o600 });
 
   // Act
   const collected = JSON.parse(await current.cli(["generation", "collect"]));
@@ -941,6 +944,7 @@ test("when another profile stops before pinning Git source, preparation cannot r
   assert.equal(collected.expired, 1);
   assert.equal(JSON.parse(await readFile(handoff.handoffPath, "utf8")).status, "PREPARED");
   assert.deepEqual(await readdir(emptySlot), []);
+  assert.equal(await readFile(join(truncated, "handoff.json"), "utf8"), "{");
 });
 
 test("when a handoff is being published, collection defers removing an unleased generation", async (context) => {
