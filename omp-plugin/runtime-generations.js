@@ -359,6 +359,7 @@ export async function prepareGeneration({ agentDir, packageDirectory, coordinato
     };
     const generation = {
       protocol: 1,
+      indexedHandoffs: true,
       id,
       identity,
       sourcePackage: sourcePackagePath,

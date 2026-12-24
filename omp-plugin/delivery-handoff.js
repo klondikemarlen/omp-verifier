@@ -14,6 +14,7 @@ import { revalidateVerificationResults } from "#root/omp-plugin/verification-fre
 import {
   COMMIT_PATTERN,
   frozenVerificationGeneration,
+  pinRef,
   publishDeliveryHandoff,
   recoveryCheckout,
   withHandoff,
@@ -46,10 +47,6 @@ async function git(directory, args) {
   const text = stdout.toString("utf8");
   if (!Buffer.from(text).equals(stdout)) throw new Error("delivery handoff requires UTF-8 Git paths");
   return text;
-}
-
-function pinRef(id) {
-  return `refs/omp-verifier/deliveries/${id}`;
 }
 
 function identity(record) {
