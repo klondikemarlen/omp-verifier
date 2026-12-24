@@ -18,13 +18,20 @@ export function frozenVerificationGeneration({ packageDirectory, identity }) {
 }
 
 export async function legacyGenerationDirectory(root, key) {
+  let unresolved;
   for (const entry of await directories(join(root, "generations"))) {
     if (!entry.isDirectory() || !GENERATION_ID.test(entry.name)) continue;
     const directory = generationDirectory(root, entry.name);
-    const generation = await readGeneration(directory, entry.name);
-    if (generation.indexedHandoffs) continue;
-    if (frozenVerificationGeneration(frozenGeneration(directory, generation.identity)) === key) return directory;
+    try {
+      const generation = await readGeneration(directory, entry.name);
+      if (generation.indexedHandoffs) continue;
+      if (frozenVerificationGeneration(frozenGeneration(directory, generation.identity)) === key) return directory;
+    } catch (error) {
+      // Only an exact match can rule out an unreadable candidate.
+      unresolved ??= error;
+    }
   }
+  if (unresolved) throw unresolved;
 }
 
 // Linux flock binds the lock to this open file description. Kernel cleanup
