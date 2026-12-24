@@ -4,7 +4,7 @@ import { constants } from "node:fs";
 import { chmod, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { hash, REQUEST_ID, requestFileName, requestIdentity, statePath } from "#root/bin/review-storage.mjs";
+import { hash, REQUEST_ID, requestFileName, requestIdentity, statePath } from "#root/bin/runtime/review-storage.mjs";
 import { promisify } from "node:util";
 
 import { claimOperationLock, hasActiveRequestLease } from "#root/omp-plugin/file-lease.js";

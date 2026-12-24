@@ -1,4 +1,4 @@
-import { MAX_PREDECESSORS } from "#root/bin/review-storage.mjs";
+import { MAX_PREDECESSORS } from "#root/bin/runtime/review-storage.mjs";
 
 export function unmatchedReviewDiagnostics({ requestId, checkId }, state) {
   if (requestId === state.requestId) return null;

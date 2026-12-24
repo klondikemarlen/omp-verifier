@@ -16,9 +16,9 @@ import {
   publishDeliveryHandoff,
   recoveryCheckout,
   withHandoff,
-} from "#root/bin/delivery-handoff-store.mjs";
-import { isDeterministicBlocker, validCheckResult } from "#root/bin/delivery-verification.mjs";
-import { REQUEST_ID } from "#root/bin/review-storage.mjs";
+} from "#root/bin/runtime/delivery-handoff-store.mjs";
+import { isDeterministicBlocker, validCheckResult } from "#root/bin/runtime/delivery-verification.mjs";
+import { REQUEST_ID } from "#root/bin/runtime/review-storage.mjs";
 
 const execFileAsync = promisify(execFile);
 const GIT_SCOPE_ENVIRONMENT = [

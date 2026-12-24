@@ -12,10 +12,10 @@ import {
   atomicJson,
   collectGenerations,
   generationDirectory,
-  privateDirectory,
   readJson,
   withRuntimeLock,
-} from "#root/bin/omp-verifier-runtime.mjs";
+} from "#root/bin/runtime/omp-verifier-runtime.mjs";
+import { privateDirectory } from "#root/bin/runtime/private-directory.mjs";
 import { installLauncher } from "#root/omp-plugin/install-launcher.js";
 import { discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";
 

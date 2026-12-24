@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { activeGeneration } from "#root/bin/omp-verifier-runtime.mjs";
+import { activeGeneration } from "#root/bin/runtime/omp-verifier-runtime.mjs";
 import { removeManagedVerifierSetup } from "#root/omp-plugin/managed-verifier-setup.js";
 import { installRuntime, runtimePaths } from "#root/omp-plugin/runtime-generations.js";
 import { readVerifierMode } from "#root/omp-plugin/verifier-mode.js";

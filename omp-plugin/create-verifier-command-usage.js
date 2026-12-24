@@ -2,8 +2,8 @@ import { constants } from "node:fs";
 import { lstat, open, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-import { privateDirectory } from "#root/bin/omp-verifier-runtime.mjs";
-import { acquireFileLease } from "#root/bin/storage-lock.mjs";
+import { privateDirectory } from "#root/bin/runtime/private-directory.mjs";
+import { acquireFileLease } from "#root/bin/runtime/storage-lock.mjs";
 
 const IMPLICIT_STATUS = "implicit-status";
 const BACKFILLED_COUNT_KEYS = ["tier", "mode", "expand"];

@@ -5,7 +5,7 @@ import { lstat, mkdir, open, readdir, realpath, rename, rm, writeFile } from "no
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 
-import { acquireFileLease } from "#root/bin/storage-lock.mjs";
+import { acquireFileLease } from "#root/bin/runtime/storage-lock.mjs";
 import { verificationRestartIdentity } from "#root/omp-plugin/verification-restart-identity.js";
 
 const restartContext = new AsyncLocalStorage();

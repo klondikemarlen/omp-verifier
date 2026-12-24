@@ -1,16 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { privateDirectory } from "#root/bin/omp-verifier-runtime.mjs";
-
-const modules = [
-  "storage-lock.mjs",
-  "delivery-verification.mjs",
-  "delivery-handoff-store.mjs",
-  "review-storage.mjs",
-  "review-retention.mjs",
-  "omp-verifier-runtime.mjs",
-];
+import { privateDirectory } from "#root/bin/runtime/private-directory.mjs";
 
 async function publish(path, contents) {
   try {
@@ -28,7 +19,9 @@ async function publish(path, contents) {
 }
 
 export async function installLauncher(launcher) {
-  const sources = await Promise.all(modules.map((name) => readFile(new URL(`../bin/${name}`, import.meta.url))));
+  const runtime = new URL("../bin/runtime/", import.meta.url);
+  const modules = (await readdir(runtime)).filter((name) => name.endsWith(".mjs")).sort();
+  const sources = await Promise.all(modules.map((name) => readFile(new URL(name, runtime))));
   const digest = createHash("sha256");
   for (const [index, source] of sources.entries()) {
     digest.update(`${modules[index]}:${source.length}:`).update(source);

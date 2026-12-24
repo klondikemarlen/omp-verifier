@@ -1,4 +1,4 @@
-import { acquireFileLease } from "#root/bin/storage-lock.mjs";
+import { acquireFileLease } from "#root/bin/runtime/storage-lock.mjs";
 import { constants } from "node:fs";
 import { link, lstat, open, readFile, stat, unlink } from "node:fs/promises";
 
