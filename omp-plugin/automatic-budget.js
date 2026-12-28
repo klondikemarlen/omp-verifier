@@ -115,13 +115,21 @@ export function registerAutomaticBudget(pi, agentDir) {
   pi.on("context", async (event, ctx) => {
     const current = turn;
     const prompt = event.messages.at(-1);
-    if (!current?.acceptFeedback || !supportsAutomaticChecks(ctx) || ctx.cwd !== current.cwd || prompt?.role !== "user")
+    if (
+      !current?.acceptFeedback ||
+      !supportsAutomaticChecks(ctx) ||
+      ctx.cwd !== current.cwd ||
+      prompt?.role !== "user"
+    ) {
       return;
+    }
 
     const feedback = pendingFeedback;
     if (!feedback?.rows.size || feedback.job.tier !== current.tier) return;
     if (!(await feedback.isCurrent().catch(() => false))) return;
-    if (turn !== current || current.ended || pendingFeedback !== feedback || !feedback.rows.size) return;
+    if (turn !== current || current.ended || pendingFeedback !== feedback || !feedback.rows.size) {
+      return;
+    }
 
     pendingFeedback = undefined;
     current.acceptFeedback = false;

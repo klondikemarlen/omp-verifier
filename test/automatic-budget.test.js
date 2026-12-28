@@ -158,7 +158,7 @@ test("the next prompt receives a current lint finding before the user message", 
 
   // Assert
   assert.match(feedback.messages[0].content, /verifier:project-lint.*answer\.js:1:.*no-undef/);
-  assert.deepEqual(feedback.messages.at(-1), prompt);
+  assert.deepEqual(feedback.messages.slice(1), [prompt]);
 });
 
 test("a repair between prompt start and provider submission suppresses obsolete lint feedback", async (t) => {
