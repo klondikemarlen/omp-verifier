@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.90.3 - 2026-12-28
+
+- Make on-demand lint reports easier to scan with verdict colors, distinct evidence headings, and highlighted recovery labels.
+
 ## 1.90.2 - 2026-12-28
 
 - Show one expandable on-demand panel per agent turn for Bash verification results that need attention. Full results, including background checks that finish after the turn ends, remain in Bash output.
