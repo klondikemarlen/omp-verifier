@@ -68,9 +68,9 @@ test("when Bash verification returns multiple actionable results, the turn publi
   // Act
   await events.get("tool_call")(firstCall, context);
   const original = await sendReport(agentDir, firstCall.toolCallId, "FAIL earlier finding\nDuration  1 ms", key);
-  const repeat = await sendReport(agentDir, firstCall.toolCallId, "FAIL current finding\nDuration  2 ms", key);
   events.get("tool_execution_end")(firstCall);
   await events.get("tool_call")(secondCall, context);
+  const repeat = await sendReport(agentDir, secondCall.toolCallId, "FAIL current finding\nDuration  2 ms", key);
   await sendReport(agentDir, secondCall.toolCallId, "BLOCKED second commit", otherKey);
   events.get("tool_execution_end")(secondCall);
   events.get("agent_end")({}, context);

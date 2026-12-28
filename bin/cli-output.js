@@ -43,7 +43,9 @@ async function directBashOutput() {
 function panelIdentity(directory, { id, scope }, collection) {
   // Frozen runs may execute in a disposable checkout. Identify the caller's
   // selection, not that temporary directory or the check's current verdict.
-  if (collection) return JSON.stringify([directory, id, "collection", collection.repo, collection.target]);
+  if (collection) {
+    return JSON.stringify([directory, id, "collection", collection.repo, collection.target]);
+  }
   return JSON.stringify([directory, id, scope?.reviewScope, scope?.headCommit, scope?.baseCommit, scope?.changedPaths]);
 }
 
