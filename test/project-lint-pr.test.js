@@ -52,22 +52,22 @@ fi
 exit 2
 `;
 
-async function apiDelivery(t, wrapper, scripts) {
+async function disposableLintProject(t, wrapper, scripts) {
   const root = await projectFixture(t);
   await writeProjectFile(root, "bin/dev", wrapper);
   await chmod(join(root, "bin/dev"), 0o755);
   await writeProjectFile(root, "api/package.json", JSON.stringify({ scripts }));
   await bindLint(join(root, "api"), "javascript", ["../bin/dev", "lint", "api"], { appendPaths: true });
-  await writeProjectFile(root, "api/src/one file.ts", "export const enabled = true;\n");
-  await writeProjectFile(root, "api/test/one.ts", "export const expected = true;\n");
-  await writeProjectFile(root, "api/unrelated.ts", "const broken = ;\n");
-  const delivery = await captureLintDelivery(root, ["api/src/one file.ts", "api/test/one.ts"]);
-  return { root, delivery };
+  return root;
 }
 
 test("when bin/dev starts a disposable service, only selected package files determine the ESLint verdict", async (t) => {
   // Arrange
-  const { root, delivery } = await apiDelivery(t, disposableWrapper, { lint: "eslint --max-warnings 0" });
+  const root = await disposableLintProject(t, disposableWrapper, { lint: "eslint --max-warnings 0" });
+  await writeProjectFile(root, "api/src/one file.ts", "export const enabled = true;\n");
+  await writeProjectFile(root, "api/test/one.ts", "export const expected = true;\n");
+  await writeProjectFile(root, "api/unrelated.ts", "const broken = ;\n");
+  const delivery = await captureLintDelivery(root, ["api/src/one file.ts", "api/test/one.ts"]);
   await installProjectEslint(root);
   await writeProjectFile(
     root,
@@ -101,33 +101,74 @@ exec ../node_modules/.bin/eslint --max-warnings 0 "$@"
   assert.doesNotMatch(broken.evidence, /unrelated/);
 });
 
-for (const [reason, wrapper, scripts] of [
-  ["ignored paths", disposableWrapper.replace('"$@"', "."), { lint: "eslint" }],
-  ["fixed target", disposableWrapper, { lint: "eslint ." }],
-  ["fixing script", disposableWrapper, { lint: "eslint --fix" }],
-  ["lifecycle hook", disposableWrapper, { lint: "eslint", prelint: "eslint ." }],
-]) {
-  test(`when bin/dev cannot prove scope due to ${reason}, lint explains refusal without starting Docker`, async (t) => {
-    // Arrange
-    const { root, delivery } = await apiDelivery(t, wrapper, scripts);
-    await makeTool(root, "docker", { marker: "unexpected" });
+test("when bin/dev ignores selected paths, project lint explains refusal without starting Docker", async (t) => {
+  // Arrange
+  const wrapper = disposableWrapper.replace('"$@"', ".");
+  const root = await disposableLintProject(t, wrapper, { lint: "eslint" });
+  await makeTool(root, "docker", { marker: "unexpected" });
+  await writeProjectFile(root, "api/src/one file.ts", "export const enabled = true;\n");
+  await writeProjectFile(root, "api/test/one.ts", "export const expected = true;\n");
+  const delivery = await captureLintDelivery(root, ["api/src/one file.ts", "api/test/one.ts"]);
 
-    // Act
-    const result = runPrLint(root, delivery);
+  // Act
+  const result = runPrLint(root, delivery);
 
-    // Assert
-    assert.equal(result.status, "BLOCKED");
-    assert.equal(result.evidence.match(/Cannot constrain opaque/g)?.length, 1);
-    assert.match(
-      result.evidence,
-      /from api \(not a Verifier PASS\): \.\.\/bin\/dev lint api 'src\/one file.ts' test\/one.ts/,
-    );
-    assert.match(result.lintVerdicts, /no command ran/);
-    assert.match(result.lintVerdicts, /disposable Compose forwarder/);
-    assert.doesNotMatch(result.lintVerdicts, /retry/);
-    await assert.rejects(access(join(root, "invocations.log")), { code: "ENOENT" });
-  });
+  // Assert
+  assert.equal(result.status, "BLOCKED");
+  assert.equal(result.evidence.match(/Cannot constrain opaque/g)?.length, 1);
+  assert.match(
+    result.evidence,
+    /from api \(not a Verifier PASS\): \.\.\/bin\/dev lint api 'src\/one file.ts' test\/one.ts/,
+  );
+  assert.match(result.lintVerdicts, /no command ran/);
+  assert.match(result.lintVerdicts, /disposable Compose forwarder/);
+  assert.doesNotMatch(result.lintVerdicts, /retry/);
+  await assert.rejects(access(join(root, "invocations.log")), { code: "ENOENT" });
+});
+
+async function disposableScriptDelivery(t, scripts) {
+  const root = await disposableLintProject(t, disposableWrapper, scripts);
+  await makeTool(root, "docker", { marker: "unexpected" });
+  const path = "api/changed.ts";
+  await writeProjectFile(root, path, "export const enabled = true;\n");
+  return { root, delivery: await captureLintDelivery(root, [path]) };
 }
+
+test("when the disposable lint script names a fixed target, project lint refuses to start Docker", async (t) => {
+  // Arrange
+  const { root, delivery } = await disposableScriptDelivery(t, { lint: "eslint ." });
+
+  // Act
+  const result = runPrLint(root, delivery);
+
+  // Assert
+  assert.equal(result.status, "BLOCKED");
+  await assert.rejects(access(join(root, "invocations.log")), { code: "ENOENT" });
+});
+
+test("when the disposable lint script enables fixing, project lint refuses to start Docker", async (t) => {
+  // Arrange
+  const { root, delivery } = await disposableScriptDelivery(t, { lint: "eslint --fix" });
+
+  // Act
+  const result = runPrLint(root, delivery);
+
+  // Assert
+  assert.equal(result.status, "BLOCKED");
+  await assert.rejects(access(join(root, "invocations.log")), { code: "ENOENT" });
+});
+
+test("when the disposable lint script has a lifecycle hook, project lint refuses to start Docker", async (t) => {
+  // Arrange
+  const { root, delivery } = await disposableScriptDelivery(t, { lint: "eslint", prelint: "eslint ." });
+
+  // Act
+  const result = runPrLint(root, delivery);
+
+  // Assert
+  assert.equal(result.status, "BLOCKED");
+  await assert.rejects(access(join(root, "invocations.log")), { code: "ENOENT" });
+});
 
 test("when Compose owns two packages, PR lint passes only their selected files alongside root ESLint", async (t) => {
   // Arrange

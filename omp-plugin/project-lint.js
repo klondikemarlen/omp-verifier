@@ -163,17 +163,15 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
     }
   }
 
-  const headers = outcomes.map((result) =>
-    [
-      result.scopeRemedy
-        ? `${lintGroupLabel(result, repositoryRoot)}: ${result.status}`
-        : `${lintGroupLabel(result, repositoryRoot)}: ${result.status} — ${result.summary}`,
-      result.executionReason,
-      result.outputTruncated ? LINT_OUTPUT_TRUNCATED : undefined,
-    ]
-      .filter(Boolean)
-      .join("\n"),
-  );
+  const headers = outcomes.map((result) => {
+    const label = lintGroupLabel(result, repositoryRoot);
+    let header = `${label}: ${result.status}`;
+    if (!result.scopeRemedy) {
+      header += ` — ${result.summary}`;
+    }
+    const rows = [header, result.executionReason, result.outputTruncated ? LINT_OUTPUT_TRUNCATED : undefined];
+    return rows.filter(Boolean).join("\n");
+  });
   const headerLength = headers.join("\n").length;
   if (headerLength > MAX_EVIDENCE) {
     const evidence = `${outcomes.length} project/language outcomes cannot be represented within ${MAX_EVIDENCE} characters; no combined lint approval was issued.`;

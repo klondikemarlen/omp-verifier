@@ -370,10 +370,15 @@ async function lintPlan(group, repositoryRoot, env) {
         };
       }
       disposable = tool === "eslint" && (await isDisposableEslintWrapper(command, binding.directory, repositoryRoot));
-      try {
-        scopedArguments = disposable ? [...command.slice(1), "--"] : scopedBindingArguments(tool, command);
-      } catch (error) {
-        return unsupportedBinding(group, binding, repositoryRoot, sourceArguments, error.message);
+      if (disposable) {
+        scopedArguments = command.slice(1);
+        scopedArguments.push("--");
+      } else {
+        try {
+          scopedArguments = scopedBindingArguments(tool, command);
+        } catch (error) {
+          return unsupportedBinding(group, binding, repositoryRoot, sourceArguments, error.message);
+        }
       }
     }
     const program = await executable(command[0], binding.directory, repositoryRoot, env);
