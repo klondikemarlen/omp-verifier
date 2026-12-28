@@ -144,7 +144,7 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
   let summary = `Lint execution for ${applicable.length} applicable project/language group(s)`;
   let nextCheck =
     "Resolve each reported violation or unavailable project/tooling prerequisite, then rerun verifier:project-lint.";
-  if (applicable.some((result) => result.scopeRemedy)) {
+  if (applicable.some((result) => result.blockedReason === "unsupported-binding")) {
     nextCheck =
       "Correct unsupported bindings before rerunning scoped lint. Manual results do not grant a Verifier PASS.";
   }
@@ -166,7 +166,7 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
   const headers = outcomes.map((result) => {
     const label = lintGroupLabel(result, repositoryRoot);
     let header = `${label}: ${result.status}`;
-    if (!result.scopeRemedy) {
+    if (result.blockedReason !== "unsupported-binding") {
       header += ` — ${result.summary}`;
     }
     const rows = [header, result.executionReason, result.outputTruncated ? LINT_OUTPUT_TRUNCATED : undefined];

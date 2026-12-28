@@ -20,7 +20,7 @@ async function captureLintDelivery(root, paths) {
   return captureDeliveryScope({ repositoryRoot: root, baseRef: "HEAD", candidatePaths: paths });
 }
 
-function runPrLint(root, delivery, { changedPaths = delivery.changedPaths, budgetMs, env = {} } = {}) {
+function executePrLint(root, delivery, { changedPaths = delivery.changedPaths, budgetMs, env = {} } = {}) {
   const args = [fileURLToPath(projectLintAdapter)];
   if (budgetMs !== undefined) args.push(String(budgetMs));
   const execution = spawnSync(process.execPath, args, {
@@ -39,8 +39,12 @@ function runPrLint(root, delivery, { changedPaths = delivery.changedPaths, budge
     },
   });
   assert.ifError(execution.error);
-  const result = JSON.parse(execution.stdout);
-  assert.equal(execution.status, ["BLOCKED", "FAIL"].includes(result.status) ? 1 : 0);
+  return { result: JSON.parse(execution.stdout), exitCode: execution.status };
+}
+
+function runPrLint(root, delivery, options) {
+  const { result, exitCode } = executePrLint(root, delivery, options);
+  assert.equal(exitCode, ["BLOCKED", "FAIL"].includes(result.status) ? 1 : 0);
   return result;
 }
 
@@ -86,17 +90,20 @@ exec ../node_modules/.bin/eslint --max-warnings 0 "$@"
   await chmod(join(root, "tools/docker"), 0o755);
 
   // Act
-  const clean = runPrLint(root, delivery);
+  const { result: clean, exitCode: cleanExit } = executePrLint(root, delivery);
   await writeProjectFile(root, "api/test/one.ts", "missing();\n");
-  const broken = runPrLint(root, await captureLintDelivery(root, delivery.changedPaths));
+  const brokenDelivery = await captureLintDelivery(root, delivery.changedPaths);
+  const { result: broken, exitCode: brokenExit } = executePrLint(root, brokenDelivery);
 
   // Assert
   assert.equal(clean.status, "PASS", clean.evidence);
+  assert.equal(cleanExit, 0);
   assert.equal(
     await readFile(join(root, "api/called"), "utf8"),
     "compose\nrun\n--rm\n--no-deps\n-T\napi\nnpm\nrun\nlint\n--\n--no-fix\n--\nsrc/one file.ts\ntest/one.ts\n",
   );
   assert.equal(broken.status, "FAIL", broken.evidence);
+  assert.equal(brokenExit, 1);
   assert.match(broken.evidence, /no-undef/);
   assert.doesNotMatch(broken.evidence, /unrelated/);
 });
@@ -111,10 +118,11 @@ test("when bin/dev ignores selected paths, project lint explains refusal without
   const delivery = await captureLintDelivery(root, ["api/src/one file.ts", "api/test/one.ts"]);
 
   // Act
-  const result = runPrLint(root, delivery);
+  const { result, exitCode } = executePrLint(root, delivery);
 
   // Assert
   assert.equal(result.status, "BLOCKED");
+  assert.equal(exitCode, 1);
   assert.equal(result.evidence.match(/Cannot constrain opaque/g)?.length, 1);
   assert.match(
     result.evidence,
@@ -139,10 +147,11 @@ test("when the disposable lint script names a fixed target, project lint refuses
   const { root, delivery } = await disposableScriptDelivery(t, { lint: "eslint ." });
 
   // Act
-  const result = runPrLint(root, delivery);
+  const { result, exitCode } = executePrLint(root, delivery);
 
   // Assert
   assert.equal(result.status, "BLOCKED");
+  assert.equal(exitCode, 1);
   await assert.rejects(access(join(root, "invocations.log")), { code: "ENOENT" });
 });
 
@@ -151,10 +160,11 @@ test("when the disposable lint script enables fixing, project lint refuses to st
   const { root, delivery } = await disposableScriptDelivery(t, { lint: "eslint --fix" });
 
   // Act
-  const result = runPrLint(root, delivery);
+  const { result, exitCode } = executePrLint(root, delivery);
 
   // Assert
   assert.equal(result.status, "BLOCKED");
+  assert.equal(exitCode, 1);
   await assert.rejects(access(join(root, "invocations.log")), { code: "ENOENT" });
 });
 
@@ -163,10 +173,11 @@ test("when the disposable lint script has a lifecycle hook, project lint refuses
   const { root, delivery } = await disposableScriptDelivery(t, { lint: "eslint", prelint: "eslint ." });
 
   // Act
-  const result = runPrLint(root, delivery);
+  const { result, exitCode } = executePrLint(root, delivery);
 
   // Assert
   assert.equal(result.status, "BLOCKED");
+  assert.equal(exitCode, 1);
   await assert.rejects(access(join(root, "invocations.log")), { code: "ENOENT" });
 });
 

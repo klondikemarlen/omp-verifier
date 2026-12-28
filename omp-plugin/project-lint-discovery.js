@@ -234,6 +234,7 @@ function unsupportedBinding(group, { directory, binding }, repositoryRoot, sourc
     evidence,
   );
   const alternative = tool === "eslint" ? " or use the documented disposable Compose forwarder" : "";
+  result.blockedReason = "unsupported-binding";
   result.scopeRemedy = `Bind direct ${tool} with appendPaths: true and no fixed targets${alternative}.`;
   return { result };
 }

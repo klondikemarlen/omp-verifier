@@ -28,7 +28,7 @@ export function lintVerdictRows(outcome, label, { canIncreaseBudget }) {
     } else {
       rows.push("No source violation established for this package.");
     }
-    if (outcome.scopeRemedy) {
+    if (outcome.blockedReason === "unsupported-binding") {
       rows.push(`Next: ${outcome.scopeRemedy}`);
     } else if (outcome.execution === "interrupted" || outcome.execution === "not-started") {
       if (canIncreaseBudget) {
