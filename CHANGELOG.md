@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.90.5 - 2026-12-28
+
+- For direct agent Bash runs, show actionable text in the Verifier panel instead of printing it twice. Bash keeps the full report unless the panel confirms receipt. Redirected output, JSON and review requests keep their full results.
+
 ## 1.90.4 - 2026-12-28
 
 - Show identical commit verification failures and blockers once in the turn's panel, with a repeat count.

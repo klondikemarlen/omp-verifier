@@ -41,8 +41,14 @@ function formatVerificationResult(result, { compact = false, transcript = false,
     lines.push(text);
   }
 
-  addLine(`${result.status} ${label}`, result.status, checkStatuses.get(result.status)?.color);
-  lines.push(`  ${indented(result.summary)}`);
+  const briefLint =
+    transcript && result.lintVerdicts && result.status === "BLOCKED" && result.lintBudgetExhaustedMs === undefined;
+  if (label) {
+    addLine(`${result.status} ${label}`, result.status, checkStatuses.get(result.status)?.color);
+  }
+  if (!briefLint) {
+    lines.push(`  ${indented(result.summary)}`);
+  }
   if (result.evaluation?.reused) {
     lines.push(`  Retained assessment: ${result.evaluation.requestId} (not evaluated again)`);
   }
@@ -84,7 +90,9 @@ function formatVerificationResult(result, { compact = false, transcript = false,
   }
 
   if (result.lintVerdicts && result.evidence) {
-    addLine(`  ${LINT_VERDICTS}`, `  ${LINT_VERDICTS}`, "strong");
+    if (!transcript) {
+      addLine(`  ${LINT_VERDICTS}`, `  ${LINT_VERDICTS}`, "strong");
+    }
     for (const verdict of result.lintVerdicts.split("\n")) {
       const status = /^(FAIL|BLOCKED) —/.exec(verdict)?.[1];
       if (status) {
@@ -94,13 +102,15 @@ function formatVerificationResult(result, { compact = false, transcript = false,
         addLine(`  ${verdict}`, label && `  ${label}`, label === "Next:" ? "accent" : "strong");
       }
     }
-    addLine(`  ${LINT_EVIDENCE}`, `  ${LINT_EVIDENCE}`, "strong");
-    lines.push(`  ${result.evidence.replaceAll("\n", "\n  ")}`);
+    if (!briefLint) {
+      addLine(`  ${LINT_EVIDENCE}`, `  ${LINT_EVIDENCE}`, "strong");
+      lines.push(`  ${result.evidence.replaceAll("\n", "\n  ")}`);
+    }
   } else if (result.evidence) {
     lines.push(`  Evidence: ${indented(result.evidence)}`);
   }
 
-  if (result.nextCheck) {
+  if (result.nextCheck && !briefLint) {
     addLine(`  Next check: ${indented(result.nextCheck)}`, "  Next check:", "accent");
   }
 
@@ -293,8 +303,9 @@ export function formatAgentRunReport(results, options, identity) {
     // Ignore only the duration footer added by finish; all diagnostic text remains significant.
     const footer = durationFooter(durationMs);
     const detail = expanded.text.slice(0, -footer.length);
+    const evidence = visible.map((result) => [result.summary, result.evidence, result.nextCheck]);
     repeatKey = createHash("sha256")
-      .update(JSON.stringify([identity, detail]))
+      .update(JSON.stringify([identity, detail, evidence]))
       .digest("hex");
   }
   return { preview, expanded, repeatKey };
@@ -312,18 +323,27 @@ export function formatOnDemandReport(results, options) {
     const label = labels.get(result.id);
     const name = label && label !== result.id ? `${label} (${result.id})` : result.id;
     report.append("\n");
-    report.row(result.status, name);
+    if (transcript && result.lintVerdicts && result.evidence) {
+      report.append(checkLabel(name), "strong");
+    } else {
+      report.row(result.status, name);
+    }
     if (result.status === "PASS") {
       const summary = stripVTControlCharacters(result.summary).split(/\r\n?|\n/, 1)[0];
       if (summary) report.append(` — ${summary}`);
     }
+    if (transcript && (result.status !== "PASS" || result.evaluation)) {
+      report.append("\n");
+      report.detail(result, { compact: true, transcript, label: null });
+    }
   }
 
+  if (transcript) return report.finish(results, durationMs, failuresOnly);
   const details = results.filter((result) => result.status !== "PASS" || result.evaluation);
   if (details.length) report.append("\n\nCheck details", "strong");
   for (const result of details) {
     report.append("\n\n");
-    report.detail(result, { compact: transcript, transcript });
+    report.detail(result);
   }
   return report.finish(results, durationMs, failuresOnly);
 }

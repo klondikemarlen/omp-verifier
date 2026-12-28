@@ -24,8 +24,8 @@ export async function publishAgentReport({ preview, expanded, repeatKey }) {
   const payload = JSON.stringify({ call, preview, expanded, repeatKey });
   if (Buffer.byteLength(payload) > MAX_BYTES) return;
 
-  // The terminal is optional. A detached UI must never change CLI output or settlement.
-  await new Promise((resolve) => {
+  // Old listeners close without replying. Only a retained report can replace text.
+  return new Promise((resolve) => {
     let socket;
     try {
       socket = connect(path);
@@ -35,7 +35,8 @@ export async function publishAgentReport({ preview, expanded, repeatKey }) {
     }
     socket.setTimeout(1000, () => socket.destroy());
     socket.on("error", () => socket.destroy());
-    socket.once("close", resolve);
+    socket.once("data", (reply) => resolve(reply.toString() === "1"));
+    socket.once("close", () => resolve(false));
     socket.end(payload);
   });
 }
@@ -70,7 +71,9 @@ function receive(socket, deliver) {
     } catch {
       return;
     }
-    if (validReport(message?.preview) && validReport(message.expanded)) deliver(message, bytes);
+    if (validReport(message?.preview) && validReport(message.expanded) && deliver(message, bytes)) {
+      socket.end("1");
+    }
   });
 }
 
@@ -152,7 +155,7 @@ export function registerAgentReports(pi, agentDir, show) {
         const previous = repeated.get(key);
         if (previous) {
           previous.runs++;
-          return;
+          return true;
         }
         if (reportBytes + bytes > MAX_BYTES) {
           omitted++;
@@ -164,6 +167,7 @@ export function registerAgentReports(pi, agentDir, show) {
           repeated.set(key, report);
         }
         reportBytes += bytes;
+        return true;
       }),
     );
     listener = server;

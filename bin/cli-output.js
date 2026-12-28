@@ -1,3 +1,5 @@
+import { fstatSync } from "node:fs";
+import { readdir, readlink } from "node:fs/promises";
 import { styleText } from "node:util";
 
 import { composeFindingsReport, retainFindingsResults } from "#root/omp-plugin/findings-report.js";
@@ -19,6 +21,23 @@ import { revalidateVerificationResults } from "#root/omp-plugin/verification-fre
 const terminalStyles = { accent: "cyan", strong: "bold", success: "green", error: "red", warning: "yellow" };
 const nativeReport = process.env.OMP_VERIFIER_NATIVE_REPORT === "1";
 delete process.env.OMP_VERIFIER_NATIVE_REPORT;
+
+// OMP captures both streams through one pipe. A shell pipeline, file or
+// command substitution belongs to the caller even with the same tool ID.
+async function directBashOutput() {
+  const output = fstatSync(1);
+  if (!output.isFIFO() || output.ino !== fstatSync(2).ino) return false;
+
+  const pid = process.env.OMP_BASH_SESSION.split("@").at(-1);
+  if (!/^\d+$/.test(pid)) return false;
+  const directory = `/proc/${pid}/fd`;
+  const descriptors = await readdir(directory);
+  for (const fd of descriptors) {
+    const target = await readlink(`${directory}/${fd}`).catch(() => undefined);
+    if (target === `pipe:[${output.ino}]`) return true;
+  }
+  return false;
+}
 
 function renderRunReport(report) {
   if (!report) return "";
@@ -90,11 +109,7 @@ export async function writeFinalResults(
     output = formatSemanticReviewPage(reviewPage, {
       resumed: result.reviewPage !== undefined,
     });
-  } else if (reporter === "text" && onDemandReport) {
-    output = renderRunReport(formatOnDemandReport(rows, presentation));
-  } else if (reporter === "text") {
-    output = formatVerificationResults(reported);
-  } else {
+  } else if (reporter !== "text") {
     const publicResults = reported.map((result) => {
       if (!result.freshness) return result;
       const publicResult = { ...result };
@@ -102,6 +117,38 @@ export async function writeFinalResults(
       return publicResult;
     });
     output = review ? serializeSemanticReviewResults(publicResults) : JSON.stringify(publicResults);
+  }
+
+  if (agentRun && reported.length && (hasFailures || reported.some(isFailureReportResult))) {
+    const repeatable = rows.every(
+      (result) =>
+        result.scope?.reviewScope === "commit" &&
+        !result.reviewRequest &&
+        !result.evaluation &&
+        (result.status === "FAIL" || result.status === "BLOCKED"),
+    );
+    let identity;
+    if (repeatable) {
+      const scopes = rows.map(({ scope }) => [scope.headCommit, scope.baseCommit, scope.changedPaths]);
+      const invocationDirectory = process.cwd();
+      identity = [invocationDirectory, scopes];
+    }
+    const report = formatAgentRunReport(rows, presentation, identity);
+    const retained = await publishAgentReport(report);
+    if (retained && reporter === "text" && !reviewPage && !reported.some((result) => result.reviewRequest)) {
+      const direct = await directBashOutput().catch(() => false);
+      if (direct) {
+        output = "See Verifier panel for details. Use --reporter json for full evidence.";
+      }
+    }
+  }
+
+  if (reporter === "text" && output === undefined) {
+    if (onDemandReport) {
+      output = renderRunReport(formatOnDemandReport(rows, presentation));
+    } else {
+      output = formatVerificationResults(reported);
+    }
   }
 
   if (output) {
@@ -120,23 +167,6 @@ export async function writeFinalResults(
     if (process.env.OMP_VERIFIER_RETAIN_FINDINGS === "1") {
       await retainFindingsForAdvice(reported, reporter);
     }
-  }
-  if (agentRun && (hasFailures || reported.some(isFailureReportResult)) && reported.length) {
-    const repeatable = rows.every(
-      (result) =>
-        result.scope?.reviewScope === "commit" &&
-        !result.reviewRequest &&
-        !result.evaluation &&
-        (result.status === "FAIL" || result.status === "BLOCKED"),
-    );
-    let identity;
-    if (repeatable) {
-      const scopes = rows.map(({ scope }) => [scope.headCommit, scope.baseCommit, scope.changedPaths]);
-      const invocationDirectory = process.cwd();
-      identity = [invocationDirectory, scopes];
-    }
-    const report = formatAgentRunReport(rows, presentation, identity);
-    await publishAgentReport(report);
   }
   process.exitCode = hasFailures ? 1 : 0;
 }
