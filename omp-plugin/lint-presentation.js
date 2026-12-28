@@ -28,7 +28,9 @@ export function lintVerdictRows(outcome, label, { canIncreaseBudget }) {
     } else {
       rows.push("No source violation established for this package.");
     }
-    if (outcome.execution === "interrupted" || outcome.execution === "not-started") {
+    if (outcome.scopeRemedy) {
+      rows.push(`Next: ${outcome.scopeRemedy}`);
+    } else if (outcome.execution === "interrupted" || outcome.execution === "not-started") {
       if (canIncreaseBudget) {
         rows.push("Next: retry the same scope with a larger lint budget.");
       } else {
