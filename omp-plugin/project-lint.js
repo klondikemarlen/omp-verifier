@@ -149,9 +149,6 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
   let nextCheck =
     "Resolve each reported violation or unavailable project/tooling prerequisite, then rerun verifier:project-lint.";
   const bindingNextCheck = unsupportedBindingNextCheck(applicable);
-  if (bindingNextCheck) {
-    nextCheck = bindingNextCheck;
-  }
   if (exhaustedBudgetMs !== undefined) {
     summary = lintTimeoutSummary(outcomes, repositoryRoot, exhaustedBudgetMs);
     if (exhaustedBudgetMs < MAX_PROJECT_LINT_BUDGET_MS) {
@@ -164,6 +161,14 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
     }
     if (status === "FAIL") {
       nextCheck = `Resolve the reported lint violations. ${nextCheck}`;
+    }
+  }
+
+  if (bindingNextCheck) {
+    if (exhaustedBudgetMs === undefined) {
+      nextCheck = bindingNextCheck;
+    } else {
+      nextCheck = `${bindingNextCheck} ${nextCheck}`;
     }
   }
 
@@ -186,7 +191,10 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
   });
   const headerLength = headers.join("\n").length;
   if (headerLength > MAX_EVIDENCE) {
-    const evidence = `${outcomes.length} project/language outcomes cannot be represented within ${MAX_EVIDENCE} characters; no combined lint approval was issued.`;
+    let evidence = `${outcomes.length} project/language outcomes cannot be represented within ${MAX_EVIDENCE} characters; no combined lint approval was issued.`;
+    if (bindingNextCheck) {
+      evidence += "\nUnsupported changed-file lint bindings were blocked before execution.";
+    }
     if (exhaustedBudgetMs !== undefined) {
       return {
         status,

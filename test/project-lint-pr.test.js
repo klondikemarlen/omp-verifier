@@ -156,7 +156,7 @@ test("when detailed verdict rows exceed the output limit, retained evidence stil
   // Arrange
   const root = await projectFixture(t);
   const paths = [];
-  for (let index = 0; index < 18; index++) {
+  for (let index = 0; index < 55; index++) {
     const directory = `package-${index}`;
     const path = `${directory}/selected.ts`;
     await writeProjectFile(root, `${directory}/package.json`, "{}\n");
@@ -164,10 +164,12 @@ test("when detailed verdict rows exceed the output limit, retained evidence stil
     await bindLint(join(root, directory), "javascript", ["../bin/dev", "lint", directory], { appendPaths: true });
     paths.push(path);
   }
-  const delivery = await captureLintDelivery(root, paths);
+  const compactDelivery = await captureLintDelivery(root, paths.slice(0, 18));
+  const overflowDelivery = await captureLintDelivery(root, paths);
 
   // Act
-  const result = executePrLint(root, delivery);
+  const result = executePrLint(root, compactDelivery);
+  const overflow = executePrLint(root, overflowDelivery);
 
   // Assert
   assert.equal(result.status, "BLOCKED");
@@ -179,6 +181,10 @@ test("when detailed verdict rows exceed the output limit, retained evidence stil
     /Bind direct eslint \(appendPaths: true, no fixed targets\) or use the disposable Compose forwarder/,
   );
   assert.match(result.nextCheck, /disposable Compose forwarder/);
+  assert.equal(overflow.status, "BLOCKED");
+  assert.equal(overflow.exitCode, 1);
+  assert.match(overflow.evidence, /Unsupported changed-file lint bindings were blocked/);
+  assert.match(overflow.nextCheck, /Bind direct eslint.*disposable Compose forwarder/);
 });
 
 test("when rejected manual argv exceeds the evidence budget, lint omits the whole command", async (t) => {
@@ -248,6 +254,7 @@ test("when the disposable lint script has a lifecycle hook, project lint refuses
   // Assert
   assert.equal(result.status, "BLOCKED");
   assert.equal(result.exitCode, 1);
+  assert.match(result.evidence, /does not support prelint or postlint scripts/);
   await assert.rejects(access(join(root, "invocations.log")), { code: "ENOENT" });
 });
 

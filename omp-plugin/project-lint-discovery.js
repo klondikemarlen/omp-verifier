@@ -186,7 +186,7 @@ async function projectBinding(projectRoot, repositoryRoot, family) {
 
 // Recognize a complete first branch, not fragments of arbitrary shell code.
 // The matching exec replaces the wrapper before any other command can run.
-async function isDisposableEslintWrapper(command, directory, repositoryRoot) {
+async function disposableEslintBinding(command, directory, repositoryRoot) {
   const [binary, action, service] = command;
   if (
     command.length !== 3 ||
@@ -194,7 +194,7 @@ async function isDisposableEslintWrapper(command, directory, repositoryRoot) {
     action !== "lint" ||
     !/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(service)
   ) {
-    return false;
+    return undefined;
   }
   const wrapper = resolve(directory, binary);
   if (
@@ -202,7 +202,7 @@ async function isDisposableEslintWrapper(command, directory, repositoryRoot) {
     !(await fileExists(wrapper)) ||
     !insideLintCheckout(repositoryRoot, await realpath(wrapper))
   ) {
-    return false;
+    return undefined;
   }
   const branch = `#!/bin/sh
 if [ "$1" = lint ] && [ "$2" = ${service} ]; then
@@ -210,14 +210,16 @@ if [ "$1" = lint ] && [ "$2" = ${service} ]; then
   exec docker compose run --rm --no-deps -T ${service} npm run lint -- --no-fix "$@"
 fi
 `;
-  if (!(await readFile(wrapper, "utf8")).startsWith(branch)) return false;
+  if (!(await readFile(wrapper, "utf8")).startsWith(branch)) return undefined;
+
   const { scripts } = (await readJson(join(directory, "package.json"))) ?? {};
-  return (
-    typeof scripts?.lint === "string" &&
-    !scripts.prelint &&
-    !scripts.postlint &&
-    /^eslint(?: --max-warnings [0-9]+)?$/.test(scripts.lint)
-  );
+  if (scripts?.prelint || scripts?.postlint) {
+    return { reason: "The disposable Compose forwarder does not support prelint or postlint scripts" };
+  }
+  if (typeof scripts?.lint !== "string" || !/^eslint(?: --max-warnings [0-9]+)?$/.test(scripts.lint)) {
+    return { reason: "The disposable Compose forwarder requires a lint script of eslint or eslint --max-warnings N" };
+  }
+  return { supported: true };
 }
 
 function boundSourceArguments(paths, directory, repositoryRoot, prScoped) {
@@ -373,7 +375,13 @@ async function lintPlan(group, repositoryRoot, env) {
           ),
         };
       }
-      disposable = tool === "eslint" && (await isDisposableEslintWrapper(command, binding.directory, repositoryRoot));
+      if (tool === "eslint") {
+        const wrapperBinding = await disposableEslintBinding(command, binding.directory, repositoryRoot);
+        if (wrapperBinding?.reason) {
+          return unsupportedBinding(group, binding, repositoryRoot, paths, wrapperBinding.reason);
+        }
+        disposable = wrapperBinding?.supported === true;
+      }
       if (disposable) {
         scopedArguments = command.slice(1);
         scopedArguments.push("--");
