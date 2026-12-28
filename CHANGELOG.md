@@ -2,7 +2,7 @@
 
 ## 1.90.2 - 2026-12-28
 
-- Group on-demand Bash verification results that need attention into one expandable panel per agent turn.
+- Show one expandable on-demand panel per agent turn for Bash verification results that need attention. Full results, including background checks that finish after the turn ends, remain in Bash output.
 
 ## 1.90.1 - 2026-12-28
 
