@@ -143,7 +143,7 @@ test("when lint finds a violation, shows the source location and rule instead of
   assert.doesNotMatch(finding.join("\n"), /Inputs \(not findings\)|Command:/);
 });
 
-test("the next prompt receives the current lint finding only while the edited source still matches", async (t) => {
+test("the next prompt receives a current lint finding before the user message", async (t) => {
   // Arrange
   const project = await fixture(t);
   const prompt = { role: "user", content: "Continue" };
@@ -155,13 +155,28 @@ test("the next prompt receives the current lint finding only while the edited so
   // Act
   await project.begin();
   const feedback = await project.context([prompt]);
-  await writeFile(project.file, good);
-  const repaired = await project.context([prompt]);
 
   // Assert
   assert.match(feedback.messages[0].content, /verifier:project-lint.*answer\.js:1:.*no-undef/);
   assert.deepEqual(feedback.messages.at(-1), prompt);
-  assert.equal(repaired, undefined);
+});
+
+test("a repair between prompt start and provider submission suppresses obsolete lint feedback", async (t) => {
+  // Arrange
+  const project = await fixture(t);
+  const prompt = { role: "user", content: "Continue" };
+  await project.begin();
+  await writeFile(project.file, "export const answer = unknownValue;\n");
+  project.end();
+  await until(() => project.reports.some((lines) => lines.includes("× FAIL Project Lint")));
+  await project.begin();
+
+  // Act
+  await writeFile(project.file, good);
+  const feedback = await project.context([prompt]);
+
+  // Assert
+  assert.equal(feedback, undefined);
 });
 
 test("when lint is slow, admits the next turn, coalesces edits and suppresses the obsolete failure", async (t) => {
