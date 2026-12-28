@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { fstatSync } from "node:fs";
-import { lstat, readdir, readlink } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import { connect, createServer } from "node:net";
 import { join } from "node:path";
 
@@ -14,23 +13,6 @@ function endpoint(root, tag) {
 }
 
 const MAX_BYTES = 1_000_000;
-
-// OMP captures Bash output through a pipe. A file, shell pipeline or command
-// substitution belongs to the caller, even when it inherits the same tool ID.
-export async function directBashOutput() {
-  const tag = process.env.OMP_BASH_SESSION;
-  const output = fstatSync(1);
-  if (!output.isFIFO() || output.ino !== fstatSync(2).ino) return false;
-  const pid = tag.split("@").at(-1);
-  if (!/^\d+$/.test(pid)) return false;
-  const directory = `/proc/${pid}/fd`;
-  const descriptors = await readdir(directory);
-  for (const fd of descriptors) {
-    const target = await readlink(`${directory}/${fd}`).catch(() => undefined);
-    if (target === `pipe:[${output.ino}]`) return true;
-  }
-  return false;
-}
 
 export async function publishAgentReport({ preview, expanded, repeatKey }) {
   const { OMP_BASH_SESSION: tag, PI_TOOL_CALL_ID: call } = process.env;

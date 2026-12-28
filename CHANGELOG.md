@@ -2,7 +2,7 @@
 
 ## 1.90.5 - 2026-12-28
 
-- Show actionable text reports once in the Verifier panel when OMP receives them directly. Redirected output and JSON keep full results.
+- For direct agent Bash runs, show actionable text in the Verifier panel instead of printing it twice. Bash keeps the full report unless the panel confirms receipt. Redirected output, JSON and review requests keep their full results.
 
 ## 1.90.4 - 2026-12-28
 
