@@ -24,6 +24,33 @@ function showExpandableReport(pi, customType, preview, expanded) {
   );
 }
 
+function showAgentRunPanel(pi, reports, omitted) {
+  if (reports.length === 1 && !omitted) {
+    const [{ preview, expanded }] = reports;
+    showExpandableReport(pi, "verifier-run", preview, expanded);
+    return;
+  }
+
+  const heading = "Verifier · On demand";
+  const count = reports.length + omitted;
+  const preview = { text: `${heading}\n${count} verification runs need attention`, styles: [] };
+  let text = heading;
+  const styles = [];
+  for (const { expanded } of reports) {
+    text += "\n\n";
+    const offset = text.length;
+    for (const { start, end, color } of expanded.styles) {
+      styles.push({ start: offset + start, end: offset + end, color });
+    }
+    text += expanded.text;
+  }
+  if (omitted) {
+    text += `\n\n${omitted} more in Bash output.`;
+  }
+  const expanded = { text, styles };
+  showExpandableReport(pi, "verifier-run", preview, expanded);
+}
+
 export async function registerReportRenderers(pi) {
   let jsx;
   try {
@@ -43,9 +70,7 @@ export async function registerReportRenderers(pi) {
 
   pi.registerMessageRenderer(REPORT_TYPE, renderReport);
   pi.registerMessageRenderer("verifier-run", renderReport);
-  registerAgentReports(pi, pi.pi.getAgentDir(), (preview, expanded) =>
-    showExpandableReport(pi, "verifier-run", preview, expanded),
-  );
+  registerAgentReports(pi, pi.pi.getAgentDir(), (reports, omitted) => showAgentRunPanel(pi, reports, omitted));
 }
 
 export function reportSpans(text, styles = []) {
