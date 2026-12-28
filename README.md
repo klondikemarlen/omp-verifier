@@ -163,7 +163,7 @@ Use `omp-verifier --help` for the command list and `omp-verifier <command> --hel
 
 For an on-demand run, `/verifier run` and `run --reporter text` list checks first, then actionable details, outcome totals, and elapsed time. OMP uses your theme. The terminal CLI colors failures red, blockers yellow and passes green. Set `NO_COLOR=1` or redirect output for plain text. A single pending semantic request still opens its evidence page directly.
 
-When your agent runs `verifier run` through Bash, clean results stay in the command output. Failures, blockers, pending and superseded checks also get an expandable **Verifier · On demand** card. Press **Ctrl+O** for details. Explicit `/verifier run` still shows successful results.
+When your agent runs `verifier run` through Bash, the full results stay in the command output. The expandable **Verifier · On demand** report highlights failures, blockers, pending and superseded checks. Press **Ctrl+O** for details. Explicit `/verifier run` shows its own report, including successful results.
 
 The next prompt includes automatic findings that are ready when OMP builds the model context, provided the checked files, revision and tier still match. OMP does not wait for unfinished checks. Findings do not start a turn or authorize repairs.
 

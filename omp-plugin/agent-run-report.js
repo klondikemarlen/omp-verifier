@@ -70,7 +70,7 @@ function receive(socket, deliver) {
     } catch {
       return;
     }
-    if (validReport(message?.preview) && validReport(message.expanded)) deliver(message);
+    if (validReport(message?.preview) && validReport(message.expanded)) deliver(message, bytes);
   });
 }
 
@@ -78,20 +78,30 @@ export function registerAgentReports(pi, agentDir, show) {
   const { root } = runtimePaths(agentDir);
   let listener;
   const calls = new Map();
+  const pendingPanels = new Set();
+  let reports = [];
+  let reportBytes = 0;
+  let omitted = 0;
 
-  function retireJobs(ctx, turnEnded = false) {
+  function clearTurn() {
+    calls.clear();
+    reports = [];
+    reportBytes = 0;
+    omitted = 0;
+  }
+
+  function retireJobs(ctx) {
     let running;
     for (const [call, jobs] of calls) {
-      if (!jobs) {
-        if (turnEnded) calls.delete(call);
-        continue;
-      }
+      if (!jobs) continue;
       running ??= ctx.getAsyncJobSnapshot()?.running ?? [];
       if (!running.some(({ id }) => jobs.includes(id))) calls.delete(call);
     }
   }
   function stop() {
-    calls.clear();
+    clearTurn();
+    for (const panel of pendingPanels) clearImmediate(panel);
+    pendingPanels.clear();
     listener?.close();
     listener = undefined;
   }
@@ -107,7 +117,19 @@ export function registerAgentReports(pi, agentDir, show) {
     else calls.delete(toolCallId);
   });
   pi.on("agent_end", (_event, ctx) => {
-    if (ctx.agent?.kind !== "sub") retireJobs(ctx, true);
+    if (ctx.agent?.kind === "sub") return;
+
+    const finishedReports = reports;
+    const omittedReports = omitted;
+    // Job output after yield stays with its native Bash result, not a later turn's panel.
+    clearTurn();
+    if (!finishedReports.length) return;
+    // Render after OMP finishes the agent_end redraw, not during its transcript replay.
+    const panel = setImmediate(() => {
+      pendingPanels.delete(panel);
+      show(finishedReports, omittedReports);
+    });
+    pendingPanels.add(panel);
   });
   pi.on("tool_call", async (event, ctx) => {
     if (event.toolName !== "bash" || ctx.mode !== "tui" || ctx.agent?.kind === "sub") return;
@@ -117,10 +139,16 @@ export function registerAgentReports(pi, agentDir, show) {
     calls.set(event.toolCallId, null);
     if (listener) return;
     const server = createServer((socket) =>
-      receive(socket, ({ call, preview, expanded }) => {
+      receive(socket, ({ call, preview, expanded }, bytes) => {
         if (listener !== server) return;
         retireJobs(ctx);
-        if (calls.has(call)) show(preview, expanded);
+        if (!calls.has(call)) return;
+        if (reportBytes + bytes > MAX_BYTES) {
+          omitted++;
+          return;
+        }
+        reports.push({ preview, expanded });
+        reportBytes += bytes;
       }),
     );
     listener = server;
