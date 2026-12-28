@@ -193,15 +193,17 @@ async function isDisposableEslintWrapper(command, directory, repositoryRoot) {
     binary !== "../bin/dev" ||
     action !== "lint" ||
     !/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(service)
-  )
+  ) {
     return false;
+  }
   const wrapper = resolve(directory, binary);
   if (
     !insideLintCheckout(repositoryRoot, wrapper) ||
     !(await fileExists(wrapper)) ||
     !insideLintCheckout(repositoryRoot, await realpath(wrapper))
-  )
+  ) {
     return false;
+  }
   const branch = `#!/bin/sh
 if [ "$1" = lint ] && [ "$2" = ${service} ]; then
   shift 2
@@ -350,13 +352,16 @@ async function lintPlan(group, repositoryRoot, env) {
         ),
       };
     }
-    const sourceArguments = appendPaths
-      ? paths.map((path) => {
-          const argument = relative(binding.directory, join(repositoryRoot, path));
-          if (prScoped) return prLintSourceArgument(argument);
-          return argument.startsWith("-") ? `./${argument}` : argument;
-        })
-      : [];
+    let sourceArguments = [];
+    if (appendPaths) {
+      sourceArguments = paths.map((path) => {
+        const argument = relative(binding.directory, join(repositoryRoot, path));
+        if (prScoped) {
+          return prLintSourceArgument(argument);
+        }
+        return argument.startsWith("-") ? `./${argument}` : argument;
+      });
+    }
     let scopedArguments;
     let disposable = false;
     if (prScoped) {
