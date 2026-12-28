@@ -22,7 +22,9 @@ export async function publishAgentReport(updates) {
   if (!directory?.isDirectory() || !process.getuid || directory.uid !== process.getuid() || directory.mode & 0o077)
     return;
   const payload = JSON.stringify({ call, updates });
-  if (Buffer.byteLength(payload) <= MAX_BYTES) return sendPayload(path, payload);
+  if (Buffer.byteLength(payload) <= MAX_BYTES) {
+    return sendPayload(path, payload);
+  }
 
   // Full output stays in Bash. Still retire the previous verdicts, even if
   // the collection has too many keys for a single invalidation message.
@@ -31,9 +33,13 @@ export async function publishAgentReport(updates) {
     const batch = updates.slice(start, start + batchSize);
     const removals = batch.map(({ key }) => ({ key, report: null }));
     const removalPayload = JSON.stringify({ call, updates: removals });
-    if (Buffer.byteLength(removalPayload) > MAX_BYTES) break;
+    if (Buffer.byteLength(removalPayload) > MAX_BYTES) {
+      break;
+    }
     const delivered = await sendPayload(path, removalPayload);
-    if (!delivered) break;
+    if (!delivered) {
+      break;
+    }
   }
   return false;
 }
@@ -69,7 +75,9 @@ function validReport(report) {
 }
 
 function validUpdate(update) {
-  if (typeof update?.key !== "string" || !/^[a-f0-9]{64}$/.test(update.key)) return false;
+  if (typeof update?.key !== "string" || !/^[a-f0-9]{64}$/.test(update.key)) {
+    return false;
+  }
   return update.report === null || (validReport(update.report?.preview) && validReport(update.report?.expanded));
 }
 
@@ -176,11 +184,15 @@ export function registerAgentReports(pi, agentDir, show) {
         }
         let bytes = 0;
         for (const report of latest.values()) {
-          if (!report) continue;
+          if (!report) {
+            continue;
+          }
           report.bytes = Buffer.byteLength(JSON.stringify(report));
           bytes += report.bytes;
         }
-        if (reportBytes + bytes > MAX_BYTES) return false;
+        if (reportBytes + bytes > MAX_BYTES) {
+          return false;
+        }
         for (const [key, report] of latest) {
           if (report) {
             reports.set(key, report);
