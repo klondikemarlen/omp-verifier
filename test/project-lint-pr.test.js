@@ -39,12 +39,8 @@ function executePrLint(root, delivery, { changedPaths = delivery.changedPaths, b
     },
   });
   assert.ifError(execution.error);
-  return { result: JSON.parse(execution.stdout), exitCode: execution.status };
-}
-
-function runPrLint(root, delivery, options) {
-  const { result, exitCode } = executePrLint(root, delivery, options);
-  assert.equal(exitCode, ["BLOCKED", "FAIL"].includes(result.status) ? 1 : 0);
+  const result = JSON.parse(execution.stdout);
+  result.exitCode = execution.status;
   return result;
 }
 
@@ -90,20 +86,21 @@ exec ../node_modules/.bin/eslint --max-warnings 0 "$@"
   await chmod(join(root, "tools/docker"), 0o755);
 
   // Act
-  const { result: clean, exitCode: cleanExit } = executePrLint(root, delivery);
+  const clean = executePrLint(root, delivery);
+  const cleanArguments = await readFile(join(root, "api/called"), "utf8");
   await writeProjectFile(root, "api/test/one.ts", "missing();\n");
   const brokenDelivery = await captureLintDelivery(root, delivery.changedPaths);
-  const { result: broken, exitCode: brokenExit } = executePrLint(root, brokenDelivery);
+  const broken = executePrLint(root, brokenDelivery);
 
   // Assert
   assert.equal(clean.status, "PASS", clean.evidence);
-  assert.equal(cleanExit, 0);
+  assert.equal(clean.exitCode, 0);
   assert.equal(
-    await readFile(join(root, "api/called"), "utf8"),
+    cleanArguments,
     "compose\nrun\n--rm\n--no-deps\n-T\napi\nnpm\nrun\nlint\n--\n--no-fix\n--\nsrc/one file.ts\ntest/one.ts\n",
   );
   assert.equal(broken.status, "FAIL", broken.evidence);
-  assert.equal(brokenExit, 1);
+  assert.equal(broken.exitCode, 1);
   assert.match(broken.evidence, /no-undef/);
   assert.doesNotMatch(broken.evidence, /unrelated/);
 });
@@ -118,11 +115,11 @@ test("when bin/dev ignores selected paths, project lint explains refusal without
   const delivery = await captureLintDelivery(root, ["api/src/one file.ts", "api/test/one.ts"]);
 
   // Act
-  const { result, exitCode } = executePrLint(root, delivery);
+  const result = executePrLint(root, delivery);
 
   // Assert
   assert.equal(result.status, "BLOCKED");
-  assert.equal(exitCode, 1);
+  assert.equal(result.exitCode, 1);
   assert.equal(result.evidence.match(/Cannot constrain opaque/g)?.length, 1);
   assert.match(
     result.evidence,
@@ -139,7 +136,8 @@ async function disposableScriptDelivery(t, scripts) {
   await makeTool(root, "docker", { marker: "unexpected" });
   const path = "api/changed.ts";
   await writeProjectFile(root, path, "export const enabled = true;\n");
-  return { root, delivery: await captureLintDelivery(root, [path]) };
+  const delivery = await captureLintDelivery(root, [path]);
+  return { root, delivery };
 }
 
 test("when the disposable lint script names a fixed target, project lint refuses to start Docker", async (t) => {
@@ -147,11 +145,11 @@ test("when the disposable lint script names a fixed target, project lint refuses
   const { root, delivery } = await disposableScriptDelivery(t, { lint: "eslint ." });
 
   // Act
-  const { result, exitCode } = executePrLint(root, delivery);
+  const result = executePrLint(root, delivery);
 
   // Assert
   assert.equal(result.status, "BLOCKED");
-  assert.equal(exitCode, 1);
+  assert.equal(result.exitCode, 1);
   await assert.rejects(access(join(root, "invocations.log")), { code: "ENOENT" });
 });
 
@@ -160,11 +158,11 @@ test("when the disposable lint script enables fixing, project lint refuses to st
   const { root, delivery } = await disposableScriptDelivery(t, { lint: "eslint --fix" });
 
   // Act
-  const { result, exitCode } = executePrLint(root, delivery);
+  const result = executePrLint(root, delivery);
 
   // Assert
   assert.equal(result.status, "BLOCKED");
-  assert.equal(exitCode, 1);
+  assert.equal(result.exitCode, 1);
   await assert.rejects(access(join(root, "invocations.log")), { code: "ENOENT" });
 });
 
@@ -173,11 +171,11 @@ test("when the disposable lint script has a lifecycle hook, project lint refuses
   const { root, delivery } = await disposableScriptDelivery(t, { lint: "eslint", prelint: "eslint ." });
 
   // Act
-  const { result, exitCode } = executePrLint(root, delivery);
+  const result = executePrLint(root, delivery);
 
   // Assert
   assert.equal(result.status, "BLOCKED");
-  assert.equal(exitCode, 1);
+  assert.equal(result.exitCode, 1);
   await assert.rejects(access(join(root, "invocations.log")), { code: "ENOENT" });
 });
 
@@ -212,10 +210,11 @@ exec ../node_modules/.bin/eslint "$@"
   const delivery = await captureLintDelivery(root, ["selected.js", "api/one file.js", "web/one file.js"]);
 
   // Act
-  const result = runPrLint(root, delivery);
+  const result = executePrLint(root, delivery);
 
   // Assert
   assert.equal(result.status, "PASS", result.evidence);
+  assert.equal(result.exitCode, 0);
   assert.match(result.evidence, /eslint --no-fix -- selected\.js/);
   for (const service of ["api", "web"]) {
     assert.equal(
@@ -240,10 +239,11 @@ for (const args of [
     const delivery = await captureLintDelivery(root, ["user.js"]);
 
     // Act
-    const result = runPrLint(root, delivery);
+    const result = executePrLint(root, delivery);
 
     // Assert
     assert.equal(result.status, "BLOCKED");
+    assert.equal(result.exitCode, 1);
     await assert.rejects(access(join(root, "invocations.log")), { code: "ENOENT" });
   });
 }
@@ -257,10 +257,11 @@ test("when a Compose service is down, PR lint reports the runtime error rather t
   const delivery = await captureLintDelivery(root, ["user.js"]);
 
   // Act
-  const result = runPrLint(root, delivery);
+  const result = executePrLint(root, delivery);
 
   // Assert
   assert.equal(result.status, "BLOCKED");
+  assert.equal(result.exitCode, 1);
   assert.match(result.evidence, /service api is not running/);
 });
 
@@ -289,18 +290,20 @@ test("when a PR changes ESLint source and config, lint narrows a broad script wh
   const delivery = await captureLintDelivery(root, [selectedPath, ignoredPath, "package.json", "eslint.config.mjs"]);
 
   // Act
-  const scoped = runPrLint(root, delivery, { changedPaths: [...delivery.changedPaths, unrelatedPath] });
+  const scoped = executePrLint(root, delivery, { changedPaths: [...delivery.changedPaths, unrelatedPath] });
   const explicit = await verifyProjectLint({ cwd: root, changedPaths: ["package.json"] });
   await writeProjectFile(root, selectedPath, "const unused = true;\n");
-  const warned = runPrLint(root, await captureLintDelivery(root, [selectedPath]));
+  const warned = executePrLint(root, await captureLintDelivery(root, [selectedPath]));
 
   // Assert
   assert.equal(scoped.status, "PASS");
+  assert.equal(scoped.exitCode, 0);
   assert.match(scoped.evidence, /selected file\.js/);
   assert.doesNotMatch(scoped.evidence, /ignored file\.js|unchanged-invalid\.js/);
   assert.equal(explicit.status, "FAIL");
   assert.match(explicit.evidence, /unchanged-invalid\.js/);
   assert.equal(warned.status, "FAIL");
+  assert.equal(warned.exitCode, 1);
   assert.match(warned.evidence, /no-unused-vars/);
   await assert.rejects(access(join(root, "invocations.log")));
 });
@@ -322,10 +325,11 @@ test("when a PR lint script selects a directory, lint only passes changed files 
   const delivery = await captureLintDelivery(root, [selectedPath, excludedPath]);
 
   // Act
-  const result = runPrLint(root, delivery);
+  const result = executePrLint(root, delivery);
 
   // Assert
   assert.equal(result.status, "PASS");
+  assert.equal(result.exitCode, 0);
   assert.equal(
     await readFile(join(root, "invocations.log"), "utf8"),
     "--exclude\nSC2034\n--\nscripts/selected script.sh\n",
@@ -342,10 +346,11 @@ test("when a PR changes only lint config, lint returns N/A without starting a co
   const delivery = await captureLintDelivery(root, ["package.json", "eslint.config.mjs"]);
 
   // Act
-  const result = runPrLint(root, delivery);
+  const result = executePrLint(root, delivery);
 
   // Assert
   assert.equal(result.status, "N/A");
+  assert.equal(result.exitCode, 0);
   await assert.rejects(access(join(root, "invocations.log")));
 });
 
@@ -387,10 +392,11 @@ for (const [kind, expectedReason] of [
     const delivery = await captureLintDelivery(root, [source]);
 
     // Act
-    const result = runPrLint(root, delivery);
+    const result = executePrLint(root, delivery);
 
     // Assert
     assert.equal(result.status, "BLOCKED");
+    assert.equal(result.exitCode, 1);
     assert.match(result.evidence, expectedReason);
     await assert.rejects(access(join(root, "invocations.log")));
   });
@@ -413,11 +419,12 @@ test("when a direct PR lint binding appends selected paths, it preserves each ar
   await writeProjectFile(root, removedPath, "#!/bin/sh\n");
 
   // Act
-  const result = runPrLint(root, delivery);
+  const result = executePrLint(root, delivery);
 
   // Assert
   assert.deepEqual(delivery.deletedPaths, [removedPath]);
   assert.equal(result.status, "PASS");
+  assert.equal(result.exitCode, 0);
   assert.equal(await readFile(join(root, "invocations.log"), "utf8"), "--exclude\nSC2034\n--\n./- selected file.sh\n");
 });
 
@@ -443,10 +450,11 @@ for (const [source, bindingArguments, config, env, reason] of [
     const delivery = await captureLintDelivery(root, ["script.sh"]);
 
     // Act
-    const result = runPrLint(root, delivery, { env });
+    const result = executePrLint(root, delivery, { env });
 
     // Assert
     assert.equal(result.status, "BLOCKED");
+    assert.equal(result.exitCode, 1);
     assert.match(result.evidence, reason);
     await assert.rejects(access(join(root, "invocations.log")));
   });
@@ -462,10 +470,11 @@ test("when .rubocop supplies implicit targets, PR lint refuses to start RuboCop"
   const delivery = await captureLintDelivery(root, ["selected.rb"]);
 
   // Act
-  const result = runPrLint(root, delivery);
+  const result = executePrLint(root, delivery);
 
   // Assert
   assert.equal(result.status, "BLOCKED");
+  assert.equal(result.exitCode, 1);
   assert.match(result.evidence, /RuboCop adds opaque argv/);
   await assert.rejects(access(join(root, "invocations.log")));
 });
@@ -479,10 +488,11 @@ test("when PR lint times out, retry guidance preserves the original delivery sco
   const delivery = await captureLintDelivery(root, ["script.sh"]);
 
   // Act
-  const result = runPrLint(root, delivery, { budgetMs: 500 });
+  const result = executePrLint(root, delivery, { budgetMs: 500 });
 
   // Assert
   assert.equal(result.status, "BLOCKED");
+  assert.equal(result.exitCode, 1);
   assert.equal(result.lintBudgetExhaustedMs, 500);
   assert.match(result.nextCheck, /automatic --full.*same scope.*--lint-budget-ms/);
   assert.match(result.nextCheck, /handoff check/);
