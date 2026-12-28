@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.90.1 - 2026-12-28
+
+- Run file-scoped ESLint through the documented disposable Compose forwarder. Unsupported wrappers now show why lint did not start, a manual command and a supported binding alternative.
+
 ## 1.90.0 - 2026-12-28
 
 - Keep clean agent Bash runs out of the transcript cards. Share available, still-current after-edit findings with the next prompt without starting another turn.
