@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { setImmediate as nextTick } from "node:timers/promises";
+import { setImmediate as waitForImmediate } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -64,7 +64,7 @@ test("when Bash verification returns multiple actionable results, the turn publi
   await sendReport(agentDir, secondCall.toolCallId, "BLOCKED second commit");
   events.get("tool_execution_end")(secondCall);
   events.get("agent_end")({}, context);
-  await nextTick();
+  await waitForImmediate();
 
   // Assert
   assert.deepEqual(panels, [["FAIL first commit", "BLOCKED second commit"]]);
@@ -88,7 +88,7 @@ test("when a previous turn's background check finishes late, its report stays ou
   await sendReport(agentDir, nextCall.toolCallId, "FAIL new turn");
   events.get("tool_execution_end")(nextCall);
   events.get("agent_end")({}, context);
-  await nextTick();
+  await waitForImmediate();
 
   // Assert
   assert.deepEqual(panels, [["FAIL new turn"]]);
@@ -105,7 +105,7 @@ test("when a session switches during the end-of-turn redraw, the old panel is no
   // Act
   events.get("agent_end")({}, context);
   events.get("session_switch")();
-  await nextTick();
+  await waitForImmediate();
 
   // Assert
   assert.deepEqual(panels, []);
