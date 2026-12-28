@@ -2,7 +2,7 @@
 
 ## 1.90.1 - 2026-12-28
 
-- Run file-scoped ESLint through the documented disposable Compose forwarder. Unsupported wrappers now show why lint did not start, a manual command and a supported binding alternative.
+- Run file-scoped ESLint through the documented disposable Compose forwarder. Unsupported wrappers explain why lint did not start and suggest a supported binding. Verifier shows a manual command only if it can present the complete selected arguments safely.
 
 ## 1.90.0 - 2026-12-28
 

@@ -414,7 +414,7 @@ if [ "$1" = lint ] && [ "$2" = api ]; then
 fi
 ```
 
-Other commands can follow `fi`. Verifier calls the wrapper from the package, adding `--` before selected filenames. It does not start dependencies or require an existing container. A different dispatcher remains BLOCKED: check the displayed argv against the project instructions before running manually. Manual success is not a Verifier PASS.
+Other commands can follow `fi`. Verifier calls the wrapper from the package, adding `--` before selected filenames. It does not start dependencies or require an existing container. A different dispatcher remains BLOCKED. If Verifier displays a manual command, check it against the project instructions before running it. If the filenames cannot be forwarded safely or the complete command would exceed the output limit, use the project's documented procedure for linting selected files or change to a supported binding. Manual success is not a Verifier PASS.
 
 ### Composing npm Scripts with an Execution Wrapper
 
