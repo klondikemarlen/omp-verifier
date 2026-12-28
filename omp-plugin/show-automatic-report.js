@@ -32,7 +32,7 @@ function showAgentRunPanel(pi, reports) {
   }
 
   const heading = "Verifier · On demand";
-  const preview = { text: `${heading}\n${reports.length} results need attention`, styles: [] };
+  const preview = { text: `${heading}\n${reports.length} check scopes need attention`, styles: [] };
   let text = "";
   const styles = [];
   for (const { expanded } of reports) {

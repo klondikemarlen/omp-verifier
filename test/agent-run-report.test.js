@@ -88,7 +88,9 @@ test("when a rerun exceeds the socket limit, Bash keeps the result and the panel
   const call = { toolName: "bash", toolCallId: "large-output" };
   const script = `
     import { writeFinalResults } from "./bin/cli-output.js";
-    const onDemandReport = { tier: "quality", startedAt: performance.now(), labels: new Map() };
+    const startedAt = performance.now();
+    const labels = new Map();
+    const onDemandReport = { tier: "quality", startedAt, labels };
     const options = { onDemandReport, reporter: "text" };
     const lint = { id: "project:lint", status: "FAIL", summary: "Old finding" };
     const other = { id: "project:format", status: "BLOCKED", summary: "Other check" };
@@ -130,7 +132,9 @@ test("when a failures-only rerun passes, the panel keeps only the unrelated chec
   const repaired = { ...lint, status: "PASS", summary: "Clean" };
   const script = `
     import { writeFinalResults } from "./bin/cli-output.js";
-    const onDemandReport = { tier: "quality", startedAt: performance.now(), labels: new Map() };
+    const startedAt = performance.now();
+    const labels = new Map();
+    const onDemandReport = { tier: "quality", startedAt, labels };
     const options = { onDemandReport, failuresOnly: true, reporter: "text" };
     await writeFinalResults(JSON.parse(process.argv[1]), options);
     if (process.argv[2]) {
@@ -176,7 +180,9 @@ test("when a collection has one failure, its failures-only panel includes both f
   const script = `
     import { writeFinalResults } from "./bin/cli-output.js";
     const collection = { target: "Repository", tracked: 2 };
-    const onDemandReport = { collection, startedAt: performance.now(), labels: new Map() };
+    const startedAt = performance.now();
+    const labels = new Map();
+    const onDemandReport = { collection, startedAt, labels };
     await writeFinalResults(JSON.parse(process.argv[1]), { onDemandReport, failuresOnly: true, reporter: "text" });
   `;
 
@@ -205,7 +211,9 @@ test("when a directory named Repository passes, the repo-wide failure survives",
   const script = `
     import { writeFinalResults } from "./bin/cli-output.js";
     const collection = { target: "Repository", tracked: 1, repo: true };
-    const onDemandReport = { collection, startedAt: performance.now(), labels: new Map() };
+    const startedAt = performance.now();
+    const labels = new Map();
+    const onDemandReport = { collection, startedAt, labels };
     const options = { onDemandReport, reporter: "text" };
     const check = { id: "project:lint", status: "FAIL", summary: "Repo finding" };
     await writeFinalResults([check], options);
