@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { fstatSync } from "node:fs";
 import { readdir, readlink } from "node:fs/promises";
 import { styleText } from "node:util";
@@ -37,6 +38,36 @@ async function directBashOutput() {
     if (target === `pipe:[${output.ino}]`) return true;
   }
   return false;
+}
+
+function panelUpdates(results, presentation) {
+  // Frozen runs may execute in a disposable checkout. Identify the caller's
+  // selection, not that temporary directory or the check's current verdict.
+  const directory = process.cwd();
+  const updates = [];
+  for (const result of results) {
+    const { id, scope, collection, status } = result;
+    const paths = collection?.paths ?? scope?.changedPaths;
+    const identity = [
+      directory,
+      id,
+      scope?.reviewScope,
+      scope?.headCommit,
+      scope?.baseCommit,
+      presentation.collection?.target,
+      paths,
+    ];
+    const key = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
+    if (status === "PASS" && !result.stale) {
+      updates.push({ key, report: null });
+    } else if (result.stale || isFailureReportResult(result)) {
+      const report = formatAgentRunReport([result], presentation);
+      if (report) {
+        updates.push({ key, report });
+      }
+    }
+  }
+  return updates;
 }
 
 function renderRunReport(report) {
@@ -119,26 +150,20 @@ export async function writeFinalResults(
     output = review ? serializeSemanticReviewResults(publicResults) : JSON.stringify(publicResults);
   }
 
-  if (agentRun && reported.length && (hasFailures || reported.some(isFailureReportResult))) {
-    const repeatable = rows.every(
-      (result) =>
-        result.scope?.reviewScope === "commit" &&
-        !result.reviewRequest &&
-        !result.evaluation &&
-        (result.status === "FAIL" || result.status === "BLOCKED"),
-    );
-    let identity;
-    if (repeatable) {
-      const scopes = rows.map(({ scope }) => [scope.headCommit, scope.baseCommit, scope.changedPaths]);
-      const invocationDirectory = process.cwd();
-      identity = [invocationDirectory, scopes];
-    }
-    const report = formatAgentRunReport(rows, presentation, identity);
-    const retained = await publishAgentReport(report);
-    if (retained && reporter === "text" && !reviewPage && !reported.some((result) => result.reviewRequest)) {
+  if (agentRun) {
+    const updates = panelUpdates(results, presentation);
+    const retained = updates.length && (await publishAgentReport(updates));
+    const actionable = updates.some(({ report }) => report);
+    if (
+      retained &&
+      actionable &&
+      reporter === "text" &&
+      !reviewPage &&
+      !reported.some((result) => result.reviewRequest)
+    ) {
       const direct = await directBashOutput().catch(() => false);
       if (direct) {
-        output = "See Verifier panel for details. Use --reporter json for full evidence.";
+        output = "Use --reporter json for full execution evidence.";
       }
     }
   }

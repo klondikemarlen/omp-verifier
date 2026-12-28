@@ -58,28 +58,6 @@ test("when a lint binding blocks a Bash run, the panel gives one explanation and
   assert.deepEqual(expanded.text.match(/verifier:project-lint/g), ["verifier:project-lint"]);
 });
 
-test("when different wrappers produce the same compact blocker, the reports stay distinct", () => {
-  // Arrange
-  const result = {
-    id: "verifier:project-lint",
-    status: "BLOCKED",
-    summary: "Lint execution for one package",
-    lintVerdicts: "BLOCKED — lint did not complete · javascript (api)\nReason: No command ran",
-    evidence: "Unsupported wrapper: bin/dev",
-  };
-  const changedResult = { ...result, evidence: "Unsupported wrapper: bin/check" };
-  const options = { tier: "quality", labels: new Map(), durationMs: 10 };
-  const identity = ["checkout", "commit"];
-
-  // Act
-  const first = formatAgentRunReport([result], options, identity);
-  const changed = formatAgentRunReport([changedResult], options, identity);
-
-  // Assert
-  assert.equal(first.expanded.text, changed.expanded.text);
-  assert.notEqual(first.repeatKey, changed.repeatKey);
-});
-
 test("when a directory run mixes file results, groups passes and identifies failures by file", () => {
   // Arrange
   const results = [

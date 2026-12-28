@@ -15,8 +15,9 @@ const sender = `
   import { publishAgentReport } from '#root/omp-plugin/agent-run-report.js';
   const text = process.argv[1];
   const report = { text, styles: [] };
-  const repeatKey = process.argv[2];
-  const retained = await publishAgentReport({ preview: report, expanded: report, repeatKey });
+  const key = process.argv[2];
+  const update = text ? { preview: report, expanded: report } : null;
+  const retained = await publishAgentReport([{ key, report: update }]);
   process.stdout.write(retained ? "retained" : "fallback");
 `;
 const packageRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -26,7 +27,7 @@ async function terminal(t) {
   const events = new Map();
   const panels = [];
   registerAgentReports({ on: (event, handler) => events.set(event, handler) }, agentDir, (reports) => {
-    panels.push(reports.map(({ expanded, runs }) => [expanded.text, runs]));
+    panels.push(reports.map(({ expanded }) => expanded.text));
   });
   const context = {
     mode: "tui",
@@ -40,8 +41,8 @@ async function terminal(t) {
   return { agentDir, events, context, panels };
 }
 
-async function sendReport(agentDir, call, text, repeatKey = "") {
-  const { stdout } = await execute(process.execPath, ["--input-type=module", "-e", sender, text, repeatKey], {
+async function sendReport(agentDir, call, text, key = "b".repeat(64)) {
+  const { stdout } = await execute(process.execPath, ["--input-type=module", "-e", sender, text, key], {
     cwd: packageRoot,
     env: {
       ...process.env,
@@ -61,9 +62,9 @@ test("when Bash verification returns multiple actionable results, the turn publi
 
   // Act
   await events.get("tool_call")(firstCall, context);
-  const repeatKey = "a".repeat(64);
-  const original = await sendReport(agentDir, firstCall.toolCallId, "FAIL first commit\nDuration  1 ms", repeatKey);
-  const repeat = await sendReport(agentDir, firstCall.toolCallId, "FAIL first commit\nDuration  2 ms", repeatKey);
+  const key = "a".repeat(64);
+  const original = await sendReport(agentDir, firstCall.toolCallId, "FAIL earlier finding\nDuration  1 ms", key);
+  const repeat = await sendReport(agentDir, firstCall.toolCallId, "FAIL current finding\nDuration  2 ms", key);
   events.get("tool_execution_end")(firstCall);
   await events.get("tool_call")(secondCall, context);
   await sendReport(agentDir, secondCall.toolCallId, "BLOCKED second commit");
@@ -74,12 +75,55 @@ test("when Bash verification returns multiple actionable results, the turn publi
   // Assert
   assert.equal(original, "retained");
   assert.equal(repeat, "retained");
-  assert.deepEqual(panels, [
-    [
-      ["FAIL first commit\nDuration  1 ms", 2],
-      ["BLOCKED second commit", 1],
-    ],
-  ]);
+  assert.deepEqual(panels, [["FAIL current finding\nDuration  2 ms", "BLOCKED second commit"]]);
+});
+
+test("when a failures-only rerun passes, the panel keeps only the unrelated check and file", async (t) => {
+  // Arrange
+  const { agentDir, events, context, panels } = await terminal(t);
+  const call = { toolName: "bash", toolCallId: "repair" };
+  const first = { changedPaths: ["one.js"] };
+  const second = { changedPaths: ["two.js"] };
+  const lint = { id: "project:lint", status: "FAIL", summary: "Old error", scope: first };
+  const results = [
+    lint,
+    { ...lint, scope: second, summary: "Second file error" },
+    { ...lint, id: "project:format", summary: "Formatting error" },
+  ];
+  const repaired = { ...lint, status: "PASS", summary: "Clean" };
+  const script = `
+    import { writeFinalResults } from "./bin/cli-output.js";
+    const onDemandReport = { tier: "quality", startedAt: performance.now(), labels: new Map() };
+    const options = { onDemandReport, failuresOnly: true, reporter: "text" };
+    await writeFinalResults(JSON.parse(process.argv[1]), options);
+    await writeFinalResults([JSON.parse(process.argv[2])], options);
+  `;
+  const env = {
+    ...process.env,
+    PI_CODING_AGENT_DIR: agentDir,
+    OMP_BASH_SESSION: `turn-fixture@${process.pid}`,
+    PI_TOOL_CALL_ID: call.toolCallId,
+  };
+
+  // Act
+  await events.get("tool_call")(call, context);
+  await execute(
+    process.execPath,
+    ["--input-type=module", "-e", script, JSON.stringify(results), JSON.stringify(repaired)],
+    {
+      cwd: packageRoot,
+      env,
+    },
+  );
+  events.get("tool_execution_end")(call);
+  events.get("agent_end")({}, context);
+  await waitForImmediate();
+
+  // Assert
+  assert.equal(panels.length, 1);
+  assert.equal(panels[0].length, 2);
+  assert.match(panels[0][0], /Second file error/);
+  assert.match(panels[0][1], /Formatting error/);
 });
 
 test("when a previous turn's background check finishes late, its report stays out of the new turn's panel", async (t) => {
@@ -104,7 +148,7 @@ test("when a previous turn's background check finishes late, its report stays ou
 
   // Assert
   assert.equal(late, "fallback");
-  assert.deepEqual(panels, [[["FAIL new turn", 1]]]);
+  assert.deepEqual(panels, [["FAIL new turn"]]);
 });
 
 test("when a session switches during the end-of-turn redraw, the old panel is not delivered", async (t) => {
