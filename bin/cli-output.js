@@ -122,7 +122,6 @@ export async function writeFinalResults(
     }
   }
   if (agentRun && (hasFailures || reported.some(isFailureReportResult)) && reported.length) {
-    const report = formatAgentRunReport(rows, presentation);
     const repeatable = rows.every(
       (result) =>
         result.scope?.reviewScope === "commit" &&
@@ -133,9 +132,11 @@ export async function writeFinalResults(
     let identity;
     if (repeatable) {
       const scopes = rows.map(({ scope }) => [scope.headCommit, scope.baseCommit, scope.changedPaths]);
-      identity = [process.cwd(), scopes];
+      const invocationDirectory = process.cwd();
+      identity = [invocationDirectory, scopes];
     }
-    await publishAgentReport(report, identity);
+    const report = formatAgentRunReport(rows, presentation, identity);
+    await publishAgentReport(report);
   }
   process.exitCode = hasFailures ? 1 : 0;
 }

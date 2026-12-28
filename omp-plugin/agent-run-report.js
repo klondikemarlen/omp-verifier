@@ -14,21 +14,13 @@ function endpoint(root, tag) {
 
 const MAX_BYTES = 1_000_000;
 
-export async function publishAgentReport({ preview, expanded }, identity) {
+export async function publishAgentReport({ preview, expanded, repeatKey }) {
   const { OMP_BASH_SESSION: tag, PI_TOOL_CALL_ID: call } = process.env;
   const { root } = runtimePaths();
   const path = endpoint(root, tag);
   const directory = await lstat(root).catch(() => undefined);
   if (!directory?.isDirectory() || !process.getuid || directory.uid !== process.getuid() || directory.mode & 0o077)
     return;
-  let repeatKey;
-  if (identity) {
-    // The final duration describes the invocation, not the evidence shown in the panel.
-    const detail = expanded.text.replace(/\nDuration {2}[^\n]+$/, "");
-    repeatKey = createHash("sha256")
-      .update(JSON.stringify([identity, detail]))
-      .digest("hex");
-  }
   const payload = JSON.stringify({ call, preview, expanded, repeatKey });
   if (Buffer.byteLength(payload) > MAX_BYTES) return;
 
@@ -153,7 +145,10 @@ export function registerAgentReports(pi, agentDir, show) {
         if (listener !== server) return;
         retireJobs(ctx);
         if (!calls.has(call)) return;
-        const key = typeof repeatKey === "string" && /^[a-f0-9]{64}$/.test(repeatKey) ? repeatKey : undefined;
+        let key;
+        if (typeof repeatKey === "string" && /^[a-f0-9]{64}$/.test(repeatKey)) {
+          key = repeatKey;
+        }
         const previous = repeated.get(key);
         if (previous) {
           previous.runs++;

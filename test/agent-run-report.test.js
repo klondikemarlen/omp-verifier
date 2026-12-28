@@ -15,8 +15,8 @@ const sender = `
   import { publishAgentReport } from '#root/omp-plugin/agent-run-report.js';
   const text = process.argv[1];
   const report = { text, styles: [] };
-  const identity = process.argv[2];
-  await publishAgentReport({ preview: report, expanded: report }, identity);
+  const repeatKey = process.argv[2];
+  await publishAgentReport({ preview: report, expanded: report, repeatKey });
 `;
 const packageRoot = fileURLToPath(new URL("../", import.meta.url));
 
@@ -39,8 +39,8 @@ async function terminal(t) {
   return { agentDir, events, context, panels };
 }
 
-async function sendReport(agentDir, call, text, identity = "") {
-  await execute(process.execPath, ["--input-type=module", "-e", sender, text, identity], {
+async function sendReport(agentDir, call, text, repeatKey = "") {
+  await execute(process.execPath, ["--input-type=module", "-e", sender, text, repeatKey], {
     cwd: packageRoot,
     env: {
       ...process.env,
@@ -59,11 +59,12 @@ test("when Bash verification returns multiple actionable results, the turn publi
 
   // Act
   await events.get("tool_call")(firstCall, context);
-  await sendReport(agentDir, firstCall.toolCallId, "FAIL first commit\nDuration  1 ms", "fixture");
-  await sendReport(agentDir, firstCall.toolCallId, "FAIL first commit\nDuration  2 ms", "fixture");
+  const repeatKey = "a".repeat(64);
+  await sendReport(agentDir, firstCall.toolCallId, "FAIL first commit\nDuration  1 ms", repeatKey);
+  await sendReport(agentDir, firstCall.toolCallId, "FAIL first commit\nDuration  2 ms", repeatKey);
   events.get("tool_execution_end")(firstCall);
   await events.get("tool_call")(secondCall, context);
-  await sendReport(agentDir, secondCall.toolCallId, "FAIL first commit: changed evidence", "fixture");
+  await sendReport(agentDir, secondCall.toolCallId, "BLOCKED second commit");
   events.get("tool_execution_end")(secondCall);
   events.get("agent_end")({}, context);
   await waitForImmediate();
@@ -72,7 +73,7 @@ test("when Bash verification returns multiple actionable results, the turn publi
   assert.deepEqual(panels, [
     [
       ["FAIL first commit\nDuration  1 ms", 2],
-      ["FAIL first commit: changed evidence", 1],
+      ["BLOCKED second commit", 1],
     ],
   ]);
 });
