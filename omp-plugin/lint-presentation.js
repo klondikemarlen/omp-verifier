@@ -4,12 +4,30 @@ export const LINT_VERDICTS = "Lint verdicts:";
 export const LINT_EVIDENCE = "Retained execution evidence:";
 
 function shellWord(value) {
-  return /^[a-zA-Z0-9_./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+  if (/^[a-zA-Z0-9_./-]+$/.test(value)) return value;
+  const escaped = value.replaceAll("'", "'\\''");
+  return `'${escaped}'`;
 }
 
 function bindingRemedy(tool) {
-  const alternative = tool === "eslint" ? " or use the documented disposable Compose forwarder" : "";
-  return `Bind direct ${tool} with appendPaths: true and no fixed targets${alternative}.`;
+  const direct = `Bind direct ${tool} (appendPaths: true, no fixed targets)`;
+  if (tool === "eslint") {
+    return `${direct} or use the disposable Compose forwarder.`;
+  }
+  return `${direct}.`;
+}
+
+export function unsupportedBindingNextCheck(outcomes) {
+  const tools = new Set();
+  for (const outcome of outcomes) {
+    if (outcome.blockedReason === "unsupported-binding") {
+      tools.add(outcome.tool);
+    }
+  }
+  if (!tools.size) return undefined;
+  const remedies = [...tools].map(bindingRemedy);
+  remedies.push("Manual results do not grant a Verifier PASS.");
+  return remedies.join(" ");
 }
 
 function boundedEvidence(evidence, budget) {
@@ -28,7 +46,7 @@ export function lintEvidenceDetail(outcome, { hasVerdicts, budget }) {
 
   let detail = "";
   if (!hasVerdicts) {
-    const remedy = `Bind direct ${tool} with appendPaths: true and no fixed targets.`;
+    const remedy = bindingRemedy(tool);
     if (remedy.length > budget) return "";
     detail = remedy;
   }

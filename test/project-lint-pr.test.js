@@ -174,7 +174,11 @@ test("when detailed verdict rows exceed the output limit, retained evidence stil
   assert.equal(result.exitCode, 1);
   assert.equal(result.lintVerdicts, undefined);
   assert.match(result.evidence, /Unsupported changed-file lint binding; no command ran/);
-  assert.match(result.evidence, /Bind direct eslint with appendPaths: true/);
+  assert.match(
+    result.evidence,
+    /Bind direct eslint \(appendPaths: true, no fixed targets\) or use the disposable Compose forwarder/,
+  );
+  assert.match(result.nextCheck, /disposable Compose forwarder/);
 });
 
 test("when rejected manual argv exceeds the evidence budget, lint omits the whole command", async (t) => {

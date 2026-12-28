@@ -8,7 +8,11 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
 import { discoverProjectLinters, insideLintCheckout } from "#root/omp-plugin/project-lint-discovery.js";
-import { lintEvidenceDetail, lintVerdictRows } from "#root/omp-plugin/lint-presentation.js";
+import {
+  lintEvidenceDetail,
+  lintVerdictRows,
+  unsupportedBindingNextCheck,
+} from "#root/omp-plugin/lint-presentation.js";
 import { prLintSourceArgument } from "#root/omp-plugin/project-lint-pr.js";
 import { markVerificationTimeout, verificationCancellationSignal } from "#root/omp-plugin/run-timings.js";
 import { currentVerificationRestart } from "#root/omp-plugin/verification-restart.js";
@@ -144,10 +148,9 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
   let summary = `Lint execution for ${applicable.length} applicable project/language group(s)`;
   let nextCheck =
     "Resolve each reported violation or unavailable project/tooling prerequisite, then rerun verifier:project-lint.";
-  const hasUnsupportedBinding = applicable.some((result) => result.blockedReason === "unsupported-binding");
-  if (hasUnsupportedBinding) {
-    nextCheck =
-      "Bind the direct linter with appendPaths: true and no fixed targets before rerunning scoped lint. Manual results do not grant a Verifier PASS.";
+  const bindingNextCheck = unsupportedBindingNextCheck(applicable);
+  if (bindingNextCheck) {
+    nextCheck = bindingNextCheck;
   }
   if (exhaustedBudgetMs !== undefined) {
     summary = lintTimeoutSummary(outcomes, repositoryRoot, exhaustedBudgetMs);
@@ -196,7 +199,7 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
       status: "BLOCKED",
       summary: "Project lint outcomes exceed the bounded result transport",
       evidence,
-      ...(hasUnsupportedBinding ? { nextCheck } : {}),
+      ...(bindingNextCheck ? { nextCheck } : {}),
     };
   }
   const perOutcome = Math.max(0, Math.floor((MAX_EVIDENCE - headerLength - outcomes.length * 3) / outcomes.length));
