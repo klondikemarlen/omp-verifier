@@ -243,7 +243,7 @@ async function runChecks(selectors, options, command) {
     const interactive = process.stdout.isTTY && command.getOptionValueSource("reporter") !== "cli";
     const reporter = interactive ? "text" : options.reporter;
     const labels = new Map(plan.units.map(({ check }) => [check.id, check.label]));
-    const collection = { target: plan.target, tracked: plan.tracked };
+    const collection = { target: plan.target, tracked: plan.tracked, repo: Boolean(options.repo) };
     const progress = collectionObserver(reporter === "text" ? collectionProgress() : undefined);
     const results = await runRestartableCommand(
       "run",

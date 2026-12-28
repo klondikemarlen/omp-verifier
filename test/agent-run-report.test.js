@@ -13,10 +13,10 @@ import { registerAgentReports } from "#root/omp-plugin/agent-run-report.js";
 const execute = promisify(execFile);
 const sender = `
   import { publishAgentReport } from '#root/omp-plugin/agent-run-report.js';
-  const text = process.argv[1].repeat(Number(process.argv[3]));
+  const text = process.argv[1];
   const report = { text, styles: [] };
   const key = process.argv[2];
-  const update = text ? { preview: report, expanded: report } : null;
+  const update = { preview: report, expanded: report };
   const retained = await publishAgentReport([{ key, report: update }]);
   process.stdout.write(retained ? "retained" : "fallback");
 `;
@@ -49,11 +49,11 @@ function runInTerminal(agentDir, call, script, ...inputs) {
     OMP_BASH_SESSION: `turn-fixture@${process.pid}`,
     PI_TOOL_CALL_ID: call,
   };
-  return execute(process.execPath, args, { cwd: packageRoot, env });
+  return execute(process.execPath, args, { cwd: packageRoot, env, maxBuffer: 2_000_000 });
 }
 
-async function sendReport(agentDir, call, text, key, copies = 1) {
-  const { stdout } = await runInTerminal(agentDir, call, sender, text, key, String(copies));
+async function sendReport(agentDir, call, text, key) {
+  const { stdout } = await runInTerminal(agentDir, call, sender, text, key);
   return stdout;
 }
 
@@ -86,22 +86,33 @@ test("when a rerun exceeds the socket limit, Bash keeps the result and the panel
   // Arrange
   const { agentDir, events, context, panels } = await terminal(t);
   const call = { toolName: "bash", toolCallId: "large-output" };
-  const key = "a".repeat(64);
-  const otherKey = "b".repeat(64);
-  await events.get("tool_call")(call, context);
-  const original = await sendReport(agentDir, call.toolCallId, "FAIL old finding", key);
-  await sendReport(agentDir, call.toolCallId, "BLOCKED other check", otherKey);
+  const script = `
+    import { writeFinalResults } from "./bin/cli-output.js";
+    const onDemandReport = { tier: "quality", startedAt: performance.now(), labels: new Map() };
+    const options = { onDemandReport, reporter: "text" };
+    const lint = { id: "project:lint", status: "FAIL", summary: "Old finding" };
+    const other = { id: "project:format", status: "BLOCKED", summary: "Other check" };
+    await writeFinalResults([lint, other], options);
+    const evidence = "x".repeat(1100000) + "\\nEnd of updated evidence";
+    await writeFinalResults([{ ...lint, summary: "New finding", evidence }], options);
+  `;
 
   // Act
-  const delivery = await sendReport(agentDir, call.toolCallId, "FAIL new finding", key, 100000);
+  await events.get("tool_call")(call, context);
+  const execution = await runInTerminal(agentDir, call.toolCallId, script).catch((error) => error);
   events.get("tool_execution_end")(call);
   events.get("agent_end")({}, context);
   await waitForImmediate();
 
   // Assert
-  assert.equal(original, "retained");
-  assert.equal(delivery, "fallback");
-  assert.deepEqual(panels, [["BLOCKED other check"]]);
+  assert.equal(execution.code, 1);
+  assert.match(execution.stdout, /Old finding/);
+  assert.match(execution.stdout, /New finding/);
+  assert.match(execution.stdout, /End of updated evidence/);
+  assert.equal(panels.length, 1);
+  assert.equal(panels[0].length, 1);
+  assert.match(panels[0][0], /Other check/);
+  assert.doesNotMatch(panels[0][0], /Old finding/);
 });
 
 test("when a failures-only rerun passes, the panel keeps only the unrelated check and file", async (t) => {
@@ -122,8 +133,17 @@ test("when a failures-only rerun passes, the panel keeps only the unrelated chec
     const onDemandReport = { tier: "quality", startedAt: performance.now(), labels: new Map() };
     const options = { onDemandReport, failuresOnly: true, reporter: "text" };
     await writeFinalResults(JSON.parse(process.argv[1]), options);
-    await writeFinalResults([JSON.parse(process.argv[2])], options);
+    if (process.argv[2]) {
+      const repaired = JSON.parse(process.argv[2]);
+      await writeFinalResults([repaired], options);
+    }
   `;
+  await events.get("tool_call")(call, context);
+  const baseline = runInTerminal(agentDir, call.toolCallId, script, JSON.stringify(results));
+  await assert.rejects(baseline, { code: 1 });
+  events.get("tool_execution_end")(call);
+  events.get("agent_end")({}, context);
+  await waitForImmediate();
 
   // Act
   await events.get("tool_call")(call, context);
@@ -133,10 +153,14 @@ test("when a failures-only rerun passes, the panel keeps only the unrelated chec
   await waitForImmediate();
 
   // Assert
-  assert.equal(panels.length, 1);
-  assert.equal(panels[0].length, 2);
-  assert.match(panels[0][0], /Second file error/);
-  assert.match(panels[0][1], /Formatting error/);
+  assert.equal(panels.length, 2);
+  assert.equal(panels[0].length, 3);
+  assert.match(panels[0][0], /Old error/);
+  assert.match(panels[0][1], /Second file error/);
+  assert.match(panels[0][2], /Formatting error/);
+  assert.equal(panels[1].length, 2);
+  assert.match(panels[1][0], /Second file error/);
+  assert.match(panels[1][1], /Formatting error/);
 });
 
 test("when a collection has one failure, its failures-only panel includes both files in coverage", async (t) => {
@@ -168,6 +192,34 @@ test("when a collection has one failure, its failures-only panel includes both f
   assert.match(panels[0][0], /Undefined name/);
   assert.doesNotMatch(panels[0][0], /Clean/);
   assert.deepEqual(panels[0][0].match(/2 of 2 tracked files/g), ["2 of 2 tracked files"]);
+});
+
+test("when a directory named Repository passes, the repo-wide failure survives", async (t) => {
+  // Arrange
+  const { agentDir, events, context, panels } = await terminal(t);
+  const call = { toolName: "bash", toolCallId: "repository-label" };
+  const script = `
+    import { writeFinalResults } from "./bin/cli-output.js";
+    const collection = { target: "Repository", tracked: 1, repo: true };
+    const onDemandReport = { collection, startedAt: performance.now(), labels: new Map() };
+    const options = { onDemandReport, reporter: "text" };
+    const check = { id: "project:lint", status: "FAIL", summary: "Repo finding" };
+    await writeFinalResults([check], options);
+    collection.repo = false;
+    await writeFinalResults([{ ...check, status: "PASS", summary: "Clean directory" }], options);
+  `;
+
+  // Act
+  await events.get("tool_call")(call, context);
+  await runInTerminal(agentDir, call.toolCallId, script);
+  events.get("tool_execution_end")(call);
+  events.get("agent_end")({}, context);
+  await waitForImmediate();
+
+  // Assert
+  assert.equal(panels.length, 1);
+  assert.equal(panels[0].length, 1);
+  assert.match(panels[0][0], /Repo finding/);
 });
 
 test("when a previous turn's background check finishes late, its report stays out of the new turn's panel", async (t) => {
