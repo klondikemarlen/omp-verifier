@@ -3,6 +3,31 @@ import { stripVTControlCharacters } from "node:util";
 export const LINT_VERDICTS = "Lint verdicts:";
 export const LINT_EVIDENCE = "Retained execution evidence:";
 
+function shellWord(value) {
+  return /^[a-zA-Z0-9_./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+function bindingRemedy(tool) {
+  const alternative = tool === "eslint" ? " or use the documented disposable Compose forwarder" : "";
+  return `Bind direct ${tool} with appendPaths: true and no fixed targets${alternative}.`;
+}
+
+export function lintEvidenceDetail(outcome, { hasVerdicts }) {
+  const { evidence = "", blockedReason, manualCheck, tool } = outcome;
+  if (blockedReason !== "unsupported-binding") return evidence;
+
+  const rows = [evidence];
+  if (!hasVerdicts) {
+    rows.unshift(bindingRemedy(tool));
+  }
+  if (manualCheck) {
+    const cwd = shellWord(manualCheck.cwd);
+    const command = manualCheck.argv.map(shellWord).join(" ");
+    rows.push(`Manual check from ${cwd} (not a Verifier PASS): ${command}`);
+  }
+  return rows.join("\n");
+}
+
 export function lintVerdictRows(outcome, label, { canIncreaseBudget }) {
   const rows = [];
   if (outcome.status === "FAIL") {
@@ -29,7 +54,7 @@ export function lintVerdictRows(outcome, label, { canIncreaseBudget }) {
       rows.push("No source violation established for this package.");
     }
     if (outcome.blockedReason === "unsupported-binding") {
-      rows.push(`Next: ${outcome.scopeRemedy}`);
+      rows.push(`Next: ${bindingRemedy(outcome.tool)}`);
     } else if (outcome.execution === "interrupted" || outcome.execution === "not-started") {
       if (canIncreaseBudget) {
         rows.push("Next: retry the same scope with a larger lint budget.");

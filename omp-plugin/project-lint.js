@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
 import { discoverProjectLinters, insideLintCheckout } from "#root/omp-plugin/project-lint-discovery.js";
-import { lintVerdictRows } from "#root/omp-plugin/lint-presentation.js";
+import { lintEvidenceDetail, lintVerdictRows } from "#root/omp-plugin/lint-presentation.js";
 import { prLintSourceArgument } from "#root/omp-plugin/project-lint-pr.js";
 import { markVerificationTimeout, verificationCancellationSignal } from "#root/omp-plugin/run-timings.js";
 import { currentVerificationRestart } from "#root/omp-plugin/verification-restart.js";
@@ -163,10 +163,18 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
     }
   }
 
+  let lintVerdicts;
+  if (status !== "PASS") {
+    const verdicts = lintVerdictSummary(applicable, repositoryRoot, exhaustedBudgetMs);
+    if (verdicts.length <= MAX_EVIDENCE) {
+      lintVerdicts = verdicts;
+    }
+  }
+  const hasVerdicts = Boolean(lintVerdicts);
   const headers = outcomes.map((result) => {
     const label = lintGroupLabel(result, repositoryRoot);
     let header = `${label}: ${result.status}`;
-    if (result.blockedReason !== "unsupported-binding") {
+    if (!hasVerdicts || result.blockedReason !== "unsupported-binding") {
       header += ` — ${result.summary}`;
     }
     const rows = [header, result.executionReason, result.outputTruncated ? LINT_OUTPUT_TRUNCATED : undefined];
@@ -192,30 +200,23 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
   const perOutcome = Math.max(0, Math.floor((MAX_EVIDENCE - headerLength - outcomes.length * 3) / outcomes.length));
   const evidence = outcomes
     .map((result, index) => {
-      let detail = result.evidence ?? "";
+      let detail = lintEvidenceDetail(result, { hasVerdicts });
       if (detail.length > perOutcome) {
         const truncated = " [output truncated]";
-        detail = "";
         if (perOutcome >= truncated.length) {
-          detail = result.evidence.slice(0, perOutcome - truncated.length) + truncated;
+          detail = detail.slice(0, perOutcome - truncated.length) + truncated;
+        } else {
+          detail = "";
         }
       }
       return `${headers[index]}${detail ? `\n${detail}` : ""}`;
     })
     .join("\n");
-  let lintVerdicts;
-  if (status !== "PASS") {
-    lintVerdicts = lintVerdictSummary(applicable, repositoryRoot, exhaustedBudgetMs);
-  }
   return {
     status,
     summary,
     evidence,
-    ...(lintVerdicts && lintVerdicts.length <= MAX_EVIDENCE
-      ? {
-          lintVerdicts,
-        }
-      : {}),
+    ...(lintVerdicts ? { lintVerdicts } : {}),
     ...(status === "PASS"
       ? {}
       : {

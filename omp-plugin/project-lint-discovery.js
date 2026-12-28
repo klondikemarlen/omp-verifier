@@ -220,24 +220,32 @@ fi
   );
 }
 
-function shellWord(value) {
-  return /^[a-zA-Z0-9_./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+function boundSourceArguments(paths, directory, repositoryRoot, prScoped) {
+  return paths.map((path) => {
+    const argument = relative(directory, join(repositoryRoot, path));
+    if (prScoped) {
+      return prLintSourceArgument(argument);
+    }
+    return argument.startsWith("-") ? `./${argument}` : argument;
+  });
 }
 
-function unsupportedBinding(group, { directory, binding }, repositoryRoot, sourceArguments, reason) {
-  const { tool, command } = binding;
-  const cwd = shellWord(relative(repositoryRoot, directory) || ".");
-  const manual = [...command, ...sourceArguments].map(shellWord).join(" ");
-  const evidence = `${reason}\nManual check from ${cwd} (not a Verifier PASS): ${manual}`;
-  const result = blocked(
-    group.family.id,
-    group.root,
-    "Unsupported changed-file lint binding; no command ran",
-    evidence,
-  );
-  const alternative = tool === "eslint" ? " or use the documented disposable Compose forwarder" : "";
+function unsupportedBinding(group, { directory, binding }, repositoryRoot, paths, reason) {
+  const result = blocked(group.family.id, group.root, "Unsupported changed-file lint binding; no command ran", reason);
   result.blockedReason = "unsupported-binding";
-  result.scopeRemedy = `Bind direct ${tool} with appendPaths: true and no fixed targets${alternative}.`;
+  result.tool = binding.tool;
+
+  let sourceArguments;
+  try {
+    sourceArguments = boundSourceArguments(paths, directory, repositoryRoot, true);
+  } catch {
+    // A glob-like filename cannot be forwarded safely. Keep the binding refusal without a manual command.
+    return { result };
+  }
+
+  const cwd = relative(repositoryRoot, directory) || ".";
+  const argv = [...binding.command, ...sourceArguments];
+  result.manualCheck = { cwd, argv };
   return { result };
 }
 
@@ -352,16 +360,6 @@ async function lintPlan(group, repositoryRoot, env) {
         ),
       };
     }
-    let sourceArguments = [];
-    if (appendPaths) {
-      sourceArguments = paths.map((path) => {
-        const argument = relative(binding.directory, join(repositoryRoot, path));
-        if (prScoped) {
-          return prLintSourceArgument(argument);
-        }
-        return argument.startsWith("-") ? `./${argument}` : argument;
-      });
-    }
     let scopedArguments;
     let disposable = false;
     if (prScoped) {
@@ -383,9 +381,13 @@ async function lintPlan(group, repositoryRoot, env) {
         try {
           scopedArguments = scopedBindingArguments(tool, command);
         } catch (error) {
-          return unsupportedBinding(group, binding, repositoryRoot, sourceArguments, error.message);
+          return unsupportedBinding(group, binding, repositoryRoot, paths, error.message);
         }
       }
+    }
+    let sourceArguments = [];
+    if (appendPaths) {
+      sourceArguments = boundSourceArguments(paths, binding.directory, repositoryRoot, prScoped);
     }
     const program = await executable(command[0], binding.directory, repositoryRoot, env);
     if (!program)

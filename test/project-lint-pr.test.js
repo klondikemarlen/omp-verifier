@@ -131,6 +131,52 @@ test("when bin/dev ignores selected paths, project lint explains refusal without
   await assert.rejects(access(join(root, "invocations.log")), { code: "ENOENT" });
 });
 
+test("when an opaque wrapper selects a glob-like filename, lint keeps the binding remedy without manual argv", async (t) => {
+  // Arrange
+  const wrapper = disposableWrapper.replace('"$@"', ".");
+  const root = await disposableLintProject(t, wrapper, { lint: "eslint" });
+  await makeTool(root, "docker", { marker: "unexpected" });
+  const path = "api/test/[case].ts";
+  await writeProjectFile(root, path, "export const expected = true;\n");
+  const delivery = await captureLintDelivery(root, [path]);
+
+  // Act
+  const result = executePrLint(root, delivery);
+
+  // Assert
+  assert.equal(result.status, "BLOCKED");
+  assert.equal(result.exitCode, 1);
+  assert.match(result.evidence, /Cannot constrain opaque/);
+  assert.match(result.lintVerdicts, /Bind direct eslint/);
+  assert.doesNotMatch(result.evidence, /Manual check from/);
+  await assert.rejects(access(join(root, "invocations.log")), { code: "ENOENT" });
+});
+
+test("when detailed verdict rows exceed the output limit, retained evidence still explains the refusal", async (t) => {
+  // Arrange
+  const root = await projectFixture(t);
+  const paths = [];
+  for (let index = 0; index < 18; index++) {
+    const directory = `package-${index}`;
+    const path = `${directory}/selected.ts`;
+    await writeProjectFile(root, `${directory}/package.json`, "{}\n");
+    await writeProjectFile(root, path, "export const enabled = true;\n");
+    await bindLint(join(root, directory), "javascript", ["../bin/dev", "lint", directory], { appendPaths: true });
+    paths.push(path);
+  }
+  const delivery = await captureLintDelivery(root, paths);
+
+  // Act
+  const result = executePrLint(root, delivery);
+
+  // Assert
+  assert.equal(result.status, "BLOCKED");
+  assert.equal(result.exitCode, 1);
+  assert.equal(result.lintVerdicts, undefined);
+  assert.match(result.evidence, /Unsupported changed-file lint binding; no command ran/);
+  assert.match(result.evidence, /Bind direct eslint with appendPaths: true/);
+});
+
 async function disposableScriptDelivery(t, scripts) {
   const root = await disposableLintProject(t, disposableWrapper, scripts);
   await makeTool(root, "docker", { marker: "unexpected" });
