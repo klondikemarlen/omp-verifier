@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.90.2 - 2026-12-28
+
+- Group on-demand Bash verification results that need attention into one expandable panel per agent turn.
+
 ## 1.90.1 - 2026-12-28
 
 - Run file-scoped ESLint through the documented disposable Compose forwarder. Unsupported wrappers explain why lint did not start and suggest a supported binding. Verifier shows a manual command only if it can present the complete selected arguments safely.
