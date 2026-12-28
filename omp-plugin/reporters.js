@@ -30,8 +30,18 @@ function findingLocation(path, line, state) {
   return location;
 }
 
-function formatVerificationResult(result, { compact = false, transcript = false, label = result.id } = {}) {
-  const lines = [`${result.status} ${label}`, `  ${indented(result.summary)}`];
+function formatVerificationResult(result, { compact = false, transcript = false, label = result.id } = {}, append) {
+  const lines = [];
+  const styled = [];
+  function addLine(text, prefix, color) {
+    if (append && prefix) {
+      styled.push({ index: lines.length, prefix, color });
+    }
+    lines.push(text);
+  }
+
+  addLine(`${result.status} ${label}`, result.status, checkStatuses.get(result.status)?.color);
+  lines.push(`  ${indented(result.summary)}`);
   if (result.evaluation?.reused) {
     lines.push(`  Retained assessment: ${result.evaluation.requestId} (not evaluated again)`);
   }
@@ -56,7 +66,7 @@ function formatVerificationResult(result, { compact = false, transcript = false,
 
   for (const finding of result.findings ?? []) {
     const location = findingLocation(finding.path, finding.line, finding.state);
-    lines.push(`  Finding: ${indented(`${location}: ${finding.summary}`)}`);
+    addLine(`  Finding: ${indented(`${location}: ${finding.summary}`)}`, "  Finding:", "strong");
     if (finding.introducedBy) {
       const introducer = findingLocation(finding.introducedBy, finding.introducedByLine, finding.introducedByState);
       lines.push(`  Introduced by: ${indented(`${introducer}: ${finding.regression}`)}`);
@@ -73,18 +83,43 @@ function formatVerificationResult(result, { compact = false, transcript = false,
   }
 
   if (result.lintVerdicts && result.evidence) {
-    const verdicts = result.lintVerdicts.replaceAll("\n", "\n  ");
-    const evidence = result.evidence.replaceAll("\n", "\n  ");
-    lines.push(`  ${LINT_VERDICTS}\n  ${verdicts}\n  ${LINT_EVIDENCE}\n  ${evidence}`);
+    addLine(`  ${LINT_VERDICTS}`, `  ${LINT_VERDICTS}`, "strong");
+    for (const verdict of result.lintVerdicts.split("\n")) {
+      const status = /^(FAIL|BLOCKED) —/.exec(verdict)?.[1];
+      if (status) {
+        addLine(`  ${verdict}`, `  ${status}`, checkStatuses.get(status).color);
+      } else {
+        const label = /^(Finding:|Reason:|Next:)/.exec(verdict)?.[1];
+        addLine(`  ${verdict}`, label && `  ${label}`, label === "Next:" ? "accent" : "strong");
+      }
+    }
+    addLine(`  ${LINT_EVIDENCE}`, `  ${LINT_EVIDENCE}`, "strong");
+    lines.push(`  ${result.evidence.replaceAll("\n", "\n  ")}`);
   } else if (result.evidence) {
     lines.push(`  Evidence: ${indented(result.evidence)}`);
   }
 
   if (result.nextCheck) {
-    lines.push(`  Next check: ${indented(result.nextCheck)}`);
+    addLine(`  Next check: ${indented(result.nextCheck)}`, "  Next check:", "accent");
   }
 
-  return lines.join("\n");
+  if (!append) return lines.join("\n");
+
+  let cursor = 0;
+  for (const [index, line] of lines.entries()) {
+    if (index) {
+      append("\n");
+    }
+    const text = stripVTControlCharacters(line);
+    const style = styled[cursor];
+    if (style?.index === index) {
+      append(style.prefix, style.color);
+      append(text.slice(style.prefix.length));
+      cursor++;
+    } else {
+      append(text);
+    }
+  }
 }
 
 export function formatVerificationResults(results) {
@@ -136,8 +171,7 @@ function createReport() {
   }
 
   function detail(result, options) {
-    append(result.status, checkStatuses.get(result.status)?.color);
-    append(stripVTControlCharacters(formatVerificationResult(result, options)).slice(result.status.length));
+    formatVerificationResult(result, options, append);
   }
 
   function finish(results, durationMs, failuresOnly = false) {
