@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { lstat } from "node:fs/promises";
+import { fstatSync } from "node:fs";
+import { lstat, readdir, readlink } from "node:fs/promises";
 import { connect, createServer } from "node:net";
 import { join } from "node:path";
 
@@ -14,6 +15,23 @@ function endpoint(root, tag) {
 
 const MAX_BYTES = 1_000_000;
 
+// OMP captures Bash output through a pipe. A file, shell pipeline or command
+// substitution belongs to the caller, even when it inherits the same tool ID.
+export async function directBashOutput() {
+  const tag = process.env.OMP_BASH_SESSION;
+  const output = fstatSync(1);
+  if (!output.isFIFO() || output.ino !== fstatSync(2).ino) return false;
+  const pid = tag.split("@").at(-1);
+  if (!/^\d+$/.test(pid)) return false;
+  const directory = `/proc/${pid}/fd`;
+  const descriptors = await readdir(directory);
+  for (const fd of descriptors) {
+    const target = await readlink(`${directory}/${fd}`).catch(() => undefined);
+    if (target === `pipe:[${output.ino}]`) return true;
+  }
+  return false;
+}
+
 export async function publishAgentReport({ preview, expanded, repeatKey }) {
   const { OMP_BASH_SESSION: tag, PI_TOOL_CALL_ID: call } = process.env;
   const { root } = runtimePaths();
@@ -24,8 +42,8 @@ export async function publishAgentReport({ preview, expanded, repeatKey }) {
   const payload = JSON.stringify({ call, preview, expanded, repeatKey });
   if (Buffer.byteLength(payload) > MAX_BYTES) return;
 
-  // The terminal is optional. A detached UI must never change CLI output or settlement.
-  await new Promise((resolve) => {
+  // Old listeners close without replying. Only a retained report can replace text.
+  return new Promise((resolve) => {
     let socket;
     try {
       socket = connect(path);
@@ -35,7 +53,8 @@ export async function publishAgentReport({ preview, expanded, repeatKey }) {
     }
     socket.setTimeout(1000, () => socket.destroy());
     socket.on("error", () => socket.destroy());
-    socket.once("close", resolve);
+    socket.once("data", (reply) => resolve(reply.toString() === "1"));
+    socket.once("close", () => resolve(false));
     socket.end(payload);
   });
 }
@@ -70,7 +89,9 @@ function receive(socket, deliver) {
     } catch {
       return;
     }
-    if (validReport(message?.preview) && validReport(message.expanded)) deliver(message, bytes);
+    if (validReport(message?.preview) && validReport(message.expanded) && deliver(message, bytes)) {
+      socket.end("1");
+    }
   });
 }
 
@@ -152,7 +173,7 @@ export function registerAgentReports(pi, agentDir, show) {
         const previous = repeated.get(key);
         if (previous) {
           previous.runs++;
-          return;
+          return true;
         }
         if (reportBytes + bytes > MAX_BYTES) {
           omitted++;
@@ -164,6 +185,7 @@ export function registerAgentReports(pi, agentDir, show) {
           repeated.set(key, report);
         }
         reportBytes += bytes;
+        return true;
       }),
     );
     listener = server;

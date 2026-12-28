@@ -40,10 +40,10 @@ function showAgentRunPanel(pi, reports, omitted) {
   const heading = "Verifier · On demand";
   const count = reports.reduce((total, report) => total + report.runs, omitted);
   const preview = { text: `${heading}\n${count} verification runs need attention`, styles: [] };
-  let text = heading;
+  let text = "";
   const styles = [];
   for (const { expanded, runs } of reports) {
-    text += "\n\n";
+    if (text) text += "\n\n";
     const offset = text.length;
     for (const { start, end, color } of expanded.styles) {
       styles.push({ start: offset + start, end: offset + end, color });

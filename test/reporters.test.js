@@ -35,6 +35,31 @@ test("when a Quality run has a finding and a pending review, the card expands wi
   assert.doesNotMatch(expanded.text, /private|Reviewer action/);
 });
 
+test("when a lint binding blocks a Bash run, the panel gives one remedy and distinguishes changed evidence", () => {
+  // Arrange
+  const result = {
+    id: "verifier:project-lint",
+    status: "BLOCKED",
+    summary: "Lint execution for one package",
+    lintVerdicts:
+      "BLOCKED — lint did not complete · javascript (api)\nReason: No command ran\nNext: Bind direct eslint.",
+    evidence: "Unsupported wrapper: bin/dev",
+    nextCheck: "Bind direct eslint.",
+  };
+  const options = { tier: "quality", labels: new Map(), durationMs: 10 };
+  const identity = ["checkout", "commit"];
+
+  // Act
+  const first = formatAgentRunReport([result], options, identity);
+  const changed = formatAgentRunReport([{ ...result, evidence: "Unsupported wrapper: bin/check" }], options, identity);
+
+  // Assert
+  assert.match(first.expanded.text, /Reason: No command ran/);
+  assert.deepEqual(first.expanded.text.match(/Bind direct eslint/g), ["Bind direct eslint"]);
+  assert.deepEqual(first.expanded.text.match(/verifier:project-lint/g), ["verifier:project-lint"]);
+  assert.notEqual(first.repeatKey, changed.repeatKey);
+});
+
 test("when a directory run mixes file results, groups passes and identifies failures by file", () => {
   // Arrange
   const results = [

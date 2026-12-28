@@ -16,7 +16,8 @@ const sender = `
   const text = process.argv[1];
   const report = { text, styles: [] };
   const repeatKey = process.argv[2];
-  await publishAgentReport({ preview: report, expanded: report, repeatKey });
+  const retained = await publishAgentReport({ preview: report, expanded: report, repeatKey });
+  process.stdout.write(retained ? "retained" : "fallback");
 `;
 const packageRoot = fileURLToPath(new URL("../", import.meta.url));
 
@@ -40,7 +41,7 @@ async function terminal(t) {
 }
 
 async function sendReport(agentDir, call, text, repeatKey = "") {
-  await execute(process.execPath, ["--input-type=module", "-e", sender, text, repeatKey], {
+  const { stdout } = await execute(process.execPath, ["--input-type=module", "-e", sender, text, repeatKey], {
     cwd: packageRoot,
     env: {
       ...process.env,
@@ -49,6 +50,7 @@ async function sendReport(agentDir, call, text, repeatKey = "") {
       PI_TOOL_CALL_ID: call,
     },
   });
+  return stdout;
 }
 
 test("when Bash verification returns multiple actionable results, the turn publishes one panel", async (t) => {
@@ -60,8 +62,8 @@ test("when Bash verification returns multiple actionable results, the turn publi
   // Act
   await events.get("tool_call")(firstCall, context);
   const repeatKey = "a".repeat(64);
-  await sendReport(agentDir, firstCall.toolCallId, "FAIL first commit\nDuration  1 ms", repeatKey);
-  await sendReport(agentDir, firstCall.toolCallId, "FAIL first commit\nDuration  2 ms", repeatKey);
+  const original = await sendReport(agentDir, firstCall.toolCallId, "FAIL first commit\nDuration  1 ms", repeatKey);
+  const repeat = await sendReport(agentDir, firstCall.toolCallId, "FAIL first commit\nDuration  2 ms", repeatKey);
   events.get("tool_execution_end")(firstCall);
   await events.get("tool_call")(secondCall, context);
   await sendReport(agentDir, secondCall.toolCallId, "BLOCKED second commit");
@@ -70,6 +72,8 @@ test("when Bash verification returns multiple actionable results, the turn publi
   await waitForImmediate();
 
   // Assert
+  assert.equal(original, "retained");
+  assert.equal(repeat, "retained");
   assert.deepEqual(panels, [
     [
       ["FAIL first commit\nDuration  1 ms", 2],
@@ -92,13 +96,14 @@ test("when a previous turn's background check finishes late, its report stays ou
 
   // Act
   await events.get("tool_call")(nextCall, context);
-  await sendReport(agentDir, backgroundCall.toolCallId, "BLOCKED earlier background job");
+  const late = await sendReport(agentDir, backgroundCall.toolCallId, "BLOCKED earlier background job");
   await sendReport(agentDir, nextCall.toolCallId, "FAIL new turn");
   events.get("tool_execution_end")(nextCall);
   events.get("agent_end")({}, context);
   await waitForImmediate();
 
   // Assert
+  assert.equal(late, "fallback");
   assert.deepEqual(panels, [[["FAIL new turn", 1]]]);
 });
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.90.5 - 2026-12-28
+
+- Show actionable text reports once in the Verifier panel when OMP receives them directly. Redirected output and JSON keep full results.
+
 ## 1.90.4 - 2026-12-28
 
 - Show identical commit verification failures and blockers once in the turn's panel, with a repeat count.

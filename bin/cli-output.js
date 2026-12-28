@@ -1,7 +1,7 @@
 import { styleText } from "node:util";
 
 import { composeFindingsReport, retainFindingsResults } from "#root/omp-plugin/findings-report.js";
-import { publishAgentReport } from "#root/omp-plugin/agent-run-report.js";
+import { directBashOutput, publishAgentReport } from "#root/omp-plugin/agent-run-report.js";
 import {
   formatOnDemandReport,
   formatAgentRunReport,
@@ -104,6 +104,30 @@ export async function writeFinalResults(
     output = review ? serializeSemanticReviewResults(publicResults) : JSON.stringify(publicResults);
   }
 
+  if (agentRun && reported.length && (hasFailures || reported.some(isFailureReportResult))) {
+    const repeatable = rows.every(
+      (result) =>
+        result.scope?.reviewScope === "commit" &&
+        !result.reviewRequest &&
+        !result.evaluation &&
+        (result.status === "FAIL" || result.status === "BLOCKED"),
+    );
+    let identity;
+    if (repeatable) {
+      const scopes = rows.map(({ scope }) => [scope.headCommit, scope.baseCommit, scope.changedPaths]);
+      const invocationDirectory = process.cwd();
+      identity = [invocationDirectory, scopes];
+    }
+    const report = formatAgentRunReport(rows, presentation, identity);
+    const retained = await publishAgentReport(report);
+    if (retained && reporter === "text" && !reviewPage && !reported.some((result) => result.reviewRequest)) {
+      const direct = await directBashOutput().catch(() => false);
+      if (direct) {
+        output = "See Verifier panel for details. Use --reporter json for full evidence.";
+      }
+    }
+  }
+
   if (output) {
     await new Promise((resolve, reject) => {
       process.stdout.write(`${output}\n`, (error) => {
@@ -120,23 +144,6 @@ export async function writeFinalResults(
     if (process.env.OMP_VERIFIER_RETAIN_FINDINGS === "1") {
       await retainFindingsForAdvice(reported, reporter);
     }
-  }
-  if (agentRun && (hasFailures || reported.some(isFailureReportResult)) && reported.length) {
-    const repeatable = rows.every(
-      (result) =>
-        result.scope?.reviewScope === "commit" &&
-        !result.reviewRequest &&
-        !result.evaluation &&
-        (result.status === "FAIL" || result.status === "BLOCKED"),
-    );
-    let identity;
-    if (repeatable) {
-      const scopes = rows.map(({ scope }) => [scope.headCommit, scope.baseCommit, scope.changedPaths]);
-      const invocationDirectory = process.cwd();
-      identity = [invocationDirectory, scopes];
-    }
-    const report = formatAgentRunReport(rows, presentation, identity);
-    await publishAgentReport(report);
   }
   process.exitCode = hasFailures ? 1 : 0;
 }
