@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { fstatSync } from "node:fs";
 import { readdir, readlink } from "node:fs/promises";
 import { styleText } from "node:util";
@@ -37,6 +38,44 @@ async function directBashOutput() {
     if (target === `pipe:[${output.ino}]`) return true;
   }
   return false;
+}
+
+function panelIdentity(directory, { id, scope }, collection) {
+  // Frozen runs may execute in a disposable checkout. Identify the caller's
+  // selection, not that temporary directory or the check's current verdict.
+  if (collection) {
+    return JSON.stringify([directory, id, "collection", collection.repo, collection.target]);
+  }
+  return JSON.stringify([directory, id, scope?.reviewScope, scope?.headCommit, scope?.baseCommit, scope?.changedPaths]);
+}
+
+function panelUpdates(results, presentation) {
+  const directory = process.cwd();
+  // Keep passing files for collection coverage even when only failures are displayed.
+  const groups = new Map();
+  for (const result of results) {
+    const identity = panelIdentity(directory, result, presentation.collection);
+    const group = groups.get(identity);
+    if (group) {
+      group.push(result);
+    } else {
+      groups.set(identity, [result]);
+    }
+  }
+
+  const updates = [];
+  for (const [identity, group] of groups) {
+    const key = createHash("sha256").update(identity).digest("hex");
+    if (group.every((result) => result.status === "PASS" && !result.stale)) {
+      updates.push({ key, report: null });
+    } else if (group.some((result) => result.stale || isFailureReportResult(result))) {
+      const report = formatAgentRunReport(group, presentation);
+      if (report) {
+        updates.push({ key, report });
+      }
+    }
+  }
+  return updates;
 }
 
 function renderRunReport(report) {
@@ -119,26 +158,23 @@ export async function writeFinalResults(
     output = review ? serializeSemanticReviewResults(publicResults) : JSON.stringify(publicResults);
   }
 
-  if (agentRun && reported.length && (hasFailures || reported.some(isFailureReportResult))) {
-    const repeatable = rows.every(
-      (result) =>
-        result.scope?.reviewScope === "commit" &&
-        !result.reviewRequest &&
-        !result.evaluation &&
-        (result.status === "FAIL" || result.status === "BLOCKED"),
-    );
-    let identity;
-    if (repeatable) {
-      const scopes = rows.map(({ scope }) => [scope.headCommit, scope.baseCommit, scope.changedPaths]);
-      const invocationDirectory = process.cwd();
-      identity = [invocationDirectory, scopes];
+  if (agentRun) {
+    const updates = panelUpdates(results, presentation);
+    let retained = false;
+    if (updates.length) {
+      retained = await publishAgentReport(updates);
     }
-    const report = formatAgentRunReport(rows, presentation, identity);
-    const retained = await publishAgentReport(report);
-    if (retained && reporter === "text" && !reviewPage && !reported.some((result) => result.reviewRequest)) {
+    const actionable = updates.some(({ report }) => report);
+    if (
+      retained &&
+      actionable &&
+      reporter === "text" &&
+      !reviewPage &&
+      !reported.some((result) => result.reviewRequest)
+    ) {
       const direct = await directBashOutput().catch(() => false);
       if (direct) {
-        output = "See Verifier panel for details. Use --reporter json for full evidence.";
+        output = "Use --reporter json for full execution evidence.";
       }
     }
   }

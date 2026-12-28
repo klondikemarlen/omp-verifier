@@ -14,16 +14,37 @@ function endpoint(root, tag) {
 
 const MAX_BYTES = 1_000_000;
 
-export async function publishAgentReport({ preview, expanded, repeatKey }) {
+export async function publishAgentReport(updates) {
   const { OMP_BASH_SESSION: tag, PI_TOOL_CALL_ID: call } = process.env;
   const { root } = runtimePaths();
   const path = endpoint(root, tag);
   const directory = await lstat(root).catch(() => undefined);
   if (!directory?.isDirectory() || !process.getuid || directory.uid !== process.getuid() || directory.mode & 0o077)
     return;
-  const payload = JSON.stringify({ call, preview, expanded, repeatKey });
-  if (Buffer.byteLength(payload) > MAX_BYTES) return;
+  const payload = JSON.stringify({ call, updates });
+  if (Buffer.byteLength(payload) <= MAX_BYTES) {
+    return sendPayload(path, payload);
+  }
 
+  // Full output stays in Bash. Still retire the previous verdicts, even if
+  // the collection has too many keys for a single invalidation message.
+  const batchSize = 1000;
+  for (let start = 0; start < updates.length; start += batchSize) {
+    const batch = updates.slice(start, start + batchSize);
+    const removals = batch.map(({ key }) => ({ key, report: null }));
+    const removalPayload = JSON.stringify({ call, updates: removals });
+    if (Buffer.byteLength(removalPayload) > MAX_BYTES) {
+      break;
+    }
+    const delivered = await sendPayload(path, removalPayload);
+    if (!delivered) {
+      break;
+    }
+  }
+  return false;
+}
+
+function sendPayload(path, payload) {
   // Old listeners close without replying. Only a retained report can replace text.
   return new Promise((resolve) => {
     let socket;
@@ -53,6 +74,13 @@ function validReport(report) {
   return true;
 }
 
+function validUpdate(update) {
+  if (typeof update?.key !== "string" || !/^[a-f0-9]{64}$/.test(update.key)) {
+    return false;
+  }
+  return update.report === null || (validReport(update.report?.preview) && validReport(update.report?.expanded));
+}
+
 function receive(socket, deliver) {
   let content = "";
   let bytes = 0;
@@ -71,7 +99,7 @@ function receive(socket, deliver) {
     } catch {
       return;
     }
-    if (validReport(message?.preview) && validReport(message.expanded) && deliver(message, bytes)) {
+    if (Array.isArray(message?.updates) && message.updates.every(validUpdate) && deliver(message)) {
       socket.end("1");
     }
   });
@@ -82,17 +110,13 @@ export function registerAgentReports(pi, agentDir, show) {
   let listener;
   const calls = new Map();
   const pendingPanels = new Set();
-  let reports = [];
-  const repeated = new Map();
+  const reports = new Map();
   let reportBytes = 0;
-  let omitted = 0;
 
   function clearTurn() {
     calls.clear();
-    reports = [];
-    repeated.clear();
+    reports.clear();
     reportBytes = 0;
-    omitted = 0;
   }
 
   function retireJobs(ctx) {
@@ -124,15 +148,14 @@ export function registerAgentReports(pi, agentDir, show) {
   pi.on("agent_end", (_event, ctx) => {
     if (ctx.agent?.kind === "sub") return;
 
-    const finishedReports = reports;
-    const omittedReports = omitted;
+    const finishedReports = Array.from(reports.values());
     // Job output after yield stays with its native Bash result, not a later turn's panel.
     clearTurn();
     if (!finishedReports.length) return;
     // Render after OMP finishes the agent_end redraw, not during its transcript replay.
     const panel = setImmediate(() => {
       pendingPanels.delete(panel);
-      show(finishedReports, omittedReports);
+      show(finishedReports);
     });
     pendingPanels.add(panel);
   });
@@ -144,27 +167,36 @@ export function registerAgentReports(pi, agentDir, show) {
     calls.set(event.toolCallId, null);
     if (listener) return;
     const server = createServer((socket) =>
-      receive(socket, ({ call, preview, expanded, repeatKey }, bytes) => {
+      receive(socket, ({ call, updates }) => {
         if (listener !== server) return;
         retireJobs(ctx);
         if (!calls.has(call)) return;
-        let key;
-        if (typeof repeatKey === "string" && /^[a-f0-9]{64}$/.test(repeatKey)) {
-          key = repeatKey;
+        // Retire all superseded rows before testing capacity. On overflow the
+        // entire new batch stays in Bash, never half in each surface.
+        const latest = new Map();
+        for (const { key, report } of updates) {
+          const previous = reports.get(key);
+          if (previous) {
+            reportBytes -= previous.bytes;
+            reports.delete(key);
+          }
+          latest.set(key, report);
         }
-        const previous = repeated.get(key);
-        if (previous) {
-          previous.runs++;
-          return true;
+        let bytes = 0;
+        for (const report of latest.values()) {
+          if (!report) {
+            continue;
+          }
+          report.bytes = Buffer.byteLength(JSON.stringify(report));
+          bytes += report.bytes;
         }
         if (reportBytes + bytes > MAX_BYTES) {
-          omitted++;
-          return;
+          return false;
         }
-        const report = { preview, expanded, runs: 1 };
-        reports.push(report);
-        if (key) {
-          repeated.set(key, report);
+        for (const [key, report] of latest) {
+          if (report) {
+            reports.set(key, report);
+          }
         }
         reportBytes += bytes;
         return true;

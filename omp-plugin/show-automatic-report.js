@@ -24,25 +24,18 @@ function showExpandableReport(pi, customType, preview, expanded) {
   );
 }
 
-function showAgentRunPanel(pi, reports, omitted) {
-  if (reports.length === 1 && !omitted) {
-    const [{ preview, expanded, runs }] = reports;
-    const repeatNote = runs > 1 ? `\nRepeated ${runs} times; showing the first run.` : "";
-    showExpandableReport(
-      pi,
-      "verifier-run",
-      { ...preview, text: preview.text + repeatNote },
-      { ...expanded, text: expanded.text + repeatNote },
-    );
+function showAgentRunPanel(pi, reports) {
+  if (reports.length === 1) {
+    const [{ preview, expanded }] = reports;
+    showExpandableReport(pi, "verifier-run", preview, expanded);
     return;
   }
 
   const heading = "Verifier · On demand";
-  const count = reports.reduce((total, report) => total + report.runs, omitted);
-  const preview = { text: `${heading}\n${count} verification runs need attention`, styles: [] };
+  const preview = { text: `${heading}\n${reports.length} check scopes need attention`, styles: [] };
   let text = "";
   const styles = [];
-  for (const { expanded, runs } of reports) {
+  for (const { expanded } of reports) {
     if (text) {
       text += "\n\n";
     }
@@ -51,12 +44,6 @@ function showAgentRunPanel(pi, reports, omitted) {
       styles.push({ start: offset + start, end: offset + end, color });
     }
     text += expanded.text;
-    if (runs > 1) {
-      text += `\nRepeated ${runs} times; showing the first run.`;
-    }
-  }
-  if (omitted) {
-    text += `\n\n${omitted} more in Bash output.`;
   }
   const expanded = { text, styles };
   showExpandableReport(pi, "verifier-run", preview, expanded);
@@ -81,7 +68,7 @@ export async function registerReportRenderers(pi) {
 
   pi.registerMessageRenderer(REPORT_TYPE, renderReport);
   pi.registerMessageRenderer("verifier-run", renderReport);
-  registerAgentReports(pi, pi.pi.getAgentDir(), (reports, omitted) => showAgentRunPanel(pi, reports, omitted));
+  registerAgentReports(pi, pi.pi.getAgentDir(), (reports) => showAgentRunPanel(pi, reports));
 }
 
 export function reportSpans(text, styles = []) {

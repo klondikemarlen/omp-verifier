@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.90.6 - 2026-12-28
+
+- Show only the latest result for each check and scope in an agent turn. A passing rerun clears the earlier finding without adding a success panel.
+
 ## 1.90.5 - 2026-12-28
 
 - For direct agent Bash runs, show actionable text in the Verifier panel instead of printing it twice. Bash keeps the full report unless the panel confirms receipt. Redirected output, JSON and review requests keep their full results.

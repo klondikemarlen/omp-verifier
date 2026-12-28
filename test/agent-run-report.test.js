@@ -15,8 +15,9 @@ const sender = `
   import { publishAgentReport } from '#root/omp-plugin/agent-run-report.js';
   const text = process.argv[1];
   const report = { text, styles: [] };
-  const repeatKey = process.argv[2];
-  const retained = await publishAgentReport({ preview: report, expanded: report, repeatKey });
+  const key = process.argv[2];
+  const update = { preview: report, expanded: report };
+  const retained = await publishAgentReport([{ key, report: update }]);
   process.stdout.write(retained ? "retained" : "fallback");
 `;
 const packageRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -26,7 +27,7 @@ async function terminal(t) {
   const events = new Map();
   const panels = [];
   registerAgentReports({ on: (event, handler) => events.set(event, handler) }, agentDir, (reports) => {
-    panels.push(reports.map(({ expanded, runs }) => [expanded.text, runs]));
+    panels.push(reports.map(({ expanded }) => expanded.text));
   });
   const context = {
     mode: "tui",
@@ -40,16 +41,19 @@ async function terminal(t) {
   return { agentDir, events, context, panels };
 }
 
-async function sendReport(agentDir, call, text, repeatKey = "") {
-  const { stdout } = await execute(process.execPath, ["--input-type=module", "-e", sender, text, repeatKey], {
-    cwd: packageRoot,
-    env: {
-      ...process.env,
-      PI_CODING_AGENT_DIR: agentDir,
-      OMP_BASH_SESSION: `turn-fixture@${process.pid}`,
-      PI_TOOL_CALL_ID: call,
-    },
-  });
+function runInTerminal(agentDir, call, script, ...inputs) {
+  const args = ["--input-type=module", "-e", script, ...inputs];
+  const env = {
+    ...process.env,
+    PI_CODING_AGENT_DIR: agentDir,
+    OMP_BASH_SESSION: `turn-fixture@${process.pid}`,
+    PI_TOOL_CALL_ID: call,
+  };
+  return execute(process.execPath, args, { cwd: packageRoot, env, maxBuffer: 2_000_000 });
+}
+
+async function sendReport(agentDir, call, text, key) {
+  const { stdout } = await runInTerminal(agentDir, call, sender, text, key);
   return stdout;
 }
 
@@ -58,15 +62,16 @@ test("when Bash verification returns multiple actionable results, the turn publi
   const { agentDir, events, context, panels } = await terminal(t);
   const firstCall = { toolName: "bash", toolCallId: "failed-check" };
   const secondCall = { toolName: "bash", toolCallId: "blocked-check" };
+  const key = "a".repeat(64);
+  const otherKey = "b".repeat(64);
 
   // Act
   await events.get("tool_call")(firstCall, context);
-  const repeatKey = "a".repeat(64);
-  const original = await sendReport(agentDir, firstCall.toolCallId, "FAIL first commit\nDuration  1 ms", repeatKey);
-  const repeat = await sendReport(agentDir, firstCall.toolCallId, "FAIL first commit\nDuration  2 ms", repeatKey);
+  const original = await sendReport(agentDir, firstCall.toolCallId, "FAIL earlier finding\nDuration  1 ms", key);
   events.get("tool_execution_end")(firstCall);
   await events.get("tool_call")(secondCall, context);
-  await sendReport(agentDir, secondCall.toolCallId, "BLOCKED second commit");
+  const repeat = await sendReport(agentDir, secondCall.toolCallId, "FAIL current finding\nDuration  2 ms", key);
+  await sendReport(agentDir, secondCall.toolCallId, "BLOCKED second commit", otherKey);
   events.get("tool_execution_end")(secondCall);
   events.get("agent_end")({}, context);
   await waitForImmediate();
@@ -74,12 +79,172 @@ test("when Bash verification returns multiple actionable results, the turn publi
   // Assert
   assert.equal(original, "retained");
   assert.equal(repeat, "retained");
-  assert.deepEqual(panels, [
-    [
-      ["FAIL first commit\nDuration  1 ms", 2],
-      ["BLOCKED second commit", 1],
-    ],
-  ]);
+  assert.deepEqual(panels, [["FAIL current finding\nDuration  2 ms", "BLOCKED second commit"]]);
+});
+
+test("when a rerun exceeds the socket limit, Bash keeps the result and the panel drops the stale finding", async (t) => {
+  // Arrange
+  const { agentDir, events, context, panels } = await terminal(t);
+  const call = { toolName: "bash", toolCallId: "large-output" };
+  const script = `
+    import { writeFinalResults } from "./bin/cli-output.js";
+    const startedAt = performance.now();
+    const labels = new Map();
+    const onDemandReport = { tier: "quality", startedAt, labels };
+    const options = { onDemandReport, reporter: "text" };
+    const lint = { id: "project:lint", status: "FAIL", summary: "Old finding" };
+    const other = { id: "project:format", status: "BLOCKED", summary: "Other check" };
+    await writeFinalResults([lint, other], options);
+    const evidence = "x".repeat(1100000) + "\\nEnd of updated evidence";
+    await writeFinalResults([{ ...lint, summary: "New finding", evidence }], options);
+  `;
+
+  // Act
+  await events.get("tool_call")(call, context);
+  const execution = await runInTerminal(agentDir, call.toolCallId, script).catch((error) => error);
+  events.get("tool_execution_end")(call);
+  events.get("agent_end")({}, context);
+  await waitForImmediate();
+
+  // Assert
+  assert.equal(execution.code, 1);
+  assert.match(execution.stdout, /Old finding/);
+  assert.match(execution.stdout, /New finding/);
+  assert.match(execution.stdout, /End of updated evidence/);
+  assert.equal(panels.length, 1);
+  assert.equal(panels[0].length, 1);
+  assert.match(panels[0][0], /Other check/);
+  assert.doesNotMatch(panels[0][0], /Old finding/);
+});
+
+test("when a failures-only rerun passes, the panel keeps only the unrelated check and file", async (t) => {
+  // Arrange
+  const { agentDir, events, context, panels } = await terminal(t);
+  const call = { toolName: "bash", toolCallId: "repair" };
+  const first = { changedPaths: ["one.js"] };
+  const second = { changedPaths: ["two.js"] };
+  const lint = { id: "project:lint", status: "FAIL", summary: "Old error", scope: first };
+  const results = [
+    lint,
+    { ...lint, scope: second, summary: "Second file error" },
+    { ...lint, id: "project:format", summary: "Formatting error" },
+  ];
+  const repaired = { ...lint, status: "PASS", summary: "Clean" };
+  const script = `
+    import { writeFinalResults } from "./bin/cli-output.js";
+    const startedAt = performance.now();
+    const labels = new Map();
+    const onDemandReport = { tier: "quality", startedAt, labels };
+    const options = { onDemandReport, failuresOnly: true, reporter: "text" };
+    await writeFinalResults(JSON.parse(process.argv[1]), options);
+    if (process.argv[2]) {
+      const repaired = JSON.parse(process.argv[2]);
+      await writeFinalResults([repaired], options);
+    }
+  `;
+  await events.get("tool_call")(call, context);
+  const baseline = await runInTerminal(agentDir, call.toolCallId, script, JSON.stringify(results)).catch(
+    (error) => error,
+  );
+  events.get("tool_execution_end")(call);
+  events.get("agent_end")({}, context);
+  await waitForImmediate();
+
+  // Act
+  await events.get("tool_call")(call, context);
+  await runInTerminal(agentDir, call.toolCallId, script, JSON.stringify(results), JSON.stringify(repaired));
+  events.get("tool_execution_end")(call);
+  events.get("agent_end")({}, context);
+  await waitForImmediate();
+
+  // Assert
+  assert.equal(baseline.code, 1);
+  assert.equal(panels.length, 2);
+  assert.equal(panels[0].length, 3);
+  assert.match(panels[0][0], /Old error/);
+  assert.match(panels[0][1], /Second file error/);
+  assert.match(panels[0][2], /Formatting error/);
+  assert.equal(panels[1].length, 2);
+  assert.match(panels[1][0], /Second file error/);
+  assert.match(panels[1][1], /Formatting error/);
+});
+
+test("when a collection has one failure, its failures-only panel includes both files in coverage", async (t) => {
+  // Arrange
+  const { agentDir, events, context, panels } = await terminal(t);
+  const call = { toolName: "bash", toolCallId: "collection" };
+  const results = [
+    { id: "project:lint", status: "PASS", summary: "Clean", collection: { unit: "file", paths: ["one.js"] } },
+    { id: "project:lint", status: "FAIL", summary: "Undefined name", collection: { unit: "file", paths: ["two.js"] } },
+  ];
+  const script = `
+    import { writeFinalResults } from "./bin/cli-output.js";
+    const collection = { target: "Repository", tracked: 2 };
+    const startedAt = performance.now();
+    const labels = new Map();
+    const onDemandReport = { collection, startedAt, labels };
+    await writeFinalResults(JSON.parse(process.argv[1]), { onDemandReport, failuresOnly: true, reporter: "text" });
+  `;
+
+  // Act
+  await events.get("tool_call")(call, context);
+  const execution = await runInTerminal(agentDir, call.toolCallId, script, JSON.stringify(results)).catch(
+    (error) => error,
+  );
+  events.get("tool_execution_end")(call);
+  events.get("agent_end")({}, context);
+  await waitForImmediate();
+
+  // Assert
+  assert.equal(execution.code, 1);
+  assert.equal(panels.length, 1);
+  assert.equal(panels[0].length, 1);
+  assert.match(panels[0][0], /Undefined name/);
+  assert.doesNotMatch(panels[0][0], /Clean/);
+  assert.deepEqual(panels[0][0].match(/2 of 2 tracked files/g), ["2 of 2 tracked files"]);
+});
+
+test("when a directory named Repository passes, the repo-wide failure survives", async (t) => {
+  // Arrange
+  const { agentDir, events, context, panels } = await terminal(t);
+  const call = { toolName: "bash", toolCallId: "repository-label" };
+  const script = `
+    import { writeFinalResults } from "./bin/cli-output.js";
+    const collection = { target: "Repository", tracked: 1, repo: true };
+    const startedAt = performance.now();
+    const labels = new Map();
+    const onDemandReport = { collection, startedAt, labels };
+    const options = { onDemandReport, reporter: "text" };
+    const check = { id: "project:lint", status: "FAIL", summary: "Repo finding" };
+    await writeFinalResults([check], options);
+    collection.repo = false;
+    await writeFinalResults([{ ...check, summary: "Directory finding" }], options);
+    if (process.argv[1] === "repair") {
+      await writeFinalResults([{ ...check, status: "PASS", summary: "Clean directory" }], options);
+    }
+  `;
+  await events.get("tool_call")(call, context);
+  const baseline = await runInTerminal(agentDir, call.toolCallId, script, "baseline").catch((error) => error);
+  events.get("tool_execution_end")(call);
+  events.get("agent_end")({}, context);
+  await waitForImmediate();
+
+  // Act
+  await events.get("tool_call")(call, context);
+  await runInTerminal(agentDir, call.toolCallId, script, "repair");
+  events.get("tool_execution_end")(call);
+  events.get("agent_end")({}, context);
+  await waitForImmediate();
+
+  // Assert
+  assert.equal(baseline.code, 1);
+  assert.equal(panels.length, 2);
+  assert.equal(panels[0].length, 2);
+  assert.match(panels[0][0], /Repo finding/);
+  assert.match(panels[0][1], /Directory finding/);
+  assert.equal(panels[1].length, 1);
+  assert.match(panels[1][0], /Repo finding/);
+  assert.doesNotMatch(panels[1][0], /Directory finding/);
 });
 
 test("when a previous turn's background check finishes late, its report stays out of the new turn's panel", async (t) => {
@@ -96,15 +261,15 @@ test("when a previous turn's background check finishes late, its report stays ou
 
   // Act
   await events.get("tool_call")(nextCall, context);
-  const late = await sendReport(agentDir, backgroundCall.toolCallId, "BLOCKED earlier background job");
-  await sendReport(agentDir, nextCall.toolCallId, "FAIL new turn");
+  const late = await sendReport(agentDir, backgroundCall.toolCallId, "BLOCKED earlier background job", "a".repeat(64));
+  await sendReport(agentDir, nextCall.toolCallId, "FAIL new turn", "b".repeat(64));
   events.get("tool_execution_end")(nextCall);
   events.get("agent_end")({}, context);
   await waitForImmediate();
 
   // Assert
   assert.equal(late, "fallback");
-  assert.deepEqual(panels, [[["FAIL new turn", 1]]]);
+  assert.deepEqual(panels, [["FAIL new turn"]]);
 });
 
 test("when a session switches during the end-of-turn redraw, the old panel is not delivered", async (t) => {
@@ -112,7 +277,7 @@ test("when a session switches during the end-of-turn redraw, the old panel is no
   const { agentDir, events, context, panels } = await terminal(t);
   const call = { toolName: "bash", toolCallId: "departing-session" };
   await events.get("tool_call")(call, context);
-  await sendReport(agentDir, call.toolCallId, "FAIL departing session");
+  await sendReport(agentDir, call.toolCallId, "FAIL departing session", "a".repeat(64));
   events.get("tool_execution_end")(call);
 
   // Act
