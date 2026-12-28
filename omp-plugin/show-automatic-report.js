@@ -26,23 +26,32 @@ function showExpandableReport(pi, customType, preview, expanded) {
 
 function showAgentRunPanel(pi, reports, omitted) {
   if (reports.length === 1 && !omitted) {
-    const [{ preview, expanded }] = reports;
-    showExpandableReport(pi, "verifier-run", preview, expanded);
+    const [{ preview, expanded, runs }] = reports;
+    const repeatNote = runs > 1 ? `\nRepeated ${runs} times; showing the first run.` : "";
+    showExpandableReport(
+      pi,
+      "verifier-run",
+      { ...preview, text: preview.text + repeatNote },
+      { ...expanded, text: expanded.text + repeatNote },
+    );
     return;
   }
 
   const heading = "Verifier · On demand";
-  const count = reports.length + omitted;
+  const count = reports.reduce((total, report) => total + report.runs, omitted);
   const preview = { text: `${heading}\n${count} verification runs need attention`, styles: [] };
   let text = heading;
   const styles = [];
-  for (const { expanded } of reports) {
+  for (const { expanded, runs } of reports) {
     text += "\n\n";
     const offset = text.length;
     for (const { start, end, color } of expanded.styles) {
       styles.push({ start: offset + start, end: offset + end, color });
     }
     text += expanded.text;
+    if (runs > 1) {
+      text += `\nRepeated ${runs} times; showing the first run.`;
+    }
   }
   if (omitted) {
     text += `\n\n${omitted} more in Bash output.`;

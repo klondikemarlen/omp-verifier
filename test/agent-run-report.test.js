@@ -15,7 +15,8 @@ const sender = `
   import { publishAgentReport } from '#root/omp-plugin/agent-run-report.js';
   const text = process.argv[1];
   const report = { text, styles: [] };
-  await publishAgentReport({ preview: report, expanded: report });
+  const identity = process.argv[2];
+  await publishAgentReport({ preview: report, expanded: report }, identity);
 `;
 const packageRoot = fileURLToPath(new URL("../", import.meta.url));
 
@@ -24,7 +25,7 @@ async function terminal(t) {
   const events = new Map();
   const panels = [];
   registerAgentReports({ on: (event, handler) => events.set(event, handler) }, agentDir, (reports) => {
-    panels.push(reports.map(({ expanded }) => expanded.text));
+    panels.push(reports.map(({ expanded, runs }) => [expanded.text, runs]));
   });
   const context = {
     mode: "tui",
@@ -38,8 +39,8 @@ async function terminal(t) {
   return { agentDir, events, context, panels };
 }
 
-async function sendReport(agentDir, call, text) {
-  await execute(process.execPath, ["--input-type=module", "-e", sender, text], {
+async function sendReport(agentDir, call, text, identity = "") {
+  await execute(process.execPath, ["--input-type=module", "-e", sender, text, identity], {
     cwd: packageRoot,
     env: {
       ...process.env,
@@ -58,16 +59,22 @@ test("when Bash verification returns multiple actionable results, the turn publi
 
   // Act
   await events.get("tool_call")(firstCall, context);
-  await sendReport(agentDir, firstCall.toolCallId, "FAIL first commit");
+  await sendReport(agentDir, firstCall.toolCallId, "FAIL first commit\nDuration  1 ms", "fixture");
+  await sendReport(agentDir, firstCall.toolCallId, "FAIL first commit\nDuration  2 ms", "fixture");
   events.get("tool_execution_end")(firstCall);
   await events.get("tool_call")(secondCall, context);
-  await sendReport(agentDir, secondCall.toolCallId, "BLOCKED second commit");
+  await sendReport(agentDir, secondCall.toolCallId, "FAIL first commit: changed evidence", "fixture");
   events.get("tool_execution_end")(secondCall);
   events.get("agent_end")({}, context);
   await waitForImmediate();
 
   // Assert
-  assert.deepEqual(panels, [["FAIL first commit", "BLOCKED second commit"]]);
+  assert.deepEqual(panels, [
+    [
+      ["FAIL first commit\nDuration  1 ms", 2],
+      ["FAIL first commit: changed evidence", 1],
+    ],
+  ]);
 });
 
 test("when a previous turn's background check finishes late, its report stays out of the new turn's panel", async (t) => {
@@ -91,7 +98,7 @@ test("when a previous turn's background check finishes late, its report stays ou
   await waitForImmediate();
 
   // Assert
-  assert.deepEqual(panels, [["FAIL new turn"]]);
+  assert.deepEqual(panels, [[["FAIL new turn", 1]]]);
 });
 
 test("when a session switches during the end-of-turn redraw, the old panel is not delivered", async (t) => {
