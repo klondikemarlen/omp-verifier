@@ -90,6 +90,7 @@ export default [{ rules: { 'no-undef': 'error' } }];
     setMode,
     expand: (token, overrides) => expand(token, { ...ctx, ...overrides }),
     begin: (overrides) => events.get("before_agent_start")({ reason: "prompt" }, { ...ctx, ...overrides }),
+    context: (messages) => events.get("context")({ messages }, ctx),
     end: (event = {}, overrides) => events.get("agent_end")(event, { ...ctx, ...overrides }),
     invocations: async () =>
       (
@@ -140,6 +141,42 @@ test("when lint finds a violation, shows the source location and rule instead of
   // Assert
   assert.match(finding.join("\n"), /Finding: answer\.js:1:\d+ · no-undef[\s\S]*Message: 'unknownValue' is not defined/);
   assert.doesNotMatch(finding.join("\n"), /Inputs \(not findings\)|Command:/);
+});
+
+test("the next prompt receives a current lint finding before the user message", async (t) => {
+  // Arrange
+  const project = await fixture(t);
+  const prompt = { role: "user", content: "Continue" };
+  await project.begin();
+  await writeFile(project.file, "export const answer = unknownValue;\n");
+  project.end();
+  await until(() => project.reports.some((lines) => lines.includes("× FAIL Project Lint")));
+
+  // Act
+  await project.begin();
+  const feedback = await project.context([prompt]);
+
+  // Assert
+  assert.match(feedback.messages[0].content, /verifier:project-lint.*answer\.js:1:.*no-undef/);
+  assert.deepEqual(feedback.messages.slice(1), [prompt]);
+});
+
+test("a repair between prompt start and provider submission suppresses obsolete lint feedback", async (t) => {
+  // Arrange
+  const project = await fixture(t);
+  const prompt = { role: "user", content: "Continue" };
+  await project.begin();
+  await writeFile(project.file, "export const answer = unknownValue;\n");
+  project.end();
+  await until(() => project.reports.some((lines) => lines.includes("× FAIL Project Lint")));
+  await project.begin();
+
+  // Act
+  await writeFile(project.file, good);
+  const feedback = await project.context([prompt]);
+
+  // Assert
+  assert.equal(feedback, undefined);
 });
 
 test("when lint is slow, admits the next turn, coalesces edits and suppresses the obsolete failure", async (t) => {
