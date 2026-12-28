@@ -398,7 +398,23 @@ For a running Compose service whose working directory maps to the declaring pack
 }
 ```
 
-Use the service name for that package and either `eslint` on its PATH or the local binary shown. For file and PR checks, Verifier preserves supported ESLint options, adds `--no-fix --` and forwards only selected package-relative filenames. Do not include a fixed target such as `.`. Shell commands, npm scripts and opaque wrappers such as `../bin/dev lint api` cannot establish file scope. Verifier does not start services or retry on the host. Use this binding only if the project supports direct Compose execution with the same lint policy.
+Use the service name for that package and either `eslint` on its PATH or the local binary shown. For file and PR checks, Verifier preserves supported ESLint options, adds `--no-fix --` and forwards only selected package-relative filenames. Do not include a fixed target such as `.`. This binding requires a running service and never retries on the host. Use it only if the project supports direct Compose execution with the same lint policy.
+
+### Disposable Compose Forwarder
+
+If `bin/dev` owns disposable runs, bind `["../bin/dev", "lint", "api"]` with `tool: "eslint"` and `appendPaths: true` in `api/.omp-verifier.json`. The service must mount this checkout and run in the API package. Use a package `lint` script of `eslint` or `eslint --max-warnings 0` (any nonnegative integer), without `prelint` or `postlint`.
+
+For scoped checks Verifier recognizes this exact opening of `bin/dev` (replace `api` in both places for another service):
+
+```sh
+#!/bin/sh
+if [ "$1" = lint ] && [ "$2" = api ]; then
+  shift 2
+  exec docker compose run --rm --no-deps -T api npm run lint -- --no-fix "$@"
+fi
+```
+
+Other commands can follow `fi`. Verifier calls the wrapper from the package, adding `--` before selected filenames. It does not start dependencies or require an existing container. A different dispatcher remains BLOCKED. If Verifier displays a manual command, check it against the project instructions before running it. If the filenames cannot be forwarded safely or the complete command would exceed the output limit, use the project's documented procedure for linting selected files or change to a supported binding. Manual success is not a Verifier PASS.
 
 ### Composing npm Scripts with an Execution Wrapper
 

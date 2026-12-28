@@ -3,6 +3,70 @@ import { stripVTControlCharacters } from "node:util";
 export const LINT_VERDICTS = "Lint verdicts:";
 export const LINT_EVIDENCE = "Retained execution evidence:";
 
+function shellWord(value) {
+  if (/^[a-zA-Z0-9_./-]+$/.test(value)) return value;
+  const escaped = value.replaceAll("'", "'\\''");
+  return `'${escaped}'`;
+}
+
+function bindingRemedy(tool) {
+  const direct = `Bind direct ${tool} (appendPaths: true, no fixed targets)`;
+  if (tool === "eslint") {
+    return `${direct} or use the disposable Compose forwarder.`;
+  }
+  return `${direct}.`;
+}
+
+export function unsupportedBindingNextCheck(outcomes) {
+  const tools = new Set();
+  for (const outcome of outcomes) {
+    if (outcome.blockedReason === "unsupported-binding") {
+      tools.add(outcome.tool);
+    }
+  }
+  if (!tools.size) return undefined;
+  const remedies = [...tools].map(bindingRemedy);
+  remedies.push("Manual results do not grant a Verifier PASS.");
+  return remedies.join(" ");
+}
+
+function boundedEvidence(evidence, budget) {
+  if (evidence.length <= budget) return evidence;
+
+  const truncated = " [output truncated]";
+  if (budget < truncated.length) return "";
+  return evidence.slice(0, budget - truncated.length) + truncated;
+}
+
+export function lintEvidenceDetail(outcome, { hasVerdicts, budget }) {
+  const { evidence = "", blockedReason, manualCheck, tool } = outcome;
+  if (blockedReason !== "unsupported-binding") {
+    return boundedEvidence(evidence, budget);
+  }
+
+  let detail = "";
+  if (!hasVerdicts) {
+    const remedy = bindingRemedy(tool);
+    if (remedy.length > budget) return "";
+    detail = remedy;
+  }
+  const remaining = budget - detail.length - Number(Boolean(detail));
+  const reason = boundedEvidence(evidence, remaining);
+  if (reason) {
+    detail = detail ? `${detail}\n${reason}` : reason;
+  }
+
+  if (manualCheck) {
+    const cwd = shellWord(manualCheck.cwd);
+    const command = manualCheck.argv.map(shellWord).join(" ");
+    const manual = `Manual check from ${cwd} (not a Verifier PASS): ${command}`;
+    if (manual.length + detail.length + 1 <= budget) {
+      detail = detail ? `${detail}\n${manual}` : manual;
+    }
+  }
+  return detail;
+}
+
 export function lintVerdictRows(outcome, label, { canIncreaseBudget }) {
   const rows = [];
   if (outcome.status === "FAIL") {
@@ -28,7 +92,9 @@ export function lintVerdictRows(outcome, label, { canIncreaseBudget }) {
     } else {
       rows.push("No source violation established for this package.");
     }
-    if (outcome.execution === "interrupted" || outcome.execution === "not-started") {
+    if (outcome.blockedReason === "unsupported-binding") {
+      rows.push(`Next: ${bindingRemedy(outcome.tool)}`);
+    } else if (outcome.execution === "interrupted" || outcome.execution === "not-started") {
       if (canIncreaseBudget) {
         rows.push("Next: retry the same scope with a larger lint budget.");
       } else {

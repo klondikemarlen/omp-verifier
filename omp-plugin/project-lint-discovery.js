@@ -184,6 +184,73 @@ async function projectBinding(projectRoot, repositoryRoot, family) {
   return undefined;
 }
 
+// Recognize a complete first branch, not fragments of arbitrary shell code.
+// The matching exec replaces the wrapper before any other command can run.
+async function disposableEslintBinding(command, directory, repositoryRoot) {
+  const [binary, action, service] = command;
+  if (
+    command.length !== 3 ||
+    binary !== "../bin/dev" ||
+    action !== "lint" ||
+    !/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(service)
+  ) {
+    return undefined;
+  }
+  const wrapper = resolve(directory, binary);
+  if (
+    !insideLintCheckout(repositoryRoot, wrapper) ||
+    !(await fileExists(wrapper)) ||
+    !insideLintCheckout(repositoryRoot, await realpath(wrapper))
+  ) {
+    return undefined;
+  }
+  const branch = `#!/bin/sh
+if [ "$1" = lint ] && [ "$2" = ${service} ]; then
+  shift 2
+  exec docker compose run --rm --no-deps -T ${service} npm run lint -- --no-fix "$@"
+fi
+`;
+  if (!(await readFile(wrapper, "utf8")).startsWith(branch)) return undefined;
+
+  const { scripts } = (await readJson(join(directory, "package.json"))) ?? {};
+  if (scripts?.prelint || scripts?.postlint) {
+    return { reason: "The disposable Compose forwarder does not support prelint or postlint scripts" };
+  }
+  if (typeof scripts?.lint !== "string" || !/^eslint(?: --max-warnings [0-9]+)?$/.test(scripts.lint)) {
+    return { reason: "The disposable Compose forwarder requires a lint script of eslint or eslint --max-warnings N" };
+  }
+  return { supported: true };
+}
+
+function boundSourceArguments(paths, directory, repositoryRoot, prScoped) {
+  return paths.map((path) => {
+    const argument = relative(directory, join(repositoryRoot, path));
+    if (prScoped) {
+      return prLintSourceArgument(argument);
+    }
+    return argument.startsWith("-") ? `./${argument}` : argument;
+  });
+}
+
+function unsupportedBinding(group, { directory, binding }, repositoryRoot, paths, reason) {
+  const result = blocked(group.family.id, group.root, "Unsupported changed-file lint binding; no command ran", reason);
+  result.blockedReason = "unsupported-binding";
+  result.tool = binding.tool;
+
+  let sourceArguments;
+  try {
+    sourceArguments = boundSourceArguments(paths, directory, repositoryRoot, true);
+  } catch {
+    // A glob-like filename cannot be forwarded safely. Keep the binding refusal without a manual command.
+    return { result };
+  }
+
+  const cwd = relative(repositoryRoot, directory) || ".";
+  const argv = [...binding.command, ...sourceArguments];
+  result.manualCheck = { cwd, argv };
+  return { result };
+}
+
 function scopedBindingArguments(tool, command) {
   if (command[0] !== "docker") return prLintInvocation(tool, command).args;
 
@@ -296,6 +363,7 @@ async function lintPlan(group, repositoryRoot, env) {
       };
     }
     let scopedArguments;
+    let disposable = false;
     if (prScoped) {
       if (!appendPaths) {
         return {
@@ -307,18 +375,31 @@ async function lintPlan(group, repositoryRoot, env) {
           ),
         };
       }
-      scopedArguments = scopedBindingArguments(tool, command);
+      if (tool === "eslint") {
+        const wrapperBinding = await disposableEslintBinding(command, binding.directory, repositoryRoot);
+        if (wrapperBinding?.reason) {
+          return unsupportedBinding(group, binding, repositoryRoot, paths, wrapperBinding.reason);
+        }
+        disposable = wrapperBinding?.supported === true;
+      }
+      if (disposable) {
+        scopedArguments = command.slice(1);
+        scopedArguments.push("--");
+      } else {
+        try {
+          scopedArguments = scopedBindingArguments(tool, command);
+        } catch (error) {
+          return unsupportedBinding(group, binding, repositoryRoot, paths, error.message);
+        }
+      }
+    }
+    let sourceArguments = [];
+    if (appendPaths) {
+      sourceArguments = boundSourceArguments(paths, binding.directory, repositoryRoot, prScoped);
     }
     const program = await executable(command[0], binding.directory, repositoryRoot, env);
     if (!program)
       return { result: blocked(family.id, root, "The declared project lint command is unavailable", command[0]) };
-    const sourceArguments = appendPaths
-      ? paths.map((path) => {
-          const argument = relative(binding.directory, join(repositoryRoot, path));
-          if (prScoped) return prLintSourceArgument(argument);
-          return argument.startsWith("-") ? `./${argument}` : argument;
-        })
-      : [];
     const restartArguments = scopedArguments ?? command.slice(1);
     return {
       plan: {
@@ -331,7 +412,7 @@ async function lintPlan(group, repositoryRoot, env) {
         prScoped,
         configuration: "project binding",
         // The Docker launcher identity cannot establish the running container's tool identity.
-        restartDisabled: command[0] === "docker",
+        restartDisabled: disposable || command[0] === "docker",
         requiresDiagnostics: ["eslint", "oxlint", "pyflakes"].includes(tool),
         restartArguments,
       },

@@ -8,7 +8,11 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
 import { discoverProjectLinters, insideLintCheckout } from "#root/omp-plugin/project-lint-discovery.js";
-import { lintVerdictRows } from "#root/omp-plugin/lint-presentation.js";
+import {
+  lintEvidenceDetail,
+  lintVerdictRows,
+  unsupportedBindingNextCheck,
+} from "#root/omp-plugin/lint-presentation.js";
 import { prLintSourceArgument } from "#root/omp-plugin/project-lint-pr.js";
 import { markVerificationTimeout, verificationCancellationSignal } from "#root/omp-plugin/run-timings.js";
 import { currentVerificationRestart } from "#root/omp-plugin/verification-restart.js";
@@ -144,6 +148,7 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
   let summary = `Lint execution for ${applicable.length} applicable project/language group(s)`;
   let nextCheck =
     "Resolve each reported violation or unavailable project/tooling prerequisite, then rerun verifier:project-lint.";
+  const bindingNextCheck = unsupportedBindingNextCheck(applicable);
   if (exhaustedBudgetMs !== undefined) {
     summary = lintTimeoutSummary(outcomes, repositoryRoot, exhaustedBudgetMs);
     if (exhaustedBudgetMs < MAX_PROJECT_LINT_BUDGET_MS) {
@@ -159,18 +164,37 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
     }
   }
 
-  const headers = outcomes.map((result) =>
-    [
-      `${lintGroupLabel(result, repositoryRoot)}: ${result.status} — ${result.summary}`,
-      result.executionReason,
-      result.outputTruncated ? LINT_OUTPUT_TRUNCATED : undefined,
-    ]
-      .filter(Boolean)
-      .join("\n"),
-  );
+  if (bindingNextCheck) {
+    if (exhaustedBudgetMs === undefined) {
+      nextCheck = bindingNextCheck;
+    } else {
+      nextCheck = `${bindingNextCheck} ${nextCheck}`;
+    }
+  }
+
+  let lintVerdicts;
+  if (status !== "PASS") {
+    const verdicts = lintVerdictSummary(applicable, repositoryRoot, exhaustedBudgetMs);
+    if (verdicts.length <= MAX_EVIDENCE) {
+      lintVerdicts = verdicts;
+    }
+  }
+  const hasVerdicts = Boolean(lintVerdicts);
+  const headers = outcomes.map((result) => {
+    const label = lintGroupLabel(result, repositoryRoot);
+    let header = `${label}: ${result.status}`;
+    if (!hasVerdicts || result.blockedReason !== "unsupported-binding") {
+      header += ` — ${result.summary}`;
+    }
+    const rows = [header, result.executionReason, result.outputTruncated ? LINT_OUTPUT_TRUNCATED : undefined];
+    return rows.filter(Boolean).join("\n");
+  });
   const headerLength = headers.join("\n").length;
   if (headerLength > MAX_EVIDENCE) {
-    const evidence = `${outcomes.length} project/language outcomes cannot be represented within ${MAX_EVIDENCE} characters; no combined lint approval was issued.`;
+    let evidence = `${outcomes.length} project/language outcomes cannot be represented within ${MAX_EVIDENCE} characters; no combined lint approval was issued.`;
+    if (bindingNextCheck) {
+      evidence += "\nUnsupported changed-file lint bindings were blocked before execution.";
+    }
     if (exhaustedBudgetMs !== undefined) {
       return {
         status,
@@ -183,35 +207,21 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
       status: "BLOCKED",
       summary: "Project lint outcomes exceed the bounded result transport",
       evidence,
+      ...(bindingNextCheck ? { nextCheck } : {}),
     };
   }
   const perOutcome = Math.max(0, Math.floor((MAX_EVIDENCE - headerLength - outcomes.length * 3) / outcomes.length));
   const evidence = outcomes
     .map((result, index) => {
-      let detail = result.evidence ?? "";
-      if (detail.length > perOutcome) {
-        const truncated = " [output truncated]";
-        detail = "";
-        if (perOutcome >= truncated.length) {
-          detail = result.evidence.slice(0, perOutcome - truncated.length) + truncated;
-        }
-      }
+      const detail = lintEvidenceDetail(result, { hasVerdicts, budget: perOutcome });
       return `${headers[index]}${detail ? `\n${detail}` : ""}`;
     })
     .join("\n");
-  let lintVerdicts;
-  if (status !== "PASS") {
-    lintVerdicts = lintVerdictSummary(applicable, repositoryRoot, exhaustedBudgetMs);
-  }
   return {
     status,
     summary,
     evidence,
-    ...(lintVerdicts && lintVerdicts.length <= MAX_EVIDENCE
-      ? {
-          lintVerdicts,
-        }
-      : {}),
+    ...(lintVerdicts ? { lintVerdicts } : {}),
     ...(status === "PASS"
       ? {}
       : {
