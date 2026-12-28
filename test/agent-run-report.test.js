@@ -41,17 +41,19 @@ async function terminal(t) {
   return { agentDir, events, context, panels };
 }
 
+function runInTerminal(agentDir, call, script, ...inputs) {
+  const args = ["--input-type=module", "-e", script, ...inputs];
+  const env = {
+    ...process.env,
+    PI_CODING_AGENT_DIR: agentDir,
+    OMP_BASH_SESSION: `turn-fixture@${process.pid}`,
+    PI_TOOL_CALL_ID: call,
+  };
+  return execute(process.execPath, args, { cwd: packageRoot, env });
+}
+
 async function sendReport(agentDir, call, text, key, copies = 1) {
-  const args = ["--input-type=module", "-e", sender, text, key, String(copies)];
-  const { stdout } = await execute(process.execPath, args, {
-    cwd: packageRoot,
-    env: {
-      ...process.env,
-      PI_CODING_AGENT_DIR: agentDir,
-      OMP_BASH_SESSION: `turn-fixture@${process.pid}`,
-      PI_TOOL_CALL_ID: call,
-    },
-  });
+  const { stdout } = await runInTerminal(agentDir, call, sender, text, key, String(copies));
   return stdout;
 }
 
@@ -122,23 +124,10 @@ test("when a failures-only rerun passes, the panel keeps only the unrelated chec
     await writeFinalResults(JSON.parse(process.argv[1]), options);
     await writeFinalResults([JSON.parse(process.argv[2])], options);
   `;
-  const env = {
-    ...process.env,
-    PI_CODING_AGENT_DIR: agentDir,
-    OMP_BASH_SESSION: `turn-fixture@${process.pid}`,
-    PI_TOOL_CALL_ID: call.toolCallId,
-  };
 
   // Act
   await events.get("tool_call")(call, context);
-  await execute(
-    process.execPath,
-    ["--input-type=module", "-e", script, JSON.stringify(results), JSON.stringify(repaired)],
-    {
-      cwd: packageRoot,
-      env,
-    },
-  );
+  await runInTerminal(agentDir, call.toolCallId, script, JSON.stringify(results), JSON.stringify(repaired));
   events.get("tool_execution_end")(call);
   events.get("agent_end")({}, context);
   await waitForImmediate();
@@ -148,6 +137,37 @@ test("when a failures-only rerun passes, the panel keeps only the unrelated chec
   assert.equal(panels[0].length, 2);
   assert.match(panels[0][0], /Second file error/);
   assert.match(panels[0][1], /Formatting error/);
+});
+
+test("when a collection has one failure, its failures-only panel includes both files in coverage", async (t) => {
+  // Arrange
+  const { agentDir, events, context, panels } = await terminal(t);
+  const call = { toolName: "bash", toolCallId: "collection" };
+  const results = [
+    { id: "project:lint", status: "PASS", summary: "Clean", collection: { unit: "file", paths: ["one.js"] } },
+    { id: "project:lint", status: "FAIL", summary: "Undefined name", collection: { unit: "file", paths: ["two.js"] } },
+  ];
+  const script = `
+    import { writeFinalResults } from "./bin/cli-output.js";
+    const collection = { target: "Repository", tracked: 2 };
+    const onDemandReport = { collection, startedAt: performance.now(), labels: new Map() };
+    await writeFinalResults(JSON.parse(process.argv[1]), { onDemandReport, failuresOnly: true, reporter: "text" });
+  `;
+
+  // Act
+  await events.get("tool_call")(call, context);
+  const execution = runInTerminal(agentDir, call.toolCallId, script, JSON.stringify(results));
+  await assert.rejects(execution, { code: 1 });
+  events.get("tool_execution_end")(call);
+  events.get("agent_end")({}, context);
+  await waitForImmediate();
+
+  // Assert
+  assert.equal(panels.length, 1);
+  assert.equal(panels[0].length, 1);
+  assert.match(panels[0][0], /Undefined name/);
+  assert.doesNotMatch(panels[0][0], /Clean/);
+  assert.deepEqual(panels[0][0].match(/2 of 2 tracked files/g), ["2 of 2 tracked files"]);
 });
 
 test("when a previous turn's background check finishes late, its report stays out of the new turn's panel", async (t) => {

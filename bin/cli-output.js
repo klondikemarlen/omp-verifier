@@ -40,28 +40,34 @@ async function directBashOutput() {
   return false;
 }
 
-function panelUpdates(results, presentation) {
+function panelIdentity(directory, { id, scope }, collection) {
   // Frozen runs may execute in a disposable checkout. Identify the caller's
   // selection, not that temporary directory or the check's current verdict.
+  if (collection) return JSON.stringify([directory, id, "collection", collection.target]);
+  return JSON.stringify([directory, id, scope?.reviewScope, scope?.headCommit, scope?.baseCommit, scope?.changedPaths]);
+}
+
+function panelUpdates(results, presentation) {
   const directory = process.cwd();
-  const updates = [];
+  // Keep passing files for collection coverage even when only failures are displayed.
+  const groups = new Map();
   for (const result of results) {
-    const { id, scope, collection, status } = result;
-    const paths = collection?.paths ?? scope?.changedPaths;
-    const identity = [
-      directory,
-      id,
-      scope?.reviewScope,
-      scope?.headCommit,
-      scope?.baseCommit,
-      presentation.collection?.target,
-      paths,
-    ];
-    const key = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
-    if (status === "PASS" && !result.stale) {
+    const identity = panelIdentity(directory, result, presentation.collection);
+    const group = groups.get(identity);
+    if (group) {
+      group.push(result);
+    } else {
+      groups.set(identity, [result]);
+    }
+  }
+
+  const updates = [];
+  for (const [identity, group] of groups) {
+    const key = createHash("sha256").update(identity).digest("hex");
+    if (group.every((result) => result.status === "PASS" && !result.stale)) {
       updates.push({ key, report: null });
-    } else if (result.stale || isFailureReportResult(result)) {
-      const report = formatAgentRunReport([result], presentation);
+    } else if (group.some((result) => result.stale || isFailureReportResult(result))) {
+      const report = formatAgentRunReport(group, presentation);
       if (report) {
         updates.push({ key, report });
       }
