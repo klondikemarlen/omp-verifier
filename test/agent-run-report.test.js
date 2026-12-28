@@ -139,8 +139,9 @@ test("when a failures-only rerun passes, the panel keeps only the unrelated chec
     }
   `;
   await events.get("tool_call")(call, context);
-  const baseline = runInTerminal(agentDir, call.toolCallId, script, JSON.stringify(results));
-  await assert.rejects(baseline, { code: 1 });
+  const baseline = await runInTerminal(agentDir, call.toolCallId, script, JSON.stringify(results)).catch(
+    (error) => error,
+  );
   events.get("tool_execution_end")(call);
   events.get("agent_end")({}, context);
   await waitForImmediate();
@@ -153,6 +154,7 @@ test("when a failures-only rerun passes, the panel keeps only the unrelated chec
   await waitForImmediate();
 
   // Assert
+  assert.equal(baseline.code, 1);
   assert.equal(panels.length, 2);
   assert.equal(panels[0].length, 3);
   assert.match(panels[0][0], /Old error/);
@@ -180,13 +182,15 @@ test("when a collection has one failure, its failures-only panel includes both f
 
   // Act
   await events.get("tool_call")(call, context);
-  const execution = runInTerminal(agentDir, call.toolCallId, script, JSON.stringify(results));
-  await assert.rejects(execution, { code: 1 });
+  const execution = await runInTerminal(agentDir, call.toolCallId, script, JSON.stringify(results)).catch(
+    (error) => error,
+  );
   events.get("tool_execution_end")(call);
   events.get("agent_end")({}, context);
   await waitForImmediate();
 
   // Assert
+  assert.equal(execution.code, 1);
   assert.equal(panels.length, 1);
   assert.equal(panels[0].length, 1);
   assert.match(panels[0][0], /Undefined name/);
@@ -206,20 +210,33 @@ test("when a directory named Repository passes, the repo-wide failure survives",
     const check = { id: "project:lint", status: "FAIL", summary: "Repo finding" };
     await writeFinalResults([check], options);
     collection.repo = false;
-    await writeFinalResults([{ ...check, status: "PASS", summary: "Clean directory" }], options);
+    await writeFinalResults([{ ...check, summary: "Directory finding" }], options);
+    if (process.argv[1] === "repair") {
+      await writeFinalResults([{ ...check, status: "PASS", summary: "Clean directory" }], options);
+    }
   `;
+  await events.get("tool_call")(call, context);
+  const baseline = await runInTerminal(agentDir, call.toolCallId, script, "baseline").catch((error) => error);
+  events.get("tool_execution_end")(call);
+  events.get("agent_end")({}, context);
+  await waitForImmediate();
 
   // Act
   await events.get("tool_call")(call, context);
-  await runInTerminal(agentDir, call.toolCallId, script);
+  await runInTerminal(agentDir, call.toolCallId, script, "repair");
   events.get("tool_execution_end")(call);
   events.get("agent_end")({}, context);
   await waitForImmediate();
 
   // Assert
-  assert.equal(panels.length, 1);
-  assert.equal(panels[0].length, 1);
+  assert.equal(baseline.code, 1);
+  assert.equal(panels.length, 2);
+  assert.equal(panels[0].length, 2);
   assert.match(panels[0][0], /Repo finding/);
+  assert.match(panels[0][1], /Directory finding/);
+  assert.equal(panels[1].length, 1);
+  assert.match(panels[1][0], /Repo finding/);
+  assert.doesNotMatch(panels[1][0], /Directory finding/);
 });
 
 test("when a previous turn's background check finishes late, its report stays out of the new turn's panel", async (t) => {
