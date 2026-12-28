@@ -13,7 +13,7 @@ import { registerAgentReports } from "#root/omp-plugin/agent-run-report.js";
 const execute = promisify(execFile);
 const sender = `
   import { publishAgentReport } from '#root/omp-plugin/agent-run-report.js';
-  const text = process.argv[1];
+  const text = process.argv[1].repeat(Number(process.argv[3]));
   const report = { text, styles: [] };
   const key = process.argv[2];
   const update = text ? { preview: report, expanded: report } : null;
@@ -41,8 +41,9 @@ async function terminal(t) {
   return { agentDir, events, context, panels };
 }
 
-async function sendReport(agentDir, call, text, key = "b".repeat(64)) {
-  const { stdout } = await execute(process.execPath, ["--input-type=module", "-e", sender, text, key], {
+async function sendReport(agentDir, call, text, key, copies = 1) {
+  const args = ["--input-type=module", "-e", sender, text, key, String(copies)];
+  const { stdout } = await execute(process.execPath, args, {
     cwd: packageRoot,
     env: {
       ...process.env,
@@ -59,15 +60,16 @@ test("when Bash verification returns multiple actionable results, the turn publi
   const { agentDir, events, context, panels } = await terminal(t);
   const firstCall = { toolName: "bash", toolCallId: "failed-check" };
   const secondCall = { toolName: "bash", toolCallId: "blocked-check" };
+  const key = "a".repeat(64);
+  const otherKey = "b".repeat(64);
 
   // Act
   await events.get("tool_call")(firstCall, context);
-  const key = "a".repeat(64);
   const original = await sendReport(agentDir, firstCall.toolCallId, "FAIL earlier finding\nDuration  1 ms", key);
   const repeat = await sendReport(agentDir, firstCall.toolCallId, "FAIL current finding\nDuration  2 ms", key);
   events.get("tool_execution_end")(firstCall);
   await events.get("tool_call")(secondCall, context);
-  await sendReport(agentDir, secondCall.toolCallId, "BLOCKED second commit");
+  await sendReport(agentDir, secondCall.toolCallId, "BLOCKED second commit", otherKey);
   events.get("tool_execution_end")(secondCall);
   events.get("agent_end")({}, context);
   await waitForImmediate();
@@ -76,6 +78,28 @@ test("when Bash verification returns multiple actionable results, the turn publi
   assert.equal(original, "retained");
   assert.equal(repeat, "retained");
   assert.deepEqual(panels, [["FAIL current finding\nDuration  2 ms", "BLOCKED second commit"]]);
+});
+
+test("when a rerun exceeds the socket limit, Bash keeps the result and the panel drops the stale finding", async (t) => {
+  // Arrange
+  const { agentDir, events, context, panels } = await terminal(t);
+  const call = { toolName: "bash", toolCallId: "large-output" };
+  const key = "a".repeat(64);
+  const otherKey = "b".repeat(64);
+  await events.get("tool_call")(call, context);
+  const original = await sendReport(agentDir, call.toolCallId, "FAIL old finding", key);
+  await sendReport(agentDir, call.toolCallId, "BLOCKED other check", otherKey);
+
+  // Act
+  const delivery = await sendReport(agentDir, call.toolCallId, "FAIL new finding", key, 100000);
+  events.get("tool_execution_end")(call);
+  events.get("agent_end")({}, context);
+  await waitForImmediate();
+
+  // Assert
+  assert.equal(original, "retained");
+  assert.equal(delivery, "fallback");
+  assert.deepEqual(panels, [["BLOCKED other check"]]);
 });
 
 test("when a failures-only rerun passes, the panel keeps only the unrelated check and file", async (t) => {
@@ -140,8 +164,8 @@ test("when a previous turn's background check finishes late, its report stays ou
 
   // Act
   await events.get("tool_call")(nextCall, context);
-  const late = await sendReport(agentDir, backgroundCall.toolCallId, "BLOCKED earlier background job");
-  await sendReport(agentDir, nextCall.toolCallId, "FAIL new turn");
+  const late = await sendReport(agentDir, backgroundCall.toolCallId, "BLOCKED earlier background job", "a".repeat(64));
+  await sendReport(agentDir, nextCall.toolCallId, "FAIL new turn", "b".repeat(64));
   events.get("tool_execution_end")(nextCall);
   events.get("agent_end")({}, context);
   await waitForImmediate();
@@ -156,7 +180,7 @@ test("when a session switches during the end-of-turn redraw, the old panel is no
   const { agentDir, events, context, panels } = await terminal(t);
   const call = { toolName: "bash", toolCallId: "departing-session" };
   await events.get("tool_call")(call, context);
-  await sendReport(agentDir, call.toolCallId, "FAIL departing session");
+  await sendReport(agentDir, call.toolCallId, "FAIL departing session", "a".repeat(64));
   events.get("tool_execution_end")(call);
 
   // Act

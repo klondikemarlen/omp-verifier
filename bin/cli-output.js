@@ -152,7 +152,10 @@ export async function writeFinalResults(
 
   if (agentRun) {
     const updates = panelUpdates(results, presentation);
-    const retained = updates.length && (await publishAgentReport(updates));
+    let retained = false;
+    if (updates.length) {
+      retained = await publishAgentReport(updates);
+    }
     const actionable = updates.some(({ report }) => report);
     if (
       retained &&

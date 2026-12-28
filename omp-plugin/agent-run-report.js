@@ -22,8 +22,23 @@ export async function publishAgentReport(updates) {
   if (!directory?.isDirectory() || !process.getuid || directory.uid !== process.getuid() || directory.mode & 0o077)
     return;
   const payload = JSON.stringify({ call, updates });
-  if (Buffer.byteLength(payload) > MAX_BYTES) return;
+  if (Buffer.byteLength(payload) <= MAX_BYTES) return sendPayload(path, payload);
 
+  // Full output stays in Bash. Still retire the previous verdicts, even if
+  // the collection has too many keys for a single invalidation message.
+  const batchSize = 1000;
+  for (let start = 0; start < updates.length; start += batchSize) {
+    const batch = updates.slice(start, start + batchSize);
+    const removals = batch.map(({ key }) => ({ key, report: null }));
+    const removalPayload = JSON.stringify({ call, updates: removals });
+    if (Buffer.byteLength(removalPayload) > MAX_BYTES) break;
+    const delivered = await sendPayload(path, removalPayload);
+    if (!delivered) break;
+  }
+  return false;
+}
+
+function sendPayload(path, payload) {
   // Old listeners close without replying. Only a retained report can replace text.
   return new Promise((resolve) => {
     let socket;
