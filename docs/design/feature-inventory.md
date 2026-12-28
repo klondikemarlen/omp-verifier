@@ -88,7 +88,7 @@ Example: `Change A2 — run after commits instead of edits. Delete U5 — I don'
 - **A3 · Eligibility.** Skip unsupported sessions, subagents and directories outside Git. Only edits count toward 256 paths, not pre-existing drafts. Use `/verifier expand <code>` once for up to 2,000 edited paths. Local snapshots separately require at most 2,000 dirty paths.
 - **A4 · Nonblocking execution.** Let the next turn proceed, combine overlapping edits and discard obsolete work. Session changes and shutdown clear pending work.
 - **A5 · Live progress.** Show current activity in an OMP widget. Routine success stays quiet.
-- **A6 · Expandable findings.** Ctrl+O expands failures and blockers. The next prompt receives still-current findings as evidence without starting a repair turn.
+- **A6 · Expandable findings.** Ctrl+O expands failures and blockers. Supply findings already available and still current when building the next prompt, without starting a repair turn.
 - **A8 · Model checks.** Review each eligible rule in sequence without tools. Use OMP's configured `tiny`, `smol` or `advisor` role according to that rule's minimum capability.
 - **A9 · Automatic worker limits.** Start with 24,000 evidence bytes and 8,000 reply bytes. After a minute, the widget shows elapsed minutes without restarting the review. At 10 minutes the rule stops. `/verifier expand <code>` can retry a timeout for up to 20 minutes, send a larger packet or validate an existing reply locally. One increase per blocked rule; no profile change.
 - **A10 · Freshness.** Recheck mode, tier and source before sending evidence. Cancel superseded model work and don't publish stale results as current.

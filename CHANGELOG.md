@@ -1,8 +1,8 @@
 # Changelog
 
-## 1.90.0 - 2026-12-23
+## 1.90.0 - 2026-12-28
 
-- Keep clean agent Bash runs out of the transcript cards. Share current after-edit findings with the next prompt without starting another turn.
+- Keep clean agent Bash runs out of the transcript cards. Share available, still-current after-edit findings with the next prompt without starting another turn.
 
 ## 1.89.0 - 2026-12-23
 

@@ -165,7 +165,7 @@ For an on-demand run, `/verifier run` and `run --reporter text` list checks firs
 
 When your agent runs `verifier run` through Bash, clean results stay in the command output. Failures, blockers, pending and superseded checks also get an expandable **Verifier · On demand** card. Press **Ctrl+O** for details. Explicit `/verifier run` still shows successful results.
 
-Automatic findings are also available to the agent on the next prompt if the checked files, revision and tier still match. They do not start a turn or authorize repairs.
+The next prompt includes automatic findings that are ready when OMP builds the model context, provided the checked files, revision and tier still match. OMP does not wait for unfinished checks. Findings do not start a turn or authorize repairs.
 
 To start a new single-file Quality review yourself, use `/verifier run --tier quality --model advisor src/example.js`. This uses the configured reviewer for applicable model checks and leaves your saved tier alone. Outside the interactive session, use the CLI output. If the session disconnects or the report is too large for the native card, the original tool output remains the source of results.
 
