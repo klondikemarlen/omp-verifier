@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.90.4 - 2026-12-28
+
+- Show identical commit verification failures and blockers once in the turn's panel, with a repeat count.
+
 ## 1.90.3 - 2026-12-28
 
 - Make on-demand lint reports easier to scan with verdict colors, distinct evidence headings, and highlighted recovery labels.

@@ -122,7 +122,21 @@ export async function writeFinalResults(
     }
   }
   if (agentRun && (hasFailures || reported.some(isFailureReportResult)) && reported.length) {
-    await publishAgentReport(formatAgentRunReport(rows, presentation));
+    const repeatable = rows.every(
+      (result) =>
+        result.scope?.reviewScope === "commit" &&
+        !result.reviewRequest &&
+        !result.evaluation &&
+        (result.status === "FAIL" || result.status === "BLOCKED"),
+    );
+    let identity;
+    if (repeatable) {
+      const scopes = rows.map(({ scope }) => [scope.headCommit, scope.baseCommit, scope.changedPaths]);
+      const invocationDirectory = process.cwd();
+      identity = [invocationDirectory, scopes];
+    }
+    const report = formatAgentRunReport(rows, presentation, identity);
+    await publishAgentReport(report);
   }
   process.exitCode = hasFailures ? 1 : 0;
 }

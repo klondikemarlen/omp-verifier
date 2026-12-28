@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { stripVTControlCharacters } from "node:util";
 
 import { LINT_EVIDENCE, LINT_VERDICTS } from "#root/omp-plugin/lint-presentation.js";
@@ -155,6 +156,10 @@ function checkTotals(results) {
   return totals;
 }
 
+function durationFooter(durationMs) {
+  return `\nDuration  ${formatDuration(durationMs)}`;
+}
+
 function createReport() {
   let text = "";
   const styles = [];
@@ -180,7 +185,8 @@ function createReport() {
       if (index) append(" | ");
       append(value, color);
     }
-    append(` (${results.length})\nDuration  ${formatDuration(durationMs)}`);
+    const footer = durationFooter(durationMs);
+    append(` (${results.length})${footer}`);
     return { text, styles };
   }
 
@@ -271,7 +277,7 @@ function appendRunHeading(report, results, tier) {
   }
 }
 
-export function formatAgentRunReport(results, options) {
+export function formatAgentRunReport(results, options, identity) {
   const { tier, durationMs, failuresOnly, collection } = options;
   const visible = failuresOnly ? results.filter(isFailureReportResult) : results;
   if (!visible.length) return;
@@ -280,10 +286,18 @@ export function formatAgentRunReport(results, options) {
   appendRunHeading(report, collection ? [] : visible, tier);
   if (collection) report.append(`\nTarget   ${checkLabel(collection.target)}`);
 
-  return {
-    preview: report.finish(visible, durationMs, failuresOnly),
-    expanded: formatOnDemandReport(collection ? results : visible, { ...options, transcript: true }),
-  };
+  const preview = report.finish(visible, durationMs, failuresOnly);
+  const expanded = formatOnDemandReport(collection ? results : visible, { ...options, transcript: true });
+  let repeatKey;
+  if (identity) {
+    // Ignore only the duration footer added by finish; all diagnostic text remains significant.
+    const footer = durationFooter(durationMs);
+    const detail = expanded.text.slice(0, -footer.length);
+    repeatKey = createHash("sha256")
+      .update(JSON.stringify([identity, detail]))
+      .digest("hex");
+  }
+  return { preview, expanded, repeatKey };
 }
 
 export function formatOnDemandReport(results, options) {

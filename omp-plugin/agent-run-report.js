@@ -14,14 +14,14 @@ function endpoint(root, tag) {
 
 const MAX_BYTES = 1_000_000;
 
-export async function publishAgentReport({ preview, expanded }) {
+export async function publishAgentReport({ preview, expanded, repeatKey }) {
   const { OMP_BASH_SESSION: tag, PI_TOOL_CALL_ID: call } = process.env;
   const { root } = runtimePaths();
   const path = endpoint(root, tag);
   const directory = await lstat(root).catch(() => undefined);
   if (!directory?.isDirectory() || !process.getuid || directory.uid !== process.getuid() || directory.mode & 0o077)
     return;
-  const payload = JSON.stringify({ call, preview, expanded });
+  const payload = JSON.stringify({ call, preview, expanded, repeatKey });
   if (Buffer.byteLength(payload) > MAX_BYTES) return;
 
   // The terminal is optional. A detached UI must never change CLI output or settlement.
@@ -80,12 +80,14 @@ export function registerAgentReports(pi, agentDir, show) {
   const calls = new Map();
   const pendingPanels = new Set();
   let reports = [];
+  const repeated = new Map();
   let reportBytes = 0;
   let omitted = 0;
 
   function clearTurn() {
     calls.clear();
     reports = [];
+    repeated.clear();
     reportBytes = 0;
     omitted = 0;
   }
@@ -139,15 +141,28 @@ export function registerAgentReports(pi, agentDir, show) {
     calls.set(event.toolCallId, null);
     if (listener) return;
     const server = createServer((socket) =>
-      receive(socket, ({ call, preview, expanded }, bytes) => {
+      receive(socket, ({ call, preview, expanded, repeatKey }, bytes) => {
         if (listener !== server) return;
         retireJobs(ctx);
         if (!calls.has(call)) return;
+        let key;
+        if (typeof repeatKey === "string" && /^[a-f0-9]{64}$/.test(repeatKey)) {
+          key = repeatKey;
+        }
+        const previous = repeated.get(key);
+        if (previous) {
+          previous.runs++;
+          return;
+        }
         if (reportBytes + bytes > MAX_BYTES) {
           omitted++;
           return;
         }
-        reports.push({ preview, expanded });
+        const report = { preview, expanded, runs: 1 };
+        reports.push(report);
+        if (key) {
+          repeated.set(key, report);
+        }
         reportBytes += bytes;
       }),
     );
