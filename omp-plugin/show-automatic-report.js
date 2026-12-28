@@ -43,7 +43,9 @@ function showAgentRunPanel(pi, reports, omitted) {
   let text = "";
   const styles = [];
   for (const { expanded, runs } of reports) {
-    if (text) text += "\n\n";
+    if (text) {
+      text += "\n\n";
+    }
     const offset = text.length;
     for (const { start, end, color } of expanded.styles) {
       styles.push({ start: offset + start, end: offset + end, color });

@@ -52,7 +52,8 @@ test("when a lint binding blocks a Bash run, the panel gives one explanation and
   const { expanded } = formatAgentRunReport([result], options);
 
   // Assert
-  assert.match(expanded.text, /Reason: No command ran/);
+  assert.deepEqual(expanded.text.match(/Reason: No command ran/g), ["Reason: No command ran"]);
+  assert.deepEqual(expanded.text.match(/BLOCKED/g), ["BLOCKED"]);
   assert.deepEqual(expanded.text.match(/Bind direct eslint/g), ["Bind direct eslint"]);
   assert.deepEqual(expanded.text.match(/verifier:project-lint/g), ["verifier:project-lint"]);
 });
