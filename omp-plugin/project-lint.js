@@ -144,9 +144,10 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
   let summary = `Lint execution for ${applicable.length} applicable project/language group(s)`;
   let nextCheck =
     "Resolve each reported violation or unavailable project/tooling prerequisite, then rerun verifier:project-lint.";
-  if (applicable.some((result) => result.blockedReason === "unsupported-binding")) {
+  const hasUnsupportedBinding = applicable.some((result) => result.blockedReason === "unsupported-binding");
+  if (hasUnsupportedBinding) {
     nextCheck =
-      "Correct unsupported bindings before rerunning scoped lint. Manual results do not grant a Verifier PASS.";
+      "Bind the direct linter with appendPaths: true and no fixed targets before rerunning scoped lint. Manual results do not grant a Verifier PASS.";
   }
   if (exhaustedBudgetMs !== undefined) {
     summary = lintTimeoutSummary(outcomes, repositoryRoot, exhaustedBudgetMs);
@@ -195,20 +196,13 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
       status: "BLOCKED",
       summary: "Project lint outcomes exceed the bounded result transport",
       evidence,
+      ...(hasUnsupportedBinding ? { nextCheck } : {}),
     };
   }
   const perOutcome = Math.max(0, Math.floor((MAX_EVIDENCE - headerLength - outcomes.length * 3) / outcomes.length));
   const evidence = outcomes
     .map((result, index) => {
-      let detail = lintEvidenceDetail(result, { hasVerdicts });
-      if (detail.length > perOutcome) {
-        const truncated = " [output truncated]";
-        if (perOutcome >= truncated.length) {
-          detail = detail.slice(0, perOutcome - truncated.length) + truncated;
-        } else {
-          detail = "";
-        }
-      }
+      const detail = lintEvidenceDetail(result, { hasVerdicts, budget: perOutcome });
       return `${headers[index]}${detail ? `\n${detail}` : ""}`;
     })
     .join("\n");

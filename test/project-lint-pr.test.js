@@ -177,6 +177,28 @@ test("when detailed verdict rows exceed the output limit, retained evidence stil
   assert.match(result.evidence, /Bind direct eslint with appendPaths: true/);
 });
 
+test("when rejected manual argv exceeds the evidence budget, lint omits the whole command", async (t) => {
+  // Arrange
+  const wrapper = disposableWrapper.replace('"$@"', ".");
+  const root = await disposableLintProject(t, wrapper, { lint: "eslint" });
+  const stem = "selected-".repeat(22);
+  const paths = Array.from({ length: 24 }, (_, index) => `api/${stem}${index}.ts`);
+  for (const path of paths) {
+    await writeProjectFile(root, path, "export const enabled = true;\n");
+  }
+  const delivery = await captureLintDelivery(root, paths);
+
+  // Act
+  const result = executePrLint(root, delivery);
+
+  // Assert
+  assert.equal(result.status, "BLOCKED");
+  assert.equal(result.exitCode, 1);
+  assert.match(result.evidence, /Cannot constrain opaque/);
+  assert.match(result.lintVerdicts, /Bind direct eslint/);
+  assert.doesNotMatch(result.evidence, /Manual check from/);
+});
+
 async function disposableScriptDelivery(t, scripts) {
   const root = await disposableLintProject(t, disposableWrapper, scripts);
   await makeTool(root, "docker", { marker: "unexpected" });

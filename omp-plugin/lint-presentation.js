@@ -12,20 +12,41 @@ function bindingRemedy(tool) {
   return `Bind direct ${tool} with appendPaths: true and no fixed targets${alternative}.`;
 }
 
-export function lintEvidenceDetail(outcome, { hasVerdicts }) {
-  const { evidence = "", blockedReason, manualCheck, tool } = outcome;
-  if (blockedReason !== "unsupported-binding") return evidence;
+function boundedEvidence(evidence, budget) {
+  if (evidence.length <= budget) return evidence;
 
-  const rows = [evidence];
-  if (!hasVerdicts) {
-    rows.unshift(bindingRemedy(tool));
+  const truncated = " [output truncated]";
+  if (budget < truncated.length) return "";
+  return evidence.slice(0, budget - truncated.length) + truncated;
+}
+
+export function lintEvidenceDetail(outcome, { hasVerdicts, budget }) {
+  const { evidence = "", blockedReason, manualCheck, tool } = outcome;
+  if (blockedReason !== "unsupported-binding") {
+    return boundedEvidence(evidence, budget);
   }
+
+  let detail = "";
+  if (!hasVerdicts) {
+    const remedy = `Bind direct ${tool} with appendPaths: true and no fixed targets.`;
+    if (remedy.length > budget) return "";
+    detail = remedy;
+  }
+  const remaining = budget - detail.length - Number(Boolean(detail));
+  const reason = boundedEvidence(evidence, remaining);
+  if (reason) {
+    detail = detail ? `${detail}\n${reason}` : reason;
+  }
+
   if (manualCheck) {
     const cwd = shellWord(manualCheck.cwd);
     const command = manualCheck.argv.map(shellWord).join(" ");
-    rows.push(`Manual check from ${cwd} (not a Verifier PASS): ${command}`);
+    const manual = `Manual check from ${cwd} (not a Verifier PASS): ${command}`;
+    if (manual.length + detail.length + 1 <= budget) {
+      detail = detail ? `${detail}\n${manual}` : manual;
+    }
   }
-  return rows.join("\n");
+  return detail;
 }
 
 export function lintVerdictRows(outcome, label, { canIncreaseBudget }) {
