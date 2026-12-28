@@ -34,7 +34,9 @@ function formatVerificationResult(result, { compact = false, transcript = false,
   const lines = [];
   const styled = [];
   function addLine(text, prefix, color) {
-    if (append && prefix) styled.push({ index: lines.length, prefix, color });
+    if (append && prefix) {
+      styled.push({ index: lines.length, prefix, color });
+    }
     lines.push(text);
   }
 
@@ -105,7 +107,9 @@ function formatVerificationResult(result, { compact = false, transcript = false,
 
   let cursor = 0;
   for (const [index, line] of lines.entries()) {
-    if (index) append("\n");
+    if (index) {
+      append("\n");
+    }
     const text = stripVTControlCharacters(line);
     const style = styled[cursor];
     if (style?.index === index) {
