@@ -210,53 +210,88 @@ test(
   },
 );
 
-for (const { phase, delivered, resume } of [
-  { phase: "reading pages", delivered: 1, resume: true },
-  { phase: "awaiting assessment", delivered: 2, resume: false },
-]) {
-  test(
-    `when the reviewer stops while ${phase}, it gets one continuation before usage collection`,
-    SHELL_STUB_OPTIONS,
-    async (t) => {
-      // Arrange
-      const review = await arrangeReviewer(t);
-      const readProgress = async () => ({ delivered, pages: 2, submitted: false });
-      const usage = [];
+test("when pages remain, the same reviewer gets one prompt to resume and submit", SHELL_STUB_OPTIONS, async (t) => {
+  // Arrange
+  const review = await arrangeReviewer(t);
+  const readProgress = async () => ({ delivered: 1, pages: 2, submitted: false });
+  const usage = [];
 
-      // Act
-      await runOneShotReviewer({ ...review, readProgress, onUsage: (counts) => usage.push(counts) });
-      const commands = await readCommands(review.cwd);
-      const prompts = commands.filter((command) => command.type === "prompt");
+  // Act
+  await runOneShotReviewer({ ...review, readProgress, onUsage: (counts) => usage.push(counts) });
+  const commands = await readCommands(review.cwd);
+  const prompts = commands.filter((command) => command.type === "prompt");
 
-      // Assert
-      assert.equal(prompts.length, 2);
-      assert.notEqual(prompts[1].promptId, prompts[0].promptId);
-      assert.equal(prompts[1].message.includes("--resume"), resume);
-      assert.match(prompts[1].message, /evaluate .*--assessment -/);
-      assert.equal(commands.at(-1).type, "get_session_stats");
-      assert.deepEqual(usage, [{ input: 191, output: 28, cacheRead: 440, cacheWrite: 0 }]);
-    },
-  );
-}
+  // Assert
+  assert.equal(prompts.length, 2);
+  assert.notEqual(prompts[1].promptId, prompts[0].promptId);
+  assert.match(prompts[1].message, /review .*--resume/);
+  assert.match(prompts[1].message, /evaluate .*--assessment -/);
+  assert.equal(commands.at(-1).type, "get_session_stats");
+  assert.deepEqual(usage, [{ input: 191, output: 28, cacheRead: 440, cacheWrite: 0 }]);
+});
 
-for (const [scenario, progress] of [
-  ["the assessment was submitted", { delivered: 2, pages: 2, submitted: true }],
-  ["ownership was lost", undefined],
-  ["no evidence was read", { delivered: 0, submitted: false }],
-]) {
-  test(`when ${scenario}, the reviewer gets no second prompt`, SHELL_STUB_OPTIONS, async (t) => {
+test(
+  "when all pages arrived, the reviewer gets one submission prompt without rereading",
+  SHELL_STUB_OPTIONS,
+  async (t) => {
     // Arrange
     const review = await arrangeReviewer(t);
-    const readProgress = async () => progress;
+    const readProgress = async () => ({ delivered: 2, pages: 2, submitted: false });
+    const usage = [];
 
     // Act
-    await runOneShotReviewer({ ...review, readProgress });
+    await runOneShotReviewer({ ...review, readProgress, onUsage: (counts) => usage.push(counts) });
     const commands = await readCommands(review.cwd);
+    const prompts = commands.filter((command) => command.type === "prompt");
 
     // Assert
-    assert.equal(commands.filter((command) => command.type === "prompt").length, 1);
-  });
-}
+    assert.equal(prompts.length, 2);
+    assert.notEqual(prompts[1].promptId, prompts[0].promptId);
+    assert.doesNotMatch(prompts[1].message, /--resume/);
+    assert.match(prompts[1].message, /evaluate .*--assessment -/);
+    assert.equal(commands.at(-1).type, "get_session_stats");
+    assert.deepEqual(usage, [{ input: 191, output: 28, cacheRead: 440, cacheWrite: 0 }]);
+  },
+);
+
+test("when a verdict was submitted, the reviewer gets no second prompt", SHELL_STUB_OPTIONS, async (t) => {
+  // Arrange
+  const review = await arrangeReviewer(t);
+  const readProgress = async () => ({ delivered: 2, pages: 2, submitted: true });
+
+  // Act
+  await runOneShotReviewer({ ...review, readProgress });
+  const commands = await readCommands(review.cwd);
+
+  // Assert
+  assert.equal(commands.filter((command) => command.type === "prompt").length, 1);
+});
+
+test("when ownership was lost, the reviewer gets no second prompt", SHELL_STUB_OPTIONS, async (t) => {
+  // Arrange
+  const review = await arrangeReviewer(t);
+  const readProgress = async () => undefined;
+
+  // Act
+  await runOneShotReviewer({ ...review, readProgress });
+  const commands = await readCommands(review.cwd);
+
+  // Assert
+  assert.equal(commands.filter((command) => command.type === "prompt").length, 1);
+});
+
+test("when no evidence was read, the reviewer gets no second prompt", SHELL_STUB_OPTIONS, async (t) => {
+  // Arrange
+  const review = await arrangeReviewer(t);
+  const readProgress = async () => ({ delivered: 0, submitted: false });
+
+  // Act
+  await runOneShotReviewer({ ...review, readProgress });
+  const commands = await readCommands(review.cwd);
+
+  // Assert
+  assert.equal(commands.filter((command) => command.type === "prompt").length, 1);
+});
 
 test("when stats replies overlap, only matching session counters are reported", SHELL_STUB_OPTIONS, async (t) => {
   // Arrange
