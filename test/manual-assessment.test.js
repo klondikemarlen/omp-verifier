@@ -201,7 +201,7 @@ for (const { cost, role, expected } of [
   { cost: "high", role: "advisor", expected: "provider/deep:high" },
   { cost: undefined, role: "advisor", expected: "provider/deep:high" },
 ]) {
-  test(`when auto reviews a ${cost ?? "unclassified"} rule, it uses the ${role} role and records responding workers`, async (t) => {
+  test(`when auto reviews a ${cost ?? "unclassified"} rule, it uses the ${role} role`, async (t) => {
     // Arrange
     const fixture = await makeFixture(t, { cost });
     await configureRoles(t, fixture.cwd, {
@@ -211,23 +211,38 @@ for (const { cost, role, expected } of [
     });
     const request = await prepareRequest(fixture);
     const options = { cwd: fixture.cwd, requestPath: request.path, model: "auto" };
-    const dispatch = t.mock.fn((worker) => {
-      worker.onReviewer("local/backup:4b");
-      worker.onReviewer("local/backup:4b");
-      return submitVerdict(worker, request.requestId);
-    });
+    const mockReviewerDispatch = t.mock.fn((worker) => submitVerdict(worker, request.requestId));
 
     // Act
-    const result = await assessSemanticRequest(options, dispatch);
+    const result = await assessSemanticRequest(options, mockReviewerDispatch);
     const diagnostics = await readSemanticDiagnostics(options);
 
     // Assert
     assert.equal(result.status, "PASS", result.evidence);
-    assert.equal(dispatch.mock.calls[0].arguments[0].model, expected);
+    assert.equal(mockReviewerDispatch.mock.calls[0].arguments[0].model, expected);
     assert.equal(diagnostics.modelSource, `modelRoles.${role}`);
-    assert.deepEqual(diagnostics.reviewers, ["local/backup:4b"]);
   });
 }
+
+test("when a fallback responds twice, the retained verdict lists that reviewer once", async (t) => {
+  // Arrange
+  const fixture = await makeFixture(t);
+  const request = await prepareRequest(fixture);
+  const options = { cwd: fixture.cwd, requestPath: request.path, model: MODEL };
+  const mockReviewerDispatch = (worker) => {
+    worker.onReviewer("local/backup:4b");
+    worker.onReviewer("local/backup:4b");
+    return submitVerdict(worker, request.requestId);
+  };
+
+  // Act
+  const result = await assessSemanticRequest(options, mockReviewerDispatch);
+  const diagnostics = await readSemanticDiagnostics(options);
+
+  // Assert
+  assert.equal(result.status, "PASS", result.evidence);
+  assert.deepEqual(diagnostics.reviewers, ["local/backup:4b"]);
+});
 
 test("when the tiny role is missing, auto blocks the low-cost rule instead of using the advisor", async (t) => {
   // Arrange
@@ -235,15 +250,15 @@ test("when the tiny role is missing, auto blocks the low-cost rule instead of us
   await configureRoles(t, fixture.cwd, { advisor: "provider/deep" });
   const request = await prepareRequest(fixture);
   const options = { cwd: fixture.cwd, requestPath: request.path, model: "auto" };
-  const dispatch = t.mock.fn();
+  const mockReviewerDispatch = t.mock.fn();
 
   // Act
-  const result = await assessSemanticRequest(options, dispatch);
+  const result = await assessSemanticRequest(options, mockReviewerDispatch);
 
   // Assert
   assert.equal(result.status, "BLOCKED");
   assert.match(result.evidence, /modelRoles\.tiny/);
-  assert.equal(dispatch.mock.callCount(), 0);
+  assert.equal(mockReviewerDispatch.mock.callCount(), 0);
 });
 
 test("when an advisor binding is added after a blocked dispatch, the same request settles with the configured model and effort", async (t) => {

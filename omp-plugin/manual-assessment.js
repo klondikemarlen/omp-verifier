@@ -103,7 +103,10 @@ export async function assessSemanticRequest(
     let reviewerModel = model;
     let modelSource = "explicit";
     if (model === "advisor" || model === "auto") {
-      const role = model === "advisor" ? "advisor" : automaticModelRole(claimed.definition).slice(1);
+      let role = "advisor";
+      if (model === "auto") {
+        role = automaticModelRole(claimed.definition).slice(1);
+      }
       try {
         reviewerModel = await configuredReviewerModel(repositoryRoot, role);
         modelSource = `modelRoles.${role}`;

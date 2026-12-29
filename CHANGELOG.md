@@ -2,7 +2,7 @@
 
 ## 1.91.0 - 2026-12-29
 
-- Use `--model auto` to review each selected rule with its minimum configured role. Quality includes cheaper rules without promoting them to the advisor. Diagnostics list responding models, including fallbacks.
+- Use `--model auto` to review each selected rule with its minimum configured role. Quality includes cheaper rules without promoting them to the advisor. Diagnostics for retained one-shot verdicts list responding models, including fallbacks, excluding error and aborted responses.
 
 ## 1.90.7 - 2026-12-29
 
