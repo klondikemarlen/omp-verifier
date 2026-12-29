@@ -47,6 +47,9 @@ export function completeSlashRunArguments(input) {
   if (awaitingValue === "--tier") {
     return verifierTiers.filter((tier) => tier.startsWith(optionPrefix)).map((tier) => complete(tier));
   }
+  if (awaitingValue === "--model") {
+    return ["auto", "advisor"].filter((model) => model.startsWith(optionPrefix)).map((model) => complete(model));
+  }
   if (awaitingValue) return null;
   if (!completedOptions.has("--tier") && optionPrefix.startsWith("--tier=")) {
     const tierPrefix = optionPrefix.slice("--tier=".length);

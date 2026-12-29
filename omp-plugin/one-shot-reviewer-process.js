@@ -34,6 +34,7 @@ export async function runOneShotReviewer({
   model,
   leaseOwner,
   handoff,
+  onReviewer,
   onUsage,
 }) {
   const selector = typeof model === "string" && MODEL_SELECTOR.exec(model);
@@ -64,15 +65,24 @@ export async function runOneShotReviewer({
       `--append-system-prompt=${REVIEW_INSTRUCTIONS}`,
     ],
     stdout: "pipe",
-    exchange: (child, finishOptionalExchange) =>
-      reviewInProcess(child, {
+    metadata: "pipe",
+    exchange: (child, finishOptionalExchange) => {
+      // Only model identities cross this pipe. RPC content events stay disabled.
+      const identities = createInterface({ input: child.stdio[3] });
+      identities.on("line", (selector) => {
+        if (/^[\w.-]+\/[\w./:@+-]+$/.test(selector)) {
+          onReviewer?.(selector);
+        }
+      });
+      return reviewInProcess(child, {
         exactModel,
         effort,
         reviewTarget,
         handoff,
         onUsage,
         finishOptionalExchange,
-      }),
+      });
+    },
   });
 }
 

@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
-import configuredAdvisorModel from "#root/omp-plugin/configured-advisor-model.js";
+import configuredReviewerModel from "#root/omp-plugin/configured-reviewer-model.js";
+import { automaticModelRole } from "#root/omp-plugin/verification-tier.js";
 import { hasActiveRequestLease, tryClaimRequestLease } from "#root/omp-plugin/file-lease.js";
 import { confirmFreshReviewerTarget } from "#root/omp-plugin/fresh-reviewer-target.js";
 import { runOneShotReviewer } from "#root/omp-plugin/one-shot-reviewer-process.js";
@@ -62,7 +63,7 @@ export async function assessSemanticRequest(
   let attempt;
   try {
     const claimed = await withCheckLock(cacheDirectory, stateKey, async () => {
-      const { stored, currentState, result } = await readExactSemanticAssessment(target);
+      const { stored, currentState, result, definition } = await readExactSemanticAssessment(target);
       if (!stored) return { result };
 
       const confirmTarget = deliveryConfirmation({ repositoryRoot, stored, currentState, pullRequest, targetBranch });
@@ -95,16 +96,22 @@ export async function assessSemanticRequest(
         oneShotAssessment: { ...owner, leaseFd: lease.fd, leaseRequestId: requestId },
       });
       leaseRecorded = true;
-      return { confirmTarget };
+      return { confirmTarget, definition };
     });
     if (claimed.result) return claimed.result;
 
     let reviewerModel = model;
-    if (model === "advisor") {
+    let modelSource = "explicit";
+    if (model === "advisor" || model === "auto") {
+      let role = "advisor";
+      if (model === "auto") {
+        role = automaticModelRole(claimed.definition).slice(1);
+      }
       try {
-        reviewerModel = await configuredAdvisorModel(repositoryRoot);
+        reviewerModel = await configuredReviewerModel(repositoryRoot, role);
+        modelSource = `modelRoles.${role}`;
       } catch (error) {
-        return blocked(checkId, "Advisor model could not be selected", error.message);
+        return blocked(checkId, "Reviewer model could not be selected", error.message);
       }
     }
 
@@ -125,6 +132,7 @@ export async function assessSemanticRequest(
         submitted: Boolean(assessment.settlement),
       };
     });
+    const reviewers = new Set();
     const dispatchStart = performance.now();
     try {
       await dispatch({
@@ -133,6 +141,7 @@ export async function assessSemanticRequest(
         coordinator,
         reviewTarget,
         model: reviewerModel,
+        onReviewer: (selector) => reviewers.add(selector),
         leaseOwner,
         handoff,
         onUsage: (usage) => {
@@ -170,7 +179,8 @@ export async function assessSemanticRequest(
       await writeCurrentState(cacheDirectory, stateKey, {
         ...currentState,
         ...staged.settlement,
-        assessmentModelSource: model === "advisor" ? "modelRoles.advisor" : "explicit",
+        assessmentModelSource: modelSource,
+        assessmentReviewers: [...reviewers],
         ...(acceptedTarget ? { oneShotReviewTarget: acceptedTarget } : {}),
       });
       leaseRecorded = false;

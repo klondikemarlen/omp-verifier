@@ -1,3 +1,5 @@
+import { writeSync } from "node:fs";
+
 export default function registerOneShotReviewerGuard(pi) {
   // The required CLI flag also makes startup fail if OMP cannot load this extension.
   const exactModelFlag = "verifier-exact-model";
@@ -22,6 +24,13 @@ export default function registerOneShotReviewerGuard(pi) {
     block: true,
     reason: "The one-shot verifier may not launch subagents.",
   }));
+
+  pi.on("message_end", ({ message }) => {
+    if (message.role !== "assistant" || message.stopReason === "error" || message.stopReason === "aborted") {
+      return;
+    }
+    writeSync(3, `${message.provider}/${message.model}\n`);
+  });
 
   pi.on("retry_fallback_applied", ({ role, to }, { model }) => {
     // OMP switches before announcing the hop. Use its resolved ID: a colon can be part of a local model tag.

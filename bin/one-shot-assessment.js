@@ -8,10 +8,12 @@ import { selectedRequestPath } from "#root/omp-plugin/semantic-request-store.js"
 export function addAssessmentOptions(command, { required = false } = {}) {
   const model = new Option(
     "--model <selector>",
-    "use an exact provider/model or 'advisor' for OMP's configured advisor role",
+    "use 'auto' for each rule's minimum role, 'advisor' for the advisor role, or an exact provider/model",
   ).argParser((value) => {
-    if (value !== "advisor" && !isOneShotModelSelector(value)) {
-      throw new InvalidArgumentError("Use an exact provider/model or 'advisor', not a pattern or fallback list");
+    if (value !== "auto" && value !== "advisor" && !isOneShotModelSelector(value)) {
+      throw new InvalidArgumentError(
+        "Use 'auto', 'advisor' or an exact provider/model, not a pattern or fallback list",
+      );
     }
     return value;
   });

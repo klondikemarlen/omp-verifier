@@ -33,6 +33,7 @@ async function arrangeReviewer(
     sessionSettled = true,
     promptAccepted = true,
     statsResponse = SESSION_STATS,
+    respondingModels = [],
     exitCode = 0,
   } = {},
 ) {
@@ -107,6 +108,9 @@ createInterface({ input: process.stdin }).on('line', line => {
   }
   console.log(JSON.stringify(response));
   if (type === 'prompt') {
+    for (const selector of ${JSON.stringify(respondingModels)}) {
+      require('node:fs').writeSync(3, selector + '\\n');
+    }
     console.log('PASS from model prose; private reviewer content');
     console.error('private reviewer stderr');
     console.log(JSON.stringify({
@@ -185,6 +189,25 @@ test("when the route matches, one isolated reviewer receives the exact request",
     taskContext: review.handoff,
   });
 });
+
+test(
+  "when another worker answers after fallback, the reviewer reports both identities without RPC content",
+  SHELL_STUB_OPTIONS,
+  async (t) => {
+    // Arrange
+    const respondingModels = [SELECTOR, "local/backup:4b"];
+    const review = await arrangeReviewer(t, { respondingModels });
+    const observed = [];
+
+    // Act
+    await runOneShotReviewer({ ...review, onReviewer: (model) => observed.push(model) });
+    const commands = await readCommands(review.cwd);
+
+    // Assert
+    assert.deepEqual(observed, [SELECTOR, "local/backup:4b"]);
+    assert.deepEqual(commands[1].events, []);
+  },
+);
 
 test("when stats replies overlap, only matching session counters are reported", SHELL_STUB_OPTIONS, async (t) => {
   // Arrange

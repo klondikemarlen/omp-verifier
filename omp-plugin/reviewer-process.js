@@ -11,6 +11,7 @@ export async function runReviewerProcess({
   args,
   name,
   stdout = "ignore",
+  metadata = "ignore",
   exchange,
   timeoutMs = REVIEW_TIMEOUT_MS,
   signal,
@@ -21,7 +22,7 @@ export async function runReviewerProcess({
     cwd,
     env,
     detached: grouped,
-    stdio: ["pipe", stdout, "ignore"],
+    stdio: ["pipe", stdout, "ignore", metadata],
   });
 
   await new Promise((resolve, reject) => {

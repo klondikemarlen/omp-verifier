@@ -16,6 +16,10 @@ export function formatSemanticDiagnostics(diagnostics) {
   if (settlement) {
     lines.push("  Retained verdict; freshness not checked");
     if (diagnostics.modelSource) lines.push(`  Model selection: ${diagnostics.modelSource}`);
+    if (diagnostics.reviewers) {
+      const models = diagnostics.reviewers.join(", ") || "unknown";
+      lines.push(`  Responding models: ${models}`);
+    }
   } else {
     lines.push("  No retained verdict; freshness not checked");
     if (diagnostics.pickup === "running") {
