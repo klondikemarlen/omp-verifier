@@ -49,7 +49,7 @@ function panelIdentity(directory, { id, scope }, collection) {
   return JSON.stringify([directory, id, scope?.reviewScope, scope?.headCommit, scope?.baseCommit, scope?.changedPaths]);
 }
 
-function panelUpdates(results, presentation) {
+function panelUpdates(results, presentation, reporter) {
   const directory = process.cwd();
   // Keep passing files for collection coverage even when only failures are displayed.
   const groups = new Map();
@@ -66,7 +66,10 @@ function panelUpdates(results, presentation) {
   const updates = [];
   for (const [identity, group] of groups) {
     const key = createHash("sha256").update(identity).digest("hex");
-    if (group.every((result) => result.status === "PASS" && !result.stale)) {
+    const quiet = group.every(
+      ({ status, stale }) => !stale && (status === "PASS" || (reporter === "json" && status === "PENDING")),
+    );
+    if (quiet) {
       updates.push({ key, report: null });
     } else if (group.some((result) => result.stale || isFailureReportResult(result))) {
       const report = formatAgentRunReport(group, presentation);
@@ -159,7 +162,7 @@ export async function writeFinalResults(
   }
 
   if (agentRun) {
-    const updates = panelUpdates(results, presentation);
+    const updates = panelUpdates(results, presentation, reporter);
     let retained = false;
     if (updates.length) {
       retained = await publishAgentReport(updates);

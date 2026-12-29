@@ -204,6 +204,46 @@ test("when a collection has one failure, its failures-only panel includes both f
   assert.deepEqual(panels[0][0].match(/2 of 2 tracked files/g), ["2 of 2 tracked files"]);
 });
 
+test("when JSON prepares reviews, Bash keeps request handles and the panel shows only the blocker", async (t) => {
+  // Arrange
+  const { agentDir, events, context, panels } = await terminal(t);
+  const call = { toolName: "bash", toolCallId: "prepare" };
+  const pending = {
+    id: "project:review",
+    status: "PENDING",
+    summary: "Awaiting review",
+    reviewRequest: { path: "/tmp/review.json" },
+  };
+  const blocked = { id: "project:lint", status: "BLOCKED", summary: "Missing linter" };
+  const script = `
+    import { writeFinalResults } from "./bin/cli-output.js";
+    const startedAt = performance.now();
+    const labels = new Map();
+    const onDemandReport = { tier: "quality", startedAt, labels };
+    const results = JSON.parse(process.argv[1]);
+    await writeFinalResults(results, { onDemandReport, reporter: "json" });
+  `;
+
+  // Act
+  await events.get("tool_call")(call, context);
+  const prepared = await runInTerminal(agentDir, call.toolCallId, script, JSON.stringify([pending]));
+  const mixed = await runInTerminal(agentDir, call.toolCallId, script, JSON.stringify([pending, blocked])).catch(
+    (error) => error,
+  );
+  events.get("tool_execution_end")(call);
+  events.get("agent_end")({}, context);
+  await waitForImmediate();
+
+  // Assert
+  assert.deepEqual(JSON.parse(prepared.stdout), [pending]);
+  assert.equal(mixed.code, 1);
+  assert.deepEqual(JSON.parse(mixed.stdout), [pending, blocked]);
+  assert.equal(panels.length, 1);
+  assert.equal(panels[0].length, 1);
+  assert.match(panels[0][0], /Missing linter/);
+  assert.doesNotMatch(panels[0][0], /Awaiting review/);
+});
+
 test("when a directory named Repository passes, the repo-wide failure survives", async (t) => {
   // Arrange
   const { agentDir, events, context, panels } = await terminal(t);
