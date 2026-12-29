@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 
 import { isOneShotModelSelector } from "#root/omp-plugin/one-shot-reviewer-process.js";
 
-export default async function configuredReviewerModel(cwd, role) {
+async function configuredReviewerModel(cwd, role) {
   let settings;
   try {
     const { stdout } = await execFileAsync("omp", ["config", "get", "modelRoles", "--json"], {
@@ -27,3 +27,5 @@ export default async function configuredReviewerModel(cwd, role) {
 }
 
 const execFileAsync = promisify(execFile);
+
+export default configuredReviewerModel;
