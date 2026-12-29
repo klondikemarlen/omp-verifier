@@ -12,17 +12,17 @@ export function showAutomaticReport(pi, results, { tier, durationMs }) {
 }
 
 export function showReport(pi, preview, expanded, customType = "verifier-run") {
-  const delivery = expanded ? { excludeFromContext: true } : { attribution: "user" };
-  return pi.sendMessage(
-    {
-      customType,
-      content: expanded ? `${preview.text}\nCtrl+O · Show details` : preview.text,
-      ...delivery,
-      details: { expanded: expanded?.text, previewStyles: preview.styles, expandedStyles: expanded?.styles },
-      display: true,
-    },
-    { triggerTurn: false },
-  );
+  const details = { previewStyles: preview.styles };
+  const message = { customType, content: preview.text, details, display: true };
+  if (expanded) {
+    message.content += "\nCtrl+O · Show details";
+    message.excludeFromContext = true;
+    details.expanded = expanded.text;
+    details.expandedStyles = expanded.styles;
+  } else {
+    message.attribution = "user";
+  }
+  return pi.sendMessage(message, { triggerTurn: false });
 }
 
 function showAgentRunPanel(pi, reports) {

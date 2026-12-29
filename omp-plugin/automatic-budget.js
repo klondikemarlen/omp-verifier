@@ -323,7 +323,8 @@ export function registerAutomaticBudget(pi, agentDir) {
             results.length = localCount;
           }
           if (!outdated()) {
-            showAutomaticReport(pi, results, { tier, durationMs: Math.round(performance.now() - started) });
+            const durationMs = Math.round(performance.now() - started);
+            showAutomaticReport(pi, results, { tier, durationMs });
           }
         }
         if (!outdated()) clear();

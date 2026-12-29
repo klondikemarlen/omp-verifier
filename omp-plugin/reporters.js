@@ -368,12 +368,11 @@ function blockerSections(blocked) {
     group.ids.push(id);
     group.labels.push(label ?? id);
   }
-  return Array.from(groups.values(), ({ detail, ids, labels }) => ({
-    ...detail,
-    id: ids.join(", "),
-    label: labels.join(", "),
-    count: ids.length,
-  }));
+  return Array.from(groups.values(), ({ detail, ids, labels }) => {
+    const id = ids.join(", ");
+    const label = labels.join(", ");
+    return { ...detail, id, label, count: ids.length };
+  });
 }
 
 export function formatAutomaticEditReport(results, { tier, durationMs, expanded = false }) {
@@ -388,9 +387,13 @@ export function formatAutomaticEditReport(results, { tier, durationMs, expanded 
   report.append(verdict, checkStatuses.get(verdict).color);
   report.append(" Verifier", "strong");
   report.append(` · ${heading}`);
-  const visibleFailures = expanded ? failed : failed.slice(0, MAX_AUTOMATIC_SECTIONS - Number(blocked.length > 0));
-  const sections = blockerSections(blocked);
-  const visibleBlockers = expanded ? sections : sections.slice(0, MAX_AUTOMATIC_SECTIONS - visibleFailures.length);
+  let visibleFailures = failed;
+  let visibleBlockers = blockerSections(blocked);
+  if (!expanded) {
+    const failureLimit = MAX_AUTOMATIC_SECTIONS - Number(blocked.length > 0);
+    visibleFailures = failed.slice(0, failureLimit);
+    visibleBlockers = visibleBlockers.slice(0, MAX_AUTOMATIC_SECTIONS - visibleFailures.length);
+  }
   for (const result of [...visibleFailures, ...visibleBlockers]) {
     report.append("\n\n");
     if (expanded) {
