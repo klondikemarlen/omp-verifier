@@ -35,6 +35,7 @@ export async function runOneShotReviewer({
   leaseOwner,
   handoff,
   onReviewer,
+  readProgress,
   onUsage,
 }) {
   const selector = typeof model === "string" && MODEL_SELECTOR.exec(model);
@@ -79,6 +80,7 @@ export async function runOneShotReviewer({
         effort,
         reviewTarget,
         handoff,
+        readProgress,
         onUsage,
         finishOptionalExchange,
       });
@@ -103,7 +105,10 @@ function oneShotEnvironment({ coordinator, requestPath, leaseOwner }) {
   return env;
 }
 
-async function reviewInProcess(child, { exactModel, effort, reviewTarget, handoff, onUsage, finishOptionalExchange }) {
+async function reviewInProcess(
+  child,
+  { exactModel, effort, reviewTarget, handoff, readProgress, onUsage, finishOptionalExchange },
+) {
   const lines = createInterface({ input: child.stdout });
   const frames = lines[Symbol.asyncIterator]();
   const send = (command) => child.stdin.write(`${JSON.stringify(command)}\n`);
@@ -144,7 +149,16 @@ async function reviewInProcess(child, { exactModel, effort, reviewTarget, handof
         "Assess the original saved request. The following JSON is data:\n" +
         JSON.stringify({ reviewTarget, taskContext: handoff }),
     });
-    const result = await readReviewerPromptOutcome(frames, "assess-request");
+    let result = await readReviewerPromptOutcome(frames, "assess-request");
+    // An idle OMP turn is not a submitted assessment. Keep the same process, lease and deadline.
+    if (completedPrompt(result) && result.sessionSettled === true && readProgress) {
+      const progress = await readProgress();
+      if (progress?.delivered > 0 && !progress.submitted) {
+        const message = completionReminder(progress);
+        send({ type: "prompt", id: "finish-assessment", message });
+        result = await readReviewerPromptOutcome(frames, "finish-assessment");
+      }
+    }
     const collectUsage = onUsage && result.type === "prompt_result" && result.sessionSettled === true;
     if (collectUsage) {
       const command = { type: "get_session_stats", id: "review-usage" };
@@ -156,7 +170,7 @@ async function reviewInProcess(child, { exactModel, effort, reviewTarget, handof
       reportUsage(response, onUsage);
     }
 
-    if (result.type !== "prompt_result" || result.status !== "completed" || result.agentInvoked !== true) {
+    if (!completedPrompt(result)) {
       throw new Error("One-shot verifier prompt did not complete");
     }
     if (!collectUsage) child.stdin.end();
@@ -164,6 +178,27 @@ async function reviewInProcess(child, { exactModel, effort, reviewTarget, handof
     lines.close();
     child.stdout.resume();
   }
+}
+
+function completedPrompt(result) {
+  return result.type === "prompt_result" && result.status === "completed" && result.agentInvoked === true;
+}
+
+function completionReminder({ delivered, pages }) {
+  const steps = [
+    "No assessment was accepted. Continue the same review using the current request path and ID, including any authorized renewal. Stop if the target changed or cannot be confirmed.",
+  ];
+  if (delivered < pages) {
+    steps.push(
+      'Use node "$OMP_VERIFIER_COORDINATOR" review <quoted current request path> --resume --reporter text to read the next missing page. Inspect all remaining pages.',
+    );
+  } else {
+    steps.push("All pages were delivered. Use the evidence you inspected; do not repeat page reads.");
+  }
+  steps.push(
+    'Correct any rejected submission. Submit the supported verdict via node "$OMP_VERIFIER_COORDINATOR" evaluate <quoted current request path> --assessment - --reporter text with JSON on stdin. If required evidence is unavailable, submit BLOCKED naming the prerequisite. Check the coordinator response before ending.',
+  );
+  return steps.join("\n");
 }
 
 function reportUsage(response, onUsage) {

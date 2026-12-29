@@ -74,7 +74,8 @@ let configuredThinkingLevel = ${JSON.stringify(configuredThinkingLevel)};
 const thinkingLevel = 'medium';
 createInterface({ input: process.stdin }).on('line', line => {
   const { type, id, message, level, events } = JSON.parse(line);
-  appendFileSync('commands.jsonl', JSON.stringify({ type, message, level, events }) + '\\n');
+  const promptId = type === 'prompt' ? id : undefined;
+  appendFileSync('commands.jsonl', JSON.stringify({ type, promptId, message, level, events }) + '\\n');
   const response = { type: 'response', id, command: type, success: true };
   if (type === 'get_state') response.data = {
     model: ${JSON.stringify(resolved)},
@@ -208,6 +209,89 @@ test(
     assert.deepEqual(commands[1].events, []);
   },
 );
+
+test("when pages remain, the same reviewer gets one prompt to resume and submit", SHELL_STUB_OPTIONS, async (t) => {
+  // Arrange
+  const review = await arrangeReviewer(t);
+  const readProgress = async () => ({ delivered: 1, pages: 2, submitted: false });
+  const usage = [];
+
+  // Act
+  await runOneShotReviewer({ ...review, readProgress, onUsage: (counts) => usage.push(counts) });
+  const commands = await readCommands(review.cwd);
+  const prompts = commands.filter((command) => command.type === "prompt");
+
+  // Assert
+  assert.equal(prompts.length, 2);
+  assert.notEqual(prompts[1].promptId, prompts[0].promptId);
+  assert.match(prompts[1].message, /review .*--resume/);
+  assert.match(prompts[1].message, /evaluate .*--assessment -/);
+  assert.equal(commands.at(-1).type, "get_session_stats");
+  assert.deepEqual(usage, [{ input: 191, output: 28, cacheRead: 440, cacheWrite: 0 }]);
+});
+
+test(
+  "when all pages arrived, the reviewer gets one submission prompt without rereading",
+  SHELL_STUB_OPTIONS,
+  async (t) => {
+    // Arrange
+    const review = await arrangeReviewer(t);
+    const readProgress = async () => ({ delivered: 2, pages: 2, submitted: false });
+    const usage = [];
+
+    // Act
+    await runOneShotReviewer({ ...review, readProgress, onUsage: (counts) => usage.push(counts) });
+    const commands = await readCommands(review.cwd);
+    const prompts = commands.filter((command) => command.type === "prompt");
+
+    // Assert
+    assert.equal(prompts.length, 2);
+    assert.notEqual(prompts[1].promptId, prompts[0].promptId);
+    assert.doesNotMatch(prompts[1].message, /--resume/);
+    assert.match(prompts[1].message, /evaluate .*--assessment -/);
+    assert.equal(commands.at(-1).type, "get_session_stats");
+    assert.deepEqual(usage, [{ input: 191, output: 28, cacheRead: 440, cacheWrite: 0 }]);
+  },
+);
+
+test("when a verdict was submitted, the reviewer gets no second prompt", SHELL_STUB_OPTIONS, async (t) => {
+  // Arrange
+  const review = await arrangeReviewer(t);
+  const readProgress = async () => ({ delivered: 2, pages: 2, submitted: true });
+
+  // Act
+  await runOneShotReviewer({ ...review, readProgress });
+  const commands = await readCommands(review.cwd);
+
+  // Assert
+  assert.equal(commands.filter((command) => command.type === "prompt").length, 1);
+});
+
+test("when ownership was lost, the reviewer gets no second prompt", SHELL_STUB_OPTIONS, async (t) => {
+  // Arrange
+  const review = await arrangeReviewer(t);
+  const readProgress = async () => undefined;
+
+  // Act
+  await runOneShotReviewer({ ...review, readProgress });
+  const commands = await readCommands(review.cwd);
+
+  // Assert
+  assert.equal(commands.filter((command) => command.type === "prompt").length, 1);
+});
+
+test("when no evidence was read, the reviewer gets no second prompt", SHELL_STUB_OPTIONS, async (t) => {
+  // Arrange
+  const review = await arrangeReviewer(t);
+  const readProgress = async () => ({ delivered: 0, submitted: false });
+
+  // Act
+  await runOneShotReviewer({ ...review, readProgress });
+  const commands = await readCommands(review.cwd);
+
+  // Assert
+  assert.equal(commands.filter((command) => command.type === "prompt").length, 1);
+});
 
 test("when stats replies overlap, only matching session counters are reported", SHELL_STUB_OPTIONS, async (t) => {
   // Arrange
