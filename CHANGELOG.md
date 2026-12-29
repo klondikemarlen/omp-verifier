@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.91.2 - 2026-12-29
+
+- Automatic checks now show one expandable report per edit. Checks with the same blocker share an explanation, while distinct evidence and expansion commands stay separate.
+
 ## 1.91.1 - 2026-12-29
 
 - If a one-shot reviewer finishes a turn after reading evidence without submitting a verdict, Verifier asks it once to finish in the same session. An unsubmitted review still blocks verification.
