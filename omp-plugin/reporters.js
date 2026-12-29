@@ -356,6 +356,25 @@ function appendAutomaticPreview(lines, value, lineLimit) {
   if (shortened) lines.push("  … Preview shortened");
 }
 
+function blockerSections(blocked) {
+  const groups = new Map();
+  for (const { id, label, ...detail } of blocked) {
+    const key = JSON.stringify(detail);
+    let group = groups.get(key);
+    if (!group) {
+      group = { detail, ids: [], labels: [] };
+      groups.set(key, group);
+    }
+    group.ids.push(id);
+    group.labels.push(label ?? id);
+  }
+  return Array.from(groups.values(), ({ detail, ids, labels }) => {
+    const id = ids.join(", ");
+    const label = labels.join(", ");
+    return { ...detail, id, label, count: ids.length };
+  });
+}
+
 export function formatAutomaticEditReport(results, { tier, durationMs, expanded = false }) {
   const failed = results.filter(({ status }) => status === "FAIL");
   const blocked = results.filter(({ status }) => status === "BLOCKED");
@@ -368,8 +387,13 @@ export function formatAutomaticEditReport(results, { tier, durationMs, expanded 
   report.append(verdict, checkStatuses.get(verdict).color);
   report.append(" Verifier", "strong");
   report.append(` · ${heading}`);
-  const visibleFailures = expanded ? failed : failed.slice(0, MAX_AUTOMATIC_SECTIONS - Number(blocked.length > 0));
-  const visibleBlockers = expanded ? blocked : blocked.slice(0, MAX_AUTOMATIC_SECTIONS - visibleFailures.length);
+  let visibleFailures = failed;
+  let visibleBlockers = blockerSections(blocked);
+  if (!expanded) {
+    const failureLimit = MAX_AUTOMATIC_SECTIONS - Number(blocked.length > 0);
+    visibleFailures = failed.slice(0, failureLimit);
+    visibleBlockers = visibleBlockers.slice(0, MAX_AUTOMATIC_SECTIONS - visibleFailures.length);
+  }
   for (const result of [...visibleFailures, ...visibleBlockers]) {
     report.append("\n\n");
     if (expanded) {
@@ -387,7 +411,8 @@ export function formatAutomaticEditReport(results, { tier, durationMs, expanded 
     }
     if (lines.length) report.append(`\n${lines.join("\n")}`);
   }
-  const hidden = attention - visibleFailures.length - visibleBlockers.length;
+  const shownBlockers = visibleBlockers.reduce((total, section) => total + section.count, 0);
+  const hidden = attention - visibleFailures.length - shownBlockers;
   if (hidden) report.append(`\n\n${hidden} more ${hidden === 1 ? "check needs" : "checks need"} attention`);
   return report.finish(results, durationMs);
 }

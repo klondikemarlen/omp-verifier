@@ -8,26 +8,27 @@ export function showAutomaticReport(pi, results, { tier, durationMs }) {
   if (!preview) return;
 
   const expanded = formatAutomaticEditReport(results, { tier, durationMs, expanded: true });
-  showExpandableReport(pi, REPORT_TYPE, preview, expanded);
+  showReport(pi, preview, expanded, REPORT_TYPE);
 }
 
-function showExpandableReport(pi, customType, preview, expanded) {
-  pi.sendMessage(
-    {
-      customType,
-      content: `${preview.text}\nCtrl+O · Show details`,
-      excludeFromContext: true,
-      details: { expanded: expanded.text, previewStyles: preview.styles, expandedStyles: expanded.styles },
-      display: true,
-    },
-    { triggerTurn: false },
-  );
+export function showReport(pi, preview, expanded, customType = "verifier-run") {
+  const details = { previewStyles: preview.styles };
+  const message = { customType, content: preview.text, details, display: true };
+  if (expanded) {
+    message.content += "\nCtrl+O · Show details";
+    message.excludeFromContext = true;
+    details.expanded = expanded.text;
+    details.expandedStyles = expanded.styles;
+  } else {
+    message.attribution = "user";
+  }
+  return pi.sendMessage(message, { triggerTurn: false });
 }
 
 function showAgentRunPanel(pi, reports) {
   if (reports.length === 1) {
     const [{ preview, expanded }] = reports;
-    showExpandableReport(pi, "verifier-run", preview, expanded);
+    showReport(pi, preview, expanded);
     return;
   }
 
@@ -46,7 +47,7 @@ function showAgentRunPanel(pi, reports) {
     text += expanded.text;
   }
   const expanded = { text, styles };
-  showExpandableReport(pi, "verifier-run", preview, expanded);
+  showReport(pi, preview, expanded);
 }
 
 export async function registerReportRenderers(pi) {

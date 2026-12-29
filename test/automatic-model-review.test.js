@@ -165,11 +165,15 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
 
   const widgets = [];
   const reports = [];
+  const details = [];
   const events = new Map();
   const expand = registerAutomaticBudget(
     {
       on: (name, hook) => events.set(name, hook),
-      sendMessage: (message) => reports.push(message.content),
+      sendMessage(message) {
+        reports.push(message.content);
+        details.push(message.details.expanded);
+      },
     },
     agentDir,
   );
@@ -187,6 +191,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     file,
     widgets,
     reports,
+    details,
     expand: (token) => expand(token, ctx),
     holdHandshake: () => unlink(release),
     waitForHandshake: () => until(() => readFile(waiting, "utf8").catch(() => undefined), widgets),
@@ -249,17 +254,17 @@ test("when a packet exceeds the default, sends only the approved rule and refuse
 
   // Act
   await project.edit("answer\n" + "a".repeat(13000), undefined, "b".repeat(13000));
-  await until(() => project.reports[1], project.widgets);
-  const [first, second] = project.reports.map((report) => report.match(/\/verifier expand (\w+)/)[1]);
+  const report = await until(() => project.reports[0], project.widgets);
+  const [first, second] = Array.from(report.matchAll(/\/verifier expand (\w+)/g), (match) => match[1]);
   assert.equal(await project.calls(), "");
   await project.expand(first);
-  await until(() => project.reports[2], project.widgets);
+  await until(() => project.reports[1], project.widgets);
   await writeFile(project.file, "changed externally");
   const stale = await project.expand(second);
 
   // Assert
   assert.match(project.reports[0], /Evidence: \d+ bytes exceed 24000/);
-  assert.match(project.reports[2], /FAIL publisher:large/);
+  assert.match(project.reports[1], /FAIL publisher:large/);
   assert.match(stale, /expired/);
   assert.equal(await project.calls(), "fixture/tiny:off Explain the value for publisher:large.\n");
 });
@@ -563,7 +568,7 @@ test("when Quality checks an edit, routes applicable rules to their minimum role
 
   // Act
   await project.edit("Quality answer");
-  await until(() => project.reports.some((report) => report.includes("publisher:required")), project.widgets);
+  await until(() => project.details[0]?.includes("publisher:required"), project.widgets);
   await project.waitForReviewToClear();
 
   // Assert
@@ -615,8 +620,37 @@ test("when one Quality review worker fails, reports the blocker and continues to
   await until(() => project.reports.some((report) => report.includes("publisher:later")), project.widgets);
 
   // Assert
-  assert.match(project.reports[0], /^BLOCKED[\s\S]*publisher:rejected[\s\S]*OMP did not settle/);
-  assert.match(project.reports[1], /^FAIL[\s\S]*publisher:later[\s\S]*Captured answer/);
+  assert.equal(project.reports.length, 1);
+  assert.match(project.reports[0], /BLOCKED publisher:rejected[\s\S]*OMP did not settle/);
+  assert.match(project.reports[0], /^FAIL[\s\S]*publisher:later[\s\S]*Captured answer/);
+});
+
+test("when three reviews lack the same model, one edit report explains the blocker once alongside local findings", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [
+      { id: "publisher:local", entry: "./check.mjs" },
+      { id: "publisher:first" },
+      { id: "publisher:second" },
+      { id: "publisher:third" },
+    ],
+    fileFinding: { status: "FAIL", summary: "Explain the value locally." },
+    models: {},
+  });
+  await project.activate("quality");
+
+  // Act
+  await project.edit("Captured answer");
+  await until(() => project.details[0], project.widgets);
+
+  // Assert
+  assert.equal(project.reports.length, 1);
+  for (const view of [project.reports[0], project.details[0]]) {
+    assert.match(view, /Explain the value locally/);
+    assert.match(view, /publisher:first, publisher:second, publisher:third/);
+    assert.equal(view.match(/No model is configured for OMP role @advisor/g)?.length, 1);
+    assert.match(view, /1 failed \| 3 blocked/);
+  }
 });
 
 test("when Balanced has no smol model, identifies the missing role without sending the medium review", async (t) => {

@@ -17,7 +17,7 @@ import {
   formatOnDemandReport,
   formatVerificationResults,
 } from "#root/omp-plugin/reporters.js";
-import { registerReportRenderers, reportSpans } from "#root/omp-plugin/show-automatic-report.js";
+import { registerReportRenderers, reportSpans, showReport } from "#root/omp-plugin/show-automatic-report.js";
 import {
   registerVerifierStatusReport,
   showVerifierStatusReport,
@@ -214,18 +214,9 @@ async function runVerification(input, cwd, agentDir, ctx, pi, session) {
 
   // Help, inline review pages and older pinned runtimes return plain text.
   if (result.hasResult && result.output.startsWith("{")) {
-    const { text, styles } = JSON.parse(result.output);
-    if (!ctx.hasUI || !pi.sendMessage) return ctx.ui.notify(text, result.level);
-    return pi.sendMessage(
-      {
-        customType: "verifier-run",
-        content: text,
-        details: { previewStyles: styles },
-        display: true,
-        attribution: "user",
-      },
-      { triggerTurn: false },
-    );
+    const report = JSON.parse(result.output);
+    if (!ctx.hasUI || !pi.sendMessage) return ctx.ui.notify(report.text, result.level);
+    return showReport(pi, report);
   }
   const output = result.output.replace(/^Usage: omp-verifier run\b/m, "Usage: /verifier run");
   return ctx.ui.notify(verificationReport(output, args), result.level);

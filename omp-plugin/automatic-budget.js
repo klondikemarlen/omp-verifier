@@ -237,14 +237,18 @@ export function registerAutomaticBudget(pi, agentDir) {
         if (outdated()) continue;
 
         const observed = { scope, freshness };
-        async function isCurrent() {
+        async function sourceIsCurrent() {
           if (outdated()) return false;
 
           const [current, revision] = await Promise.all([
             revalidateVerificationResult(observed),
             currentHead(projectRoot),
           ]);
-          if (current !== observed || revision !== head || outdated()) return false;
+          return current === observed && revision === head && !outdated();
+        }
+
+        async function isCurrent() {
+          if (!(await sourceIsCurrent())) return false;
 
           return (await automaticTier()) === tier && !outdated();
         }
@@ -273,15 +277,12 @@ export function registerAutomaticBudget(pi, agentDir) {
           packageDirectory,
           signal: tier === "quality" ? review.signal : shutdown.signal,
         });
-        const publish = (findings) => {
-          remember(job, isCurrent, findings);
-          showAutomaticReport(pi, findings, { tier, durationMs: Math.round(performance.now() - started) });
-        };
         if (!(await isCurrent())) {
           if (!outdated()) clear();
           continue;
         }
-        publish(results);
+        remember(job, isCurrent, results);
+        const localCount = results.length;
         const findings = runAutomaticModelReview({
           repositoryRoot: projectRoot,
           selections,
@@ -312,7 +313,19 @@ export function registerAutomaticBudget(pi, agentDir) {
             });
             finding.nextCheck = `${command} — ${finding.nextCheck}`;
           }
-          publish([finding]);
+          results.push(finding);
+          remember(job, isCurrent, [finding]);
+        }
+        // Local checks finished before model dispatch. A mode change withdraws
+        // model feedback but does not invalidate those local findings.
+        if (await sourceIsCurrent()) {
+          if ((await automaticTier()) !== tier) {
+            results.length = localCount;
+          }
+          if (!outdated()) {
+            const durationMs = Math.round(performance.now() - started);
+            showAutomaticReport(pi, results, { tier, durationMs });
+          }
         }
         if (!outdated()) clear();
       } catch (error) {
