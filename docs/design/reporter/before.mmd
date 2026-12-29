@@ -1,0 +1,10 @@
+flowchart TB
+    edit["Before 1.91.2 · One automatic edit"] --> local["Local checks"]
+    local -->|Finding| first["Local report"]
+    local --> reviews["Model reviews"]
+    reviews --> a["Check A"] & b["Check B"] & c["Check C"]
+    a --> one["Panel A · Missing evidence"]
+    b --> two["Panel B · Missing evidence"]
+    c --> three["Panel C · Missing evidence"]
+    classDef repeated fill:#fff1e8,stroke:#b54816,color:#752900
+    class one,two,three repeated

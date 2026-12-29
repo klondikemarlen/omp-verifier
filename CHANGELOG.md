@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.91.3 - 2026-12-29
+
+- Added [report delivery diagrams](docs/design/reporter/reports.md) showing when Verifier displays a card and how it groups automatic findings.
+
 ## 1.91.2 - 2026-12-29
 
 - When automatic checks need attention, they now show one expandable report per edit. Checks with the same blocker share an explanation, while distinct evidence and expansion commands stay separate.
