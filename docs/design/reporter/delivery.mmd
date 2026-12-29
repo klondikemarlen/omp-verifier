@@ -1,0 +1,13 @@
+flowchart TB
+    edit["Automatic edit"] --> collect["Collect current results"]
+    collect --> auto["Group matching blockers"]
+    bash["Agent Bash runs"] --> latest["Keep latest check per scope"]
+    latest --> turn["Combine at turn end"]
+    slash["/verifier run"] --> manual["Format requested results"]
+    auto -->|Expandable| send["showReport"]
+    turn -->|Expandable| send
+    manual -->|Full styled result| send
+    send --> render["OMP · renderReport"]
+    render --> card["One card per report"]
+    classDef shared fill:#e0f5ef,stroke:#14705b,color:#104e40
+    class send,render,card shared

@@ -1,0 +1,12 @@
+flowchart TB
+    edit["Eligible edit · Show progress"] --> local["Run local checks, then eligible reviews while current"]
+    local --> fresh{"Source current?"}
+    fresh -->|No| discard["Discard stale results"]
+    fresh -->|Yes| tier{"Same automatic tier?"}
+    tier -->|No| keep["Keep only local results"]
+    tier -->|Yes| attention{"FAIL or BLOCKED?"}
+    keep --> attention
+    attention -->|No| quiet["No card"]
+    attention -->|Yes| preview["One preview · Group shared blockers"]
+    classDef visible fill:#e0f5ef,stroke:#14705b,color:#104e40
+    class preview visible
