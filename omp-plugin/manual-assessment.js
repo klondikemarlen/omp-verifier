@@ -120,7 +120,7 @@ export async function assessSemanticRequest(
     const reviewTarget = await claimed.confirmTarget();
     let dispatchError;
     attempt = { attemptId: randomUUID(), requestId, checkId, startedAt: Date.now(), status: "ERROR", usage: null };
-    onDispatch?.(async () => {
+    async function readProgress() {
       const state = await readCurrentState(cacheDirectory, stateKey);
       const assessment = state?.oneShotAssessment;
       if (assessment?.ownerHash !== owner.ownerHash) return;
@@ -131,7 +131,8 @@ export async function assessSemanticRequest(
         pages: receipt?.ownerHash === owner.ownerHash ? receipt.count : undefined,
         submitted: Boolean(assessment.settlement),
       };
-    });
+    }
+    onDispatch?.(readProgress);
     const reviewers = new Set();
     const dispatchStart = performance.now();
     try {
@@ -141,6 +142,7 @@ export async function assessSemanticRequest(
         coordinator,
         reviewTarget,
         model: reviewerModel,
+        readProgress,
         onReviewer: (selector) => reviewers.add(selector),
         leaseOwner,
         handoff,

@@ -74,7 +74,8 @@ let configuredThinkingLevel = ${JSON.stringify(configuredThinkingLevel)};
 const thinkingLevel = 'medium';
 createInterface({ input: process.stdin }).on('line', line => {
   const { type, id, message, level, events } = JSON.parse(line);
-  appendFileSync('commands.jsonl', JSON.stringify({ type, message, level, events }) + '\\n');
+  const promptId = type === 'prompt' ? id : undefined;
+  appendFileSync('commands.jsonl', JSON.stringify({ type, promptId, message, level, events }) + '\\n');
   const response = { type: 'response', id, command: type, success: true };
   if (type === 'get_state') response.data = {
     model: ${JSON.stringify(resolved)},
@@ -208,6 +209,54 @@ test(
     assert.deepEqual(commands[1].events, []);
   },
 );
+
+for (const { phase, delivered, resume } of [
+  { phase: "reading pages", delivered: 1, resume: true },
+  { phase: "awaiting assessment", delivered: 2, resume: false },
+]) {
+  test(
+    `when the reviewer stops while ${phase}, it gets one continuation before usage collection`,
+    SHELL_STUB_OPTIONS,
+    async (t) => {
+      // Arrange
+      const review = await arrangeReviewer(t);
+      const readProgress = async () => ({ delivered, pages: 2, submitted: false });
+      const usage = [];
+
+      // Act
+      await runOneShotReviewer({ ...review, readProgress, onUsage: (counts) => usage.push(counts) });
+      const commands = await readCommands(review.cwd);
+      const prompts = commands.filter((command) => command.type === "prompt");
+
+      // Assert
+      assert.equal(prompts.length, 2);
+      assert.notEqual(prompts[1].promptId, prompts[0].promptId);
+      assert.equal(prompts[1].message.includes("--resume"), resume);
+      assert.match(prompts[1].message, /evaluate .*--assessment -/);
+      assert.equal(commands.at(-1).type, "get_session_stats");
+      assert.deepEqual(usage, [{ input: 191, output: 28, cacheRead: 440, cacheWrite: 0 }]);
+    },
+  );
+}
+
+for (const [scenario, progress] of [
+  ["the assessment was submitted", { delivered: 2, pages: 2, submitted: true }],
+  ["ownership was lost", undefined],
+  ["no evidence was read", { delivered: 0, submitted: false }],
+]) {
+  test(`when ${scenario}, the reviewer gets no second prompt`, SHELL_STUB_OPTIONS, async (t) => {
+    // Arrange
+    const review = await arrangeReviewer(t);
+    const readProgress = async () => progress;
+
+    // Act
+    await runOneShotReviewer({ ...review, readProgress });
+    const commands = await readCommands(review.cwd);
+
+    // Assert
+    assert.equal(commands.filter((command) => command.type === "prompt").length, 1);
+  });
+}
 
 test("when stats replies overlap, only matching session counters are reported", SHELL_STUB_OPTIONS, async (t) => {
   // Arrange

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.91.1 - 2026-12-29
+
+- If a one-shot reviewer finishes a turn after reading evidence without submitting a verdict, Verifier asks it once to finish in the same session. An unsubmitted review still blocks verification.
+
 ## 1.91.0 - 2026-12-29
 
 - Use `--model auto` to review each selected rule with its minimum configured role. Quality includes cheaper rules without promoting them to the advisor. Diagnostics for retained one-shot verdicts list responding models, including fallbacks, excluding error and aborted responses.
