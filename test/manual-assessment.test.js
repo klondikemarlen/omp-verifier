@@ -24,7 +24,7 @@ const SOURCE = "export const value = 2;";
 const EVALUATIONS = new URL("../omp-plugin/semantic-evaluations.js", import.meta.url);
 const PULL_REQUEST = "https://github.com/upstream/project/pull/42";
 
-async function makeFixture(t) {
+async function makeFixture(t, { cost } = {}) {
   const cwd = await mkdtemp(join(tmpdir(), "omp-manual-assessment-"));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const packageDirectory = join(cwd, "plugins");
@@ -39,6 +39,7 @@ async function makeFixture(t) {
           {
             id: CHECK_ID,
             mode: "agentic",
+            cost,
             label: "Nonnegative Values",
             description: "Check exported values against the lower bound.",
             contract: "./contract.json",
@@ -176,12 +177,7 @@ test("when a leased request receives submissions from competing reviewers, only 
   assert.equal(duplicateDispatch.mock.callCount(), 0);
 });
 
-test("when an advisor binding is added after a blocked dispatch, the same request settles with the configured model and effort", async (t) => {
-  // Arrange
-  const fixture = await makeFixture(t);
-  const { cwd } = fixture;
-  const request = await prepareRequest(fixture);
-  const options = { cwd, requestPath: request.path, model: "advisor" };
+async function configureRoles(t, cwd, roles) {
   const tools = join(cwd, "tools");
   await mkdir(tools);
   await writeFile(
@@ -195,7 +191,68 @@ test("when an advisor binding is added after a blocked dispatch, the same reques
     process.env.PATH = previousPath;
   });
   const roleSettings = join(cwd, "roles.json");
-  await writeFile(roleSettings, JSON.stringify({ value: { default: "provider/primary" } }));
+  await writeFile(roleSettings, JSON.stringify({ value: roles }));
+  return roleSettings;
+}
+
+for (const { cost, role, expected } of [
+  { cost: "low", role: "tiny", expected: "provider/light:low" },
+  { cost: "medium", role: "smol", expected: "provider/standard" },
+  { cost: "high", role: "advisor", expected: "provider/deep:high" },
+  { cost: undefined, role: "advisor", expected: "provider/deep:high" },
+]) {
+  test(`when auto reviews a ${cost ?? "unclassified"} rule, it uses the ${role} role and records responding workers`, async (t) => {
+    // Arrange
+    const fixture = await makeFixture(t, { cost });
+    await configureRoles(t, fixture.cwd, {
+      tiny: "provider/light:low",
+      smol: "provider/standard",
+      advisor: "provider/deep:high",
+    });
+    const request = await prepareRequest(fixture);
+    const options = { cwd: fixture.cwd, requestPath: request.path, model: "auto" };
+    const dispatch = t.mock.fn((worker) => {
+      worker.onReviewer("local/backup:4b");
+      worker.onReviewer("local/backup:4b");
+      return submitVerdict(worker, request.requestId);
+    });
+
+    // Act
+    const result = await assessSemanticRequest(options, dispatch);
+    const diagnostics = await readSemanticDiagnostics(options);
+
+    // Assert
+    assert.equal(result.status, "PASS", result.evidence);
+    assert.equal(dispatch.mock.calls[0].arguments[0].model, expected);
+    assert.equal(diagnostics.modelSource, `modelRoles.${role}`);
+    assert.deepEqual(diagnostics.reviewers, ["local/backup:4b"]);
+  });
+}
+
+test("when the tiny role is missing, auto blocks the low-cost rule instead of using the advisor", async (t) => {
+  // Arrange
+  const fixture = await makeFixture(t, { cost: "low" });
+  await configureRoles(t, fixture.cwd, { advisor: "provider/deep" });
+  const request = await prepareRequest(fixture);
+  const options = { cwd: fixture.cwd, requestPath: request.path, model: "auto" };
+  const dispatch = t.mock.fn();
+
+  // Act
+  const result = await assessSemanticRequest(options, dispatch);
+
+  // Assert
+  assert.equal(result.status, "BLOCKED");
+  assert.match(result.evidence, /modelRoles\.tiny/);
+  assert.equal(dispatch.mock.callCount(), 0);
+});
+
+test("when an advisor binding is added after a blocked dispatch, the same request settles with the configured model and effort", async (t) => {
+  // Arrange
+  const fixture = await makeFixture(t, { cost: "low" });
+  const { cwd } = fixture;
+  const request = await prepareRequest(fixture);
+  const options = { cwd, requestPath: request.path, model: "advisor" };
+  const roleSettings = await configureRoles(t, cwd, { default: "provider/primary" });
   const mockReviewerDispatch = t.mock.fn((worker) => submitVerdict(worker, request.requestId));
 
   // Act

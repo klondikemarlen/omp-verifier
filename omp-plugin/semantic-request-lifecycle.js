@@ -361,7 +361,7 @@ async function reconcileAutomaticScope(target, current, { explicitSupport, exact
     selection.check.manifestPath === runtime.manifestPath;
   if (sameScope) {
     try {
-      await validateFreshness({
+      current.definition = await validateFreshness({
         checkId: target.checkId,
         repositoryRoot: target.repositoryRoot,
         stored: current.stored,
@@ -510,7 +510,7 @@ export async function reconcileRequest(
   const automaticResult = await reconcileAutomaticScope(target, current, { explicitSupport, exact });
   if (automaticResult) return { result: automaticResult };
   if (!current.stored.payload.scope.automatic) {
-    await validateFreshness({
+    current.definition = await validateFreshness({
       checkId: target.checkId,
       repositoryRoot: target.repositoryRoot,
       stored: current.stored,

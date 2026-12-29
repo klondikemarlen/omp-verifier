@@ -41,6 +41,7 @@ export async function currentDefinition(check) {
     label,
     description,
     manifestHash,
+    cost: entry.cost,
     contract,
   };
 }
@@ -109,4 +110,5 @@ export async function validateFreshness({ checkId, repositoryRoot, stored }) {
     payload.context.evidenceBudget.maxSourceBytes = sourceByteLimit;
   }
   if (payload.continuation) await validateSemanticContinuation(payload);
+  return definition;
 }

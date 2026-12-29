@@ -794,6 +794,7 @@ export async function readSemanticDiagnostics({ cwd, requestPath, includeCheckLa
     status: finalResult?.status ?? "PENDING",
     pickup,
     ...(finalResult && currentState.assessmentModelSource && { modelSource: currentState.assessmentModelSource }),
+    ...(finalResult && currentState.assessmentReviewers && { reviewers: currentState.assessmentReviewers }),
     settlement: finalResult
       ? {
           completedAt: completedAt === undefined ? null : new Date(completedAt).toISOString(),
