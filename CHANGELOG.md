@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.90.7 - 2026-12-29
+
+- Keep routine pending JSON reviews in Bash output without adding a Verifier panel. Use `--reporter text` for an interactive review.
+
 ## 1.90.6 - 2026-12-28
 
 - Show only the latest result for each check and scope in an agent turn. A passing rerun clears the earlier finding without adding a success panel.
