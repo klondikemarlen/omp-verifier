@@ -283,13 +283,17 @@ export function registerAutomaticBudget(pi, agentDir) {
         }
         remember(job, isCurrent, results);
         const localCount = results.length;
+        const { investigate } = await readVerifierMode(agentDir);
         const findings = runAutomaticModelReview({
           repositoryRoot: projectRoot,
           selections,
           baseline: job.baseline,
           signal: review.signal,
           resolveModel,
-          canShareEvidence: isCurrent,
+          investigate,
+          async canShareEvidence() {
+            return (await readVerifierMode(agentDir)).investigate === investigate && isCurrent();
+          },
           onStart: (label) => {
             const activity = `RUN Verifier · reviewing ${label}…`;
             if (!outdated()) display(ui, [activity]);

@@ -5,6 +5,8 @@ import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
+import draftInvestigation from "#root/omp-plugin/draft-investigation.js";
+import { readDeliveryProjectText } from "#root/omp-plugin/semantic-project-source.js";
 import { verifierModeCommand, verifierTierCommand } from "#root/omp-plugin/verifier-mode.js";
 
 import { projectFixture } from "./project-lint-fixture.js";
@@ -22,12 +24,51 @@ async function until(read, widgets) {
   assert.fail(`Automatic review did not reach the expected state: ${JSON.stringify(widgets)}`);
 }
 
+test("when a reviewer searches the draft, only lines it reads become supporting evidence", async (t) => {
+  // Arrange
+  const root = await projectFixture(t);
+  const path = "controller.js";
+  await writeFile(join(root, path), "reject();\naccept();\n");
+  const { sha256 } = await readDeliveryProjectText(root, path);
+  const inventory = { files: [{ path, sha256 }], complete: true };
+  const review = draftInvestigation(root, inventory, {}, t.signal);
+  const citation = { path, line: 2, quote: "accept();" };
+
+  // Act
+  const search = await review.respond({ toolName: "search_draft", arguments: { literal: "accept" } });
+  const searchEvidence = structuredClone(review.initialContext);
+  const page = await review.respond({ toolName: "read_draft", arguments: { path, line: 2 } });
+
+  // Assert
+  assert.deepEqual(search.matches, [{ path, line: 2 }]);
+  assert.throws(() => validateSemanticCitations([citation], searchEvidence), /not in the captured evidence/);
+  assert.equal(page.lines[0], "accept();");
+  assert.equal(validateSemanticCitations([citation], review.initialContext)[0].line, 2);
+});
+
+test("when an indexed file changes before a lookup, the reviewer receives no replacement source", async (t) => {
+  // Arrange
+  const root = await projectFixture(t);
+  const path = "controller.js";
+  await writeFile(join(root, path), "reject();");
+  const { sha256 } = await readDeliveryProjectText(root, path);
+  const review = draftInvestigation(root, { files: [{ path, sha256 }] }, {}, t.signal);
+  await writeFile(join(root, path), "accept();");
+
+  // Act
+  const lookup = review.respond({ toolName: "read_draft", arguments: { path } });
+
+  // Assert
+  await assert.rejects(lookup, /changed: controller.js/);
+});
+
 async function automaticReviewFixture(
   t,
   {
     checks,
     filename = "answer.txt",
     respondToPrompt = () => undefined,
+    extraCitations = [],
     replyBytes = 0,
     fileFinding,
     models = {
@@ -145,7 +186,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     if (response !== undefined) return console.log(JSON.stringify(response));
     assessment = {
       requestId: packet.requestId, status: 'FAIL', summary: quote, rationale: 'The value is unexplained.',
-      citations: [{ path: record.path, line: 1, quote, state: record.state }],
+      citations: [{ path: record.path, line: 1, quote, state: record.state }, ...${JSON.stringify(extraCitations)}],
       findings: [{ path: record.path, summary: 'Explain the answer.' }],
     };
     afterRelease(${JSON.stringify(resultRelease)}, () => {
@@ -241,6 +282,61 @@ for (const replyBytes of [8000, 8001]) {
     assert.equal((await project.calls()).trim().split("\n").length, 1);
   });
 }
+
+test("when a rule needs only changed source, its packet excludes unrelated sibling code", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [{ id: "publisher:answer", cost: "low" }] });
+  await project.activate("budget");
+  await writeFile(
+    join(project.cwd, "unrelated.js"),
+    "export const unrelated = true;\n" + "// unrelated\n".repeat(1000),
+  );
+
+  // Act
+  await project.edit("answer\n" + "a".repeat(13000));
+  await until(() => project.details[0], project.widgets);
+  const packet = await project.packet();
+
+  // Assert
+  assert.doesNotMatch(JSON.stringify(packet), /unrelated/);
+});
+
+test("when a worker cites an omitted sibling, the automatic verdict is blocked", async (t) => {
+  // Arrange
+  const quote = "export const unrelated = true;";
+  const project = await automaticReviewFixture(t, {
+    checks: [{ id: "publisher:answer", cost: "low" }],
+    extraCitations: [{ path: "unrelated.js", line: 1, quote }],
+  });
+  await project.activate("budget");
+  await writeFile(join(project.cwd, "unrelated.js"), `${quote}\n${"// unrelated\n".repeat(1000)}`);
+
+  // Act
+  await project.edit("answer\n" + "a".repeat(13000));
+  const report = await until(() => project.details[0], project.widgets);
+
+  // Assert
+  assert.match(report, /BLOCKED[\s\S]*unrelated\.js:1 is not in the captured evidence/);
+});
+
+test("when a changed document exceeds the packet budget, approval sends the entire file", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [{ id: "publisher:answer", cost: "low" }] });
+  const document = "answer\n" + "paragraph\n".repeat(3000) + "last line";
+  await project.activate("budget");
+
+  // Act
+  await project.edit(document);
+  const report = await until(() => project.reports[0], project.widgets);
+  const callsBeforeApproval = await project.calls();
+  await project.expand(report.match(/\/verifier expand (\w+)/)[1]);
+  await until(() => project.reports[1], project.widgets);
+
+  // Assert
+  assert.equal(callsBeforeApproval, "");
+  assert.equal((await project.packet()).context.changedCode[0].content, `${document}\n`);
+  assert.match(project.reports[1], /FAIL publisher:answer/);
+});
 
 test("when a packet exceeds the default, sends only the approved rule and refuses a changed source", async (t) => {
   // Arrange

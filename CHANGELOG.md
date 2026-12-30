@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.91.6 - 2026-12-30
+
+- Opt into independent Automatic reviewers with `/verifier mode automatic --allow-project-tools --investigate`. Each can search project code and read supporting lines before reporting. This authorizes larger inputs and additional model calls across the profile.
+- Single-call reviews skip unrelated nearby source for rules that don't require it. Larger changed documents can now reach the existing one-time approval step instead of blocking at 16 KB.
+
 ## 1.91.5 - 2026-12-30
 
 - One-shot reviewers now receive the assessment fields and a shell example that preserves quoted source when submitting citations.

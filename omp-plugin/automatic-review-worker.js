@@ -18,6 +18,7 @@ export async function runAutomaticReviewWorker({
   message,
   signal,
   authorizeEvidence,
+  investigate,
   timeoutMs,
 }) {
   const selector = `${model.provider}/${model.id}`;
@@ -75,13 +76,38 @@ export async function runAutomaticReviewWorker({
           throw new Error(`${selector} needs a configured thinking dialect before it can run without probes`);
         }
         await request("set_event_filter", { events: [] });
+        if (investigate) {
+          await request("set_host_tools", { tools: investigate.tools });
+        }
         if (!(await authorizeEvidence())) {
           child.stdin.end();
           return;
         }
         signal.throwIfAborted();
-        send({ type: "prompt", id: "automatic-review", message });
-        const result = await readReviewerPromptOutcome(frames, "automatic-review");
+        const id = "automatic-review";
+        send({ type: "prompt", id, message });
+        const result = await readReviewerPromptOutcome(frames, id, async (call) => {
+          if (!investigate) {
+            throw new Error("Unexpected draft tool request");
+          }
+          const evidence = await investigate.respond(call);
+          if (!(await authorizeEvidence())) {
+            throw new Error("Draft review permission changed");
+          }
+          const text = JSON.stringify(evidence);
+          send({
+            type: "host_tool_result",
+            id: call.id,
+            result: {
+              content: [
+                {
+                  type: "text",
+                  text,
+                },
+              ],
+            },
+          });
+        });
         if (
           result.type !== "prompt_result" ||
           result.status !== "completed" ||
