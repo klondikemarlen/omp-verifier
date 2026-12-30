@@ -63,6 +63,7 @@ export async function captureRequest({
   selectionReason,
   renewalReason = "initial",
   previousRequestId,
+  includeReferenceGuides,
 }) {
   const createdAt = Date.now();
   const captureStartedAt = performance.now();
@@ -81,6 +82,7 @@ export async function captureRequest({
     maxContextPaths,
     sourceRecovery,
     delivery: automaticScope?.delivery,
+    includeReferenceGuides,
   });
   const missingContext = semanticContextMissing(definition.contract.requiredContext, captured);
   const requestId = randomUUID();

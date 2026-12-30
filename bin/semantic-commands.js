@@ -6,10 +6,10 @@ import { writeJson, writeResults } from "#root/bin/cli-output.js";
 import { addAssessmentOptions, assessRequest, reportOneShotResults } from "#root/bin/one-shot-assessment.js";
 import { formatSemanticDiagnostics } from "#root/omp-plugin/format-semantic-diagnostics.js";
 import { validateContextPathLimit } from "#root/omp-plugin/semantic-context.js";
+import { readSemanticDiagnostics } from "#root/omp-plugin/semantic-diagnostics.js";
 import {
   completeSemanticEvaluation,
   InvalidSemanticRequestFilename,
-  readSemanticDiagnostics,
   readSemanticEvaluation,
 } from "#root/omp-plugin/semantic-evaluations.js";
 

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 
 import { validateSemanticCitations } from "#root/omp-plugin/semantic-citations.js";
+import { captureSemanticContext } from "#root/omp-plugin/semantic-context.js";
 import { readDeliveryProjectText } from "#root/omp-plugin/semantic-project-source.js";
 
 import { projectFixture } from "./project-lint-fixture.js";
@@ -41,11 +42,51 @@ test("when draft lookups run out, the last page is citable but further reads and
   // Act
   const deniedRead = await review.respond({ toolName: "read_draft", arguments: { path, line: 1 } });
   const deniedSearch = await review.respond(search);
-  const repeated = review.respond(read);
+  const deniedTrailingRead = await review.respond(read);
 
   // Assert
-  await assert.rejects(repeated, /exhausted 16 lookups before reaching a verdict/);
+  assert.equal(deniedTrailingRead.error, "Draft lookup budget exhausted");
   assert.equal(deniedRead.error, "Draft lookup budget exhausted");
   assert.equal(deniedSearch.error, "Draft lookup budget exhausted");
   assert.deepEqual(review.initialContext, evidenceAtLimit);
+});
+
+test("production draft capture indexes referenced guides for explicit reads without exposing unrelated documents", async (t) => {
+  // Arrange
+  const root = await projectFixture(t);
+  const linked = "docs/references/linked.md";
+  const named = "docs/references/named.md";
+  const privatePath = "docs/references/private.md";
+  const quote = "Use a labeled result.";
+  await mkdir(join(root, "docs", "references"), { recursive: true });
+  await writeFile(join(root, "answer.js"), "accept();");
+  await writeFile(join(root, "AGENTS.md"), `Follow [the guide](./${linked}#results) and \`${named}\`.\n`);
+  for (const path of [linked, named, privatePath]) {
+    await writeFile(join(root, path), `# Results\n${quote}`);
+  }
+  const scope = { repositoryRoot: root, changedPaths: ["answer.js"] };
+
+  // Act
+  const { context } = await captureSemanticContext({ ...scope, includeReferenceGuides: true });
+  const { context: standard } = await captureSemanticContext(scope);
+  const draft = draftInvestigation(root, context.sourceInventory, context, t.signal);
+  const search = await draft.respond({ toolName: "search_draft", arguments: { literal: quote } });
+  const read = await draft.respond({ toolName: "read_draft", arguments: { path: named, line: 2 } });
+  const denied = await draft.respond({ toolName: "read_draft", arguments: { path: privatePath } });
+  await writeFile(join(root, linked), "The captured guide changed.");
+  const stale = draft.respond({ toolName: "read_draft", arguments: { path: linked } });
+
+  // Assert
+  assert.deepEqual(
+    context.sourceInventory.files.filter(({ path }) => path.startsWith("docs/")).map(({ path }) => path),
+    [linked, named],
+  );
+  assert.ok(standard.sourceInventory.files.every(({ path }) => !path.startsWith("docs/")));
+  assert.deepEqual(search.matches, []);
+  assert.deepEqual(read.lines, [`2|${quote}`]);
+  assert.equal(denied.error, "Unknown indexed source or invalid line");
+  assert.deepEqual(validateSemanticCitations([{ path: named, line: 2, quote }], draft.initialContext), [
+    { path: named, line: 2, quote },
+  ]);
+  await assert.rejects(stale, /Draft source unavailable or changed: docs\/references\/linked.md/);
 });

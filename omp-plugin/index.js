@@ -17,7 +17,7 @@ import {
   formatOnDemandReport,
   formatVerificationResults,
 } from "#root/omp-plugin/reporters.js";
-import { registerReportRenderers, reportSpans, showReport } from "#root/omp-plugin/show-automatic-report.js";
+import { registerReportRenderers, showReport } from "#root/omp-plugin/show-automatic-report.js";
 import {
   registerVerifierStatusReport,
   showVerifierStatusReport,
@@ -29,6 +29,7 @@ import {
   formatSlashTimings,
   formatVerifierStatus,
 } from "#root/omp-plugin/slash-command-reports.js";
+import { reportSpans } from "#root/omp-plugin/tern-report.js";
 import { discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";
 import {
   automaticActivation,
@@ -340,6 +341,17 @@ function completeSubcommands(argumentPrefix, commands) {
   if (/^mode\s+automatic\s/.test(argumentPrefix)) {
     if (argumentPrefix.startsWith(`${automaticActivation} `)) {
       const value = `${automaticActivation} --investigate`;
+      if (argumentPrefix.startsWith(`${value} `)) {
+        const history = `${value} --prompt-history`;
+        if (!history.startsWith(argumentPrefix)) return [];
+        return [
+          {
+            value: history,
+            label: "--prompt-history",
+            description: "Share recent conversation with Quality Scoped Readability profile-wide",
+          },
+        ];
+      }
       if (!value.startsWith(argumentPrefix)) return [];
       return [
         {

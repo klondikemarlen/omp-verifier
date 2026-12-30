@@ -73,13 +73,20 @@ export function registerVerificationCommands(program) {
     .option(projectToolsConsent, "enable Automatic project tools and model calls across this profile")
     .addHelpText("after", `\n${automaticActivationDisclosure.join("\n")}`)
     .option("--investigate", "allow project source searches and additional model calls across this profile")
-    .action(async (value, { allowProjectTools, investigate }) => {
+    .option(
+      "--prompt-history",
+      "share recent conversation text with Quality Scoped Readability (requires --investigate)",
+    )
+    .action(async (value, { allowProjectTools, investigate, promptHistory }) => {
       const args = value === undefined ? [] : [value];
       if (allowProjectTools) {
         args.push(projectToolsConsent);
       }
       if (investigate) {
         args.push("--investigate");
+      }
+      if (promptHistory) {
+        args.push("--prompt-history");
       }
       process.stdout.write(`${await verifierModeCommand(args)}\n`);
     });

@@ -7,11 +7,8 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { captureDeliveryScope } from "#root/omp-plugin/delivery-scope.js";
-import {
-  completeSemanticEvaluation,
-  prepareSemanticEvaluation,
-  readSemanticDiagnostics,
-} from "#root/omp-plugin/semantic-evaluations.js";
+import { readSemanticDiagnostics } from "#root/omp-plugin/semantic-diagnostics.js";
+import { completeSemanticEvaluation, prepareSemanticEvaluation } from "#root/omp-plugin/semantic-evaluations.js";
 import { discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";
 
 import { assessSemanticRequest } from "#root/omp-plugin/manual-assessment.js";

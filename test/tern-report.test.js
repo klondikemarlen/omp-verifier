@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { showAutomaticReport, showReport } from "#root/omp-plugin/show-automatic-report.js";
+import { createInlineReportRenderer } from "#root/omp-plugin/tern-report.js";
+
+function captureReports() {
+  const sent = [];
+  const pi = { sendMessage: (message, options) => sent.push({ message, options }) };
+  return { pi, sent };
+}
+
+const render = createInlineReportRenderer({
+  jsx: (kind, props) => ({ kind, props }),
+  signal(value) {
+    const read = () => value;
+    read.set = (next) => {
+      value = next;
+    };
+    return read;
+  },
+});
+
+function text(node) {
+  return node.props.spans.map(({ t }) => t).join("");
+}
+
+test("automatic failures share one display-only inline card and disclose the full report", () => {
+  const { pi, sent } = captureReports();
+  showAutomaticReport(
+    pi,
+    [
+      { id: "fixture:lint", status: "FAIL", summary: "Lint failed" },
+      { id: "fixture:review", status: "BLOCKED", summary: "Review blocked" },
+    ],
+    { tier: "quality", durationMs: 250 },
+  );
+
+  assert.equal(sent.length, 1);
+  const [{ message, options }] = sent;
+  assert.equal(options.triggerTurn, false);
+  assert.equal(message.excludeFromContext, true);
+  assert.match(message.content, /Lint failed/);
+  assert.match(message.content, /Review blocked/);
+
+  const card = render(message, { expanded: false });
+  assert.equal(card.kind, "card");
+  const [preview, details] = card.props.children;
+  assert.match(text(preview()), /Lint failed/);
+  assert.equal(details.props.collapsed(), true);
+
+  details.props.onToggle(false);
+  assert.equal(preview(), undefined);
+  assert.equal(details.props.collapsed(), false);
+  assert.match(text(details.props.children), /fixture:lint[\s\S]*fixture:review/);
+
+  details.props.onToggle(true);
+  assert.equal(details.props.collapsed(), true);
+  assert.match(text(preview()), /Review blocked/);
+});
+
+test("manual results use the same card or the same readable text without a renderer", () => {
+  const { pi, sent } = captureReports();
+  showReport(pi, { text: "Verifier · On demand\nPASS fixture:lint", styles: [] });
+
+  assert.deepEqual(
+    sent.map(({ message }) => message.content),
+    ["Verifier · On demand\nPASS fixture:lint"],
+  );
+  const [{ message }] = sent;
+  const card = render(message, { expanded: false });
+  assert.equal(card.kind, "card");
+  assert.equal(text(card.props.children), message.content);
+});

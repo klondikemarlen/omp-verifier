@@ -9,7 +9,8 @@ import test from "node:test";
 import { captureDeliveryScope } from "#root/omp-plugin/delivery-scope.js";
 import { formatVerificationResults } from "#root/omp-plugin/reporters.js";
 import { captureSemanticContext } from "#root/omp-plugin/semantic-context.js";
-import { completeSemanticEvaluation, readSemanticDiagnostics, readSemanticEvaluation } from "#root/omp-plugin/semantic-evaluations.js";
+import { readSemanticDiagnostics } from "#root/omp-plugin/semantic-diagnostics.js";
+import { completeSemanticEvaluation, readSemanticEvaluation } from "#root/omp-plugin/semantic-evaluations.js";
 import { runAutomaticVerification, runAutomaticVerificationForPaths } from "#root/omp-plugin/verifications.js";
 
 const CLI = fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
@@ -55,25 +56,46 @@ async function fixture(t) {
   const provider = join(packageDirectory, "publisher");
   await mkdir(provider, { recursive: true });
   await mkdir(join(root, "src"));
-  await writeFile(join(provider, "package.json"), JSON.stringify({
-    name: "publisher", version: "1.0.0", omp: {
-      extensions: ["./index.js"],
-      verifications: [{
-        id: ID, label: "Values", description: "Keep exported values nonnegative.",
-        mode: "agentic", contract: "./contract.json", pathTriggers: ["src/*.js"],
-      }],
-    },
-  }));
+  await writeFile(
+    join(provider, "package.json"),
+    JSON.stringify({
+      name: "publisher",
+      version: "1.0.0",
+      omp: {
+        extensions: ["./index.js"],
+        verifications: [
+          {
+            id: ID,
+            label: "Values",
+            description: "Keep exported values nonnegative.",
+            mode: "agentic",
+            contract: "./contract.json",
+            pathTriggers: ["src/*.js"],
+          },
+        ],
+      },
+    }),
+  );
   await writeFile(join(provider, "standard.md"), "# Values\nExported values must be nonnegative.\n");
-  await writeFile(join(provider, "contract.json"), JSON.stringify({
-    version: 1, standardId: ID, source: "./standard.md",
-    gold: "Exported values must be nonnegative.", requiredContext: ["changed-code"],
-    rubric: [{ id: "nonnegative", question: "Are exported values nonnegative?" }],
-  }));
+  await writeFile(
+    join(provider, "contract.json"),
+    JSON.stringify({
+      version: 1,
+      standardId: ID,
+      source: "./standard.md",
+      gold: "Exported values must be nonnegative.",
+      requiredContext: ["changed-code"],
+      rubric: [{ id: "nonnegative", question: "Are exported values nonnegative?" }],
+    }),
+  );
   await writeFile(join(root, CHANGED.path), `export const value = 1;\n${UNCHANGED_SOURCE}`);
-  await writeFile(join(root, "src/caller.js"), 'import { value } from "./value.js";\nexport const result = Math.sqrt(value);\n');
+  await writeFile(
+    join(root, "src/caller.js"),
+    'import { value } from "./value.js";\nexport const result = Math.sqrt(value);\n',
+  );
   await writeFile(join(root, LEGACY.path), `${LEGACY.quote}\n`);
-  const git = (...args) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-C", root, ...args], { encoding: "utf8" }).trim();
+  const git = (...args) =>
+    execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-C", root, ...args], { encoding: "utf8" }).trim();
   git("init", "--quiet", "--initial-branch=main");
   git("config", "user.name", "Finding scope tests");
   git("config", "user.email", "findings@example.invalid");
@@ -84,12 +106,15 @@ async function fixture(t) {
   git("add", "src/value.js");
   git("commit", "--quiet", "-m", "change value");
   const headCommit = git("rev-parse", "HEAD");
-  const prepare = async (options = {}) => (await runAutomaticVerificationForPaths({
-    cwd: root,
-    packageDirectory,
-    baseRef,
-    ...options,
-  }))[0];
+  const prepare = async (options = {}) =>
+    (
+      await runAutomaticVerificationForPaths({
+        cwd: root,
+        packageDirectory,
+        baseRef,
+        ...options,
+      })
+    )[0];
   return { root, provider, packageDirectory, baseRef, headCommit, git, prepare };
 }
 
@@ -112,12 +137,15 @@ function runAutomatic(root, base, ...args) {
 
 function assertCompleteBindingGuide(context, guide) {
   assert.deepEqual(context.missingGuidancePaths, []);
-  assert.ok(context.guidanceRequirements.some(record =>
-    record.path === "README.md" && record.requiredBy.includes(CHANGED.path)));
-  const chunks = context.projectGuidance.filter(record => record.path === "README.md");
+  assert.ok(
+    context.guidanceRequirements.some(
+      (record) => record.path === "README.md" && record.requiredBy.includes(CHANGED.path),
+    ),
+  );
+  const chunks = context.projectGuidance.filter((record) => record.path === "README.md");
   assert.ok(chunks.length > 1, "the binding README must be admitted in chunks");
-  assert.ok(chunks.every(chunk => Buffer.byteLength(chunk.content) <= 16_000));
-  assert.equal(chunks.map(chunk => chunk.content).join("\n"), guide);
+  assert.ok(chunks.every((chunk) => Buffer.byteLength(chunk.content) <= 16_000));
+  assert.equal(chunks.map((chunk) => chunk.content).join("\n"), guide);
 }
 
 function failure(prepared, findings, citations = [CHANGED]) {
@@ -143,16 +171,24 @@ function findingAt(citation, summary) {
   };
 }
 
-test("when legacy context is captured, it cannot become a finding without attributed regression evidence", async t => {
+test("when legacy context is captured, it cannot become a finding without attributed regression evidence", async (t) => {
   // Arrange
   const f = await fixture(t);
   const initial = await f.prepare();
-  const prepared = await readSemanticEvaluation({ cwd: f.root, requestPath: initial.reviewRequest.path, contextPaths: ["src/legacy.js"] });
+  const prepared = await readSemanticEvaluation({
+    cwd: f.root,
+    requestPath: initial.reviewRequest.path,
+    contextPaths: ["src/legacy.js"],
+  });
   const citations = [CHANGED, LEGACY];
   const changedFinding = findingAt(CHANGED, "The changed export is negative.");
 
   // Act
-  const rejected = await evaluate(f, prepared, failure(prepared, [findingAt(LEGACY, "Legacy value is negative.")], citations));
+  const rejected = await evaluate(
+    f,
+    prepared,
+    failure(prepared, [findingAt(LEGACY, "Legacy value is negative.")], citations),
+  );
   const accepted = await evaluate(f, prepared, failure(prepared, [changedFinding], citations));
 
   // Assert
@@ -163,7 +199,7 @@ test("when legacy context is captured, it cannot become a finding without attrib
   assert.match(accepted.evidence, /src\/legacy.js/);
 });
 
-test("when a file has changed and unchanged lines, only exact citations to changed lines support direct findings", async t => {
+test("when a file has changed and unchanged lines, only exact citations to changed lines support direct findings", async (t) => {
   // Arrange
   const f = await fixture(t);
   const prepared = await f.prepare();
@@ -188,7 +224,7 @@ test("when a file has changed and unchanged lines, only exact citations to chang
   assert.deepEqual(accepted.findings, [changedFinding]);
 });
 
-test("when an unchanged line regresses in the same file, its finding requires an actually changed introducer line", async t => {
+test("when an unchanged line regresses in the same file, its finding requires an actually changed introducer line", async (t) => {
   // Arrange
   const f = await fixture(t);
   const prepared = await f.prepare();
@@ -215,7 +251,7 @@ test("when an unchanged line regresses in the same file, its finding requires an
   assert.deepEqual(accepted.findings, [causalFinding]);
 });
 
-test("when a request with whole-file cleanup is reconciled, untouched lines remain eligible", async t => {
+test("when a request with whole-file cleanup is reconciled, untouched lines remain eligible", async (t) => {
   // Arrange
   const f = await fixture(t);
   const wholeFilePaths = [CHANGED.path];
@@ -240,16 +276,18 @@ test("when a request with whole-file cleanup is reconciled, untouched lines rema
   assert.match(formatVerificationResults([accepted]), /Whole-file cleanup: src\/value\.js/);
 });
 
-test("when a changed export breaks an unchanged caller, its cited causal attribution survives reporting", async t => {
+test("when a changed export breaks an unchanged caller, its cited causal attribution survives reporting", async (t) => {
   // Arrange
   const f = await fixture(t);
   const initial = await f.prepare();
-  const findings = [{
-    ...findingAt(CALLER, "The caller now exports NaN."),
-    introducedBy: CHANGED.path,
-    introducedByLine: CHANGED.line,
-    regression: "The changed negative input makes the unchanged square root return NaN.",
-  }];
+  const findings = [
+    {
+      ...findingAt(CALLER, "The caller now exports NaN."),
+      introducedBy: CHANGED.path,
+      introducedByLine: CHANGED.line,
+      regression: "The changed negative input makes the unchanged square root return NaN.",
+    },
+  ];
 
   // Act
   const unseen = await evaluate(f, initial, failure(initial, findings, [CHANGED, CALLER]));
@@ -279,13 +317,15 @@ const missingCitation = {
 for (const findings of [
   undefined,
   [],
-  [{
-    path: CHANGED.path,
-    summary: "Missing finding line.",
-  }],
+  [
+    {
+      path: CHANGED.path,
+      summary: "Missing finding line.",
+    },
+  ],
   [findingAt(missingCitation, "No captured evidence.")],
 ]) {
-  test(`when FAIL has ${findings === undefined ? "no" : JSON.stringify(findings)} attribution, correction can still complete the request`, async t => {
+  test(`when FAIL has ${findings === undefined ? "no" : JSON.stringify(findings)} attribution, correction can still complete the request`, async (t) => {
     // Arrange
     const f = await fixture(t);
     const prepared = await f.prepare();
@@ -302,17 +342,23 @@ for (const findings of [
   });
 }
 
-test("when a named regression introducer is outside the selected delivery, its finding is rejected", async t => {
+test("when a named regression introducer is outside the selected delivery, its finding is rejected", async (t) => {
   // Arrange
   const f = await fixture(t);
   const initial = await f.prepare();
-  const prepared = await readSemanticEvaluation({ cwd: f.root, requestPath: initial.reviewRequest.path, contextPaths: ["src/caller.js", "src/legacy.js"] });
-  const findings = [{
-    ...findingAt(CALLER, "Broken caller."),
-    introducedBy: LEGACY.path,
-    introducedByLine: LEGACY.line,
-    regression: "The legacy export is negative.",
-  }];
+  const prepared = await readSemanticEvaluation({
+    cwd: f.root,
+    requestPath: initial.reviewRequest.path,
+    contextPaths: ["src/caller.js", "src/legacy.js"],
+  });
+  const findings = [
+    {
+      ...findingAt(CALLER, "Broken caller."),
+      introducedBy: LEGACY.path,
+      introducedByLine: LEGACY.line,
+      regression: "The legacy export is negative.",
+    },
+  ];
 
   // Act
   const result = await evaluate(f, prepared, failure(prepared, findings, [CHANGED, CALLER, LEGACY]));
@@ -322,7 +368,7 @@ test("when a named regression introducer is outside the selected delivery, its f
   assert.match(result.evidence, /requires a cited changed line/);
 });
 
-test("when delivery changes before assessment, old findings are discarded and the new scope must be reviewed", async t => {
+test("when delivery changes before assessment, old findings are discarded and the new scope must be reviewed", async (t) => {
   // Arrange
   const f = await fixture(t);
   const prepared = await f.prepare();
@@ -340,7 +386,7 @@ test("when delivery changes before assessment, old findings are discarded and th
   assert.equal(renewed.findings, undefined);
 });
 
-test("when a line is deleted after an intermediate edit, only the merge-base source authenticates its finding", async t => {
+test("when a line is deleted after an intermediate edit, only the merge-base source authenticates its finding", async (t) => {
   // Arrange
   const f = await fixture(t);
   const intermediate = {
@@ -368,15 +414,17 @@ test("when a line is deleted after an intermediate edit, only the merge-base sou
   assert.equal(wrongBase.status, "BLOCKED");
   assert.match(wrongBase.evidence, /does not match the captured source excerpt/);
   assert.equal(accepted.status, "FAIL", accepted.evidence);
-  assert.deepEqual(accepted.findings, [{
-    ...finding,
-    state: "deleted",
-  }]);
+  assert.deepEqual(accepted.findings, [
+    {
+      ...finding,
+      state: "deleted",
+    },
+  ]);
   assert.deepEqual(accepted.scope.deletedPaths, [LEGACY.path]);
   assert.match(formatVerificationResults([accepted]), /Finding: src\/legacy\.js:1 \(deleted\)/);
 });
 
-test("when a file is renamed without edits, neither path authorizes findings on its unchanged source", async t => {
+test("when a file is renamed without edits, neither path authorizes findings on its unchanged source", async (t) => {
   // Arrange
   const f = await fixture(t);
   const renamed = {
@@ -388,8 +436,16 @@ test("when a file is renamed without edits, neither path authorizes findings on 
   const prepared = await f.prepare();
 
   // Act
-  const source = await evaluate(f, prepared, failure(prepared, [findingAt(LEGACY, "Old-path legacy export.")], [CHANGED, LEGACY]));
-  const target = await evaluate(f, prepared, failure(prepared, [findingAt(renamed, "New-path legacy export.")], [CHANGED, renamed]));
+  const source = await evaluate(
+    f,
+    prepared,
+    failure(prepared, [findingAt(LEGACY, "Old-path legacy export.")], [CHANGED, LEGACY]),
+  );
+  const target = await evaluate(
+    f,
+    prepared,
+    failure(prepared, [findingAt(renamed, "New-path legacy export.")], [CHANGED, renamed]),
+  );
 
   // Assert
   assert.equal(source.status, "BLOCKED");
@@ -398,7 +454,7 @@ test("when a file is renamed without edits, neither path authorizes findings on 
   assert.match(target.evidence, /unchanged-context finding introducedBy/);
 });
 
-test("when a finding is outside eligible lines, checkpoints and final aggregation both reject it", async t => {
+test("when a finding is outside eligible lines, checkpoints and final aggregation both reject it", async (t) => {
   // Arrange
   const f = await fixture(t);
   const prepared = await f.prepare();
@@ -442,7 +498,7 @@ test("when a finding is outside eligible lines, checkpoints and final aggregatio
   assert.deepEqual(accepted.findings, [changedFinding]);
 });
 
-test("when a provider declares scoped execution, it receives only matching delivery paths and owns its findings", async t => {
+test("when a provider declares scoped execution, it receives only matching delivery paths and owns its findings", async (t) => {
   // Arrange
   const f = await fixture(t);
   await writeFile(join(f.root, "src/saved.js"), "BROKEN saved work\n");
@@ -450,23 +506,40 @@ test("when a provider declares scoped execution, it receives only matching deliv
   f.git("add", "notes.txt");
   f.git("commit", "--quiet", "-m", "Add delivery notes");
   const headCommit = f.git("rev-parse", "HEAD");
-  await writeFile(join(f.provider, "package.json"), JSON.stringify({
-    name: "publisher", version: "1.0.0", omp: {
-      extensions: ["./index.js"], verifications: [{
-        id: ID, label: "Values", description: "Check selected files.", entry: "./check.mjs", pathTriggers: ["src/*.js"],
-        executionScope: "changed-files",
-      }],
-    },
-  }));
-  await writeFile(join(f.provider, "check.mjs"), `import { readFileSync } from "node:fs";
+  await writeFile(
+    join(f.provider, "package.json"),
+    JSON.stringify({
+      name: "publisher",
+      version: "1.0.0",
+      omp: {
+        extensions: ["./index.js"],
+        verifications: [
+          {
+            id: ID,
+            label: "Values",
+            description: "Check selected files.",
+            entry: "./check.mjs",
+            pathTriggers: ["src/*.js"],
+            executionScope: "changed-files",
+          },
+        ],
+      },
+    }),
+  );
+  await writeFile(
+    join(f.provider, "check.mjs"),
+    `import { readFileSync } from "node:fs";
 const paths = JSON.parse(process.env.OMP_VERIFIER_CHANGED_PATHS);
 const broken = paths.filter(path => readFileSync(path, "utf8").includes("BROKEN"));
 console.log(JSON.stringify({ status: broken.length ? "FAIL" : "PASS", summary: broken.length ? "Broken selected source" : "Selected source is intact", evidence: paths.join(", ") }));
-`);
+`,
+  );
 
   // Act
   const run = spawnSync(process.execPath, [CLI, "automatic", "--base", f.baseRef, "src/value.js"], {
-    cwd: f.root, encoding: "utf8", env: { ...process.env, PI_CODING_AGENT_DIR: join(f.root, "agent") },
+    cwd: f.root,
+    encoding: "utf8",
+    env: { ...process.env, PI_CODING_AGENT_DIR: join(f.root, "agent") },
   });
   const [result] = JSON.parse(run.stdout);
 
@@ -479,7 +552,7 @@ console.log(JSON.stringify({ status: broken.length ? "FAIL" : "PASS", summary: b
   assert.equal(result.scope.headCommit, headCommit);
 });
 
-test("when a pull request spans several commits, commit review captures tip hunks and final review includes earlier changes", async t => {
+test("when a pull request spans several commits, commit review captures tip hunks and final review includes earlier changes", async (t) => {
   // Arrange
   const f = await fixture(t);
   await writeFile(join(f.root, LEGACY.path), "export const legacy = -11;\n");
@@ -487,7 +560,10 @@ test("when a pull request spans several commits, commit review captures tip hunk
   f.git("commit", "--quiet", "-m", "change the earlier-only file");
   const parent = f.git("rev-parse", "HEAD");
   const lateQuote = "export const late = -3;";
-  await writeFile(join(f.root, CHANGED.path), `${CHANGED.quote}\n${UNCHANGED_SOURCE.replace("export const late = 1;", lateQuote)}`);
+  await writeFile(
+    join(f.root, CHANGED.path),
+    `${CHANGED.quote}\n${UNCHANGED_SOURCE.replace("export const late = 1;", lateQuote)}`,
+  );
   f.git("add", CHANGED.path);
   f.git("commit", "--quiet", "-m", "change a distant line in the value file");
   const head = f.git("rev-parse", "HEAD");
@@ -500,39 +576,48 @@ test("when a pull request spans several commits, commit review captures tip hunk
   assert.equal(current.status, "PENDING", current.evidence);
   assert.equal(final.status, "PENDING", final.evidence);
   assert.deepEqual(current.reviewRequest.scope.changedPaths, [CHANGED.path]);
-  assert.deepEqual(current.reviewRequest.context.changedCode, [{
-    path: CHANGED.path,
-    state: "present",
-    reference: `${head}:${CHANGED.path}`,
-    source: "changed-code",
-    partial: true,
-    startLine: LATE_LINE,
-    endLine: LATE_LINE,
-    content: lateQuote,
-  }, {
-    path: CHANGED.path,
-    state: "deleted",
-    reference: `${parent}:${CHANGED.path}`,
-    source: "changed-code",
-    partial: true,
-    startLine: LATE_LINE,
-    endLine: LATE_LINE,
-    content: "export const late = 1;",
-  }]);
+  assert.deepEqual(current.reviewRequest.context.changedCode, [
+    {
+      path: CHANGED.path,
+      state: "present",
+      reference: `${head}:${CHANGED.path}`,
+      source: "changed-code",
+      partial: true,
+      startLine: LATE_LINE,
+      endLine: LATE_LINE,
+      content: lateQuote,
+    },
+    {
+      path: CHANGED.path,
+      state: "deleted",
+      reference: `${parent}:${CHANGED.path}`,
+      source: "changed-code",
+      partial: true,
+      startLine: LATE_LINE,
+      endLine: LATE_LINE,
+      content: "export const late = 1;",
+    },
+  ]);
   assert.equal(current.scope.baseCommit, f.baseRef);
   assert.equal(current.scope.comparisonCommit, parent);
   assert.deepEqual(final.reviewRequest.scope.changedPaths, [LEGACY.path, CHANGED.path]);
   assert.equal(final.scope.comparisonCommit, f.baseRef);
-  assert.deepEqual(final.scope.lineRanges[CHANGED.path], [[1, 1], [LATE_LINE, LATE_LINE]]);
+  assert.deepEqual(final.scope.lineRanges[CHANGED.path], [
+    [1, 1],
+    [LATE_LINE, LATE_LINE],
+  ]);
   assert.doesNotMatch(JSON.stringify(final.reviewRequest.context), /unchanged context|export const untouched/);
 });
 
-test("when a rename also removes a line, the citation authenticates the old source path and coordinates", async t => {
+test("when a rename also removes a line, the citation authenticates the old source path and coordinates", async (t) => {
   // Arrange
   const f = await fixture(t);
   const renamedPath = "src/renamed.js";
   f.git("mv", CHANGED.path, renamedPath);
-  await writeFile(join(f.root, renamedPath), `${CHANGED.quote}\n${UNCHANGED_SOURCE.replace(`${UNCHANGED.quote}\n`, "")}`);
+  await writeFile(
+    join(f.root, renamedPath),
+    `${CHANGED.quote}\n${UNCHANGED_SOURCE.replace(`${UNCHANGED.quote}\n`, "")}`,
+  );
   f.git("add", renamedPath);
   f.git("commit", "--quiet", "-m", "rename source and remove an export");
   const prepared = await f.prepare({ reviewScope: "commit" });
@@ -550,16 +635,18 @@ test("when a rename also removes a line, the citation authenticates the old sour
   // Assert
   assert.equal(wrongSide.status, "BLOCKED");
   assert.equal(accepted.status, "FAIL", accepted.evidence);
-  assert.deepEqual(accepted.citations, [{
-    ...deletion,
-    reference: `${f.headCommit}:${CHANGED.path}`,
-  }]);
+  assert.deepEqual(accepted.citations, [
+    {
+      ...deletion,
+      reference: `${f.headCommit}:${CHANGED.path}`,
+    },
+  ]);
   assert.deepEqual(accepted.findings, [{ ...finding, state: "deleted" }]);
   assert.deepEqual(accepted.scope.removedLineRanges, { [renamedPath]: [[2, 2]] });
   assert.deepEqual(accepted.scope.renames, [{ from: CHANGED.path, to: renamedPath }]);
 });
 
-test("when a previously edited file is removed, commit and final review authenticate the removal against their own comparison revisions", async t => {
+test("when a previously edited file is removed, commit and final review authenticate the removal against their own comparison revisions", async (t) => {
   // Arrange
   const f = await fixture(t);
   const precedingHead = { ...LEGACY, quote: "export const legacy = -15;", state: "deleted" };
@@ -588,7 +675,7 @@ test("when a previously edited file is removed, commit and final review authenti
   assert.equal(finalResult.citations[0].reference, `${f.baseRef}:${LEGACY.path}`);
 });
 
-test("when commit and final reviews cover identical hunks, final review cannot reuse the commit verdict", async t => {
+test("when commit and final reviews cover identical hunks, final review cannot reuse the commit verdict", async (t) => {
   // Arrange
   const f = await fixture(t);
   const current = await f.prepare({
@@ -632,17 +719,20 @@ async function viewedTipFixture(t) {
   await writeFile(join(f.root, "notes.txt"), "Other changed source\n");
   commitFiles(f.git, "change three paths", CHANGED.path, LEGACY.path, "notes.txt");
   const delivery = await captureDeliveryScope({ repositoryRoot: f.root, baseRef, reviewScope: "commit" });
-  const prepareViewed = async () => (await runAutomaticVerification({
-    cwd: f.root,
-    packageDirectory: f.packageDirectory,
-    changedPaths: delivery.changedPaths,
-    delivery,
-    viewedPaths: new Set([LEGACY.path, "notes.txt"]),
-  })).find(result => result.status === "PENDING");
+  const prepareViewed = async () =>
+    (
+      await runAutomaticVerification({
+        cwd: f.root,
+        packageDirectory: f.packageDirectory,
+        changedPaths: delivery.changedPaths,
+        delivery,
+        viewedPaths: new Set([LEGACY.path, "notes.txt"]),
+      })
+    ).find((result) => result.status === "PENDING");
   return { ...f, baseRef, prepareViewed };
 }
 
-test("when a narrowed semantic request resumes on the same revisions, only previously skipped matches stay skipped", async t => {
+test("when a narrowed semantic request resumes on the same revisions, only previously skipped matches stay skipped", async (t) => {
   // Arrange
   const { root, provider, prepareViewed } = await viewedTipFixture(t);
   const prepared = await prepareViewed();
@@ -665,7 +755,7 @@ test("when a narrowed semantic request resumes on the same revisions, only previ
   assert.deepEqual(reconciled.reviewRequest.scope.changedPaths, ["notes.txt", CHANGED.path]);
 });
 
-test("when a newer automatic request skips viewed matches, an older full tip request cannot resume it", async t => {
+test("when a newer automatic request skips viewed matches, an older full tip request cannot resume it", async (t) => {
   // Arrange
   const f = await viewedTipFixture(t);
   const full = await f.prepare({ baseRef: f.baseRef, reviewScope: "commit" });
@@ -682,7 +772,7 @@ test("when a newer automatic request skips viewed matches, an older full tip req
 });
 
 for (const movedRevision of ["base", "head"]) {
-  test(`when the delivery ${movedRevision} changes, a semantic request restores previously skipped files`, async t => {
+  test(`when the delivery ${movedRevision} changes, a semantic request restores previously skipped files`, async (t) => {
     // Arrange
     const { root, git, baseRef, headCommit, prepareViewed } = await viewedTipFixture(t);
     const prepared = await prepareViewed();
@@ -695,7 +785,11 @@ for (const movedRevision of ["base", "head"]) {
     }
 
     // Act
-    const reconciled = await readSemanticEvaluation({ cwd: root, requestPath: prepared.reviewRequest.path, resume: true });
+    const reconciled = await readSemanticEvaluation({
+      cwd: root,
+      requestPath: prepared.reviewRequest.path,
+      resume: true,
+    });
 
     // Assert
     assert.equal(reconciled.status, "PENDING", reconciled.evidence);
@@ -704,7 +798,7 @@ for (const movedRevision of ["base", "head"]) {
   });
 }
 
-test("when an automatic hunk review is renewed, context cannot widen it and continuation retains both captured sides", async t => {
+test("when an automatic hunk review is renewed, context cannot widen it and continuation retains both captured sides", async (t) => {
   // Arrange
   const after = { ...CHANGED, quote: "export const value", state: "present" };
   const before = { ...after, state: "deleted" };
@@ -736,14 +830,17 @@ test("when an automatic hunk review is renewed, context cannot widen it and cont
   // Assert
   assert.equal(widened.status, "BLOCKED");
   assert.equal(batch.reviewRequest.scope.automatic.delivery.reviewScope, "commit");
-  assert.equal(batch.reviewRequest.context.changedCode.some(record => record.content?.includes(UNCHANGED.quote)), false);
+  assert.equal(
+    batch.reviewRequest.context.changedCode.some((record) => record.content?.includes(UNCHANGED.quote)),
+    false,
+  );
   assert.equal(checkpoint.reviewRequest.continuation.phase, "aggregate");
   assert.equal(aggregate.status, "FAIL", aggregate.evidence);
   assert.deepEqual(aggregate.findings, [deletedFinding]);
   assert.equal(aggregate.scope.reviewScope, "commit");
 });
 
-test("when changed source is binary, other citable hunks cannot make the review complete", async t => {
+test("when changed source is binary, other citable hunks cannot make the review complete", async (t) => {
   // Arrange
   const f = await fixture(t);
   const path = "src/binary.js";
@@ -758,10 +855,10 @@ test("when changed source is binary, other citable hunks cannot make the review 
   // Assert
   assert.equal(result.status, "BLOCKED");
   assert.match(result.evidence, /src\/binary\.js.*binary or is not UTF-8 text/);
-  assert.equal(prepared.reviewRequest.context.changedCode.find(record => record.path === path).content, undefined);
+  assert.equal(prepared.reviewRequest.context.changedCode.find((record) => record.path === path).content, undefined);
 });
 
-test("when a delivery mixes edits, additions, removals, and renames, hunk evidence stays exact and unavailable paths stay isolated", async t => {
+test("when a delivery mixes edits, additions, removals, and renames, hunk evidence stays exact and unavailable paths stay isolated", async (t) => {
   // Arrange
   const f = await fixture(t);
   const edited = "src/edited [1]\tvalue.js";
@@ -772,12 +869,13 @@ test("when a delivery mixes edits, additions, removals, and renames, hunk eviden
   const changedLink = "src/link.js";
   const supportingLink = "src/a supporting link.js";
   const omittedText = "export const unselected = 'must not enter the review';";
-  const renameSource = value => [
-    "// This implementation detail is unchanged across both sides of the rename.",
-    `export const setting = ${value};`,
-    "// Its consumers stay unchanged even though the exported setting changes.",
-    "",
-  ].join("\n");
+  const renameSource = (value) =>
+    [
+      "// This implementation detail is unchanged across both sides of the rename.",
+      `export const setting = ${value};`,
+      "// Its consumers stay unchanged even though the exported setting changes.",
+      "",
+    ].join("\n");
 
   await writeFile(join(f.root, edited), "export const edited = 1;\n");
   await writeFile(join(f.root, unselected), "export const unselected = 'old';\n");
@@ -810,53 +908,104 @@ test("when a delivery mixes edits, additions, removals, and renames, hunk eviden
   assert.deepEqual(context.changedPaths, changedPaths);
   assert.deepEqual(context.missingChangedPaths, [changedLink]);
   assert.deepEqual(context.missingContextPaths, [supportingLink]);
-  assert.deepEqual(context.changedCode, [{
-    path: edited, state: "present", reference: `${head}:${edited}`, source: "changed-code",
-    partial: true, startLine: 1, endLine: 1, content: "export const edited = 2;",
-  }, {
-    path: edited, state: "deleted", reference: `${base}:${edited}`, source: "changed-code",
-    partial: true, startLine: 1, endLine: 1, content: "export const edited = 1;",
-  }, {
-    path: changedLink, state: "unavailable",
-    reason: `changed hunk source is not a supported regular Git blob: ${changedLink}`,
-  }, {
-    path: added, state: "present", reference: `${head}:${added}`, source: "changed-code",
-    partial: true, startLine: 1, endLine: 1, content: "export const added = true;",
-  }]);
-  assert.deepEqual(context.targetedContext, [{
-    path: supportingLink, state: "unavailable", source: "supporting-hunk",
-    reason: `changed hunk source is not a supported regular Git blob: ${supportingLink}`,
-  }, {
-    path: LEGACY.path, state: "deleted", reference: `${base}:${LEGACY.path}`, source: "supporting-hunk",
-    partial: true, startLine: 1, endLine: 1, content: LEGACY.quote,
-  }, {
-    path: renamedTo, state: "present", reference: `${head}:${renamedTo}`, source: "supporting-hunk",
-    partial: true, startLine: 2, endLine: 2, content: "export const setting = 2;",
-  }, {
-    path: renamedTo, state: "deleted", reference: `${base}:${renamedFrom}`, source: "supporting-hunk",
-    partial: true, startLine: 2, endLine: 2, content: "export const setting = 1;",
-  }]);
+  assert.deepEqual(context.changedCode, [
+    {
+      path: edited,
+      state: "present",
+      reference: `${head}:${edited}`,
+      source: "changed-code",
+      partial: true,
+      startLine: 1,
+      endLine: 1,
+      content: "export const edited = 2;",
+    },
+    {
+      path: edited,
+      state: "deleted",
+      reference: `${base}:${edited}`,
+      source: "changed-code",
+      partial: true,
+      startLine: 1,
+      endLine: 1,
+      content: "export const edited = 1;",
+    },
+    {
+      path: changedLink,
+      state: "unavailable",
+      reason: `changed hunk source is not a supported regular Git blob: ${changedLink}`,
+    },
+    {
+      path: added,
+      state: "present",
+      reference: `${head}:${added}`,
+      source: "changed-code",
+      partial: true,
+      startLine: 1,
+      endLine: 1,
+      content: "export const added = true;",
+    },
+  ]);
+  assert.deepEqual(context.targetedContext, [
+    {
+      path: supportingLink,
+      state: "unavailable",
+      source: "supporting-hunk",
+      reason: `changed hunk source is not a supported regular Git blob: ${supportingLink}`,
+    },
+    {
+      path: LEGACY.path,
+      state: "deleted",
+      reference: `${base}:${LEGACY.path}`,
+      source: "supporting-hunk",
+      partial: true,
+      startLine: 1,
+      endLine: 1,
+      content: LEGACY.quote,
+    },
+    {
+      path: renamedTo,
+      state: "present",
+      reference: `${head}:${renamedTo}`,
+      source: "supporting-hunk",
+      partial: true,
+      startLine: 2,
+      endLine: 2,
+      content: "export const setting = 2;",
+    },
+    {
+      path: renamedTo,
+      state: "deleted",
+      reference: `${base}:${renamedFrom}`,
+      source: "supporting-hunk",
+      partial: true,
+      startLine: 2,
+      endLine: 2,
+      content: "export const setting = 1;",
+    },
+  ]);
   assert.ok(delivery.changedPaths.includes(unselected));
   assert.ok(!JSON.stringify(context).includes(omittedText));
 });
 
-test("when automatic review admits large committed hunks, it captures both pinned sides and the complete binding README", async t => {
+test("when automatic review admits large committed hunks, it captures both pinned sides and the complete binding README", async (t) => {
   // Arrange
   const f = await fixture(t);
   const guide = [
     "# Exported values",
-    ...numberedLines(300, line =>
-      `${line}. Review both source revisions before certifying an exported value as nonnegative.`),
+    ...numberedLines(
+      300,
+      (line) => `${line}. Review both source revisions before certifying an exported value as nonnegative.`,
+    ),
     "",
   ].join("\n");
   const valueRule = "review the applicable boundary before exporting a value and before exposing it to consumers.";
   const before = [
-    ...numberedLines(180, line => `// Previous rule ${line}: ${valueRule}`),
+    ...numberedLines(180, (line) => `// Previous rule ${line}: ${valueRule}`),
     UNCHANGED.quote,
     "export const value = 1;",
   ];
   const after = [
-    ...numberedLines(180, line => `// Updated rule ${line}: ${valueRule}`),
+    ...numberedLines(180, (line) => `// Updated rule ${line}: ${valueRule}`),
     UNCHANGED.quote,
     "export const value = 2;",
   ];
@@ -874,7 +1023,11 @@ test("when automatic review admits large committed hunks, it captures both pinne
   const reviewCases = [
     { name: "default commit", args: [], reviewScope: "commit" },
     { name: "default final", args: ["--final-review"], reviewScope: "final" },
-    { name: "final with a 64 KB changed-source cap", args: ["--final-review", "--max-source-bytes", "64000"], reviewScope: "final" },
+    {
+      name: "final with a 64 KB changed-source cap",
+      args: ["--final-review", "--max-source-bytes", "64000"],
+      reviewScope: "final",
+    },
   ];
 
   for (const { name, args, reviewScope } of reviewCases) {
@@ -889,15 +1042,16 @@ test("when automatic review admits large committed hunks, it captures both pinne
       assert.equal(prepared.scope.reviewScope, reviewScope);
       assert.deepEqual(prepared.reviewRequest.missingContext, []);
       const { context } = prepared.reviewRequest;
-      const hunks = context.changedCode.filter(record => record.path === CHANGED.path);
+      const hunks = context.changedCode.filter((record) => record.path === CHANGED.path);
       for (const { state, source, commit } of [
         { state: "present", source: after, commit: head },
         { state: "deleted", source: before, commit: base },
       ]) {
-        const side = hunks.filter(record => record.state === state);
-        assert.ok(side.every(record => record.reference === `${commit}:${CHANGED.path}`));
-        const capturedLines = side.flatMap(record =>
-          record.content.split("\n").map((line, index) => [record.startLine + index, line]));
+        const side = hunks.filter((record) => record.state === state);
+        assert.ok(side.every((record) => record.reference === `${commit}:${CHANGED.path}`));
+        const capturedLines = side.flatMap((record) =>
+          record.content.split("\n").map((line, index) => [record.startLine + index, line]),
+        );
         const changedLines = source
           .map((line, index) => [index + 1, line])
           .filter(([, line]) => line !== UNCHANGED.quote);
@@ -909,23 +1063,25 @@ test("when automatic review admits large committed hunks, it captures both pinne
   }
 });
 
-test("when an explicit hunk cap is too low, automatic review still captures binding guidance but cannot pass", async t => {
+test("when an explicit hunk cap is too low, automatic review still captures binding guidance but cannot pass", async (t) => {
   // Arrange
   const f = await fixture(t);
   const guide = [
     "# Exported values",
-    ...numberedLines(300, line =>
-      `${line}. Review both source revisions before certifying an exported value as nonnegative.`),
+    ...numberedLines(
+      300,
+      (line) => `${line}. Review both source revisions before certifying an exported value as nonnegative.`,
+    ),
     "",
   ].join("\n");
   const valueRule = "review the applicable boundary before exporting a value and before exposing it to consumers.";
   const before = [
-    ...numberedLines(180, line => `// Previous rule ${line}: ${valueRule}`),
+    ...numberedLines(180, (line) => `// Previous rule ${line}: ${valueRule}`),
     UNCHANGED.quote,
     "export const value = 1;",
   ];
   const after = [
-    ...numberedLines(180, line => `// Updated rule ${line}: ${valueRule}`),
+    ...numberedLines(180, (line) => `// Updated rule ${line}: ${valueRule}`),
     UNCHANGED.quote,
     "export const value = 2;",
   ];
@@ -958,17 +1114,22 @@ test("when an explicit hunk cap is too low, automatic review still captures bind
   assert.equal(run.status, 0, run.stderr);
   const { context } = prepared.reviewRequest;
   assert.deepEqual(context.missingChangedPaths, [CHANGED.path]);
-  assert.deepEqual(context.changedCode.filter(record => record.path === CHANGED.path), [{
-    path: CHANGED.path,
-    state: "unavailable",
-    reason: "changed hunks exceed the 16000-byte changed-source evidence limit",
-  }]);
+  assert.deepEqual(
+    context.changedCode.filter((record) => record.path === CHANGED.path),
+    [
+      {
+        path: CHANGED.path,
+        state: "unavailable",
+        reason: "changed hunks exceed the 16000-byte changed-source evidence limit",
+      },
+    ],
+  );
   assertCompleteBindingGuide(context, guide);
   assert.equal(result.status, "BLOCKED");
   assert.match(result.evidence, /could not capture changed files: src\/value\.js/);
 });
 
-test("when a single changed line exceeds the hunk chunk limit, automatic recovery does not substitute whole-file evidence", async t => {
+test("when a single changed line exceeds the hunk chunk limit, automatic recovery does not substitute whole-file evidence", async (t) => {
   // Arrange
   const f = await fixture(t);
   await writeFile(join(f.root, CHANGED.path), `// ${"x".repeat(17_000)}\n${UNCHANGED_SOURCE}`);
@@ -980,18 +1141,23 @@ test("when a single changed line exceeds the hunk chunk limit, automatic recover
 
   // Assert
   assert.match(prepared.evidence, /changed source line 1 exceeds the 16000-byte hunk chunk limit/);
-  assert.deepEqual(prepared.reviewRequest.context.changedCode, [{
-    path: CHANGED.path,
-    state: "unavailable",
-    reason: "changed source line 1 exceeds the 16000-byte hunk chunk limit",
-  }]);
+  assert.deepEqual(prepared.reviewRequest.context.changedCode, [
+    {
+      path: CHANGED.path,
+      state: "unavailable",
+      reason: "changed source line 1 exceeds the 16000-byte hunk chunk limit",
+    },
+  ]);
 });
 
-test("when HEAD advances before resume, commit review renews against the new parent without adding earlier hunks", async t => {
+test("when HEAD advances before resume, commit review renews against the new parent without adding earlier hunks", async (t) => {
   // Arrange
   const f = await fixture(t);
   const current = await f.prepare({ reviewScope: "commit" });
-  await writeFile(join(f.root, CHANGED.path), `${CHANGED.quote}\n${UNCHANGED_SOURCE.replace("export const late = 1;", "export const late = -7;")}`);
+  await writeFile(
+    join(f.root, CHANGED.path),
+    `${CHANGED.quote}\n${UNCHANGED_SOURCE.replace("export const late = 1;", "export const late = -7;")}`,
+  );
   f.git("add", CHANGED.path);
   f.git("commit", "--quiet", "-m", "change just the distant line");
 
@@ -1011,19 +1177,30 @@ test("when HEAD advances before resume, commit review renews against the new par
   assert.notEqual(renewed.reviewRequest.requestId, current.reviewRequest.requestId);
   assert.equal(renewed.reviewRequest.scope.automatic.delivery.reviewScope, "commit");
   assert.equal(renewed.reviewRequest.scope.automatic.delivery.comparisonCommit, f.headCommit);
-  assert.deepEqual(renewed.reviewRequest.context.changedCode.map(record => record.startLine), [LATE_LINE, LATE_LINE]);
+  assert.deepEqual(
+    renewed.reviewRequest.context.changedCode.map((record) => record.startLine),
+    [LATE_LINE, LATE_LINE],
+  );
   assert.equal(lineage.current.reason, "delivery-scope-changed");
   assert.deepEqual(lineage.current.scope, {
-    mode: "changed-lines", reviewScope: "commit", headCommit: f.git("rev-parse", "HEAD"), baseCommit: f.baseRef, comparisonCommit: f.headCommit,
+    mode: "changed-lines",
+    reviewScope: "commit",
+    headCommit: f.git("rev-parse", "HEAD"),
+    baseCommit: f.baseRef,
+    comparisonCommit: f.headCommit,
   });
   const [predecessor] = lineage.predecessors;
   assert.equal(predecessor.requestId, current.reviewRequest.requestId);
   assert.deepEqual(predecessor.scope, {
-    mode: "changed-lines", reviewScope: "commit", headCommit: f.headCommit, baseCommit: f.baseRef, comparisonCommit: f.baseRef,
+    mode: "changed-lines",
+    reviewScope: "commit",
+    headCommit: f.headCommit,
+    baseCommit: f.baseRef,
+    comparisonCommit: f.baseRef,
   });
 });
 
-test("when hunk coordinates exceed committed source bounds, the capture does not substitute available file content", async t => {
+test("when hunk coordinates exceed committed source bounds, the capture does not substitute available file content", async (t) => {
   // Arrange
   const f = await fixture(t);
   const delivery = await captureDeliveryScope({
@@ -1044,14 +1221,16 @@ test("when hunk coordinates exceed committed source bounds, the capture does not
 
   // Assert
   assert.deepEqual(context.missingChangedPaths, [CHANGED.path]);
-  assert.deepEqual(context.changedCode, [{
-    path: CHANGED.path,
-    state: "unavailable",
-    reason: "changed hunk coordinates are outside the committed source",
-  }]);
+  assert.deepEqual(context.changedCode, [
+    {
+      path: CHANGED.path,
+      state: "unavailable",
+      reason: "changed hunk coordinates are outside the committed source",
+    },
+  ]);
 });
 
-test("when a quote matches the same line on both sides, the citation requires explicit state", async t => {
+test("when a quote matches the same line on both sides, the citation requires explicit state", async (t) => {
   // Arrange
   const f = await fixture(t);
   const current = await f.prepare({ reviewScope: "commit" });
@@ -1069,7 +1248,7 @@ test("when a quote matches the same line on both sides, the citation requires ex
   assert.equal(confirmed.citations[0].reference, `${f.headCommit}:${CHANGED.path}`);
 });
 
-test("when binding guidance supports a hunk finding, it cannot become a finding target", async t => {
+test("when binding guidance supports a hunk finding, it cannot become a finding target", async (t) => {
   // Arrange
   const f = await fixture(t);
   const guide = {

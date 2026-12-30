@@ -42,6 +42,14 @@ function lockPath(cacheDirectory, stateKey) {
   return join(cacheDirectory, reviewFolders.locks, `${hash(stateKey)}.lock`);
 }
 
+export function assessmentLeasePath(target, state) {
+  return storedRequestPath(
+    target.cacheDirectory,
+    target.stateKey,
+    state.oneShotAssessment?.leaseRequestId ?? state.requestId,
+  );
+}
+
 export function storedRequestPath(cacheDirectory, stateKey, requestId) {
   return reviewArtifact(join(cacheDirectory, reviewFolders.requests), stateKey, requestId);
 }

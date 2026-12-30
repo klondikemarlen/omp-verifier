@@ -60,7 +60,11 @@ export async function readVerifierMode(agentDir) {
     }
 
     if (mode === "automatic" && saved.investigate === true) {
-      return { mode, tier, investigate: true };
+      const settings = { mode, tier, investigate: true };
+      if (saved.promptHistory === true) {
+        settings.promptHistory = true;
+      }
+      return settings;
     }
     return { mode, tier };
   }
@@ -98,6 +102,9 @@ async function updateSettings(agentDir, change) {
     const settings = { mode, tier };
     if (change.investigate ?? current.investigate) {
       settings.investigate = true;
+      if (change.promptHistory ?? current.promptHistory) {
+        settings.promptHistory = true;
+      }
     }
     await atomicJson(join(directory, "mode.json"), { version: preferenceVersion, ...settings });
     return settings;
@@ -118,21 +125,25 @@ export async function verifierModeCommand(args, agentDir) {
     if (current.requiresAutomaticReactivation) lines.unshift(automaticReactivationNotice);
     throw new Error(lines.join("\n"));
   }
-  const investigate = args.length === 3 && args[2] === "--investigate";
+  const promptHistory = args.length === 4 && args[3] === "--prompt-history";
+  const investigate = (args.length === 3 || promptHistory) && args[2] === "--investigate";
   const automatic = mode === "automatic" && consent === projectToolsConsent && (args.length === 2 || investigate);
   const manual = mode === "manual" && args.length === 1;
   if (!automatic && !manual) throw new Error(`Usage: ${usage}`);
 
-  const configured = await updateSettings(agentDir, { mode, investigate });
+  const configured = await updateSettings(agentDir, { mode, investigate, promptHistory });
   return `${describeMode(configured)}\nApplies across this profile from the next turn.`;
 }
 
-function describeMode({ mode, tier, requiresAutomaticReactivation, investigate }) {
+function describeMode({ mode, tier, requiresAutomaticReactivation, investigate, promptHistory }) {
   const lines = [`Verifier mode: ${mode}`, `Verifier tier: ${tier}`];
   if (mode === "automatic") {
     lines.push(`Automatic checks: ${automaticTierDescriptions[tier]}`, ...automaticActivationDisclosure);
     if (investigate) {
       lines.push("Independent reviewers can search project source and make additional model calls.");
+      if (promptHistory) {
+        lines.push("Quality Scoped Readability receives recent user and assistant text across this profile.");
+      }
     }
   } else if (requiresAutomaticReactivation) {
     lines.push(automaticReactivationNotice, ...automaticActivationDisclosure, `To re-enable: ${automaticActivation}`);

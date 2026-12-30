@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.93.0 - 2026-12-30
+
+- Review deleted drafts even when a file replaces the containing directory.
+- Investigators can finish after their final lookup, correct a citation once and read referenced project guides.
+- Add `--prompt-history` after `--investigate` to let Scoped Readability interpret recent conversation alongside the starting code.
+- Show automatic and manual reports inline in Tern, with expandable details and a terminal fallback.
+
 ## 1.92.1 - 2026-12-30
 
 - Scoped Readability can review a deleted draft, including an untracked file, when the edit starts with `Verifier intent: …`.

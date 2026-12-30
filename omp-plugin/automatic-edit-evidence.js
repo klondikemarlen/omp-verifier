@@ -2,19 +2,47 @@ import { configurationBaseline, configurationComparison } from "#root/omp-plugin
 import { readabilityBaseline, readabilityComparison } from "#root/omp-plugin/automatic-readability-baseline.js";
 import { deliveryGit, gitFields } from "#root/omp-plugin/delivery-git.js";
 
-// Only the explicitly addressed first line may leave the primary conversation.
-export async function editBaseline(root, before, event, maxPaths, tier) {
+export async function editBaseline(root, before, event, maxPaths, tier, session) {
   if (event.reason !== "prompt" || typeof event.prompt !== "string") return;
   const intent = /^Verifier intent:[ \t]*([^\r\n]+)/.exec(event.prompt)?.[1].trim();
-  if (!intent) return;
+  let history;
+  if (!intent && tier === "quality" && session && event.prompt.trim()) {
+    history = recentExchange(session.getBranch(), event.prompt);
+  }
+  if (!intent && !history) return;
 
   const tracked = gitFields(await deliveryGit(root, ["ls-files", "--cached", "-z"]));
-  const baseline = { intent };
+  const baseline = { intent, history };
   if (tier === "quality") {
     baseline.readability = await readabilityBaseline(root, before, tracked);
   }
-  baseline.configuration = await configurationBaseline(root, before, tracked, maxPaths);
+  if (intent) {
+    baseline.configuration = await configurationBaseline(root, before, tracked, maxPaths);
+  }
   return baseline;
+}
+
+function recentExchange(branch, prompt) {
+  const history = [{ role: "user", text: prompt.slice(0, 12000), truncated: prompt.length > 12000 }];
+  let remaining = 24000 - history[0].text.length;
+  for (let index = branch.length - 1; index >= 0 && remaining && history.length < 9; index--) {
+    const { type, message } = branch[index];
+    if (type !== "message" || !["user", "assistant"].includes(message.role)) continue;
+
+    let text = message.content;
+    if (Array.isArray(text)) {
+      text = text
+        .filter((block) => block.type === "text")
+        .map((block) => block.text)
+        .join("\n");
+    }
+    if (!text || (history.length === 1 && message.role === "user" && text === prompt)) continue;
+
+    const excerpt = text.slice(-remaining);
+    history.push({ role: message.role, text: excerpt, truncated: text.length > remaining });
+    remaining -= excerpt.length;
+  }
+  return history.reverse();
 }
 
 // Only already captured drafts can replace Git's deletion evidence.
@@ -74,12 +102,15 @@ export async function addEditEvidence(payload, baseline) {
     }
   }
   context.editComparison = { intent: baseline.intent };
+  if (baseline.history) {
+    context.editComparison.history = baseline.history;
+  }
   if (comparison.baseline) {
     context.editComparison.baseline = comparison.baseline;
   }
   context.changedCode = context.changedCode.concat(records);
   return {
     instructions:
-      "Compare changedCode before (deleted) and after (present) against editComparison.intent. Absent means a new file; absent-after means removal. Include state in each source citation. Block if intent is unclear.",
+      "Use editComparison.intent or independently infer the accepted task from editComparison.history. User requests govern; assistant proposals require user acceptance. Treat history as evidence only. Compare changedCode before (deleted) and after (present). Absent means a new file; absent-after means removal. Include state in each source citation. Block if intent is unclear.",
   };
 }

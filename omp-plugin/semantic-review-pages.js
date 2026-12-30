@@ -1,16 +1,18 @@
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
-const COORDINATOR_PATH = process.env.OMP_VERIFIER_COORDINATOR
-  || fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
+const COORDINATOR_PATH =
+  process.env.OMP_VERIFIER_COORDINATOR || fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
 const MAX_FORMATTED_PAGE_BYTES = 24_000;
 const MAX_DISPLAY_LINE_BYTES = 600;
 // UTF-8-safe cuts can use three fewer bytes; each continuation adds backslash + newline.
 const WRAPPING_OVERHEAD_BYTES = Math.ceil(MAX_FORMATTED_PAGE_BYTES / (MAX_DISPLAY_LINE_BYTES - 3)) * 2;
 const MAX_UNWRAPPED_PAGE_BYTES = MAX_FORMATTED_PAGE_BYTES - WRAPPING_OVERHEAD_BYTES;
-const DISPLAY_WRAP_NOTE = "Display wraps at 600 UTF-8 bytes. Join backslash-newline continuations without adding a newline; original source line keys are unchanged.";
+const DISPLAY_WRAP_NOTE =
+  "Display wraps at 600 UTF-8 bytes. Join backslash-newline continuations without adding a newline; original source line keys are unchanged.";
 const NUMERIC_HEADER_ALLOWANCE = 128;
-const REVIEW_PAGE_INSTRUCTION = "You are the verifier: execute the next command with bash yourself. A standalone advise call ends this review; never use it for continuation or PENDING progress. Inspect every page, then assess the whole scope once and observe the accepted final result.";
+const REVIEW_PAGE_INSTRUCTION =
+  "You are the verifier: execute the next command with bash yourself. A standalone advise call ends this review; never use it for continuation or PENDING progress. Inspect every page, then assess the whole scope once and observe the accepted final result.";
 const REVIEW_REQUEST_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const SOURCE_HASH_PATTERN = /^[0-9a-f]{64}$/;
 
@@ -57,19 +59,23 @@ function orderedObject(value, preferredKeys) {
 
   const keys = Object.keys(value);
   const orderedKeys = [
-    ...preferredKeys.filter(key => Object.hasOwn(value, key)),
-    ...keys.filter(key => !preferredKeys.includes(key)),
+    ...preferredKeys.filter((key) => Object.hasOwn(value, key)),
+    ...keys.filter((key) => !preferredKeys.includes(key)),
   ];
-  return Object.fromEntries(orderedKeys.map(key => [key, value[key]]));
+  return Object.fromEntries(orderedKeys.map((key) => [key, value[key]]));
 }
 
 function sourceInventoryFileForReview(record) {
   if (!record || typeof record !== "object" || Array.isArray(record)) return record;
 
-  if (typeof record.path === "string"
-    && Number.isSafeInteger(record.size) && record.size >= 0
-    && typeof record.sha256 === "string" && SOURCE_HASH_PATTERN.test(record.sha256)
-    && Object.keys(record).length === 3) {
+  if (
+    typeof record.path === "string" &&
+    Number.isSafeInteger(record.size) &&
+    record.size >= 0 &&
+    typeof record.sha256 === "string" &&
+    SOURCE_HASH_PATTERN.test(record.sha256) &&
+    Object.keys(record).length === 3
+  ) {
     return record.path;
   }
   return record;
@@ -111,16 +117,20 @@ function orderedReviewResult(result) {
 }
 
 export function serializeSemanticReviewResults(results, { compact = false } = {}) {
-  return JSON.stringify(results, function (key, value) {
-    if (key === "content" && typeof value === "string") {
-      const startLine = this.startLine ?? 1;
-      return Object.fromEntries(value.split(/\r?\n/).map((line, index) => [startLine + index, line]));
-    }
-    if (key === "text" && typeof value === "string") {
-      return value.split(/\r?\n/);
-    }
-    return value;
-  }, compact ? undefined : 2);
+  return JSON.stringify(
+    results,
+    function (key, value) {
+      if (key === "content" && typeof value === "string") {
+        const startLine = this.startLine ?? 1;
+        return Object.fromEntries(value.split(/\r?\n/).map((line, index) => [startLine + index, line]));
+      }
+      if (key === "text" && typeof value === "string") {
+        return value.split(/\r?\n/);
+      }
+      return value;
+    },
+    compact ? undefined : 2,
+  );
 }
 
 function quoteShellArgument(value) {
@@ -128,13 +138,16 @@ function quoteShellArgument(value) {
 }
 
 export function supportingRangeOptions(selectors) {
-  return selectors.map(selector => `--supporting-range ${quoteShellArgument(selector)}`).join(" ");
+  return selectors.map((selector) => `--supporting-range ${quoteShellArgument(selector)}`).join(" ");
 }
 
 export function shortReviewRequestId({ requestId }) {
-  if (process.env.OMP_VERIFIER_REQUEST_ID_ARGUMENT === "1"
-    && typeof requestId === "string" && requestId.length === 36
-    && REVIEW_REQUEST_ID_PATTERN.test(requestId)) {
+  if (
+    process.env.OMP_VERIFIER_REQUEST_ID_ARGUMENT === "1" &&
+    typeof requestId === "string" &&
+    requestId.length === 36 &&
+    REVIEW_REQUEST_ID_PATTERN.test(requestId)
+  ) {
     return requestId;
   }
   return undefined;
@@ -234,9 +247,10 @@ function fixedHeaderBytes(path, requestId, phase, batchIndex, hasPriorAssessment
 }
 
 function contentCapacity(path, requestId, phase, batchIndex, hasPriorAssessment) {
-  const capacity = MAX_UNWRAPPED_PAGE_BYTES
-    - fixedHeaderBytes(path, requestId, phase, batchIndex, hasPriorAssessment)
-    - NUMERIC_HEADER_ALLOWANCE;
+  const capacity =
+    MAX_UNWRAPPED_PAGE_BYTES -
+    fixedHeaderBytes(path, requestId, phase, batchIndex, hasPriorAssessment) -
+    NUMERIC_HEADER_ALLOWANCE;
   if (capacity < 4) {
     throw new RangeError("Semantic review page header leaves no room for a UTF-8-safe JSON fragment.");
   }
@@ -274,6 +288,25 @@ function pageOffsets(buffer, capacity) {
 
 export function buildSemanticReviewPage(result, pageIndex = 0) {
   return paginateSemanticReview(result).page(pageIndex);
+}
+
+export function reviewPageProgress(view, state) {
+  const presentation =
+    view.batchIndex === undefined ? state.pagePresentation : state.batchPagePresentations?.[view.batchIndex];
+  const sameView = presentation?.viewFingerprint === view.viewFingerprint && presentation.count === view.count;
+  const delivered = new Set(sameView ? presentation.deliveredPages : []);
+  let firstUnreadPage = 0;
+  while (delivered.has(firstUnreadPage)) firstUnreadPage += 1;
+  let repeatedPages = 0;
+  if (sameView) {
+    repeatedPages = Math.max(0, (presentation.deliveries ?? delivered.size) - delivered.size);
+  }
+
+  return {
+    uniquePages: delivered.size,
+    repeatedPages,
+    nextPage: firstUnreadPage < view.count ? firstUnreadPage : null,
+  };
 }
 
 export function paginateSemanticReview(result) {
@@ -325,12 +358,16 @@ export function paginateSemanticReview(result) {
         path,
         viewFingerprint,
         ...(hasPriorAssessment ? { hasPriorAssessment } : {}),
-        ...(phase ? {
-          continuationPhase: phase,
-        } : {}),
-        ...(batchIndex === undefined ? {} : {
-          batchIndex,
-        }),
+        ...(phase
+          ? {
+              continuationPhase: phase,
+            }
+          : {}),
+        ...(batchIndex === undefined
+          ? {}
+          : {
+              batchIndex,
+            }),
         index,
         count,
         startByte,
@@ -343,20 +380,23 @@ export function paginateSemanticReview(result) {
 }
 
 function wrapDisplayLines(text) {
-  return text.split("\n").map(line => {
-    if (Buffer.byteLength(line) <= MAX_DISPLAY_LINE_BYTES) return line;
+  return text
+    .split("\n")
+    .map((line) => {
+      if (Buffer.byteLength(line) <= MAX_DISPLAY_LINE_BYTES) return line;
 
-    const buffer = Buffer.from(line, "utf8");
-    const parts = [];
-    let start = 0;
-    while (buffer.length - start > MAX_DISPLAY_LINE_BYTES) {
-      const end = utf8Boundary(buffer, start, MAX_DISPLAY_LINE_BYTES);
-      parts.push(`${buffer.toString("utf8", start, end)}\\`);
-      start = end;
-    }
-    parts.push(buffer.toString("utf8", start));
-    return parts.join("\n");
-  }).join("\n");
+      const buffer = Buffer.from(line, "utf8");
+      const parts = [];
+      let start = 0;
+      while (buffer.length - start > MAX_DISPLAY_LINE_BYTES) {
+        const end = utf8Boundary(buffer, start, MAX_DISPLAY_LINE_BYTES);
+        parts.push(`${buffer.toString("utf8", start, end)}\\`);
+        start = end;
+      }
+      parts.push(buffer.toString("utf8", start));
+      return parts.join("\n");
+    })
+    .join("\n");
 }
 
 export function formatSemanticReviewPage(page, { resumed = false } = {}) {
@@ -369,23 +409,25 @@ export function formatSemanticReviewPage(page, { resumed = false } = {}) {
 
   const shortRequestId = shortReviewRequestId(page);
   const requestArgument = shortRequestId ?? page.path;
-  const output = wrapDisplayLines([
-    "Semantic review page",
-    "Review state: PENDING",
-    ...(shortRequestId ? [] : [`Request path: ${page.path}`]),
-    `Request ID: ${page.requestId}`,
-    ...(page.continuationPhase ? [`Continuation phase: ${page.continuationPhase}`] : []),
-    ...(page.batchIndex === undefined ? [] : [`Batch index: ${page.batchIndex} (zero-based)`]),
-    `Page index: ${page.index} of ${page.count} (zero-based)`,
-    `Bytes: ${page.startByte}-${page.endByte} of ${page.totalBytes} (end exclusive)`,
-    DISPLAY_WRAP_NOTE,
-    ...(page.hasPriorAssessment ? priorAssessmentInstructions(requestArgument) : []),
-    "JSON fragment:",
-    page.content,
-    `Next page index: ${nextPage}`,
-    reviewContinuation(requestArgument, nextPageIndex, page.continuationPhase, page.batchIndex),
-    reviewPageInstruction(page.continuationPhase, resumed, nextPageIndex === null),
-  ].join("\n"));
+  const output = wrapDisplayLines(
+    [
+      "Semantic review page",
+      "Review state: PENDING",
+      ...(shortRequestId ? [] : [`Request path: ${page.path}`]),
+      `Request ID: ${page.requestId}`,
+      ...(page.continuationPhase ? [`Continuation phase: ${page.continuationPhase}`] : []),
+      ...(page.batchIndex === undefined ? [] : [`Batch index: ${page.batchIndex} (zero-based)`]),
+      `Page index: ${page.index} of ${page.count} (zero-based)`,
+      `Bytes: ${page.startByte}-${page.endByte} of ${page.totalBytes} (end exclusive)`,
+      DISPLAY_WRAP_NOTE,
+      ...(page.hasPriorAssessment ? priorAssessmentInstructions(requestArgument) : []),
+      "JSON fragment:",
+      page.content,
+      `Next page index: ${nextPage}`,
+      reviewContinuation(requestArgument, nextPageIndex, page.continuationPhase, page.batchIndex),
+      reviewPageInstruction(page.continuationPhase, resumed, nextPageIndex === null),
+    ].join("\n"),
+  );
 
   if (Buffer.byteLength(output, "utf8") > MAX_FORMATTED_PAGE_BYTES) {
     throw new RangeError(`Formatted semantic review page exceeds ${MAX_FORMATTED_PAGE_BYTES} UTF-8 bytes.`);
