@@ -1,9 +1,9 @@
 import { deliveryGit, gitFields } from "#root/omp-plugin/delivery-git.js";
 import { codeFile } from "#root/omp-plugin/semantic-source-candidates.js";
 import {
-  deletedProjectSource,
   MAX_FILE_EVIDENCE_BYTES,
   MAX_INVENTORY_FILE_BYTES,
+  pinnedProjectSource,
   readDeliveryProjectText,
 } from "#root/omp-plugin/semantic-project-source.js";
 
@@ -48,8 +48,7 @@ async function readabilityBaseline(root, before, tracked) {
     if (drafts.has(path)) return drafts.get(path);
     if (!indexed.has(path)) return null;
     if (!before.head) return;
-    const delivery = { mergeBaseCommit: before.head };
-    const source = await deletedProjectSource(root, path, MAX_INVENTORY_FILE_BYTES, { delivery });
+    const source = await pinnedProjectSource(root, before.head, path, MAX_INVENTORY_FILE_BYTES);
     return source?.content;
   };
 }
@@ -79,6 +78,7 @@ export async function addEditEvidence(payload, baseline) {
     );
     return { needsBaseline: true, nextCheck: "Review the complete comparison explicitly with a handoff." };
   }
+  const acceptsPath = readability ? codeFile : configurationPath;
   const comparison = [];
   let remaining = MAX_INVENTORY_FILE_BYTES;
   for (const path of context.changedPaths) {
@@ -94,7 +94,7 @@ export async function addEditEvidence(payload, baseline) {
     }
     if (
       remaining < 0 ||
-      !(readability ? codeFile(path) : configurationPath(path)) ||
+      !acceptsPath(path) ||
       before === undefined ||
       !after ||
       after.partial ||
