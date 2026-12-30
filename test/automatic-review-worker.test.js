@@ -44,7 +44,6 @@ async function reviewWorkerFixture(t, handleCommand, options = {}) {
   t.after(() => {
     process.env.PATH = originalPath;
   });
-  await writeFile(join(cwd, "answer.js"), "accept();\nreject();");
   return {
     cwd,
     calls: async () => (await readFile(calls, "utf8")).trim().split("\n"),
@@ -109,6 +108,7 @@ test("when lookups run out, tools are disabled before the last page and trailing
   });
 
   const path = "answer.js";
+  await writeFile(join(cwd, path), "accept();\nreject();");
   const { sha256 } = await readDeliveryProjectText(cwd, path);
   const investigate = draftInvestigation(cwd, { files: [{ path, sha256 }], complete: true }, {}, t.signal);
 
@@ -132,7 +132,7 @@ test("when lookups run out, tools are disabled before the last page and trailing
   );
 });
 
-async function reviewCitationFixture(t, { declaration, selected, investigate, lookup, citations, correction }) {
+async function reviewCitationFixture(t, { declaration, selected, files, investigate, lookup, citations, correction }) {
   const worker = await reviewWorkerFixture(
     t,
     ({ assert, command, reply, send, settle, state, record }) => {
@@ -166,7 +166,8 @@ async function reviewCitationFixture(t, { declaration, selected, investigate, lo
         });
       }
       if (type === "host_tool_result") {
-        record({ lines: JSON.parse(result.content[0].text).lines });
+        const { lines } = JSON.parse(result.content[0].text);
+        record({ lines });
         return settle(state.promptId);
       }
       if (type === "get_last_assistant_text") return reply({ text: JSON.stringify(state.assessment) });
@@ -177,7 +178,9 @@ async function reviewCitationFixture(t, { declaration, selected, investigate, lo
   const packagePath = join(worker.cwd, ".git");
   const manifestPath = join(packagePath, "package.json");
   const { id, label, contract } = declaration;
-  await writeFile(join(worker.cwd, "sibling.js"), "support();");
+  for (const [path, content] of Object.entries(files)) {
+    await writeFile(join(worker.cwd, path), content);
+  }
   await writeFile(join(packagePath, "standard.md"), "The rule covers both files.");
   await writeFile(
     join(packagePath, contract),
@@ -230,6 +233,7 @@ test("when a supporting quote mismatches, one tool-free correction uses the same
       contract: "./rule.json",
     },
     selected: "answer.js",
+    files: { "answer.js": "accept();", "sibling.js": "support();" },
     investigate: true,
     lookup: { toolName: "read_draft", arguments: { path: "sibling.js" } },
     citations: [changed, { path: "sibling.js", line: 1, quote: "not captured" }],
@@ -262,6 +266,7 @@ test("when the corrected quote still mismatches, the verdict is blocked", async 
       contract: "./rule.json",
     },
     selected: "answer.js",
+    files: { "answer.js": "accept();", "sibling.js": "support();" },
     investigate: true,
     lookup: { toolName: "read_draft", arguments: { path: "sibling.js" } },
     citations: [changed, { path: "sibling.js", line: 1, quote: "not captured" }],
@@ -293,6 +298,7 @@ test("when a single-call citation is invalid, review blocks without correction",
       contract: "./rule.json",
     },
     selected: "answer.js",
+    files: { "answer.js": "accept();", "sibling.js": "support();" },
     investigate: false,
     lookup: null,
     citations: [
@@ -321,6 +327,7 @@ test("when only supporting evidence is cited, a correction can supply the change
       contract: "./rule.json",
     },
     selected: "answer.js",
+    files: { "answer.js": "accept();", "sibling.js": "support();" },
     investigate: true,
     lookup: { toolName: "read_draft", arguments: { path: "sibling.js" } },
     citations: [{ path: "sibling.js", line: 1, quote: "support();" }],

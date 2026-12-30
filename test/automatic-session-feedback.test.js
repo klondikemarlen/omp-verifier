@@ -95,7 +95,11 @@ test("when reset interrupts freshness validation, pending feedback is discarded"
   const projection = review.context();
   review.feedback.reset();
   freshness.resolve(true);
+  const interrupted = await projection;
+  review.armNextTurn();
+  const nextSession = await review.context();
 
   // Assert
-  assert.equal(await projection, undefined);
+  assert.equal(interrupted, undefined);
+  assert.equal(nextSession, undefined);
 });

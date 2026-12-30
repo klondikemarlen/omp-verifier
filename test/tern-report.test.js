@@ -50,6 +50,7 @@ test("when automatic checks fail, one display-only message carries all failures"
   assert.equal(sent.length, 1);
   const [{ message, options }] = sent;
   assert.equal(options.triggerTurn, false);
+  assert.equal(message.display, true);
   assert.equal(message.excludeFromContext, true);
   assert.match(message.content, /Lint failed/);
   assert.match(message.content, /Review blocked/);

@@ -124,7 +124,7 @@ test("when code and a guide match, search returns only code", async (t) => {
 test("when guidance omits a guide, reviewers cannot read it", async (t) => {
   // Arrange
   const path = "docs/references/private.md";
-  const draft = await draftWithGuide(t, path, "Private material", "Follow local conventions.");
+  const draft = await draftWithGuide(t, path, "Private material", "Not a link: ](docs/references/private.md)");
 
   // Act
   const denied = await draft.respond({ toolName: "read_draft", arguments: { path } });
