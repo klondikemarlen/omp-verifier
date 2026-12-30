@@ -30,15 +30,19 @@ async function gitSource(root, reference, maxSourceBytes, env) {
   }
 }
 
+export function pinnedProjectSource(root, commit, path, maxSourceBytes) {
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+  const env = {
+    ...inherited,
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_NO_REPLACE_OBJECTS: "1",
+  };
+  return gitSource(root, `${commit}:${path}`, maxSourceBytes, env);
+}
+
 async function deletedProjectSource(root, path, maxSourceBytes, { identifyOversized = true, delivery } = {}) {
   if (delivery) {
-    const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
-    const env = {
-      ...inherited,
-      GIT_TERMINAL_PROMPT: "0",
-      GIT_NO_REPLACE_OBJECTS: "1",
-    };
-    return gitSource(root, `${delivery.mergeBaseCommit}:${path}`, maxSourceBytes, env);
+    return pinnedProjectSource(root, delivery.mergeBaseCommit, path, maxSourceBytes);
   }
   for (const reference of [`:${path}`, `HEAD:${path}`]) {
     const source = await gitSource(root, reference, maxSourceBytes);
@@ -48,10 +52,25 @@ async function deletedProjectSource(root, path, maxSourceBytes, { identifyOversi
   }
 
   try {
-    const { stdout } = await execFileAsync("git", [
-      "-C", root, "log", "--first-parent", "--diff-merges=first-parent",
-      "--format=%H", "--no-patch", "--no-renames", "--diff-filter=D", "-1", "HEAD", "--", `:(literal)${path}`,
-    ], { maxBuffer: 128, timeout: 5_000 });
+    const { stdout } = await execFileAsync(
+      "git",
+      [
+        "-C",
+        root,
+        "log",
+        "--first-parent",
+        "--diff-merges=first-parent",
+        "--format=%H",
+        "--no-patch",
+        "--no-renames",
+        "--diff-filter=D",
+        "-1",
+        "HEAD",
+        "--",
+        `:(literal)${path}`,
+      ],
+      { maxBuffer: 128, timeout: 5_000 },
+    );
     const deletionCommit = stdout.trim();
     if (!/^[a-f0-9]{40,64}$/.test(deletionCommit)) return undefined;
 
@@ -66,10 +85,19 @@ async function deletedProjectSource(root, path, maxSourceBytes, { identifyOversi
 function normalizedProjectPath(value, name) {
   if (typeof value !== "string" || !value.trim()) throw new Error(`${name} must be a non-empty project-relative path`);
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
-    throw new Error(`${name} is external evidence, not a project file; use review --external-context with a commit-pinned raw GitHub or local Git URL. Project-path capture never fetches URLs.`);
+    throw new Error(
+      `${name} is external evidence, not a project file; use review --external-context with a commit-pinned raw GitHub or local Git URL. Project-path capture never fetches URLs.`,
+    );
   }
   const path = value.replaceAll("\\", "/").replace(/^\.\//, "");
-  if (!path || path === "." || isAbsolute(path) || path.startsWith("//") || /^[a-zA-Z]:/.test(path) || path.split("/").includes("..")) {
+  if (
+    !path ||
+    path === "." ||
+    isAbsolute(path) ||
+    path.startsWith("//") ||
+    /^[a-zA-Z]:/.test(path) ||
+    path.split("/").includes("..")
+  ) {
     throw new Error(`${name} must stay inside the project`);
   }
   return path;
@@ -88,7 +116,14 @@ function readDeliveryProjectText(root, path, maxBytes, range, maxRangeBytes) {
   return readProjectText(root, path, maxBytes, range, maxRangeBytes, true);
 }
 
-async function readProjectText(root, path, maxBytes = MAX_FILE_EVIDENCE_BYTES, range, maxRangeBytes = MAX_INVENTORY_FILE_BYTES, exactPath = false) {
+async function readProjectText(
+  root,
+  path,
+  maxBytes = MAX_FILE_EVIDENCE_BYTES,
+  range,
+  maxRangeBytes = MAX_INVENTORY_FILE_BYTES,
+  exactPath = false,
+) {
   const absolutePath = resolve(root, path);
   if (!insideRoot(root, absolutePath)) return { error: "path resolves outside the project" };
   let fileRealPath;
@@ -100,7 +135,9 @@ async function readProjectText(root, path, maxBytes = MAX_FILE_EVIDENCE_BYTES, r
   }
   if (!insideRoot(root, fileRealPath)) return { error: "path resolves outside the project" };
   if (exactPath && fileRealPath !== absolutePath) {
-    return { error: "delivery evidence cannot follow a symbolic file or directory; select the target explicitly if authorized" };
+    return {
+      error: "delivery evidence cannot follow a symbolic file or directory; select the target explicitly if authorized",
+    };
   }
 
   let fileStat;
@@ -132,9 +169,10 @@ async function readProjectText(root, path, maxBytes = MAX_FILE_EVIDENCE_BYTES, r
     content: contents.toString("utf8"),
     sha256: sha256(contents),
     size: contents.byteLength,
-    referenceSelectionEligible: fileRealPath === absolutePath
-      && contents.byteLength <= maxBytes
-      && (path !== ROOT_REVIEW_CONFIG || isUtf8(contents)),
+    referenceSelectionEligible:
+      fileRealPath === absolutePath &&
+      contents.byteLength <= maxBytes &&
+      (path !== ROOT_REVIEW_CONFIG || isUtf8(contents)),
   };
 }
 

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 
-import { addConfigurationEvidence } from "#root/omp-plugin/automatic-configuration-evidence.js";
+import { addEditEvidence } from "#root/omp-plugin/automatic-edit-evidence.js";
 import { previousSourceContext, validateFreshness } from "#root/omp-plugin/semantic-request-freshness.js";
 import { automaticEvidenceScope } from "#root/omp-plugin/finding-scope.js";
 import {
@@ -68,7 +68,7 @@ export async function captureEditReview(check, repositoryRoot, changedPaths, bas
     contextPaths: [],
     maxSourceBytes: MAX_INVENTORY_FILE_BYTES,
   });
-  const guidance = addConfigurationEvidence(captured, baseline);
+  const guidance = await addEditEvidence(captured, baseline);
   // Freshness uses the full capture. Citations can only refer to evidence sent to the worker.
   const context = editEvidence(captured.context, captured.standard.requiredContext);
   const payload = { ...captured, context };

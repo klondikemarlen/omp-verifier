@@ -466,6 +466,94 @@ test("when the worker times out, grants one longer attempt without another offer
   assert.deepEqual(deadlines, [600_000, 1_200_000]);
 });
 
+const readabilityCheck = {
+  id: "marlens-rules:scoped-readability",
+  cost: "high",
+  pathTriggers: ["**/*.js"],
+};
+
+test("when a source file is new, readability sees its absence before the edit", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [readabilityCheck], filename: "answer.js" });
+  await project.activate("quality");
+
+  // Act
+  await project.edit("export const answer = 3;", "Verifier intent: Add the answer.");
+  await until(() => project.reports.some((report) => report.includes(readabilityCheck.id)), project.widgets);
+  const packet = await project.packet();
+
+  // Assert
+  assert.deepEqual(
+    packet.context.changedCode.map(({ state, content }) => [state, content]),
+    [
+      ["present", "export const answer = 3;\n"],
+      ["absent", undefined],
+    ],
+  );
+});
+
+test("when a source file starts clean, readability compares the edit with the committed source", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [readabilityCheck], filename: "answer.js" });
+  await project.activate("quality");
+  await writeFile(project.file, "export const answer = 1;\n");
+  execFileSync("git", ["add", "answer.js"], { cwd: project.cwd });
+  execFileSync("git", ["commit", "-qm", "Initial answer"], { cwd: project.cwd });
+
+  // Act
+  await project.edit("export const answer = 3;", "Verifier intent: Set answer to three.");
+  await until(() => project.reports.some((report) => report.includes(readabilityCheck.id)), project.widgets);
+  const packet = await project.packet();
+
+  // Assert
+  assert.deepEqual(
+    packet.context.changedCode.map(({ state, content }) => [state, content]),
+    [
+      ["present", "export const answer = 3;\n"],
+      ["deleted", "export const answer = 1;\n"],
+    ],
+  );
+});
+
+test("when an edit prompt includes private background, readability receives only the addressed intent", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [readabilityCheck], filename: "answer.js" });
+  await project.activate("quality");
+
+  // Act
+  await project.edit("export const answer = 3;", "Verifier intent: Set answer to three.\nPrivate background");
+  await until(() => project.reports.some((report) => report.includes(readabilityCheck.id)), project.widgets);
+  const packet = await project.packet();
+
+  // Assert
+  assert.equal(packet.context.editComparison.intent, "Set answer to three.");
+  assert.doesNotMatch(JSON.stringify(packet), /Private background/);
+});
+
+test("when a tracked file already has a draft, readability compares against the draft instead of the commit", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [readabilityCheck], filename: "answer.js" });
+  await project.activate("quality");
+  await writeFile(project.file, "export const answer = 1;\n");
+  execFileSync("git", ["add", "answer.js"], { cwd: project.cwd });
+  execFileSync("git", ["commit", "-qm", "Initial answer"], { cwd: project.cwd });
+  await writeFile(project.file, "export const answer = 2;\n");
+
+  // Act
+  await project.edit("export const answer = 3;", "Verifier intent: Set answer to three.");
+  await until(() => project.reports.some((report) => report.includes(readabilityCheck.id)), project.widgets);
+  const packet = await project.packet();
+
+  // Assert
+  assert.deepEqual(
+    packet.context.changedCode.map(({ state, content }) => [state, content]),
+    [
+      ["present", "export const answer = 3;\n"],
+      ["deleted", "export const answer = 2;\n"],
+    ],
+  );
+});
+
 const configurationCheck = {
   id: "marlens-rules:configuration-intent-alignment",
   cost: "high",
