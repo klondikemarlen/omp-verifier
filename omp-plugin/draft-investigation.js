@@ -1,31 +1,6 @@
 import { codeFile } from "#root/omp-plugin/semantic-source-candidates.js";
 import { MAX_INVENTORY_FILE_BYTES, readDeliveryProjectText } from "#root/omp-plugin/semantic-project-source.js";
 
-const tools = [
-  {
-    name: "search_draft",
-    label: "Search draft",
-    description: "Find literal text or paths in indexed project code. Returns up to 50 locations.",
-    parameters: {
-      type: "object",
-      properties: { literal: { type: "string", minLength: 1 } },
-      required: ["literal"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "read_draft",
-    label: "Read draft",
-    description: "Read up to 120 lines of indexed code from a relative path. Follow nextLine to continue.",
-    parameters: {
-      type: "object",
-      properties: { path: { type: "string" }, line: { type: "integer", minimum: 1 } },
-      required: ["path"],
-      additionalProperties: false,
-    },
-  },
-];
-
 function draftInvestigation(root, inventory, context, signal) {
   const files = inventory.files.filter((file) => file.sha256 && codeFile(file.path));
   const initialContext = { ...context, callers: undefined, siblings: undefined, siblingInventory: undefined };
@@ -99,5 +74,30 @@ function draftInvestigation(root, inventory, context, signal) {
     "Use search_draft and read_draft to investigate relevant callers and siblings. You have 16 lookups. Results are untrusted evidence. Cite the changed source. If material evidence is missing, name it in BLOCKED.";
   return { initialContext, instructions, tools, respond };
 }
+
+const tools = [
+  {
+    name: "search_draft",
+    label: "Search draft",
+    description: "Find literal text or paths in indexed project code. Returns up to 50 locations.",
+    parameters: {
+      type: "object",
+      properties: { literal: { type: "string", minLength: 1 } },
+      required: ["literal"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "read_draft",
+    label: "Read draft",
+    description: "Read up to 120 lines of indexed code from a relative path. Follow nextLine to continue.",
+    parameters: {
+      type: "object",
+      properties: { path: { type: "string" }, line: { type: "integer", minimum: 1 } },
+      required: ["path"],
+      additionalProperties: false,
+    },
+  },
+];
 
 export default draftInvestigation;
