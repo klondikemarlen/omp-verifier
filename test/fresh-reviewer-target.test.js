@@ -226,6 +226,34 @@ test("when the GitHub pull request is closed, confirmation is rejected", async (
   await assert.rejects(confirmation, /no longer open/);
 });
 
+test("when main advances past the recorded GitHub base, only the recorded commit confirms the review", async (t) => {
+  // Arrange
+  const { cwd, delivery, respond } = await fixture(t);
+  git(cwd, "remote", "add", "upstream", "https://github.com/upstream/project.git");
+  const recorded = delivery.baseCommit;
+  const pr = githubResponse(delivery);
+  await respond({ [githubEndpoint]: pr });
+  git(cwd, "switch", "--quiet", "main");
+  git(cwd, "commit", "--quiet", "--allow-empty", "-m", "advance main");
+  const tip = git(cwd, "rev-parse", "HEAD");
+  git(cwd, "switch", "--quiet", "topic");
+  const options = { cwd, pullRequest: githubPullRequest, targetBranch: "main" };
+  const advanced = { ...delivery, baseCommit: tip };
+  const original = { ...delivery, baseRef: recorded };
+
+  // Act
+  const pinned = await confirmFreshReviewerTarget({ ...options, delivery: original });
+  const mismatch = confirmFreshReviewerTarget({ ...options, delivery: advanced });
+
+  // Assert
+  await assert.rejects(
+    mismatch,
+    new RegExp(`PR base\\.sha ${recorded} differs from captured base ${tip}.*--base ${recorded}`),
+  );
+  assert.equal(pinned.baseCommit, recorded);
+  assert.equal(pinned.headCommit, delivery.headCommit);
+});
+
 test("when the GitHub pull request head advances, confirmation is rejected", async (t) => {
   // Arrange
   const { cwd, delivery, respond } = await fixture(t);
