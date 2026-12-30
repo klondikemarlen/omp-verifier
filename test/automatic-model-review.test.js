@@ -515,14 +515,10 @@ test("when a source file starts clean, readability compares the edit with the co
   );
 });
 
-test("when a tracked file already has a draft, readability receives that draft and only the addressed intent", async (t) => {
+test("when an edit prompt includes private background, readability receives only the addressed intent", async (t) => {
   // Arrange
   const project = await automaticReviewFixture(t, { checks: [readabilityCheck], filename: "answer.js" });
   await project.activate("quality");
-  await writeFile(project.file, "export const answer = 1;\n");
-  execFileSync("git", ["add", "answer.js"], { cwd: project.cwd });
-  execFileSync("git", ["commit", "-qm", "Initial answer"], { cwd: project.cwd });
-  await writeFile(project.file, "export const answer = 2;\n");
 
   // Act
   await project.edit("export const answer = 3;", "Verifier intent: Set answer to three.\nPrivate background");
@@ -532,6 +528,23 @@ test("when a tracked file already has a draft, readability receives that draft a
   // Assert
   assert.equal(packet.context.editComparison.intent, "Set answer to three.");
   assert.doesNotMatch(JSON.stringify(packet), /Private background/);
+});
+
+test("when a tracked file already has a draft, readability compares against the draft instead of the commit", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [readabilityCheck], filename: "answer.js" });
+  await project.activate("quality");
+  await writeFile(project.file, "export const answer = 1;\n");
+  execFileSync("git", ["add", "answer.js"], { cwd: project.cwd });
+  execFileSync("git", ["commit", "-qm", "Initial answer"], { cwd: project.cwd });
+  await writeFile(project.file, "export const answer = 2;\n");
+
+  // Act
+  await project.edit("export const answer = 3;", "Verifier intent: Set answer to three.");
+  await until(() => project.reports.some((report) => report.includes(readabilityCheck.id)), project.widgets);
+  const packet = await project.packet();
+
+  // Assert
   assert.deepEqual(
     packet.context.changedCode.map(({ state, content }) => [state, content]),
     [
