@@ -95,7 +95,18 @@ export async function runAutomaticReviewWorker({
             throw new Error("Draft review permission changed");
           }
           const text = JSON.stringify(evidence);
-          send({ type: "host_tool_result", id: call.id, result: { content: [{ type: "text", text }] } });
+          send({
+            type: "host_tool_result",
+            id: call.id,
+            result: {
+              content: [
+                {
+                  type: "text",
+                  text,
+                },
+              ],
+            },
+          });
         });
         if (
           result.type !== "prompt_result" ||
