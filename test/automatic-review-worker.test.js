@@ -14,6 +14,7 @@ async function reviewWorkerFixture(t, handleCommand, options = {}) {
   const cwd = await projectFixture(t);
   const privateDirectory = join(cwd, ".git");
   const calls = join(privateDirectory, "review-calls");
+  const exchange = join(privateDirectory, "review-exchange");
   await writeFile(
     join(privateDirectory, "omp"),
     `#!${process.execPath}
@@ -32,7 +33,8 @@ async function reviewWorkerFixture(t, handleCommand, options = {}) {
       }
       if (type === 'set_event_filter') return reply();
       if (type === 'prompt') appendFileSync(${JSON.stringify(calls)}, id + '\\n');
-      (${handleCommand})({ assert, command, reply, send, settle, state });
+      const record = data => appendFileSync(${JSON.stringify(exchange)}, JSON.stringify(data) + '\\n');
+      (${handleCommand})({ assert, command, reply, send, settle, state, record });
     });
     `,
     { mode: 0o700 },
@@ -43,7 +45,15 @@ async function reviewWorkerFixture(t, handleCommand, options = {}) {
     process.env.PATH = originalPath;
   });
   await writeFile(join(cwd, "answer.js"), "accept();\nreject();");
-  return { cwd, calls: async () => (await readFile(calls, "utf8")).trim().split("\n") };
+  return {
+    cwd,
+    calls: async () => (await readFile(calls, "utf8")).trim().split("\n"),
+    exchange: async () =>
+      (await readFile(exchange, "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line)),
+  };
 }
 
 function runReview(t, cwd, investigate) {
@@ -118,7 +128,7 @@ test("exhausted lookup budget disables tools before the final page and settles t
 async function reviewCitationFixture(t, { investigate, lookup, citation, correction }) {
   const worker = await reviewWorkerFixture(
     t,
-    ({ assert, command, reply, send, settle, state }) => {
+    ({ assert, command, reply, send, settle, state, record }) => {
       const { type, id, tools, message, result } = command;
       if (type === "set_host_tools") {
         state.tools = tools;
@@ -126,8 +136,7 @@ async function reviewCitationFixture(t, { investigate, lookup, citation, correct
       }
       if (type === "prompt") {
         if (state.assessment) {
-          assert.deepEqual(state.tools, []);
-          assert.match(message, /rejected a citation/);
+          record({ tools: state.tools, message });
           state.assessment.citations[1].quote = state.correction;
           return settle(id);
         }
@@ -141,7 +150,7 @@ async function reviewCitationFixture(t, { investigate, lookup, citation, correct
         };
         if (!state.lookup) return settle(id);
 
-        assert.equal(state.tools.length, 2);
+        record({ tools: state.tools.map((tool) => tool.name) });
         state.promptId = id;
         return send({
           type: "host_tool_call",
@@ -150,7 +159,7 @@ async function reviewCitationFixture(t, { investigate, lookup, citation, correct
         });
       }
       if (type === "host_tool_result") {
-        assert.deepEqual(JSON.parse(result.content[0].text).lines, ["1|support();"]);
+        record({ lines: JSON.parse(result.content[0].text).lines });
         return settle(state.promptId);
       }
       if (type === "get_last_assistant_text") return reply({ text: JSON.stringify(state.assessment) });
@@ -220,6 +229,11 @@ test("a mismatched supporting quote gets one tool-free correction with the same 
   assert.equal(verdict.status, "PASS");
   assert.deepEqual(verdict.citations[1], { path: "sibling.js", line: 1, quote: "support();" });
   assert.deepEqual(await review.calls(), ["automatic-review", "automatic-review-correction"]);
+  const [initial, page, correction] = await review.exchange();
+  assert.deepEqual(initial.tools, ["search_draft", "read_draft"]);
+  assert.deepEqual(page.lines, ["1|support();"]);
+  assert.deepEqual(correction.tools, []);
+  assert.match(correction.message, /rejected a citation/);
 });
 
 test("a still mismatched supporting quote after correction blocks the verdict", async (t) => {
@@ -238,6 +252,11 @@ test("a still mismatched supporting quote after correction blocks the verdict", 
   assert.equal(verdict.status, "BLOCKED");
   assert.match(verdict.evidence, /sibling\.js:1 does not match the captured source excerpt/);
   assert.deepEqual(await review.calls(), ["automatic-review", "automatic-review-correction"]);
+  const [initial, page, correction] = await review.exchange();
+  assert.deepEqual(initial.tools, ["search_draft", "read_draft"]);
+  assert.deepEqual(page.lines, ["1|support();"]);
+  assert.deepEqual(correction.tools, []);
+  assert.match(correction.message, /rejected a citation/);
 });
 
 test("a single-call review with an invalid supporting citation blocks without a correction", async (t) => {

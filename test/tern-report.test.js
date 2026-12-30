@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { showAutomaticReport, showReport } from "#root/omp-plugin/show-automatic-report.js";
+import { registerReportRenderers, showAutomaticReport, showReport } from "#root/omp-plugin/show-automatic-report.js";
 import { createInlineReportRenderer } from "#root/omp-plugin/tern-report.js";
 
 function captureReports() {
@@ -80,7 +80,22 @@ test("expanding and collapsing an inline report switches between details and pre
   assert.match(text(preview()), /Review blocked/);
 });
 
-test("manual results use the same card or the same readable text without a renderer", () => {
+test("without the optional TUI module, a manual report remains readable in the transcript", async () => {
+  // Arrange
+  const { pi, sent } = captureReports();
+
+  // Act
+  await registerReportRenderers(pi);
+  showReport(pi, { text: "Verifier · On demand\nPASS fixture:lint", styles: [] });
+
+  // Assert
+  assert.deepEqual(
+    sent.map(({ message }) => message.content),
+    ["Verifier · On demand\nPASS fixture:lint"],
+  );
+});
+
+test("a manual result renders the same text in a single inline card", () => {
   const { pi, sent } = captureReports();
   showReport(pi, { text: "Verifier · On demand\nPASS fixture:lint", styles: [] });
 

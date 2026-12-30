@@ -16,11 +16,14 @@ export function referencedDraftGuides(projectGuidance) {
       const target = (match[1] ?? match[2]).split("#", 1)[0];
       if (target.startsWith("/") || target.includes(":")) continue;
 
-      if (draftReferenceGuide(target)) {
+      if (match[1] && draftReferenceGuide(target)) {
         paths.add(target);
-      } else {
-        const relative = posix.join(posix.dirname(path), target);
-        if (draftReferenceGuide(relative)) paths.add(relative);
+        continue;
+      }
+
+      const relative = posix.join(posix.dirname(path), target);
+      if (draftReferenceGuide(relative)) {
+        paths.add(relative);
       }
     }
   }

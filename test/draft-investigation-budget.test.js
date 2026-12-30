@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 
+import { referencedDraftGuides } from "#root/omp-plugin/draft-reference-guides.js";
 import { validateSemanticCitations } from "#root/omp-plugin/semantic-citations.js";
 import { captureSemanticContext } from "#root/omp-plugin/semantic-context.js";
 import { readDeliveryProjectText } from "#root/omp-plugin/semantic-project-source.js";
@@ -68,19 +69,80 @@ test("production draft capture indexes referenced guides for explicit reads with
 
   // Act
   const { context } = await captureSemanticContext({ ...scope, includeReferenceGuides: true });
-  const draft = draftInvestigation(root, context.sourceInventory, context, t.signal);
-  const search = await draft.respond({ toolName: "search_draft", arguments: { literal: quote } });
-  const read = await draft.respond({ toolName: "read_draft", arguments: { path: named, line: 2 } });
-  const denied = await draft.respond({ toolName: "read_draft", arguments: { path: privatePath } });
 
   // Assert
   assert.deepEqual(
     context.sourceInventory.files.filter(({ path }) => path.startsWith("docs/")).map(({ path }) => path),
     [linked, named],
   );
+});
+
+test("nested Markdown links resolve from the guidance directory rather than the project root", () => {
+  // Arrange
+  const guidance = [
+    { path: "src/AGENTS.md", content: "[local](docs/references/private.md) [shared](../docs/references/shared.md)" },
+  ];
+
+  // Act
+  const guides = referencedDraftGuides(guidance);
+
+  // Assert
+  assert.deepEqual([...guides], ["docs/references/shared.md"]);
+});
+
+async function draftWithGuide(t, path, content, guidance) {
+  const root = await projectFixture(t);
+  await mkdir(join(root, "docs", "references"), { recursive: true });
+  await writeFile(join(root, "answer.js"), "accept();");
+  await writeFile(join(root, "AGENTS.md"), guidance);
+  await writeFile(join(root, path), content);
+  const { context } = await captureSemanticContext({
+    repositoryRoot: root,
+    changedPaths: ["answer.js"],
+    includeReferenceGuides: true,
+  });
+  return draftInvestigation(root, context.sourceInventory, context, t.signal);
+}
+
+test("a referenced guide is excluded from code search", async (t) => {
+  // Arrange
+  const draft = await draftWithGuide(
+    t,
+    "docs/references/named.md",
+    "Use a labeled result.",
+    "Follow `docs/references/named.md`.",
+  );
+
+  // Act
+  const search = await draft.respond({ toolName: "search_draft", arguments: { literal: "Use a labeled result." } });
+
+  // Assert
   assert.deepEqual(search.matches, []);
-  assert.deepEqual(read.lines, [`2|${quote}`]);
+});
+
+test("a guide not referenced by project guidance cannot be read", async (t) => {
+  // Arrange
+  const path = "docs/references/private.md";
+  const draft = await draftWithGuide(t, path, "Private material", "Follow local conventions.");
+
+  // Act
+  const denied = await draft.respond({ toolName: "read_draft", arguments: { path } });
+
+  // Assert
   assert.equal(denied.error, "Unknown indexed source or invalid line");
+});
+
+test("a referenced guide line can be cited after an explicit read", async (t) => {
+  // Arrange
+  const named = "docs/references/named.md";
+  const quote = "Use a labeled result.";
+  const draft = await draftWithGuide(t, named, `# Results\n${quote}`, `Follow \`${named}\`.`);
+
+  // Act
+  const read = await draft.respond({ toolName: "read_draft", arguments: { path: named, line: 2 } });
+
+  // Assert
+  assert.deepEqual(read.lines, [`2|${quote}`]);
   assert.deepEqual(validateSemanticCitations([{ path: named, line: 2, quote }], draft.initialContext), [
     { path: named, line: 2, quote },
   ]);
