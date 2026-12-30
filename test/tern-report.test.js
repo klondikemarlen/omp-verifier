@@ -69,7 +69,7 @@ test("when the disclosure toggles, the inline report switches between details an
   // Assert
   assert.equal(card.kind, "card");
   const [preview, details] = card.props.children;
-  assert.match(text(preview()), /Lint failed/);
+  assert.equal(text(preview()), "Lint failed\nReview blocked");
   assert.equal(details.props.collapsed(), true);
 
   // Act
@@ -78,14 +78,14 @@ test("when the disclosure toggles, the inline report switches between details an
   // Assert
   assert.equal(preview(), undefined);
   assert.equal(details.props.collapsed(), false);
-  assert.match(text(details.props.children), /fixture:lint[\s\S]*fixture:review/);
+  assert.equal(text(details.props.children), "FAIL fixture:lint\nBLOCKED fixture:review");
 
   // Act
   details.props.onToggle(true);
 
   // Assert
   assert.equal(details.props.collapsed(), true);
-  assert.match(text(preview()), /Review blocked/);
+  assert.equal(text(preview()), "Lint failed\nReview blocked");
 });
 
 test("when the optional TUI module is absent, the transcript retains the manual report", async (t) => {

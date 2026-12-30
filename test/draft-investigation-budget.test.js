@@ -133,6 +133,19 @@ test("when guidance omits a guide, reviewers cannot read it", async (t) => {
   assert.equal(denied.error, "Unknown indexed source or invalid line");
 });
 
+test("when only a comment and fenced example name a guide, it remains unreadable", async (t) => {
+  // Arrange
+  const path = "docs/references/private.md";
+  const guidance = "<!-- [private](docs/references/private.md) -->\n\n```md\n`docs/references/private.md`\n```";
+  const draft = await draftWithGuide(t, path, "Private material", guidance);
+
+  // Act
+  const denied = await draft.respond({ toolName: "read_draft", arguments: { path } });
+
+  // Assert
+  assert.equal(denied.error, "Unknown indexed source or invalid line");
+});
+
 test("when a reviewer reads a referenced guide, its line becomes citable", async (t) => {
   // Arrange
   const named = "docs/references/named.md";
