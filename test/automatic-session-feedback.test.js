@@ -36,14 +36,7 @@ test("when submissions overlap, pending feedback is delivered once", async () =>
   // Arrange
   const review = session();
   const freshness = Promise.withResolvers();
-  review.remember(
-    () => freshness.promise,
-    [
-      { id: "lint", status: "FAIL", summary: "Fixed before prompt" },
-      { id: "scope", status: "BLOCKED", nextCheck: "/verifier expand private-token", evidence: "x".repeat(1400) },
-    ],
-  );
-  review.remember(() => freshness.promise, [{ id: "lint", status: "PASS" }]);
+  review.remember(() => freshness.promise, [{ id: "scope", status: "BLOCKED", summary: "Missing baseline" }]);
 
   // Act
   const first = review.context();
@@ -57,9 +50,15 @@ test("when submissions overlap, pending feedback is delivered once", async () =>
   assert.equal(repeated, undefined);
   assert.equal(later, undefined);
   assert.deepEqual(review.messages, [review.prompt]);
+  assert.equal(projected.messages.length, 2);
   const [message, prompt] = projected.messages;
   assert.equal(prompt, review.prompt);
+  assert.equal(message.role, "custom");
+  assert.equal(message.customType, "verifier-feedback");
   assert.equal(message.display, false);
+  assert.deepEqual(JSON.parse(message.content.split("\n")[1]), [
+    { id: "scope", status: "BLOCKED", summary: "Missing baseline" },
+  ]);
 });
 
 test("when feedback is projected, it excludes cleared findings and expansion tokens and caps evidence", async () => {

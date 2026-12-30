@@ -20,7 +20,7 @@ By default each model gets one call without tools. `mode automatic --allow-proje
 
 Investigators can read indexed `docs/references/*.md` guides named in captured project guidance. Once lookups run out, the reviewer must finish without tools. An invalid citation gets one tool-free correction within the same deadline. If the corrected quote still cannot be verified, the check stays blocked.
 
-In Tern, automatic and on-demand reports appear inline in OMP. Click Details or press Ctrl+O for expandable reports. Without native surfaces OMP displays the report in the terminal.
+In Tern, automatic and on-demand reports appear inline in OMP. Click Details to expand or collapse a report. Without native surfaces OMP displays the report in the terminal.
 
 All tiers honor project suppressions and run matching draft scripts with their declared timeouts. A provider's manual recommendation does not exclude a rule. As with a draft `run`, scripts receive changed paths, not a fabricated commit or hunk range. After-edit feedback never replaces required delivery review.
 

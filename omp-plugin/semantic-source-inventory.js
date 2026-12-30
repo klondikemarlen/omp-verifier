@@ -269,7 +269,9 @@ async function inventoryPaths(root, boundaryPaths, referenceGuideCandidates) {
     .filter((path) => {
       if (path && (codeFile(path) || isGuidancePath(path))) return true;
 
-      if (referenceGuideCandidates && draftReferenceGuide(path)) referenceGuideCandidates.add(path);
+      if (referenceGuideCandidates && draftReferenceGuide(path)) {
+        referenceGuideCandidates.add(path);
+      }
       return false;
     })
     .sort();
