@@ -338,6 +338,17 @@ function completeSubcommands(argumentPrefix, commands) {
   }
 
   if (/^mode\s+automatic\s/.test(argumentPrefix)) {
+    if (argumentPrefix.startsWith(`${automaticActivation} `)) {
+      const value = `${automaticActivation} --investigate`;
+      if (!value.startsWith(argumentPrefix)) return [];
+      return [
+        {
+          value,
+          label: "--investigate",
+          description: "Search project source and allow extra model calls profile-wide",
+        },
+      ];
+    }
     const option = argumentPrefix.match(/^mode\s+automatic\s+(\S*)$/);
     if (!option || !projectToolsConsent.startsWith(option[1])) return [];
 

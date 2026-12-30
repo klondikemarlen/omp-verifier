@@ -145,16 +145,20 @@ export async function readReviewerFrame(frames, matches) {
   }
 }
 
-export function readReviewerPromptOutcome(frames, id) {
-  return readReviewerFrame(
-    frames,
-    (frame) =>
-      frame.id === id &&
-      (frame.type === "prompt_result" ||
-        (frame.type === "response" &&
-          frame.command === "prompt" &&
-          (!frame.success || frame.data?.agentInvoked === false))),
-  );
+export async function readReviewerPromptOutcome(frames, id, handleTool) {
+  function matches(frame) {
+    if (handleTool && frame.type === "host_tool_call") return true;
+    if (frame.id !== id) return false;
+    if (frame.type === "prompt_result") return true;
+    return (
+      frame.type === "response" && frame.command === "prompt" && (!frame.success || frame.data?.agentInvoked === false)
+    );
+  }
+  while (true) {
+    const frame = await readReviewerFrame(frames, matches);
+    if (frame.type !== "host_tool_call") return frame;
+    await handleTool(frame);
+  }
 }
 
 export function reviewerEnvironment() {

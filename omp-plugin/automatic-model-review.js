@@ -1,3 +1,4 @@
+import draftInvestigation from "#root/omp-plugin/draft-investigation.js";
 import { runAutomaticReviewWorker } from "#root/omp-plugin/automatic-review-worker.js";
 import { REVIEW_TIMEOUT_MS, ReviewerTimeout } from "#root/omp-plugin/reviewer-process.js";
 import { captureEditReview } from "#root/omp-plugin/semantic-evaluations.js";
@@ -11,12 +12,13 @@ const INSTRUCTIONS = [
   "Return only a JSON object with requestId, status (PASS, FAIL or BLOCKED), summary, rationale, citations, and optional nextCheck.",
   "A PASS or FAIL must include a citation to a changed path: each citation is {path, line, quote} with an exact captured source line.",
   "For FAIL, also include findings: [{path, summary}], one for each violation on a cited changed path. Do not include findings for PASS or BLOCKED.",
-  "Use BLOCKED if the supplied evidence is insufficient. Do not request more evidence, execute tools, or suggest that this satisfies delivery review.",
+  "Use BLOCKED if evidence is insufficient. Never execute commands or suggest that this satisfies delivery review.",
 ].join("\n");
 
 export async function* runAutomaticModelReview({
   repositoryRoot,
   selections,
+  investigate,
   baseline,
   resolveModel,
   canShareEvidence,
@@ -33,6 +35,7 @@ export async function* runAutomaticModelReview({
       repositoryRoot,
       paths,
       baseline,
+      investigate,
       resolveModel,
       canShareEvidence,
       signal,
@@ -44,10 +47,20 @@ export async function* runAutomaticModelReview({
   }
 }
 
-async function assessEdit({ check, repositoryRoot, paths, baseline, resolveModel, canShareEvidence, signal, onStart }) {
+async function assessEdit({
+  check,
+  repositoryRoot,
+  paths,
+  baseline,
+  investigate,
+  resolveModel,
+  canShareEvidence,
+  signal,
+  onStart,
+}) {
   const blocked = (summary, nextCheck) => ({ id: check.id, status: "BLOCKED", summary, nextCheck });
   try {
-    const { payload, guidance, verifyFreshness, assess } = await captureEditReview(
+    const { payload, guidance, sourceInventory, verifyFreshness, assess } = await captureEditReview(
       check,
       repositoryRoot,
       paths,
@@ -57,16 +70,17 @@ async function assessEdit({ check, repositoryRoot, paths, baseline, resolveModel
     if (missingContext.length) {
       if (guidance?.nextCheck)
         return { ...blocked(missingContext[0], guidance.nextCheck), needsBaseline: guidance.needsBaseline };
-      return blocked("Automatic review needs more evidence", "Run the named check explicitly to supply more context.");
+      return blocked(missingContext[0], "Run the named check explicitly to supply more context.");
     }
     const { gold, rubric, requiredContext, sourceDetails } = standard;
+    const review = investigate ? draftInvestigation(repositoryRoot, sourceInventory, context, signal) : undefined;
     const packet = JSON.stringify({
       requestId,
       standard: { gold, rubric, requiredContext, source: sourceDetails.text },
-      context,
+      context: review?.initialContext ?? context,
     });
     const bytes = Buffer.byteLength(packet);
-    if (bytes > PACKET_BYTES) {
+    if (!review && bytes > PACKET_BYTES) {
       return {
         ...blocked(`Evidence: ${bytes} bytes exceed ${PACKET_BYTES}.`, `Send all ${bytes} bytes in one model call.`),
         resume: () => dispatch(REVIEW_TIMEOUT_MS, false),
@@ -95,7 +109,8 @@ async function assessEdit({ check, repositoryRoot, paths, baseline, resolveModel
         reply = await runAutomaticReviewWorker({
           cwd: repositoryRoot,
           model,
-          instructions: guidance?.instructions ? `${INSTRUCTIONS}\n${guidance.instructions}` : INSTRUCTIONS,
+          instructions: [INSTRUCTIONS, review?.instructions, guidance?.instructions].filter(Boolean).join("\n"),
+          investigate: review,
           message: `Assess this evidence:\n${packet}`,
           signal,
           timeoutMs,
@@ -136,7 +151,7 @@ async function assessEdit({ check, repositoryRoot, paths, baseline, resolveModel
       } catch {
         throw new Error("Automatic model review did not return an assessment JSON object");
       }
-      return assess(assessment);
+      return assess(assessment, review?.initialContext);
     }
   } catch (error) {
     signal.throwIfAborted();

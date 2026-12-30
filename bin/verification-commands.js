@@ -72,9 +72,11 @@ export function registerVerificationCommands(program) {
     .description("Show or set the shared verifier mode")
     .option(projectToolsConsent, "enable Automatic project tools and model calls across this profile")
     .addHelpText("after", `\n${automaticActivationDisclosure.join("\n")}`)
-    .action(async (value, { allowProjectTools }) => {
+    .option("--investigate", "allow project source searches and additional model calls across this profile")
+    .action(async (value, { allowProjectTools, investigate }) => {
       const args = value === undefined ? [] : [value];
       if (allowProjectTools) args.push(projectToolsConsent);
+      if (investigate) args.push("--investigate");
       process.stdout.write(`${await verifierModeCommand(args)}\n`);
     });
 

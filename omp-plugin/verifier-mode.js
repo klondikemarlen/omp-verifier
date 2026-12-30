@@ -59,6 +59,7 @@ export async function readVerifierMode(agentDir) {
       return { mode: "manual", tier, requiresAutomaticReactivation: true };
     }
 
+    if (mode === "automatic" && saved.investigate === true) return { mode, tier, investigate: true };
     return { mode, tier };
   }
 
@@ -92,8 +93,10 @@ async function updateSettings(agentDir, change) {
       current = { mode: "manual", tier: "balanced" };
     }
     const { mode = current.mode, tier = current.tier } = change;
-    await atomicJson(join(directory, "mode.json"), { version: preferenceVersion, mode, tier });
-    return { mode, tier };
+    const settings = { mode, tier };
+    if (change.investigate ?? current.investigate) settings.investigate = true;
+    await atomicJson(join(directory, "mode.json"), { version: preferenceVersion, ...settings });
+    return settings;
   });
 }
 
@@ -111,18 +114,20 @@ export async function verifierModeCommand(args, agentDir) {
     if (current.requiresAutomaticReactivation) lines.unshift(automaticReactivationNotice);
     throw new Error(lines.join("\n"));
   }
-  const automatic = mode === "automatic" && consent === projectToolsConsent && args.length === 2;
+  const investigate = args.length === 3 && args[2] === "--investigate";
+  const automatic = mode === "automatic" && consent === projectToolsConsent && (args.length === 2 || investigate);
   const manual = mode === "manual" && args.length === 1;
   if (!automatic && !manual) throw new Error(`Usage: ${usage}`);
 
-  const configured = await updateSettings(agentDir, { mode });
+  const configured = await updateSettings(agentDir, { mode, investigate });
   return `${describeMode(configured)}\nApplies across this profile from the next turn.`;
 }
 
-function describeMode({ mode, tier, requiresAutomaticReactivation }) {
+function describeMode({ mode, tier, requiresAutomaticReactivation, investigate }) {
   const lines = [`Verifier mode: ${mode}`, `Verifier tier: ${tier}`];
   if (mode === "automatic") {
     lines.push(`Automatic checks: ${automaticTierDescriptions[tier]}`, ...automaticActivationDisclosure);
+    if (investigate) lines.push("Independent reviewers can search project source and make additional model calls.");
   } else if (requiresAutomaticReactivation) {
     lines.push(automaticReactivationNotice, ...automaticActivationDisclosure, `To re-enable: ${automaticActivation}`);
   }
