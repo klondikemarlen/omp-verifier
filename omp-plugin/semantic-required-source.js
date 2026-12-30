@@ -11,24 +11,29 @@ import {
 
 export const MAX_TARGETED_RANGE_BYTES = 8_000_000;
 
-export async function captureChangedSource(root, {
-  changedPaths,
-  requestedContext,
-  previousContext,
-  deletedSources = new Map(),
-  sourceByteLimit,
-  recovery,
-  delivery,
-  readHunks,
-  legacyRequest,
-}, budget) {
+export async function captureChangedSource(
+  root,
+  {
+    changedPaths,
+    requestedContext,
+    previousContext,
+    exactChangedPaths,
+    deletedSources = new Map(),
+    sourceByteLimit,
+    recovery,
+    delivery,
+    readHunks,
+    legacyRequest,
+  },
+  budget,
+) {
   const changedCode = [];
   const missingChangedPaths = [];
   const changedCodeCoverage = [];
   const recoveredSelectorPaths = new Set();
-  const readText = delivery ? readDeliveryProjectText : readProjectText;
+  const readText = delivery || exactChangedPaths ? readDeliveryProjectText : readProjectText;
   const deletedPaths = new Set(delivery?.deletedPaths);
-  const renamedSources = new Set(delivery?.renames?.map(rename => rename.from));
+  const renamedSources = new Set(delivery?.renames?.map((rename) => rename.from));
 
   function markUnavailable(path, reason, rangeRecovery = false) {
     changedCode.push({ path, state: "unavailable", reason, ...(rangeRecovery ? { rangeRecovery: true } : {}) });
@@ -69,7 +74,7 @@ export async function captureChangedSource(root, {
       continue;
     }
 
-    const selectedRanges = requestedContext.filter(selector => selector.path === path && selector.startLine);
+    const selectedRanges = requestedContext.filter((selector) => selector.path === path && selector.startLine);
     const recoverWholeSource = recovery && !selectedRanges.length;
     const changedSourceLimit = recoverWholeSource ? recovery.maxSourceBytes : sourceByteLimit;
     const deleted = deletedPaths.has(path);
@@ -77,7 +82,10 @@ export async function captureChangedSource(root, {
     if (result.missing) {
       // Manual evidence can use a prior request; a delivery deletion needs a merge-base blob.
       if (delivery && !deleted && !renamedSources.has(path)) {
-        markUnavailable(path, "path is absent from the working source and is not an authenticated delivery deletion or rename");
+        markUnavailable(
+          path,
+          "path is absent from the working source and is not an authenticated delivery deletion or rename",
+        );
         continue;
       }
       let cachedSource;
@@ -140,7 +148,12 @@ export async function captureChangedSource(root, {
       }
       recoveredSelectorPaths.add(path);
       const { coverage, reason, rangeRecovery } = await captureSelectedRanges(
-        readText, root, path, selectedRanges, changedCode, budget,
+        readText,
+        root,
+        path,
+        selectedRanges,
+        changedCode,
+        budget,
       );
       if (reason !== undefined) {
         markUnavailable(path, reason, rangeRecovery);
@@ -168,7 +181,10 @@ export function validateSourceRecovery(value) {
     throw new TypeError("sourceRecovery must be an object");
   }
 
-  for (const [name, maximum] of [["chunkBytes", MAX_FILE_EVIDENCE_BYTES], ["maxSourceBytes", MAX_INVENTORY_FILE_BYTES]]) {
+  for (const [name, maximum] of [
+    ["chunkBytes", MAX_FILE_EVIDENCE_BYTES],
+    ["maxSourceBytes", MAX_INVENTORY_FILE_BYTES],
+  ]) {
     if (!Number.isSafeInteger(value[name]) || value[name] <= 0 || value[name] > maximum) {
       throw new RangeError(`sourceRecovery.${name} must be a positive safe integer no greater than ${maximum}`);
     }
@@ -190,7 +206,9 @@ export function recoverCompleteSource(records, budget, { path, content, source, 
   for (let index = 0; index < lines.length; index += 1) {
     const lineBytes = Buffer.byteLength(lines[index]);
     if (lineBytes > recovery.chunkBytes) {
-      return { error: `source line ${index + 1} exceeds the ${recovery.chunkBytes}-byte automatic recovery chunk limit` };
+      return {
+        error: `source line ${index + 1} exceeds the ${recovery.chunkBytes}-byte automatic recovery chunk limit`,
+      };
     }
     if (index + 1 > startLine && bytes + 1 + lineBytes > recovery.chunkBytes) {
       ranges.push([startLine, index]);
@@ -206,14 +224,18 @@ export function recoverCompleteSource(records, budget, { path, content, source, 
   const admittedRanges = [];
   for (const range of ranges) {
     const [startLine, endLine] = range;
-    const record = sourceEvidenceRecord(path, {
-      content: lines.slice(startLine - 1, endLine).join("\n"),
-      sha256: sourceHash,
-      lineCount: lines.length,
-      startLine,
-      endLine,
-      partial: ranges.length > 1,
-    }, source);
+    const record = sourceEvidenceRecord(
+      path,
+      {
+        content: lines.slice(startLine - 1, endLine).join("\n"),
+        sha256: sourceHash,
+        lineCount: lines.length,
+        startLine,
+        endLine,
+        partial: ranges.length > 1,
+      },
+      source,
+    );
     if (!budget.admit(records, identity ? { ...record, ...identity } : record)) break;
     admittedRanges.push(range);
   }
@@ -236,7 +258,10 @@ async function captureSelectedRanges(readText, root, path, selectors, changedCod
         rangeRecovery: chunk.rangeRecovery === true,
       };
     }
-    if (identity && (identity.sha256 !== chunk.sha256 || identity.size !== chunk.size || identity.lineCount !== chunk.lineCount)) {
+    if (
+      identity &&
+      (identity.sha256 !== chunk.sha256 || identity.size !== chunk.size || identity.lineCount !== chunk.lineCount)
+    ) {
       return {
         coverage: incompleteCoverage(identity),
         reason: "full-source identity changed between selected ranges",
@@ -255,11 +280,15 @@ async function captureSelectedRanges(readText, root, path, selectors, changedCod
   const admittedRanges = [];
   let admissionFailed = false;
   for (const { chunk, startLine, endLine } of chunks) {
-    const record = sourceEvidenceRecord(path, {
-      ...chunk,
-      lineCount: identity.lineCount,
-      partial: true,
-    }, "changed-code");
+    const record = sourceEvidenceRecord(
+      path,
+      {
+        ...chunk,
+        lineCount: identity.lineCount,
+        partial: true,
+      },
+      "changed-code",
+    );
     if (!budget.admit(changedCode, record)) {
       admissionFailed = true;
       break;
@@ -287,8 +316,9 @@ function incompleteCoverage(identity) {
 }
 
 function previousSource(previousContext, path) {
-  const records = previousContext?.changedCode?.filter(record => record.path === path && typeof record.content === "string") ?? [];
-  const coverage = previousContext?.changedCodeCoverage?.find(record => record.path === path);
+  const records =
+    previousContext?.changedCode?.filter((record) => record.path === path && typeof record.content === "string") ?? [];
+  const coverage = previousContext?.changedCodeCoverage?.find((record) => record.path === path);
   if (coverage) {
     if (!coverage.complete || !records.length) return undefined;
 
@@ -299,11 +329,14 @@ function previousSource(previousContext, path) {
       nextLine += record.content.split("\n").length;
     }
 
-    const content = ordered.map(record => record.content).join("\n");
+    const content = ordered.map((record) => record.content).join("\n");
     const sourceHash = sha256(content);
-    if (nextLine !== coverage.lineCount + 1
-      || ordered.some(record => (record.previousSha256 ?? record.sha256) !== sourceHash)) return undefined;
-    if (ordered.some(record => record.reference !== ordered[0].reference)) return undefined;
+    if (
+      nextLine !== coverage.lineCount + 1 ||
+      ordered.some((record) => (record.previousSha256 ?? record.sha256) !== sourceHash)
+    )
+      return undefined;
+    if (ordered.some((record) => record.reference !== ordered[0].reference)) return undefined;
     return { content, ...(ordered[0].reference ? { reference: ordered[0].reference } : {}) };
   }
   if (records.length !== 1 || records[0].partial || records[0].startLine > 1) return undefined;

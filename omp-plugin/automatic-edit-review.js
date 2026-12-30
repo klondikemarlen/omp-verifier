@@ -15,6 +15,7 @@ export async function captureEditReview(check, repositoryRoot, changedPaths, bas
     previousContext,
     maxSourceBytes: MAX_INVENTORY_FILE_BYTES,
     includeReferenceGuides: investigate,
+    exactChangedPaths: true,
   });
   // Freshness uses the original capture. Only the worker sees the comparison.
   const context = editEvidence(captured.context, captured.standard.requiredContext);
@@ -22,7 +23,13 @@ export async function captureEditReview(check, repositoryRoot, changedPaths, bas
   const payload = { ...captured, context, missingContext };
   const guidance = await addEditEvidence(payload, baseline);
   const verifyFreshness = () =>
-    validateFreshness({ checkId: check.id, repositoryRoot, stored, includeReferenceGuides: investigate });
+    validateFreshness({
+      checkId: check.id,
+      repositoryRoot,
+      stored,
+      includeReferenceGuides: investigate,
+      exactChangedPaths: true,
+    });
 
   function assessCaptured(assessment, context = payload.context) {
     const reviewed = { ...payload, context };

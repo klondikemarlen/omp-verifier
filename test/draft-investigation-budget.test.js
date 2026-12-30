@@ -52,7 +52,7 @@ test("when draft lookups run out, the last page is citable but further reads and
   assert.deepEqual(review.initialContext, evidenceAtLimit);
 });
 
-test("production draft capture indexes referenced guides for explicit reads without exposing unrelated documents", async (t) => {
+test("when guide reads are enabled, capture indexes referenced guides without exposing unrelated documents", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   const linked = "docs/references/linked.md";
@@ -77,7 +77,7 @@ test("production draft capture indexes referenced guides for explicit reads with
   );
 });
 
-test("nested Markdown links resolve from the guidance directory rather than the project root", () => {
+test("when guidance is nested, Markdown links resolve from its directory", () => {
   // Arrange
   const guidance = [
     { path: "src/AGENTS.md", content: "[local](docs/references/private.md) [shared](../docs/references/shared.md)" },
@@ -90,10 +90,10 @@ test("nested Markdown links resolve from the guidance directory rather than the 
   assert.deepEqual([...guides], ["docs/references/shared.md"]);
 });
 
-async function draftWithGuide(t, path, content, guidance) {
+async function draftWithGuide(t, path, content, guidance, code = "accept();") {
   const root = await projectFixture(t);
   await mkdir(join(root, "docs", "references"), { recursive: true });
-  await writeFile(join(root, "answer.js"), "accept();");
+  await writeFile(join(root, "answer.js"), code);
   await writeFile(join(root, "AGENTS.md"), guidance);
   await writeFile(join(root, path), content);
   const { context } = await captureSemanticContext({
@@ -104,23 +104,24 @@ async function draftWithGuide(t, path, content, guidance) {
   return draftInvestigation(root, context.sourceInventory, context, t.signal);
 }
 
-test("a referenced guide is excluded from code search", async (t) => {
+test("when code and a guide match, search returns only code", async (t) => {
   // Arrange
   const draft = await draftWithGuide(
     t,
     "docs/references/named.md",
     "Use a labeled result.",
     "Follow `docs/references/named.md`.",
+    "// Use a labeled result.",
   );
 
   // Act
   const search = await draft.respond({ toolName: "search_draft", arguments: { literal: "Use a labeled result." } });
 
   // Assert
-  assert.deepEqual(search.matches, []);
+  assert.deepEqual(search.matches, [{ path: "answer.js", line: 1 }]);
 });
 
-test("a guide not referenced by project guidance cannot be read", async (t) => {
+test("when guidance omits a guide, reviewers cannot read it", async (t) => {
   // Arrange
   const path = "docs/references/private.md";
   const draft = await draftWithGuide(t, path, "Private material", "Follow local conventions.");
@@ -132,7 +133,7 @@ test("a guide not referenced by project guidance cannot be read", async (t) => {
   assert.equal(denied.error, "Unknown indexed source or invalid line");
 });
 
-test("a referenced guide line can be cited after an explicit read", async (t) => {
+test("when a reviewer reads a referenced guide, its line becomes citable", async (t) => {
   // Arrange
   const named = "docs/references/named.md";
   const quote = "Use a labeled result.";
@@ -148,7 +149,7 @@ test("a referenced guide line can be cited after an explicit read", async (t) =>
   ]);
 });
 
-test("default capture leaves referenced guides out of the inventory", async (t) => {
+test("when capture uses defaults, referenced guides stay out of the inventory", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   await mkdir(join(root, "docs", "references"), { recursive: true });
@@ -163,7 +164,7 @@ test("default capture leaves referenced guides out of the inventory", async (t) 
   assert.ok(context.sourceInventory.files.every(({ path }) => !path.startsWith("docs/")));
 });
 
-test("a guide edited after capture cannot supply evidence", async (t) => {
+test("when a guide changes after capture, it cannot supply evidence", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   const linked = "docs/references/linked.md";

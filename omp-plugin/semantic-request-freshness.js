@@ -55,7 +55,13 @@ export function previousSourceContext(payload) {
   };
 }
 
-export async function validateFreshness({ checkId, repositoryRoot, stored, includeReferenceGuides }) {
+export async function validateFreshness({
+  checkId,
+  repositoryRoot,
+  stored,
+  includeReferenceGuides,
+  exactChangedPaths,
+}) {
   const { payload, runtime } = stored;
   const delivery = payload.scope.automatic?.delivery;
   if (payload.scope.findingMode !== deliveryFindingMode(delivery, payload.scope.changedPaths)) {
@@ -99,6 +105,7 @@ export async function validateFreshness({ checkId, repositoryRoot, stored, inclu
     legacyRequest: usesLegacySourceLimit,
     delivery,
     includeReferenceGuides,
+    exactChangedPaths,
   });
   if (captured.fingerprint !== runtime.contextFingerprint || captured.fingerprint !== payload.context.fingerprint) {
     throw new Error("captured source or project context changed after the request was prepared");

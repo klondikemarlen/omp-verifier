@@ -69,14 +69,14 @@ function runReview(t, cwd, investigate) {
   });
 }
 
-test("exhausted lookup budget disables tools before the final page and settles the trailing batch", async (t) => {
+test("when lookups run out, tools are disabled before the last page and trailing calls settle", async (t) => {
   // Arrange
-  const { cwd } = await reviewWorkerFixture(t, ({ assert, command, reply, send, settle, state }) => {
+  const { cwd, exchange } = await reviewWorkerFixture(t, ({ assert, command, reply, send, settle, state, record }) => {
     const { type, id, tools, result } = command;
     const read = (id, path, line) =>
       send({ type: "host_tool_call", id, toolName: "read_draft", arguments: { path, line } });
     if (type === "set_host_tools") {
-      state.tools = tools;
+      record({ tools: tools.map((tool) => tool.name) });
       if (tools.length === 0) {
         // A trailing call arrived after the last lookup and before the tool removal response.
         read("17", "answer.js", 1);
@@ -86,7 +86,6 @@ test("exhausted lookup budget disables tools before the final page and settles t
       return reply();
     }
     if (type === "prompt") {
-      assert.equal(state.tools.length, 2);
       state.promptId = id;
       return read("1", "missing.js", 1);
     }
@@ -95,14 +94,8 @@ test("exhausted lookup budget disables tools before the final page and settles t
       if (Number(id) < 15) return read(String(Number(id) + 1), "missing.js", 1);
       if (id === "15") return read("16", "answer.js", 2);
 
-      assert.equal(state.tools.length, 0);
-      assert.equal(evidence.remainingLookups, 0);
-      if (id === "16") {
-        assert.deepEqual(evidence.lines, ["2|reject();"]);
-        return;
-      }
-      assert.equal(evidence.error, "Draft lookup budget exhausted");
-      assert.equal(evidence.lines, undefined);
+      const { remainingLookups, lines, error } = evidence;
+      record({ id, remainingLookups, lines, error });
       if (id === "19") settle(state.promptId);
       return;
     }
@@ -119,13 +112,21 @@ test("exhausted lookup budget disables tools before the final page and settles t
 
   // Assert
   assert.equal(verdict, "The page supports my verdict.");
+  assert.deepEqual(await exchange(), [
+    { tools: ["search_draft", "read_draft"] },
+    { tools: [] },
+    { id: "16", remainingLookups: 0, lines: ["2|reject();"] },
+    { id: "17", remainingLookups: 0, error: "Draft lookup budget exhausted" },
+    { id: "18", remainingLookups: 0, error: "Draft lookup budget exhausted" },
+    { id: "19", remainingLookups: 0, error: "Draft lookup budget exhausted" },
+  ]);
   assert.deepEqual(
     investigate.initialContext.targetedContext.map(({ startLine }) => startLine),
     [2],
   );
 });
 
-async function reviewCitationFixture(t, { investigate, lookup, citation, correction }) {
+async function reviewCitationFixture(t, { declaration, selected, investigate, lookup, citations, correction }) {
   const worker = await reviewWorkerFixture(
     t,
     ({ assert, command, reply, send, settle, state, record }) => {
@@ -137,7 +138,7 @@ async function reviewCitationFixture(t, { investigate, lookup, citation, correct
       if (type === "prompt") {
         if (state.assessment) {
           record({ tools: state.tools, message });
-          state.assessment.citations[1].quote = state.correction;
+          state.assessment.citations = state.correction;
           return settle(id);
         }
         const packet = JSON.parse(message.slice(message.indexOf("\n") + 1));
@@ -146,7 +147,7 @@ async function reviewCitationFixture(t, { investigate, lookup, citation, correct
           status: "PASS",
           summary: "The supporting source follows the rule.",
           rationale: "The rule covers both files.",
-          citations: [{ path: "answer.js", line: 1, quote: "accept();" }, state.citation],
+          citations: state.citations,
         };
         if (!state.lookup) return settle(id);
 
@@ -165,15 +166,13 @@ async function reviewCitationFixture(t, { investigate, lookup, citation, correct
       if (type === "get_last_assistant_text") return reply({ text: JSON.stringify(state.assessment) });
       assert.fail(`Unexpected command ${type}`);
     },
-    { lookup, citation, correction },
+    { lookup, citations, correction },
   );
   const packagePath = join(worker.cwd, ".git");
   const manifestPath = join(packagePath, "package.json");
-  const id = "fixture:rule";
+  const { id, label, contract } = declaration;
   await writeFile(join(worker.cwd, "sibling.js"), "support();");
   await writeFile(join(packagePath, "standard.md"), "The rule covers both files.");
-  const label = "Fixture rule";
-  const contract = "./rule.json";
   await writeFile(
     join(packagePath, contract),
     JSON.stringify({
@@ -190,7 +189,7 @@ async function reviewCitationFixture(t, { investigate, lookup, citation, correct
     JSON.stringify({
       name: "fixture",
       omp: {
-        verifications: [{ id, mode: "agentic", label, description: "A rule for citation tests.", contract }],
+        verifications: [declaration],
       },
     }),
   );
@@ -200,7 +199,7 @@ async function reviewCitationFixture(t, { investigate, lookup, citation, correct
     async verdict() {
       for await (const result of runAutomaticModelReview({
         repositoryRoot: worker.cwd,
-        selections: [{ check, matches: [{ path: "answer.js" }] }],
+        selections: [{ check, matches: [{ path: selected }] }],
         investigate,
         resolveModel: () => ({ provider: "fixture", id: "reviewer", reasoning: false }),
         canShareEvidence: () => true,
@@ -213,13 +212,22 @@ async function reviewCitationFixture(t, { investigate, lookup, citation, correct
   };
 }
 
-test("a mismatched supporting quote gets one tool-free correction with the same captured evidence", async (t) => {
+test("when a supporting quote mismatches, one tool-free correction uses the same evidence", async (t) => {
   // Arrange
+  const changed = { path: "answer.js", line: 1, quote: "accept();" };
   const review = await reviewCitationFixture(t, {
+    declaration: {
+      id: "fixture:rule",
+      mode: "agentic",
+      label: "Fixture rule",
+      description: "A rule for citation tests.",
+      contract: "./rule.json",
+    },
+    selected: "answer.js",
     investigate: true,
     lookup: { toolName: "read_draft", arguments: { path: "sibling.js" } },
-    citation: { path: "sibling.js", line: 1, quote: "not captured" },
-    correction: "support();",
+    citations: [changed, { path: "sibling.js", line: 1, quote: "not captured" }],
+    correction: [changed, { path: "sibling.js", line: 1, quote: "support();" }],
   });
 
   // Act
@@ -236,13 +244,22 @@ test("a mismatched supporting quote gets one tool-free correction with the same 
   assert.match(correction.message, /rejected a citation/);
 });
 
-test("a still mismatched supporting quote after correction blocks the verdict", async (t) => {
+test("when the corrected quote still mismatches, the verdict is blocked", async (t) => {
   // Arrange
+  const changed = { path: "answer.js", line: 1, quote: "accept();" };
   const review = await reviewCitationFixture(t, {
+    declaration: {
+      id: "fixture:rule",
+      mode: "agentic",
+      label: "Fixture rule",
+      description: "A rule for citation tests.",
+      contract: "./rule.json",
+    },
+    selected: "answer.js",
     investigate: true,
     lookup: { toolName: "read_draft", arguments: { path: "sibling.js" } },
-    citation: { path: "sibling.js", line: 1, quote: "not captured" },
-    correction: "still not captured",
+    citations: [changed, { path: "sibling.js", line: 1, quote: "not captured" }],
+    correction: [changed, { path: "sibling.js", line: 1, quote: "still not captured" }],
   });
 
   // Act
@@ -259,12 +276,23 @@ test("a still mismatched supporting quote after correction blocks the verdict", 
   assert.match(correction.message, /rejected a citation/);
 });
 
-test("a single-call review with an invalid supporting citation blocks without a correction", async (t) => {
+test("when a single-call citation is invalid, review blocks without correction", async (t) => {
   // Arrange
   const review = await reviewCitationFixture(t, {
+    declaration: {
+      id: "fixture:rule",
+      mode: "agentic",
+      label: "Fixture rule",
+      description: "A rule for citation tests.",
+      contract: "./rule.json",
+    },
+    selected: "answer.js",
     investigate: false,
     lookup: null,
-    citation: { path: "sibling.js", line: 1, quote: "not captured" },
+    citations: [
+      { path: "answer.js", line: 1, quote: "accept();" },
+      { path: "sibling.js", line: 1, quote: "not captured" },
+    ],
   });
 
   // Act
@@ -274,4 +302,30 @@ test("a single-call review with an invalid supporting citation blocks without a 
   assert.equal(verdict.status, "BLOCKED");
   assert.match(verdict.evidence, /sibling\.js:1 is not in the captured evidence/);
   assert.deepEqual(await review.calls(), ["automatic-review"]);
+});
+
+test("when only supporting evidence is cited, a correction can supply the changed path", async (t) => {
+  // Arrange
+  const review = await reviewCitationFixture(t, {
+    declaration: {
+      id: "fixture:rule",
+      mode: "agentic",
+      label: "Fixture rule",
+      description: "A rule for citation tests.",
+      contract: "./rule.json",
+    },
+    selected: "answer.js",
+    investigate: true,
+    lookup: { toolName: "read_draft", arguments: { path: "sibling.js" } },
+    citations: [{ path: "sibling.js", line: 1, quote: "support();" }],
+    correction: [{ path: "answer.js", line: 1, quote: "accept();" }],
+  });
+
+  // Act
+  const verdict = await review.verdict();
+
+  // Assert
+  assert.equal(verdict.status, "PASS");
+  assert.deepEqual(verdict.citations, [{ path: "answer.js", line: 1, quote: "accept();" }]);
+  assert.deepEqual(await review.calls(), ["automatic-review", "automatic-review-correction"]);
 });

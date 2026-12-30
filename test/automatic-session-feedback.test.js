@@ -31,7 +31,7 @@ function session() {
   };
 }
 
-test("concurrent submissions project pending feedback only once", async () => {
+test("when submissions overlap, pending feedback is delivered once", async () => {
   // Arrange
   const review = session();
   const freshness = Promise.withResolvers();
@@ -58,7 +58,7 @@ test("concurrent submissions project pending feedback only once", async () => {
   assert.equal(message.display, false);
 });
 
-test("feedback omits cleared findings and private expansion tokens and caps evidence", async () => {
+test("when feedback is projected, it excludes cleared findings and expansion tokens and caps evidence", async () => {
   // Arrange
   const review = session();
   review.remember(
@@ -81,14 +81,17 @@ test("feedback omits cleared findings and private expansion tokens and caps evid
   ]);
 });
 
-test("reset suppresses a projection already waiting for its freshness result", async () => {
+test("when reset interrupts freshness validation, pending feedback is discarded", async () => {
+  // Arrange
   const review = session();
   const freshness = Promise.withResolvers();
   review.remember(() => freshness.promise, [{ id: "lint", status: "FAIL", summary: "Prior session" }]);
 
+  // Act
   const projection = review.context();
   review.feedback.reset();
   freshness.resolve(true);
 
+  // Assert
   assert.equal(await projection, undefined);
 });

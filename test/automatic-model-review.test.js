@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, readFile, rmdir, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rmdir, symlink, unlink, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -570,6 +570,31 @@ test("when a file replaces a directory, readability cites the dirty child that d
   assert.match(report, /src\/answer\.js:1 \(deleted\): "export const answer = 2;"/);
 });
 
+test("when a symlink replaces a directory, readability rejects the substitute child", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [readabilityCheck], filename: "src/answer.js" });
+  await project.activate("quality");
+  const directory = dirname(project.file);
+  await mkdir(directory);
+  await writeFile(project.file, "original();");
+  execFileSync("git", ["add", "src/answer.js"], { cwd: project.cwd });
+  execFileSync("git", ["commit", "-qm", "Initial answer"], { cwd: project.cwd });
+  await mkdir(join(project.cwd, "other"));
+  await writeFile(join(project.cwd, "other/answer.js"), "substitute();");
+
+  // Act
+  await project.startTurn("Verifier intent: Replace src with a link.");
+  await unlink(project.file);
+  await rmdir(directory);
+  await symlink("other", directory);
+  project.endTurn();
+  const report = await until(() => project.details[0], project.widgets);
+
+  // Assert
+  assert.match(report, /BLOCKED verifier:automatic[\s\S]*bounded regular source file: src\b/);
+  assert.equal(await project.calls(), "");
+});
+
 test("when a follow-up accepts a proposal, readability gets the exchange and starting draft without tool output", async (t) => {
   // Arrange
   const project = await automaticReviewFixture(t, { checks: [readabilityCheck], filename: "answer.js" });
@@ -602,6 +627,36 @@ test("when a follow-up accepts a proposal, readability gets the exchange and sta
     ],
   );
   assert.equal(context.changedCode.find(({ state }) => state === "deleted").content, "1|const value = 4;\n2|");
+});
+
+test("when history is revoked during startup, only the comparison is withheld", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    filename: "answer.js",
+    checks: [readabilityCheck, { id: "publisher:other", cost: "low", pathTriggers: ["**/*.js"] }],
+  });
+  await project.activate("quality");
+  await verifierModeCommand(
+    ["automatic", "--allow-project-tools", "--investigate", "--prompt-history"],
+    project.agentDir,
+  );
+  await project.holdHandshake();
+  await project.edit("const answer = 4;", "Rename the value.");
+  await project.waitForHandshake();
+
+  // Act
+  await verifierModeCommand(["automatic", "--allow-project-tools", "--investigate"], project.agentDir);
+  await project.releaseHandshake();
+  const report = await until(() => project.details[0], project.widgets);
+
+  // Assert
+  assert.match(report, /BLOCKED marlens-rules:scoped-readability[\s\S]*Prompt history sharing was disabled/);
+  assert.match(report, /FAIL publisher:other/);
+  const prompts = (await project.calls())
+    .trim()
+    .split("\n")
+    .filter((line) => line !== "cancelled");
+  assert.deepEqual(prompts, ["fixture/tiny:off Explain the value for publisher:other."]);
 });
 
 test("when a source file is new, readability sees its absence before the edit", async (t) => {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
 import { test } from "node:test";
 
 import { registerReportRenderers, showAutomaticReport, showReport } from "#root/omp-plugin/show-automatic-report.js";
@@ -6,8 +7,14 @@ import { createInlineReportRenderer } from "#root/omp-plugin/tern-report.js";
 
 function captureReports() {
   const sent = [];
-  const pi = { sendMessage: (message, options) => sent.push({ message, options }) };
-  return { pi, sent };
+  const renderers = new Map();
+  const pi = {
+    pi: { getAgentDir: () => "/fixture" },
+    on() {},
+    registerMessageRenderer: (name, renderer) => renderers.set(name, renderer),
+    sendMessage: (message, options) => sent.push({ message, options }),
+  };
+  return { pi, sent, renderers };
 }
 
 const render = createInlineReportRenderer({
@@ -25,7 +32,7 @@ function text(node) {
   return node.props.spans.map(({ t }) => t).join("");
 }
 
-test("automatic failures share one display-only message", () => {
+test("when automatic checks fail, one display-only message carries all failures", () => {
   // Arrange
   const { pi, sent } = captureReports();
 
@@ -48,7 +55,7 @@ test("automatic failures share one display-only message", () => {
   assert.match(message.content, /Review blocked/);
 });
 
-test("expanding and collapsing an inline report switches between details and preview", () => {
+test("when the disclosure toggles, the inline report switches between details and preview", () => {
   // Arrange
   const message = {
     content: "Lint failed\nReview blocked",
@@ -80,31 +87,54 @@ test("expanding and collapsing an inline report switches between details and pre
   assert.match(text(preview()), /Review blocked/);
 });
 
-test("without the optional TUI module, a manual report remains readable in the transcript", async () => {
+test("when the optional TUI module is absent, the transcript retains the manual report", async (t) => {
   // Arrange
-  const { pi, sent } = captureReports();
+  const { pi, sent, renderers } = captureReports();
+  let attempted = false;
+  const hooks = registerHooks({
+    resolve(name, context, next) {
+      if (name !== "@oh-my-pi/pi-tui") return next(name, context);
+      attempted = true;
+      throw new Error("TUI unavailable");
+    },
+  });
+  t.after(() => hooks.deregister());
 
   // Act
   await registerReportRenderers(pi);
   showReport(pi, { text: "Verifier · On demand\nPASS fixture:lint", styles: [] });
 
   // Assert
+  assert.equal(attempted, true);
+  assert.equal(renderers.size, 0);
   assert.deepEqual(
     sent.map(({ message }) => message.content),
     ["Verifier · On demand\nPASS fixture:lint"],
   );
 });
 
-test("a manual result renders the same text in a single inline card", () => {
-  const { pi, sent } = captureReports();
-  showReport(pi, { text: "Verifier · On demand\nPASS fixture:lint", styles: [] });
+test("when a manual result arrives, one inline card renders the same text", async (t) => {
+  // Arrange
+  const { pi, sent, renderers } = captureReports();
+  const hooks = registerHooks({
+    resolve(name, context, next) {
+      if (name !== "@oh-my-pi/pi-tui") return next(name, context);
+      return { url: "data:text/javascript,export function jsx(kind,props){return {kind,props}}", shortCircuit: true };
+    },
+  });
+  t.after(() => hooks.deregister());
+  await registerReportRenderers(pi);
 
+  // Act
+  showReport(pi, { text: "Verifier · On demand\nPASS fixture:lint", styles: [] });
+  const [{ message }] = sent;
+  const card = renderers.get(message.customType)(message, { expanded: false });
+
+  // Assert
   assert.deepEqual(
     sent.map(({ message }) => message.content),
     ["Verifier · On demand\nPASS fixture:lint"],
   );
-  const [{ message }] = sent;
-  const card = render(message, { expanded: false });
   assert.equal(card.kind, "card");
   assert.equal(text(card.props.children), message.content);
 });

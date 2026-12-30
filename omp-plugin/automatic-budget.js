@@ -240,9 +240,11 @@ export function registerAutomaticBudget(pi, agentDir) {
           signal: review.signal,
           resolveModel,
           investigate,
-          async canShareEvidence() {
+          async canShareEvidence(context) {
             const settings = await readVerifierMode(agentDir);
-            if (job.baseline?.history && !settings.promptHistory) return false;
+            if (context?.editComparison?.history && !settings.promptHistory) {
+              throw new Error("Prompt history sharing was disabled before review completed.");
+            }
             return settings.investigate === investigate && isCurrent();
           },
           onStart: (label) => {

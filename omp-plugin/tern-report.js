@@ -4,7 +4,8 @@ export const REPORT_DETAILS_HINT = "\nCtrl+O · Show details";
 // its text backend when native surfaces are unavailable.
 export function createInlineReportRenderer({ jsx, signal }) {
   function reportText(text, styles, key) {
-    return jsx("text", { key, spans: reportSpans(text, styles), wrap: "word" });
+    const spans = reportSpans(text, styles);
+    return jsx("text", { key, spans, wrap: "word" });
   }
 
   return function renderInlineReport(message, options) {
@@ -14,12 +15,14 @@ export function createInlineReportRenderer({ jsx, signal }) {
     const { expanded, expandedStyles, previewStyles } = details ?? {};
     const card = { role: "verifier.report" };
     if (typeof expanded !== "string") {
-      return jsx("card", { ...card, children: reportText(content, previewStyles) });
+      const children = reportText(content, previewStyles);
+      return jsx("card", { ...card, children });
     }
 
     const open = signal(options.expanded);
     const preview = content.endsWith(REPORT_DETAILS_HINT) ? content.slice(0, -REPORT_DETAILS_HINT.length) : content;
     const summary = reportText(preview, previewStyles, "preview");
+    const body = reportText(expanded, expandedStyles);
     return jsx("card", {
       ...card,
       children: [
@@ -30,7 +33,7 @@ export function createInlineReportRenderer({ jsx, signal }) {
           collapsible: true,
           collapsed: () => !open(),
           onToggle: (collapsed) => open.set(!collapsed),
-          children: reportText(expanded, expandedStyles),
+          children: body,
         }),
       ],
     });
@@ -41,7 +44,9 @@ export function reportSpans(text, styles = []) {
   const spans = [];
   let cursor = 0;
   for (const { start, end, color } of styles) {
-    if (start > cursor) spans.push({ t: text.slice(cursor, start) });
+    if (start > cursor) {
+      spans.push({ t: text.slice(cursor, start) });
+    }
     spans.push({ t: text.slice(start, end), s: color });
     cursor = end;
   }

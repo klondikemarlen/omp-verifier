@@ -65,6 +65,7 @@ export async function captureSemanticContext({
   boundedBatch = false,
   continuationBundle = false,
   includeReferenceGuides,
+  exactChangedPaths,
 }) {
   const sourceByteLimit = validateSourceByteLimit(maxSourceBytes);
   const contextPathLimit = validateContextPathLimit(maxContextPaths);
@@ -192,6 +193,7 @@ export async function captureSemanticContext({
       requestedContext,
       previousContext,
       deletedSources: inventory.deletedSources,
+      exactChangedPaths,
       sourceByteLimit,
       recovery,
       delivery,

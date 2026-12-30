@@ -23,8 +23,9 @@ export async function editBaseline(root, before, event, maxPaths, tier, session)
 }
 
 function recentExchange(branch, prompt) {
-  const history = [{ role: "user", text: prompt.slice(0, 12000), truncated: prompt.length > 12000 }];
-  let remaining = 24000 - history[0].text.length;
+  const current = prompt.slice(0, 12_000);
+  const history = [{ role: "user", text: current, truncated: prompt.length > current.length }];
+  let remaining = 24_000 - current.length;
   for (let index = branch.length - 1; index >= 0 && remaining && history.length < 9; index--) {
     const { type, message } = branch[index];
     if (type !== "message" || !["user", "assistant"].includes(message.role)) continue;

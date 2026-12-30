@@ -85,7 +85,7 @@ async function assessEdit({
     return await dispatch(REVIEW_TIMEOUT_MS, true);
 
     async function dispatch(timeoutMs, allowExpansion) {
-      if (!(await canShareEvidence())) return;
+      if (!(await canShareEvidence(context))) return;
       let review;
       if (investigate) {
         review = draftInvestigation(repositoryRoot, sourceInventory, context, signal);
@@ -154,7 +154,7 @@ async function assessEdit({
           timeoutMs,
           async authorizeEvidence() {
             await verifyFreshness();
-            return canShareEvidence();
+            return canShareEvidence(context);
           },
         });
       } catch (error) {

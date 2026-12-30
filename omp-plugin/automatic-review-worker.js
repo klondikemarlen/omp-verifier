@@ -74,10 +74,18 @@ export async function runAutomaticReviewWorker({
           throw new Error("Draft review permission changed");
         }
         signal.throwIfAborted();
+        const text = JSON.stringify(evidence);
         send({
           type: "host_tool_result",
           id: call.id,
-          result: { content: [{ type: "text", text: JSON.stringify(evidence) }] },
+          result: {
+            content: [
+              {
+                type: "text",
+                text,
+              },
+            ],
+          },
         });
       }
 
@@ -93,7 +101,8 @@ export async function runAutomaticReviewWorker({
           lookupToolsActive = false;
           await sendLookupResult(call, evidence);
           for (const queued of queuedLookups) {
-            await sendLookupResult(queued, await investigate.respond(queued));
+            const denial = await investigate.respond(queued);
+            await sendLookupResult(queued, denial);
           }
           return;
         }
@@ -143,7 +152,9 @@ export async function runAutomaticReviewWorker({
         if (investigate && citationCorrection && reply !== undefined) {
           const correction = await citationCorrection(reply);
           if (correction) {
-            if (lookupToolsActive) await request("set_host_tools", { tools: [] });
+            if (lookupToolsActive) {
+              await request("set_host_tools", { tools: [] });
+            }
             reply = await prompt("automatic-review-correction", correction, rejectLookup);
           }
         }
