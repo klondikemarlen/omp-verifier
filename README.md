@@ -114,7 +114,7 @@ Use `/verifier status --usage` to see how often each menu option was invoked acr
 
 Verifier includes `verifier:project-lint`, a bounded catalog for JavaScript/TypeScript (ESLint or Oxlint), Ruby (RuboCop), Go (golangci-lint), Python (Ruff or explicitly selected Pyflakes), and Shell (ShellCheck). It discovers existing project tooling before running it; missing or unsupported tooling is `BLOCKED`, actual lint violations are `FAIL`, and successful applicable commands are `PASS`. It never installs tools or creates lint configuration. See [project lint discovery and wrappers](docs/references/verifier-concepts-reference.md#project-lint-catalog) for supported signals, scope, and wrapper declarations.
 
-For an open PR or MR, use the owning checkout and the actual target branch as the base. Pass `--pull-request` and `--target-branch` when dispatching a semantic reviewer to bind it to the open delivery target and exact revisions. The proposed diff is the review target, not every file in the checkout. A check on a local working tree is not approval of the published head. Post-merge CI is independent.
+Use the owning checkout and the [recorded PR base](#github-review-base) for GitHub, or the actual target branch as the base for a GitLab MR. Pass `--pull-request` and `--target-branch` when dispatching a semantic reviewer to bind it to the open delivery target and exact revisions. The proposed diff is the review target, not every file in the checkout. A check on a local working tree is not approval of the published head. Post-merge CI is independent.
 
 Before removing a clean committed delivery worktree whose final review is still outstanding, prepare a [delivery handoff](docs/references/verifier-concepts-reference.md#delivery-handoff): `omp-verifier handoff prepare --base <actual-delivery-base>`. Preserve its returned path. The verifier can recover that exact source into a private detached checkout and run fresh checks after normal cleanup. Recovery is not approval; missing execution prerequisites still produce BLOCKED. Uncommitted work must remain in its original checkout.
 
@@ -204,6 +204,8 @@ After an accepted checkpoint, use `assess <current-request-file> --model <provid
 For an explicitly authorized one-off larger changed-source capture, start `automatic` or `run` with `--max-source-bytes`; see the [capture-limit contract](docs/references/verifier-concepts-reference.md#agentic-standards-contract) for supported bounds and request-local behavior.
 
 A longer timeout is not permission to check more source. Keep the same scope when retrying a verification; run independently required release checks through the project’s documented commands.
+
+### GitHub review base
 
 For a GitHub PR, use the **recorded PR base** (`base.sha`) for both tip and cumulative reviews. The target branch can advance without changing this SHA. From the owning checkout at the published head, set `PR_URL` to the open PR URL and fetch the target repository (`origin` below):
 
