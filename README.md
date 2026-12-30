@@ -205,13 +205,17 @@ For an explicitly authorized one-off larger changed-source capture, start `autom
 
 A longer timeout is not permission to check more source. Keep the same scope when retrying a verification; run independently required release checks through the project’s documented commands.
 
-For a cumulative on-demand review of an open PR targeting `main`, fetch the target branch and run from the owning checkout:
+For a GitHub PR, use the **recorded PR base** (`base.sha`) for both tip and cumulative reviews. The target branch can advance without changing this SHA. From the owning checkout at the published head, set `PR_URL` to the open PR URL and fetch the target repository (`origin` below):
 
 ```sh
-omp-verifier automatic --base origin/main --final-review \
-  --pull-request <PR-URL> --target-branch main --model <provider/model> \
-  --progress --reporter text
+base=$(gh pr view "$PR_URL" --json baseRefOid --jq .baseRefOid) &&
+  git fetch origin "$base" &&
+  omp-verifier automatic --base "$base" --final-review \
+    --pull-request "$PR_URL" --target-branch main --model advisor \
+    --progress --reporter text
 ```
+
+For a tip review, omit `--final-review` and use `--github-pr "$PR_URL"` instead of `--pull-request "$PR_URL"`. Replace `main` with the intended target branch. If the recorded base changes, read it again and prepare a new review. A difference from `origin/main` alone does not require a rebase.
 
 **PR verification targets changed files.** `--full` selects all applicable checks, not all files. If a verdict depends on unchanged code, request the relevant lines with `review <request> --supporting-range 'path#Lstart-Lend'`. A reviewer can use the pinned assertion that consumes a changed test case, for example, without auditing the entire test file. Supporting lines are not finding targets. Independent CI and project release checks remain separate.
 

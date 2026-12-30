@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.91.4 - 2026-12-30
+
+- GitHub review now identifies the recorded PR base and the captured commit when they differ, and shows which SHA to use with `--base`.
+
 ## 1.91.3 - 2026-12-29
 
 - Added [report delivery diagrams](docs/design/reporter/reports.md) showing when Verifier displays a card and how it groups automatic findings.

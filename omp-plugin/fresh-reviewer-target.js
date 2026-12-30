@@ -43,6 +43,12 @@ export async function confirmFreshReviewerTarget({ cwd, delivery, pullRequest, t
     remoteBase = await gitlabBase(cwd, target, remoteProjects, targetBranch, delivery.headCommit);
   }
   if (remoteBase !== delivery.baseCommit) {
+    if (target.host === GITHUB_HOST) {
+      throw new Error(
+        `GitHub PR base.sha ${remoteBase} differs from captured base ${delivery.baseCommit}. ` +
+          `The target branch tip can differ from the PR base. Fetch the recorded commit and prepare a new review with --base ${remoteBase}.`,
+      );
+    }
     throw new Error("live PR/MR base commit no longer matches the captured delivery base");
   }
 
@@ -175,7 +181,10 @@ async function githubBase(cwd, target, remoteProjects, targetBranch, headCommit)
   }
 
   requireOpenReview(pr.state === "open", pr.base?.ref, pr.head?.sha, targetBranch, headCommit);
-  return pr.base?.sha;
+  if (typeof pr.base.sha !== "string" || !COMMIT.test(pr.base.sha)) {
+    throw new Error("GitHub did not confirm the recorded PR base.sha");
+  }
+  return pr.base.sha;
 }
 
 async function gitlabBase(cwd, target, remoteProjects, targetBranch, headCommit) {
