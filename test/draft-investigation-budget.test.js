@@ -68,25 +68,58 @@ test("production draft capture indexes referenced guides for explicit reads with
 
   // Act
   const { context } = await captureSemanticContext({ ...scope, includeReferenceGuides: true });
-  const { context: standard } = await captureSemanticContext(scope);
   const draft = draftInvestigation(root, context.sourceInventory, context, t.signal);
   const search = await draft.respond({ toolName: "search_draft", arguments: { literal: quote } });
   const read = await draft.respond({ toolName: "read_draft", arguments: { path: named, line: 2 } });
   const denied = await draft.respond({ toolName: "read_draft", arguments: { path: privatePath } });
-  await writeFile(join(root, linked), "The captured guide changed.");
-  const stale = draft.respond({ toolName: "read_draft", arguments: { path: linked } });
 
   // Assert
   assert.deepEqual(
     context.sourceInventory.files.filter(({ path }) => path.startsWith("docs/")).map(({ path }) => path),
     [linked, named],
   );
-  assert.ok(standard.sourceInventory.files.every(({ path }) => !path.startsWith("docs/")));
   assert.deepEqual(search.matches, []);
   assert.deepEqual(read.lines, [`2|${quote}`]);
   assert.equal(denied.error, "Unknown indexed source or invalid line");
   assert.deepEqual(validateSemanticCitations([{ path: named, line: 2, quote }], draft.initialContext), [
     { path: named, line: 2, quote },
   ]);
+});
+
+test("default capture leaves referenced guides out of the inventory", async (t) => {
+  // Arrange
+  const root = await projectFixture(t);
+  await mkdir(join(root, "docs", "references"), { recursive: true });
+  await writeFile(join(root, "answer.js"), "accept();");
+  await writeFile(join(root, "AGENTS.md"), "Follow `docs/references/named.md`.");
+  await writeFile(join(root, "docs/references/named.md"), "Use a labeled result.");
+
+  // Act
+  const { context } = await captureSemanticContext({ repositoryRoot: root, changedPaths: ["answer.js"] });
+
+  // Assert
+  assert.ok(context.sourceInventory.files.every(({ path }) => !path.startsWith("docs/")));
+});
+
+test("a guide edited after capture cannot supply evidence", async (t) => {
+  // Arrange
+  const root = await projectFixture(t);
+  const linked = "docs/references/linked.md";
+  await mkdir(join(root, "docs", "references"), { recursive: true });
+  await writeFile(join(root, "answer.js"), "accept();");
+  await writeFile(join(root, "AGENTS.md"), `Follow [the guide](./${linked}).`);
+  await writeFile(join(root, linked), "Use a labeled result.");
+  const { context } = await captureSemanticContext({
+    repositoryRoot: root,
+    changedPaths: ["answer.js"],
+    includeReferenceGuides: true,
+  });
+  const draft = draftInvestigation(root, context.sourceInventory, context, t.signal);
+  await writeFile(join(root, linked), "The captured guide changed.");
+
+  // Act
+  const stale = draft.respond({ toolName: "read_draft", arguments: { path: linked } });
+
+  // Assert
   await assert.rejects(stale, /Draft source unavailable or changed: docs\/references\/linked.md/);
 });

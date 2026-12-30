@@ -115,7 +115,7 @@ test("exhausted lookup budget disables tools before the final page and settles t
   );
 });
 
-async function reviewCitationFixture(t, { investigate, correction }) {
+async function reviewCitationFixture(t, { investigate, lookup, citation, correction }) {
   const worker = await reviewWorkerFixture(
     t,
     ({ assert, command, reply, send, settle, state }) => {
@@ -137,20 +137,16 @@ async function reviewCitationFixture(t, { investigate, correction }) {
           status: "PASS",
           summary: "The supporting source follows the rule.",
           rationale: "The rule covers both files.",
-          citations: [
-            { path: "answer.js", line: 1, quote: "accept();" },
-            { path: "sibling.js", line: 1, quote: "not captured" },
-          ],
+          citations: [{ path: "answer.js", line: 1, quote: "accept();" }, state.citation],
         };
-        if (!state.investigate) return settle(id);
+        if (!state.lookup) return settle(id);
 
         assert.equal(state.tools.length, 2);
         state.promptId = id;
         return send({
           type: "host_tool_call",
           id: "lookup",
-          toolName: "read_draft",
-          arguments: { path: "sibling.js" },
+          ...state.lookup,
         });
       }
       if (type === "host_tool_result") {
@@ -160,7 +156,7 @@ async function reviewCitationFixture(t, { investigate, correction }) {
       if (type === "get_last_assistant_text") return reply({ text: JSON.stringify(state.assessment) });
       assert.fail(`Unexpected command ${type}`);
     },
-    { investigate, correction },
+    { lookup, citation, correction },
   );
   const packagePath = join(worker.cwd, ".git");
   const manifestPath = join(packagePath, "package.json");
@@ -210,7 +206,12 @@ async function reviewCitationFixture(t, { investigate, correction }) {
 
 test("a mismatched supporting quote gets one tool-free correction with the same captured evidence", async (t) => {
   // Arrange
-  const review = await reviewCitationFixture(t, { investigate: true, correction: "support();" });
+  const review = await reviewCitationFixture(t, {
+    investigate: true,
+    lookup: { toolName: "read_draft", arguments: { path: "sibling.js" } },
+    citation: { path: "sibling.js", line: 1, quote: "not captured" },
+    correction: "support();",
+  });
 
   // Act
   const verdict = await review.verdict();
@@ -223,7 +224,12 @@ test("a mismatched supporting quote gets one tool-free correction with the same 
 
 test("a still mismatched supporting quote after correction blocks the verdict", async (t) => {
   // Arrange
-  const review = await reviewCitationFixture(t, { investigate: true, correction: "still not captured" });
+  const review = await reviewCitationFixture(t, {
+    investigate: true,
+    lookup: { toolName: "read_draft", arguments: { path: "sibling.js" } },
+    citation: { path: "sibling.js", line: 1, quote: "not captured" },
+    correction: "still not captured",
+  });
 
   // Act
   const verdict = await review.verdict();
@@ -236,7 +242,11 @@ test("a still mismatched supporting quote after correction blocks the verdict", 
 
 test("a single-call review with an invalid supporting citation blocks without a correction", async (t) => {
   // Arrange
-  const review = await reviewCitationFixture(t, { investigate: false });
+  const review = await reviewCitationFixture(t, {
+    investigate: false,
+    lookup: null,
+    citation: { path: "sibling.js", line: 1, quote: "not captured" },
+  });
 
   // Act
   const verdict = await review.verdict();

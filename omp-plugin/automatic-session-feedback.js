@@ -1,5 +1,6 @@
-export function registerAutomaticSessionFeedback(pi, { currentTurn, supportsAutomaticChecks }) {
+export function registerAutomaticSessionFeedback(pi, supportsAutomaticChecks) {
   let pendingFeedback;
+  let eligibleTurn;
 
   function remember(job, isCurrent, results) {
     for (const result of results) {
@@ -27,26 +28,21 @@ export function registerAutomaticSessionFeedback(pi, { currentTurn, supportsAuto
   // Add evidence to the provider copy only. Transcript cards and later turns
   // must not replay an old failure after the source has been repaired.
   pi.on("context", async (event, ctx) => {
-    const current = currentTurn();
+    const current = eligibleTurn;
     const prompt = event.messages.at(-1);
-    if (
-      !current?.acceptFeedback ||
-      !supportsAutomaticChecks(ctx) ||
-      ctx.cwd !== current.cwd ||
-      prompt?.role !== "user"
-    ) {
+    if (!current?.isLive() || !supportsAutomaticChecks(ctx) || ctx.cwd !== current.cwd || prompt?.role !== "user") {
       return;
     }
 
     const feedback = pendingFeedback;
     if (!feedback?.rows.size || feedback.job.tier !== current.tier) return;
     if (!(await feedback.isCurrent().catch(() => false))) return;
-    if (currentTurn() !== current || current.ended || pendingFeedback !== feedback || !feedback.rows.size) {
+    if (eligibleTurn !== current || !current.isLive() || pendingFeedback !== feedback || !feedback.rows.size) {
       return;
     }
 
     pendingFeedback = undefined;
-    current.acceptFeedback = false;
+    eligibleTurn = undefined;
     const timestamp = Date.now();
     const evidence = JSON.stringify([...feedback.rows.values()]);
     const message = {
@@ -63,7 +59,11 @@ export function registerAutomaticSessionFeedback(pi, { currentTurn, supportsAuto
 
   return {
     remember,
+    arm(turn) {
+      eligibleTurn = turn;
+    },
     reset() {
+      eligibleTurn = undefined;
       pendingFeedback = undefined;
     },
   };

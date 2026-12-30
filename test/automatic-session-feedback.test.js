@@ -4,7 +4,7 @@ import test from "node:test";
 import { registerAutomaticSessionFeedback } from "#root/omp-plugin/automatic-session-feedback.js";
 
 function session() {
-  const turn = { acceptFeedback: true, cwd: "/project", tier: "quality" };
+  const turn = { isLive: () => true, cwd: "/project", tier: "quality" };
   const job = { tier: "quality" };
   const prompt = { role: "user", content: "Continue" };
   const messages = [prompt];
@@ -15,11 +15,9 @@ function session() {
         if (event === "context") onContext = handler;
       },
     },
-    {
-      currentTurn: () => turn,
-      supportsAutomaticChecks: () => true,
-    },
+    () => true,
   );
+  feedback.arm(turn);
   return {
     feedback,
     prompt,

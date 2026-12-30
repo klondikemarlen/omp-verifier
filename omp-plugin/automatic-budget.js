@@ -97,7 +97,7 @@ export function registerAutomaticBudget(pi, agentDir) {
   let nextConfigurationBaseline;
   let retrying;
   let expanding = false;
-  const feedback = registerAutomaticSessionFeedback(pi, { currentTurn: () => turn, supportsAutomaticChecks });
+  const feedback = registerAutomaticSessionFeedback(pi, supportsAutomaticChecks);
 
   function offer(owner, action) {
     const token = randomUUID().slice(0, 8);
@@ -381,7 +381,13 @@ export function registerAutomaticBudget(pi, agentDir) {
       if (!sameDirectory || previous.tier !== tier || previous.projectRoot !== projectRoot) {
         feedback.reset();
       }
-      current.acceptFeedback = event.reason === "prompt";
+      if (event.reason === "prompt") {
+        feedback.arm({
+          cwd: current.cwd,
+          tier,
+          isLive: () => turn === current && !current.ended,
+        });
+      }
       current.configurationPathLimit = DEFAULT_CONFIGURATION_PATHS;
       if (baselineApproved && previous.projectRoot === projectRoot) current.configurationPathLimit = MAX_PATHS;
       const { promptHistory } = await readVerifierMode(agentDir);
@@ -439,7 +445,6 @@ export function registerAutomaticBudget(pi, agentDir) {
       return;
     const current = turn;
     current.ended = true;
-    current.acceptFeedback = false;
     const task = settle(current)
       .catch((error) => {
         if (turn === current) publishAutomaticError(error, current.tier);

@@ -25,8 +25,11 @@ function text(node) {
   return node.props.spans.map(({ t }) => t).join("");
 }
 
-test("automatic failures share one display-only inline card and disclose the full report", () => {
+test("automatic failures share one display-only message", () => {
+  // Arrange
   const { pi, sent } = captureReports();
+
+  // Act
   showAutomaticReport(
     pi,
     [
@@ -36,25 +39,43 @@ test("automatic failures share one display-only inline card and disclose the ful
     { tier: "quality", durationMs: 250 },
   );
 
+  // Assert
   assert.equal(sent.length, 1);
   const [{ message, options }] = sent;
   assert.equal(options.triggerTurn, false);
   assert.equal(message.excludeFromContext, true);
   assert.match(message.content, /Lint failed/);
   assert.match(message.content, /Review blocked/);
+});
 
+test("expanding and collapsing an inline report switches between details and preview", () => {
+  // Arrange
+  const message = {
+    content: "Lint failed\nReview blocked",
+    details: { expanded: "FAIL fixture:lint\nBLOCKED fixture:review" },
+  };
+
+  // Act
   const card = render(message, { expanded: false });
+
+  // Assert
   assert.equal(card.kind, "card");
   const [preview, details] = card.props.children;
   assert.match(text(preview()), /Lint failed/);
   assert.equal(details.props.collapsed(), true);
 
+  // Act
   details.props.onToggle(false);
+
+  // Assert
   assert.equal(preview(), undefined);
   assert.equal(details.props.collapsed(), false);
   assert.match(text(details.props.children), /fixture:lint[\s\S]*fixture:review/);
 
+  // Act
   details.props.onToggle(true);
+
+  // Assert
   assert.equal(details.props.collapsed(), true);
   assert.match(text(preview()), /Review blocked/);
 });
