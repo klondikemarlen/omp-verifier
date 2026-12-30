@@ -3,13 +3,14 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 
-import draftInvestigation from "#root/omp-plugin/draft-investigation.js";
 import { validateSemanticCitations } from "#root/omp-plugin/semantic-citations.js";
 import { readDeliveryProjectText } from "#root/omp-plugin/semantic-project-source.js";
 
 import { projectFixture } from "./project-lint-fixture.js";
 
-test("when draft lookups run out, the reviewer can submit a verdict but cannot collect more evidence", async (t) => {
+import draftInvestigation from "#root/omp-plugin/draft-investigation.js";
+
+test("when draft lookups run out, the last page is citable but further reads and searches are denied", async (t) => {
   // Arrange
   const root = await projectFixture(t);
   const path = "controller.js";
@@ -32,7 +33,7 @@ test("when draft lookups run out, the reviewer can submit a verdict but cannot c
   // Assert
   assert.equal(penultimate.remainingLookups, 1);
   assert.equal(finalPage.remainingLookups, 0);
-  assert.deepEqual(finalPage.lines, ["reject();"]);
+  assert.deepEqual(finalPage.lines, ["2|reject();"]);
   assert.match(finalPage.instruction, /Submit your verdict using the captured evidence/);
   assert.match(finalPage.instruction, /return BLOCKED and name the missing prerequisite/);
   assert.equal(validateSemanticCitations([citation], review.initialContext)[0].line, 2);

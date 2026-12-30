@@ -42,7 +42,7 @@ test("when a reviewer searches the draft, only lines it reads become supporting 
   // Assert
   assert.deepEqual(search.matches, [{ path, line: 2 }]);
   assert.throws(() => validateSemanticCitations([citation], searchEvidence), /not in the captured evidence/);
-  assert.equal(page.lines[0], "accept();");
+  assert.equal(page.lines[0], "2|accept();");
   assert.equal(validateSemanticCitations([citation], review.initialContext)[0].line, 2);
 });
 
@@ -69,6 +69,7 @@ async function automaticReviewFixture(
     filename = "answer.txt",
     requiredContext = ["changed-code"],
     respondToPrompt = () => undefined,
+    draftCalls = [],
     extraCitations = [],
     replyBytes = 0,
     fileFinding,
@@ -138,6 +139,11 @@ const fs = require('node:fs');
 const readline = require('node:readline');
 const calls = ${JSON.stringify(calls)};
 const respondToPrompt = (${respondToPrompt});
+const draftCalls = ${JSON.stringify(draftCalls)};
+let promptId;
+function nextLookup() {
+  console.log(JSON.stringify({ type: 'host_tool_call', id: String(draftCalls.length), ...draftCalls.shift() }));
+}
 let assessment;
 process.on('SIGTERM', () => {
   fs.appendFileSync(calls, 'cancelled\\n');
@@ -163,7 +169,14 @@ function afterRelease(path, action) {
   }, 10);
 }
 readline.createInterface({ input: process.stdin }).on('line', line => {
-  const { type, id, message } = JSON.parse(line);
+  const { type, id, message, result } = JSON.parse(line);
+  if (type === 'host_tool_result') {
+    if (draftCalls.length) return nextLookup();
+    const page = JSON.parse(result.content[0].text);
+    const quote = page.lines[0].slice(page.lines[0].indexOf('|') + 1);
+    assessment.citations = [{ path: page.path, line: page.line, quote }];
+    return console.log(JSON.stringify({ type: 'prompt_result', id: promptId, status: 'completed', agentInvoked: true, sessionSettled: true }));
+  }
   const reply = data => console.log(JSON.stringify({ type: 'response', id, success: true, data }));
   if (type === 'get_state') {
     reply({ model: { provider: 'fixture', id: route.id }, configuredThinkingLevel: route.effort, dumpTools: [] });
@@ -191,6 +204,10 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       citations: [{ path: record.path, line: 1, quote, state: record.state }, ...${JSON.stringify(extraCitations)}],
       findings: [{ path: record.path, summary: 'Explain the answer.' }],
     };
+    if (draftCalls.length) {
+      promptId = id;
+      return nextLookup();
+    }
     afterRelease(${JSON.stringify(resultRelease)}, () => {
       console.log(JSON.stringify({ type: 'prompt_result', id, status: 'completed', agentInvoked: true, sessionSettled: true }));
     });
@@ -311,6 +328,27 @@ test("when a reply is 8001 bytes, approval validates it locally and consumes the
 
   // Assert
   assert.match(reused, /No matching/);
+  assert.equal(await project.calls(), "fixture/tiny:off Explain the value for publisher:answer.\n");
+});
+
+test("when the investigator uses its last lookup, automatic review accepts its cited finding", async (t) => {
+  // Arrange
+  const search = { toolName: "search_draft", arguments: { literal: "answer" } };
+  const read = { toolName: "read_draft", arguments: { path: "answer.js", line: 2 } };
+  const project = await automaticReviewFixture(t, {
+    checks: [{ id: "publisher:answer", cost: "low", pathTriggers: ["**/*.js"] }],
+    filename: "answer.js",
+    draftCalls: [...Array(15).fill(search), read],
+  });
+  await project.activate("budget");
+  await verifierModeCommand(["automatic", "--allow-project-tools", "--investigate"], project.agentDir);
+
+  // Act
+  await project.edit("const answer = 42;\nexport default answer;");
+  const report = await until(() => project.details[0], project.widgets);
+
+  // Assert
+  assert.match(report, /FAIL publisher:answer[\s\S]*answer\.js:2: "export default answer;"/);
 });
 
 test("when an investigator makes no lookups, the initial evidence includes the required caller", async (t) => {
