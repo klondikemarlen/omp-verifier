@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.91.7 - 2026-12-30
+
+- Automatic investigators now receive required caller and sibling evidence even when they make no additional lookups.
+
 ## 1.91.6 - 2026-12-30
 
 - Opt into independent Automatic reviewers with `/verifier mode automatic --allow-project-tools --investigate`. Each can search project code and read supporting lines before reporting. This authorizes larger inputs and additional model calls across the profile.
