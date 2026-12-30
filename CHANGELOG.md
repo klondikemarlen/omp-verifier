@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.92.1 - 2026-12-30
+
+- Scoped Readability can review a deleted draft, including an untracked file, when the edit starts with `Verifier intent: …`.
+- Automatic reviewers now see their remaining lookups and can submit a verdict after reaching the limit without reading more source.
+
 ## 1.92.0 - 2026-12-30
 
 - At Quality, start your edit prompt with `Verifier intent: …` to give Scoped Readability the stated goal and a before-and-after comparison without sharing the rest of your prompt.

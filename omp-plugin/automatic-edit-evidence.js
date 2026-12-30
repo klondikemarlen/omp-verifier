@@ -1,11 +1,6 @@
+import { configurationBaseline, configurationComparison } from "#root/omp-plugin/automatic-configuration-baseline.js";
+import { readabilityBaseline, readabilityComparison } from "#root/omp-plugin/automatic-readability-baseline.js";
 import { deliveryGit, gitFields } from "#root/omp-plugin/delivery-git.js";
-import { codeFile } from "#root/omp-plugin/semantic-source-candidates.js";
-import {
-  MAX_FILE_EVIDENCE_BYTES,
-  MAX_INVENTORY_FILE_BYTES,
-  pinnedProjectSource,
-  readDeliveryProjectText,
-} from "#root/omp-plugin/semantic-project-source.js";
 
 // Only the explicitly addressed first line may leave the primary conversation.
 export async function editBaseline(root, before, event, maxPaths, tier) {
@@ -13,110 +8,76 @@ export async function editBaseline(root, before, event, maxPaths, tier) {
   const intent = /^Verifier intent:[ \t]*([^\r\n]+)/.exec(event.prompt)?.[1].trim();
   if (!intent) return;
 
-  // Even a Git-clean checkout may differ from its blob after smudge or EOL conversion.
   const tracked = gitFields(await deliveryGit(root, ["ls-files", "--cached", "-z"]));
   const baseline = { intent };
   if (tier === "quality") {
     baseline.readability = await readabilityBaseline(root, before, tracked);
   }
-  const files = new Map();
-  for (const path of [...before.paths.keys(), ...tracked]) {
-    if (files.has(path) || !configurationPath(path)) continue;
-    if (files.size === maxPaths) return { ...baseline, unavailable: true, maxPaths };
-    const file = await readDeliveryProjectText(root, path, MAX_FILE_EVIDENCE_BYTES);
-    files.set(path, file.missing ? null : file.content);
-  }
-  return { ...baseline, files };
+  baseline.configuration = await configurationBaseline(root, before, tracked, maxPaths);
+  return baseline;
 }
 
-async function readabilityBaseline(root, before, tracked) {
-  const drafts = new Map();
-  let remaining = MAX_INVENTORY_FILE_BYTES;
-  for (const path of before.paths.keys()) {
-    if (!codeFile(path)) continue;
-    const file = await readDeliveryProjectText(root, path, remaining);
-    if (file.missing) {
-      drafts.set(path, null);
-    } else {
-      drafts.set(path, file.content);
-      remaining -= file.size ?? 0;
+// Only already captured drafts can replace Git's deletion evidence.
+export function priorDraftContext(checkId, paths, baseline) {
+  if (checkId !== "marlens-rules:scoped-readability" || !baseline?.readability) return;
+
+  const changedCode = [];
+  for (const path of paths) {
+    const content = baseline.readability.draft(path);
+    if (typeof content === "string") {
+      changedCode.push({ path, content });
     }
   }
-  // Clean paths use the starting commit, not the potentially replaced index at settlement.
-  const indexed = new Set(tracked);
-  return async function startingSource(path) {
-    if (drafts.has(path)) return drafts.get(path);
-    if (!indexed.has(path)) return null;
-    if (!before.head) return;
-    const source = await pinnedProjectSource(root, before.head, path, MAX_INVENTORY_FILE_BYTES);
-    return source?.content;
-  };
-}
-
-function configurationPath(path) {
-  return /\.ya?ml$/.test(path) || path === "omp-plugins.json";
+  return { changedCode };
 }
 
 export async function addEditEvidence(payload, baseline) {
-  const readability = payload.check.id === "marlens-rules:scoped-readability";
-  if (readability) {
-    if (!baseline?.readability) return;
-  } else if (payload.check.id !== "marlens-rules:configuration-intent-alignment") {
-    return;
-  }
-  if (!baseline) {
-    payload.missingContext.push("Configuration review needs an explicit turn intent and baseline");
-    return {
-      nextCheck: "Start the edit prompt with 'Verifier intent: …' or review the comparison explicitly with a handoff.",
-    };
-  }
   const { context, missingContext } = payload;
   if (missingContext.length) return;
-  if (!readability && baseline.unavailable) {
-    missingContext.push(
-      `Configuration baseline exceeds ${baseline.maxPaths} paths. A new pre-edit snapshot is required.`,
-    );
-    return { needsBaseline: true, nextCheck: "Review the complete comparison explicitly with a handoff." };
+
+  const checkId = payload.check.id;
+  const paths = context.changedPaths;
+  let comparison;
+  if (checkId === "marlens-rules:scoped-readability") {
+    comparison = readabilityComparison(baseline?.readability);
+  } else if (checkId === "marlens-rules:configuration-intent-alignment") {
+    comparison = configurationComparison(baseline?.configuration);
   }
-  const acceptsPath = readability ? codeFile : configurationPath;
-  const comparison = [];
-  let remaining = MAX_INVENTORY_FILE_BYTES;
-  for (const path of context.changedPaths) {
+  if (!comparison) return;
+
+  const nextCheck = comparison.nextCheck ?? "Review the complete comparison explicitly with a handoff.";
+  if (comparison.missing) {
+    missingContext.push(comparison.missing);
+    return { nextCheck, needsBaseline: comparison.needsBaseline };
+  }
+
+  const records = [];
+  for (const path of paths) {
     const after = context.changedCode.find((record) => record.path === path);
-    let before;
-    if (readability) {
-      before = await baseline.readability(path);
-      if (typeof before === "string") {
-        remaining -= Buffer.byteLength(before);
-      }
-    } else {
-      before = baseline.files.has(path) ? baseline.files.get(path) : null;
-    }
+    const content = await comparison.source(path);
     if (
-      remaining < 0 ||
-      !acceptsPath(path) ||
-      before === undefined ||
+      content === undefined ||
       !after ||
       after.partial ||
       typeof after.content !== "string" ||
-      (after.state === "deleted" && before !== after.content)
+      (after.state === "deleted" && content !== after.content)
     ) {
-      const kind = readability ? "readability" : "configuration";
-      missingContext.push(`Incomplete ${kind} comparison for ${path}`);
-      return { nextCheck: "Review the complete comparison explicitly with a handoff." };
+      missingContext.push(`Incomplete ${comparison.kind} comparison for ${path}`);
+      return { nextCheck };
     }
-    if (after.state === "present") {
-      if (before === null) comparison.push({ path, state: "absent" });
-      else comparison.push({ path, state: "deleted", source: "changed-code", content: before });
+    if (after.state === "deleted") {
+      records.push({ path, state: "absent-after" });
+    } else if (content === null) {
+      records.push({ path, state: "absent" });
     } else {
-      comparison.push({ path, state: "absent-after" });
+      records.push({ path, state: "deleted", source: "changed-code", content });
     }
   }
   context.editComparison = { intent: baseline.intent };
-  if (readability) {
-    context.editComparison.baseline = "Starting draft for dirty paths; starting Git commit for clean paths.";
+  if (comparison.baseline) {
+    context.editComparison.baseline = comparison.baseline;
   }
-  context.changedCode.push(...comparison);
+  context.changedCode = context.changedCode.concat(records);
   return {
     instructions:
       "Compare changedCode before (deleted) and after (present) against editComparison.intent. Absent means a new file; absent-after means removal. Include state in each source citation. Block if intent is unclear.",

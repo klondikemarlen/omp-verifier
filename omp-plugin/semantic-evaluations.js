@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 
-import { addEditEvidence } from "#root/omp-plugin/automatic-edit-evidence.js";
 import { previousSourceContext, validateFreshness } from "#root/omp-plugin/semantic-request-freshness.js";
 import { automaticEvidenceScope } from "#root/omp-plugin/finding-scope.js";
 import {
@@ -16,7 +15,6 @@ import {
 import { finalAssessmentResult, normalizeSemanticAssessment } from "#root/omp-plugin/semantic-assessment.js";
 import { validateContextPathLimit, validateSourceByteLimit } from "#root/omp-plugin/semantic-context.js";
 import { semanticContextMissing } from "#root/omp-plugin/semantic-context-missing.js";
-import { MAX_INVENTORY_FILE_BYTES } from "#root/omp-plugin/semantic-project-source.js";
 import { fileSupportHeadCommit } from "#root/omp-plugin/semantic-delivery-hunks.js";
 import { findPinnedSupport } from "#root/omp-plugin/semantic-support-search.js";
 import { requestedPinnedSupport, retainedPinnedSupport } from "#root/omp-plugin/semantic-pinned-support.js";
@@ -58,54 +56,6 @@ import { repositoryFileStateKey } from "#root/bin/runtime/review-storage.mjs";
 export { InvalidSemanticRequestFilename };
 
 const MAX_OWNED_RENEWALS = 4;
-
-// Edit feedback is advisory and must never replace a saved manual or delivery request.
-export async function captureEditReview(check, repositoryRoot, changedPaths, baseline) {
-  const { payload: captured, stored } = await captureRequest({
-    check,
-    repositoryRoot,
-    changedPaths,
-    contextPaths: [],
-    maxSourceBytes: MAX_INVENTORY_FILE_BYTES,
-  });
-  const guidance = await addEditEvidence(captured, baseline);
-  // Freshness uses the full capture. Citations can only refer to evidence sent to the worker.
-  const context = editEvidence(captured.context, captured.standard.requiredContext);
-  const payload = { ...captured, context };
-  const verifyFreshness = () => validateFreshness({ checkId: check.id, repositoryRoot, stored });
-  return {
-    payload,
-    guidance,
-    sourceInventory: captured.context.sourceInventory,
-    verifyFreshness,
-    async assess(assessment, context = payload.context) {
-      await verifyFreshness();
-      const reviewed = { ...payload, context };
-      const normalized = normalizeSemanticAssessment(assessment, reviewed, {});
-      return finalAssessmentResult(reviewed, normalized, {});
-    },
-  };
-}
-
-function editEvidence(context, requiredContext) {
-  const evidence = {
-    changedPaths: context.changedPaths,
-    changedCode: context.changedCode,
-    projectGuidance: context.projectGuidance,
-    guidanceRequirements: context.guidanceRequirements,
-    editComparison: context.editComparison,
-    callerContextPaths: context.callerContextPaths,
-    notes: context.notes,
-  };
-  // The same record can satisfy both requirements, regardless of its retrieval group.
-  if (requiredContext.includes("callers") || requiredContext.includes("siblings")) {
-    evidence.callers = context.callers;
-    evidence.siblings = context.siblings;
-    evidence.siblingInventory = context.siblingInventory;
-    evidence.evidenceTruncated = context.evidenceTruncated;
-  }
-  return evidence;
-}
 
 // Called under the check lock. Exact assessments observe replacements but never follow them.
 export function readExactSemanticAssessment(target) {
