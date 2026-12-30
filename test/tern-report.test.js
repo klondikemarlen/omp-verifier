@@ -88,9 +88,7 @@ test("when the disclosure toggles, the inline report switches between details an
   assert.equal(text(preview()), "Lint failed\nReview blocked");
 });
 
-test("when the optional TUI module is absent, the transcript retains the manual report", async (t) => {
-  // Arrange
-  const { pi, sent, renderers } = captureReports();
+function withoutTui(t) {
   let attempted = false;
   const hooks = registerHooks({
     resolve(name, context, next) {
@@ -100,18 +98,49 @@ test("when the optional TUI module is absent, the transcript retains the manual 
     },
   });
   t.after(() => hooks.deregister());
+  return () => attempted;
+}
+
+test("when the optional TUI module is absent, the transcript retains the manual report", async (t) => {
+  // Arrange
+  const { pi, sent, renderers } = captureReports();
+  const attempted = withoutTui(t);
 
   // Act
   await registerReportRenderers(pi);
   showReport(pi, { text: "Verifier · On demand\nPASS fixture:lint", styles: [] });
 
   // Assert
-  assert.equal(attempted, true);
+  assert.equal(attempted(), true);
   assert.equal(renderers.size, 0);
   assert.deepEqual(
     sent.map(({ message }) => message.content),
     ["Verifier · On demand\nPASS fixture:lint"],
   );
+});
+
+test("when disclosure is unavailable, the transcript shows the complete verdict once", async (t) => {
+  // Arrange
+  const { pi, sent, renderers } = captureReports();
+  const attempted = withoutTui(t);
+
+  // Act
+  await registerReportRenderers(pi);
+  showReport(
+    pi,
+    { text: "Review blocked", styles: [] },
+    { text: "BLOCKED fixture:review\nMissing source", styles: [] },
+  );
+
+  // Assert
+  assert.equal(attempted(), true);
+  assert.equal(renderers.size, 0);
+  assert.equal(sent.length, 1);
+  const [{ message, options }] = sent;
+  assert.equal(message.content, "BLOCKED fixture:review\nMissing source");
+  assert.equal(message.display, true);
+  assert.equal(message.excludeFromContext, true);
+  assert.equal(options.triggerTurn, false);
 });
 
 test("when a manual result has details, one registered card reveals its verdict", async (t) => {
