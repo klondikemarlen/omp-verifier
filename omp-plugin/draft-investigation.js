@@ -70,15 +70,15 @@ function draftInvestigation(root, inventory, context, signal) {
     if (toolName === "search_draft" && typeof args.literal === "string" && args.literal.length) {
       return search(args.literal);
     }
-    const { path: read, line = 1 } = args;
-    const file = files.find((item) => item.path === read);
+    const { path, line = 1 } = args;
+    const file = files.find((item) => item.path === path);
     if (toolName !== "read_draft" || !file || !Number.isSafeInteger(line) || line < 1) {
       return { error: "Unknown indexed source or invalid line" };
     }
     const lines = await source(file);
     const end = line - 1 + 120;
     const page = lines.slice(line - 1, end);
-    const result = { path: read, line, lines: page };
+    const result = { path, line, lines: page };
     if (end < lines.length) {
       result.nextLine = end + 1;
     }
@@ -86,7 +86,7 @@ function draftInvestigation(root, inventory, context, signal) {
     const content = page.join("\n");
     initialContext.targetedContext ??= [];
     initialContext.targetedContext.push({
-      path: read,
+      path,
       startLine: line,
       state: "present",
       source: "draft",

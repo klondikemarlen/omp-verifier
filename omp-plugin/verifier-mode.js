@@ -59,7 +59,9 @@ export async function readVerifierMode(agentDir) {
       return { mode: "manual", tier, requiresAutomaticReactivation: true };
     }
 
-    if (mode === "automatic" && saved.investigate === true) return { mode, tier, investigate: true };
+    if (mode === "automatic" && saved.investigate === true) {
+      return { mode, tier, investigate: true };
+    }
     return { mode, tier };
   }
 

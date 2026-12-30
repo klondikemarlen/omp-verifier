@@ -36,11 +36,12 @@ test("when a reviewer searches the draft, only lines it reads become supporting 
 
   // Act
   const search = await review.respond({ toolName: "search_draft", arguments: { literal: "accept" } });
-  assert.throws(() => validateSemanticCitations([citation], review.initialContext), /not in the captured evidence/);
+  const searchEvidence = structuredClone(review.initialContext);
   const page = await review.respond({ toolName: "read_draft", arguments: { path, line: 2 } });
 
   // Assert
   assert.deepEqual(search.matches, [{ path, line: 2 }]);
+  assert.throws(() => validateSemanticCitations([citation], searchEvidence), /not in the captured evidence/);
   assert.equal(page.lines[0], "accept();");
   assert.equal(validateSemanticCitations([citation], review.initialContext)[0].line, 2);
 });
@@ -311,11 +312,12 @@ test("when a changed document exceeds the packet budget, approval sends the enti
   // Act
   await project.edit(document);
   const report = await until(() => project.reports[0], project.widgets);
-  assert.equal(await project.calls(), "");
+  const callsBeforeApproval = await project.calls();
   await project.expand(report.match(/\/verifier expand (\w+)/)[1]);
   await until(() => project.reports[1], project.widgets);
 
   // Assert
+  assert.equal(callsBeforeApproval, "");
   assert.equal((await project.packet()).context.changedCode[0].content, `${document}\n`);
   assert.match(project.reports[1], /FAIL publisher:answer/);
 });
