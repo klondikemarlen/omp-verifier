@@ -87,9 +87,13 @@ export async function runAutomaticReviewWorker({
         const id = "automatic-review";
         send({ type: "prompt", id, message });
         const result = await readReviewerPromptOutcome(frames, id, async (call) => {
-          if (!investigate) throw new Error("Unexpected draft tool request");
+          if (!investigate) {
+            throw new Error("Unexpected draft tool request");
+          }
           const evidence = await investigate.respond(call);
-          if (!(await authorizeEvidence())) throw new Error("Draft review permission changed");
+          if (!(await authorizeEvidence())) {
+            throw new Error("Draft review permission changed");
+          }
           const text = JSON.stringify(evidence);
           send({ type: "host_tool_result", id: call.id, result: { content: [{ type: "text", text }] } });
         });

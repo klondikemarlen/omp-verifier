@@ -36,7 +36,9 @@ function draftInvestigation(root, inventory, context, signal) {
     signal.throwIfAborted();
     if (!sources.has(file.path)) {
       const record = await readDeliveryProjectText(root, file.path, MAX_INVENTORY_FILE_BYTES);
-      if (record.sha256 !== file.sha256) throw new Error(`Draft source unavailable or changed: ${file.path}`);
+      if (record.sha256 !== file.sha256) {
+        throw new Error(`Draft source unavailable or changed: ${file.path}`);
+      }
       sources.set(file.path, record.content.split(/\r?\n/));
     }
     return sources.get(file.path);
@@ -47,16 +49,23 @@ function draftInvestigation(root, inventory, context, signal) {
     for (const file of files) {
       const lines = await source(file);
       for (const [index, text] of lines.entries()) {
-        if (!text.includes(literal) && !(index === 0 && file.path.includes(literal))) continue;
-        matches.push({ path: file.path, line: index + 1 });
-        if (matches.length === 50) return { matches, limited: true };
+        if (!text.includes(literal) && !(index === 0 && file.path.includes(literal))) {
+          continue;
+        }
+        const line = index + 1;
+        matches.push({ path: file.path, line });
+        if (matches.length === 50) {
+          return { matches, limited: true };
+        }
       }
     }
     return { matches, limited: !inventory.complete };
   }
 
   async function respond({ toolName, arguments: args }) {
-    if (!remaining) throw new Error("Draft investigation exhausted 16 lookups before reaching a verdict");
+    if (!remaining) {
+      throw new Error("Draft investigation exhausted 16 lookups before reaching a verdict");
+    }
     remaining--;
     if (toolName === "search_draft" && typeof args.literal === "string" && args.literal.length) {
       return search(args.literal);

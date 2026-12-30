@@ -90,13 +90,12 @@ async function assessEdit({
       if (!review && allowExpansion) {
         const bytes = Buffer.byteLength(packet);
         if (bytes > PACKET_BYTES) {
-          return {
-            ...blocked(
-              `Evidence: ${bytes} bytes exceed ${PACKET_BYTES}.`,
-              `Send all ${bytes} bytes in one model call.`,
-            ),
-            resume: () => dispatch(REVIEW_TIMEOUT_MS, false),
-          };
+          const approval = blocked(
+            `Evidence: ${bytes} bytes exceed ${PACKET_BYTES}.`,
+            `Send all ${bytes} bytes in one model call.`,
+          );
+          approval.resume = () => dispatch(REVIEW_TIMEOUT_MS, false);
+          return approval;
         }
       }
       const role = automaticModelRole(check);
