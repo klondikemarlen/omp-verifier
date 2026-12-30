@@ -245,7 +245,10 @@ test("when a supporting quote mismatches, one tool-free correction uses the same
 
   // Assert
   assert.equal(verdict.status, "PASS");
-  assert.deepEqual(verdict.citations[1], { path: "sibling.js", line: 1, quote: "support();" });
+  assert.deepEqual(verdict.citations, [
+    { path: "answer.js", line: 1, quote: "accept();" },
+    { path: "sibling.js", line: 1, quote: "support();" },
+  ]);
   assert.deepEqual(await review.calls(), ["automatic-review", "automatic-review-correction"]);
   const [initial, page, correction] = await review.exchange();
   assert.deepEqual(initial.tools, ["search_draft", "read_draft"]);
