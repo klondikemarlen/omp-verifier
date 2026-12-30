@@ -82,7 +82,11 @@ async function assessEdit({
         review = draftInvestigation(repositoryRoot, sourceInventory, context, signal);
       }
       const evidence = review?.initialContext ?? context;
-      const promptContext = review ? numberedEditContext(evidence) : evidence;
+      let promptContext = evidence;
+      if (review) {
+        promptContext = numberedEditContext(evidence);
+      }
+
       const packet = JSON.stringify({
         requestId,
         standard: { gold, rubric, requiredContext, source: sourceDetails.text },
