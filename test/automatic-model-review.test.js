@@ -466,6 +466,42 @@ test("when the worker times out, grants one longer attempt without another offer
   assert.deepEqual(deadlines, [600_000, 1_200_000]);
 });
 
+for (const state of ["new", "clean", "dirty"]) {
+  test(`when Quality reviews a ${state} source file, readability receives its starting state and only the addressed intent`, async (t) => {
+    // Arrange
+    const id = "marlens-rules:scoped-readability";
+    const checks = [{ id, cost: "high", pathTriggers: ["**/*.js"] }];
+    const project = await automaticReviewFixture(t, { checks, filename: "answer.js" });
+    await project.activate("quality");
+    if (state !== "new") {
+      await writeFile(project.file, "export const answer = 1;\n");
+      execFileSync("git", ["add", "answer.js"], { cwd: project.cwd });
+      execFileSync("git", ["commit", "-qm", "Initial answer"], { cwd: project.cwd });
+    }
+    if (state === "dirty") {
+      await writeFile(project.file, "export const answer = 2;\n");
+    }
+
+    // Act
+    await project.edit("export const answer = 3;", "Verifier intent: Set answer to three.\nPrivate background");
+    await until(() => project.reports.some((report) => report.includes(id)), project.widgets);
+    const packet = await project.packet();
+
+    // Assert
+    assert.equal(packet.context.editComparison.intent, "Set answer to three.");
+    assert.doesNotMatch(JSON.stringify(packet), /Private background/);
+    const previous = {
+      new: ["absent", undefined],
+      clean: ["deleted", "export const answer = 1;\n"],
+      dirty: ["deleted", "export const answer = 2;\n"],
+    };
+    assert.deepEqual(
+      packet.context.changedCode.map(({ state, content }) => [state, content]),
+      [["present", "export const answer = 3;\n"], previous[state]],
+    );
+  });
+}
+
 const configurationCheck = {
   id: "marlens-rules:configuration-intent-alignment",
   cost: "high",

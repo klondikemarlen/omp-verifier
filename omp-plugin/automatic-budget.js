@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { lstat, realpath } from "node:fs/promises";
 import { join } from "node:path";
 
-import { configurationBaseline } from "#root/omp-plugin/automatic-configuration-evidence.js";
+import { editBaseline } from "#root/omp-plugin/automatic-edit-evidence.js";
 import { runAutomaticModelReview } from "#root/omp-plugin/automatic-model-review.js";
 import { deliveryGit, gitFields } from "#root/omp-plugin/delivery-git.js";
 import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
@@ -433,7 +433,7 @@ export function registerAutomaticBudget(pi, agentDir) {
       current.acceptFeedback = event.reason === "prompt";
       current.configurationPathLimit = DEFAULT_CONFIGURATION_PATHS;
       if (baselineApproved && previous.projectRoot === projectRoot) current.configurationPathLimit = MAX_PATHS;
-      current.baseline = await configurationBaseline(projectRoot, before, event, current.configurationPathLimit);
+      current.baseline = await editBaseline(projectRoot, before, event, current.configurationPathLimit, tier);
     } catch (error) {
       if (turn === current) publishAutomaticError(error, current.tier);
     }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.92.0 - 2026-12-30
+
+- At Quality, start your edit prompt with `Verifier intent: …` to give Scoped Readability the stated goal and a before-and-after comparison without sharing the rest of your prompt.
+
 ## 1.91.7 - 2026-12-30
 
 - Automatic investigators now receive required caller and sibling evidence even when they make no additional lookups.
