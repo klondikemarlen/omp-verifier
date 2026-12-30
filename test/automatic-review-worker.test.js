@@ -341,4 +341,9 @@ test("when only supporting evidence is cited, a correction can supply the change
   assert.equal(verdict.status, "PASS");
   assert.deepEqual(verdict.citations, [{ path: "answer.js", line: 1, quote: "accept();" }]);
   assert.deepEqual(await review.calls(), ["automatic-review", "automatic-review-correction"]);
+  const [initial, page, correction] = await review.exchange();
+  assert.deepEqual(initial.tools, ["search_draft", "read_draft"]);
+  assert.deepEqual(page.lines, ["1|support();"]);
+  assert.deepEqual(correction.tools, []);
+  assert.match(correction.message, /citations must include a path in the current changed scope/);
 });

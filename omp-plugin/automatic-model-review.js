@@ -137,7 +137,7 @@ async function assessEdit({
         } catch (error) {
           if (!(error instanceof InvalidSemanticCitation)) throw error;
 
-          const location = error.index === undefined ? "" : ` Check citations[${error.index}].`;
+          const location = error.index === undefined ? ` ${error.message}.` : ` Check citations[${error.index}].`;
           return `The verifier rejected a citation in your assessment.${location} ${CITATION_CORRECTION}`;
         }
       }
