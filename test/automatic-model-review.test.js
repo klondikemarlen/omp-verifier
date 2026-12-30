@@ -283,7 +283,25 @@ for (const replyBytes of [8000, 8001]) {
   });
 }
 
-test("when a rule needs only changed source, unrelated siblings cannot inflate or support its verdict", async (t) => {
+test("when a rule needs only changed source, its packet excludes unrelated sibling code", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [{ id: "publisher:answer", cost: "low" }] });
+  await project.activate("budget");
+  await writeFile(
+    join(project.cwd, "unrelated.js"),
+    "export const unrelated = true;\n" + "// unrelated\n".repeat(1000),
+  );
+
+  // Act
+  await project.edit("answer\n" + "a".repeat(13000));
+  await until(() => project.details[0], project.widgets);
+  const packet = await project.packet();
+
+  // Assert
+  assert.doesNotMatch(JSON.stringify(packet), /unrelated/);
+});
+
+test("when a worker cites an omitted sibling, the automatic verdict is blocked", async (t) => {
   // Arrange
   const quote = "export const unrelated = true;";
   const project = await automaticReviewFixture(t, {
@@ -296,10 +314,8 @@ test("when a rule needs only changed source, unrelated siblings cannot inflate o
   // Act
   await project.edit("answer\n" + "a".repeat(13000));
   const report = await until(() => project.details[0], project.widgets);
-  const packet = await project.packet();
 
   // Assert
-  assert.doesNotMatch(JSON.stringify(packet), /unrelated/);
   assert.match(report, /BLOCKED[\s\S]*unrelated\.js:1 is not in the captured evidence/);
 });
 
