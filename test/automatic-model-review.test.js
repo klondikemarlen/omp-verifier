@@ -67,6 +67,7 @@ async function automaticReviewFixture(
   {
     checks,
     filename = "answer.txt",
+    requiredContext = ["changed-code"],
     respondToPrompt = () => undefined,
     extraCitations = [],
     replyBytes = 0,
@@ -107,7 +108,7 @@ async function automaticReviewFixture(
         standardId: id,
         source: "./standard.md",
         gold: `Explain the value for ${id}.`,
-        requiredContext: ["changed-code"],
+        requiredContext,
         rubric: [{ id: "value", question: "Is the value explained?" }],
       }),
     );
@@ -167,6 +168,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   if (type === 'get_state') {
     reply({ model: { provider: 'fixture', id: route.id }, configuredThinkingLevel: route.effort, dumpTools: [] });
   }
+  if (type === 'set_host_tools') return reply();
   if (type === 'set_event_filter') {
     if (fs.existsSync(${JSON.stringify(release)})) return reply();
     fs.writeFileSync(${JSON.stringify(waiting)}, 'ready');
@@ -282,6 +284,28 @@ for (const replyBytes of [8000, 8001]) {
     assert.equal((await project.calls()).trim().split("\n").length, 1);
   });
 }
+
+test("when an investigator makes no lookups, the initial evidence includes the required caller", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [{ id: "publisher:answer", cost: "low", pathTriggers: ["**/*.js"] }],
+    filename: "answer.js",
+    requiredContext: ["changed-code", "callers"],
+  });
+  const caller = 'import answer from "../answer.js";\nconsole.log(answer);\n';
+  await mkdir(join(project.cwd, "api"));
+  await writeFile(join(project.cwd, "api/controller.js"), caller);
+  await project.activate("budget");
+  await verifierModeCommand(["automatic", "--allow-project-tools", "--investigate"], project.agentDir);
+
+  // Act
+  await project.edit("export default 42;");
+  await until(() => project.details[0], project.widgets);
+  const packet = await project.packet();
+
+  // Assert
+  assert.equal(packet.context.callers.find((file) => file.path === "api/controller.js")?.content, caller);
+});
 
 test("when a rule needs only changed source, its packet excludes unrelated sibling code", async (t) => {
   // Arrange

@@ -3,7 +3,8 @@ import { MAX_INVENTORY_FILE_BYTES, readDeliveryProjectText } from "#root/omp-plu
 
 function draftInvestigation(root, inventory, context, signal) {
   const files = inventory.files.filter((file) => file.sha256 && codeFile(file.path));
-  const initialContext = { ...context, callers: undefined, siblings: undefined, siblingInventory: undefined };
+  // The edit projection already excludes optional nearby source. Keep required records on every attempt.
+  const initialContext = { ...context };
   const sources = new Map();
   let remaining = 16;
 
