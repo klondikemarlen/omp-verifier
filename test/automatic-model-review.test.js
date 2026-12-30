@@ -181,7 +181,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     const packet = JSON.parse(message.slice(message.indexOf('\\n') + 1));
     fs.writeFileSync(${JSON.stringify(join(state, "packet.json"))}, JSON.stringify(packet));
     const record = packet.context.changedCode.find(({path}) => path === ${JSON.stringify(filename)});
-    const quote = record.content.split('\\n')[0];
+    const quote = record.content.split('\\n')[0].replace(/^1[|]/, '');
     fs.appendFileSync(calls, selector + ' ' + packet.standard.gold + '\\n');
     const response = respondToPrompt({ id, quote, gold: packet.standard.gold });
     if (response === null) return;
@@ -248,11 +248,13 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       await verifierModeCommand(["automatic", "--allow-project-tools"], agentDir);
     },
     packet: async () => JSON.parse(await readFile(join(state, "packet.json"), "utf8")),
+    startTurn: (prompt) => events.get("before_agent_start")({ reason: "prompt", prompt }, ctx),
+    endTurn: () => events.get("agent_end")({}, ctx),
     async edit(value, prompt, adjacent) {
-      await events.get("before_agent_start")({ reason: "prompt", prompt }, ctx);
+      await this.startTurn(prompt);
       await writeFile(file, `${value}\n`);
       if (adjacent) await writeFile(join(cwd, "other.txt"), adjacent);
-      events.get("agent_end")({}, ctx);
+      this.endTurn();
     },
     calls: () =>
       readFile(calls, "utf8").catch((error) => {
@@ -262,28 +264,54 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   };
 }
 
-for (const replyBytes of [8000, 8001]) {
-  test(`when a reply is ${replyBytes} bytes, validates the complete reply without a second model call`, async (t) => {
-    // Arrange
-    const project = await automaticReviewFixture(t, { checks: [{ id: "publisher:answer", cost: "low" }], replyBytes });
-    await project.activate("budget");
-
-    // Act
-    await project.edit("answer");
-    const report = await until(() => project.reports[0], project.widgets);
-    if (replyBytes > 8000) {
-      assert.match(report, /BLOCKED[\s\S]*8001 bytes exceed 8000/);
-      const token = report.match(/\/verifier expand (\w+)/)[1];
-      await project.expand(token);
-      await until(() => project.reports[1], project.widgets);
-      assert.match(await project.expand(token), /No matching/);
-    }
-
-    // Assert
-    assert.match(project.reports.at(-1), /FAIL publisher:answer/);
-    assert.equal((await project.calls()).trim().split("\n").length, 1);
+test("when a reply is 8000 bytes, validates it immediately", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [{ id: "publisher:answer", cost: "low" }],
+    replyBytes: 8000,
   });
-}
+  await project.activate("budget");
+
+  // Act
+  await project.edit("answer");
+  const report = await until(() => project.reports[0], project.widgets);
+
+  // Assert
+  assert.match(report, /FAIL publisher:answer/);
+  assert.equal(await project.calls(), "fixture/tiny:off Explain the value for publisher:answer.\n");
+});
+
+test("when a reply is 8001 bytes, approval validates it locally and consumes the expansion", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, {
+    checks: [{ id: "publisher:answer", cost: "low" }],
+    replyBytes: 8001,
+  });
+  await project.activate("budget");
+
+  // Act
+  await project.edit("answer");
+  const blocked = await until(() => project.reports[0], project.widgets);
+
+  // Assert
+  assert.match(blocked, /BLOCKED[\s\S]*8001 bytes exceed 8000/);
+  assert.equal(await project.calls(), "fixture/tiny:off Explain the value for publisher:answer.\n");
+
+  // Act
+  const token = blocked.match(/\/verifier expand (\w+)/)[1];
+  await project.expand(token);
+  const reviewed = await until(() => project.reports[1], project.widgets);
+
+  // Assert
+  assert.match(reviewed, /FAIL publisher:answer/);
+  assert.equal(await project.calls(), "fixture/tiny:off Explain the value for publisher:answer.\n");
+
+  // Act
+  const reused = await project.expand(token);
+
+  // Assert
+  assert.match(reused, /No matching/);
+});
 
 test("when an investigator makes no lookups, the initial evidence includes the required caller", async (t) => {
   // Arrange
@@ -554,41 +582,136 @@ test("when a tracked file already has a draft, readability compares against the 
   );
 });
 
+test("when Quality reviews deletion of a dirty tracked file, it validates a citation to the deleted draft", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [readabilityCheck], filename: "answer.js" });
+  await project.activate("quality");
+  await writeFile(project.file, "export const answer = 1;\n");
+  execFileSync("git", ["add", "answer.js"], { cwd: project.cwd });
+  execFileSync("git", ["commit", "-qm", "Initial answer"], { cwd: project.cwd });
+  await writeFile(project.file, "export const answer = 2;\n");
+
+  // Act
+  await project.startTurn("Verifier intent: Remove the answer.");
+  await unlink(project.file);
+  project.endTurn();
+  const report = await until(() => project.details[0], project.widgets);
+  const packet = await project.packet();
+
+  // Assert
+  assert.match(report, /FAIL marlens-rules:scoped-readability/);
+  assert.match(report, /answer\.js:1 \(deleted\): "export const answer = 2;"/);
+  assert.equal(packet.context.editComparison.intent, "Remove the answer.");
+  assert.deepEqual(
+    packet.context.changedCode.map(({ path, state, content }) => ({ path, state, content })),
+    [
+      { path: "answer.js", state: "deleted", content: "export const answer = 2;\n" },
+      { path: "answer.js", state: "absent-after", content: undefined },
+    ],
+  );
+});
+
+test("when Quality reviews deletion of an untracked file, it validates a citation to the deleted draft", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [readabilityCheck], filename: "answer.js" });
+  await project.activate("quality");
+  await writeFile(project.file, "export const answer = 3;\n");
+
+  // Act
+  await project.startTurn("Verifier intent: Remove the draft answer.");
+  await unlink(project.file);
+  project.endTurn();
+  const report = await until(() => project.details[0], project.widgets);
+  const packet = await project.packet();
+
+  // Assert
+  assert.match(report, /FAIL marlens-rules:scoped-readability/);
+  assert.match(report, /answer\.js:1 \(deleted\): "export const answer = 3;"/);
+  assert.equal(packet.context.editComparison.intent, "Remove the draft answer.");
+  assert.deepEqual(
+    packet.context.changedCode.map(({ path, state, content }) => ({ path, state, content })),
+    [
+      { path: "answer.js", state: "deleted", content: "export const answer = 3;\n" },
+      { path: "answer.js", state: "absent-after", content: undefined },
+    ],
+  );
+});
+
+test("when a deleted draft exceeds the evidence limit, Quality blocks without sending a review", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [readabilityCheck], filename: "answer.js" });
+  await project.activate("quality");
+  await writeFile(project.file, `// ${"a".repeat(256000)}\n`);
+
+  // Act
+  await project.startTurn("Verifier intent: Remove the oversized draft.");
+  await unlink(project.file);
+  project.endTurn();
+  const report = await until(() => project.details[0], project.widgets);
+
+  // Assert
+  assert.match(
+    report,
+    /BLOCKED marlens-rules:scoped-readability[\s\S]*Incomplete readability comparison for answer\.js/,
+  );
+  assert.equal(await project.calls(), "");
+});
+
 const configurationCheck = {
   id: "marlens-rules:configuration-intent-alignment",
   cost: "high",
   pathTriggers: ["**/*.yaml"],
 };
 
-for (const tracked of [true, false]) {
-  test(`when Quality reviews a ${tracked ? "committed" : "draft"} configuration reorder, shares both sides and only the stated intent`, async (t) => {
-    // Arrange
-    const project = await automaticReviewFixture(t, { checks: [configurationCheck], filename: "regions.yaml" });
-    await project.activate("quality");
-    await writeFile(project.file, "regions: [east, west, north]\n");
-    if (tracked) {
-      execFileSync("git", ["add", "regions.yaml"], { cwd: project.cwd });
-      execFileSync("git", ["commit", "-qm", "Initial regions"], { cwd: project.cwd });
-    }
+test("when Quality reviews a committed configuration reorder, it shares both sides and only the stated intent", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [configurationCheck], filename: "regions.yaml" });
+  await project.activate("quality");
+  await writeFile(project.file, "regions: [east, west, north]\n");
+  execFileSync("git", ["add", "regions.yaml"], { cwd: project.cwd });
+  execFileSync("git", ["commit", "-qm", "Initial regions"], { cwd: project.cwd });
 
-    // Act
-    await project.edit("regions: [north, west]", "Verifier intent: Remove east only.\nPrivate background");
-    await until(() => project.reports.some((report) => report.includes(configurationCheck.id)), project.widgets);
+  // Act
+  await project.edit("regions: [north, west]", "Verifier intent: Remove east only.\nPrivate background");
+  const report = await until(() => project.reports[0], project.widgets);
+  const packet = await project.packet();
 
-    // Assert
-    assert.match(project.reports.join("\n"), /FAIL marlens-rules:configuration-intent-alignment/);
-    const packet = await project.packet();
-    assert.equal(packet.context.editComparison.intent, "Remove east only.");
-    assert.doesNotMatch(JSON.stringify(packet), /Private background/);
-    assert.deepEqual(
-      packet.context.changedCode.map(({ path, state, content }) => ({ path, state, content })),
-      [
-        { path: "regions.yaml", state: "present", content: "regions: [north, west]\n" },
-        { path: "regions.yaml", state: "deleted", content: "regions: [east, west, north]\n" },
-      ],
-    );
-  });
-}
+  // Assert
+  assert.match(report, /FAIL marlens-rules:configuration-intent-alignment/);
+  assert.equal(packet.context.editComparison.intent, "Remove east only.");
+  assert.doesNotMatch(JSON.stringify(packet), /Private background/);
+  assert.deepEqual(
+    packet.context.changedCode.map(({ path, state, content }) => ({ path, state, content })),
+    [
+      { path: "regions.yaml", state: "present", content: "regions: [north, west]\n" },
+      { path: "regions.yaml", state: "deleted", content: "regions: [east, west, north]\n" },
+    ],
+  );
+});
+
+test("when Quality reviews an untracked configuration reorder, it shares both sides and only the stated intent", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [configurationCheck], filename: "regions.yaml" });
+  await project.activate("quality");
+  await writeFile(project.file, "regions: [east, west, north]\n");
+
+  // Act
+  await project.edit("regions: [north, west]", "Verifier intent: Remove east only.\nPrivate background");
+  const report = await until(() => project.reports[0], project.widgets);
+  const packet = await project.packet();
+
+  // Assert
+  assert.match(report, /FAIL marlens-rules:configuration-intent-alignment/);
+  assert.equal(packet.context.editComparison.intent, "Remove east only.");
+  assert.doesNotMatch(JSON.stringify(packet), /Private background/);
+  assert.deepEqual(
+    packet.context.changedCode.map(({ path, state, content }) => ({ path, state, content })),
+    [
+      { path: "regions.yaml", state: "present", content: "regions: [north, west]\n" },
+      { path: "regions.yaml", state: "deleted", content: "regions: [east, west, north]\n" },
+    ],
+  );
+});
 
 test("when Git normalizes a clean CRLF configuration, the reviewer sees the checkout line endings", async (t) => {
   // Arrange

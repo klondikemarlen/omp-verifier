@@ -39,8 +39,16 @@ async function checkoutSnapshot(root) {
   const paths = new Map();
   for (const entry of entries) {
     const path = entry.slice(3);
-    const info = await lstat(join(root, path), { bigint: true, throwIfNoEntry: false });
-    paths.set(path, info ? [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":") : null);
+    let info;
+    try {
+      info = await lstat(join(root, path), { bigint: true });
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+
+      paths.set(path, null);
+      continue;
+    }
+    paths.set(path, [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":"));
   }
 
   return { head, paths };

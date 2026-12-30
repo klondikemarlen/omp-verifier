@@ -1,7 +1,7 @@
 import draftInvestigation from "#root/omp-plugin/draft-investigation.js";
 import { runAutomaticReviewWorker } from "#root/omp-plugin/automatic-review-worker.js";
 import { REVIEW_TIMEOUT_MS, ReviewerTimeout } from "#root/omp-plugin/reviewer-process.js";
-import { captureEditReview } from "#root/omp-plugin/semantic-evaluations.js";
+import { captureEditReview } from "#root/omp-plugin/automatic-edit-review.js";
 import { automaticModelRole } from "#root/omp-plugin/verification-tier.js";
 
 const PACKET_BYTES = 24_000;
@@ -82,10 +82,11 @@ async function assessEdit({
         review = draftInvestigation(repositoryRoot, sourceInventory, context, signal);
       }
       const evidence = review?.initialContext ?? context;
+      const promptContext = review ? numberedEditContext(evidence) : evidence;
       const packet = JSON.stringify({
         requestId,
         standard: { gold, rubric, requiredContext, source: sourceDetails.text },
-        context: evidence,
+        context: promptContext,
       });
       if (!review && allowExpansion) {
         const bytes = Buffer.byteLength(packet);
@@ -169,4 +170,16 @@ async function assessEdit({
       evidence: error.message,
     };
   }
+}
+
+// Line labels belong to the prompt only. Validate quotes against the original snapshot.
+function numberedEditContext(context) {
+  const changedCode = context.changedCode.map((record) => {
+    if (typeof record.content !== "string") return record;
+
+    let line = record.startLine ?? 1;
+    const content = record.content.replace(/^|(?<=\n)/g, () => `${line++}|`);
+    return { ...record, content };
+  });
+  return { ...context, changedCode };
 }
