@@ -254,7 +254,7 @@ export async function captureSemanticContext({
       budget,
     );
   if (inventory.indexReferenceGuides) {
-    await inventory.indexReferenceGuides(projectGuidance);
+    await inventory.indexReferenceGuides({ projectGuidance, guidanceRequirements, changedCode });
   }
 
   if (pinnedSupport.length) {

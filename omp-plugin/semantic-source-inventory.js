@@ -138,9 +138,9 @@ export async function inventoryProjectSource(
     ...(readTruncated ? { note: "Some source inventory content could not be inspected within retrieval limits." } : {}),
   };
 
-  async function indexReferenceGuides(projectGuidance) {
+  async function indexReferenceGuides(context) {
     let remainingSlots = MAX_INVENTORY_FILES - selectedPaths.length;
-    for (const path of referencedDraftGuides(projectGuidance)) {
+    for (const path of referencedDraftGuides(context)) {
       if (!referenceGuideCandidates.has(path)) continue;
 
       if (remainingSlots === 0) {

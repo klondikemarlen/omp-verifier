@@ -114,28 +114,48 @@ test("when the optional TUI module is absent, the transcript retains the manual 
   );
 });
 
-test("when a manual result arrives, one inline card renders the same text", async (t) => {
+test("when a manual result has details, one registered card reveals its verdict", async (t) => {
   // Arrange
   const { pi, sent, renderers } = captureReports();
   const hooks = registerHooks({
     resolve(name, context, next) {
       if (name !== "@oh-my-pi/pi-tui") return next(name, context);
-      return { url: "data:text/javascript,export function jsx(kind,props){return {kind,props}}", shortCircuit: true };
+      const module = `
+        export function jsx(kind, props) { return { kind, props }; }
+        export function signal(value) {
+          const read = () => value;
+          read.set = next => { value = next; };
+          return read;
+        }
+      `;
+      const url = `data:text/javascript,${encodeURIComponent(module)}`;
+      return { url, shortCircuit: true };
     },
   });
   t.after(() => hooks.deregister());
   await registerReportRenderers(pi);
 
   // Act
-  showReport(pi, { text: "Verifier · On demand\nPASS fixture:lint", styles: [] });
+  showReport(pi, { text: "Verifier · On demand", styles: [] }, { text: "FAIL fixture:lint", styles: [] });
   const [{ message }] = sent;
   const card = renderers.get(message.customType)(message, { expanded: false });
+  const [preview, details] = card.props.children;
 
   // Assert
-  assert.deepEqual(
-    sent.map(({ message }) => message.content),
-    ["Verifier · On demand\nPASS fixture:lint"],
-  );
+  assert.equal(sent.length, 1);
+  assert.equal(message.customType, "verifier-run");
+  assert.equal(message.display, true);
+  assert.equal(message.content, "Verifier · On demand\nCtrl+O · Show details");
+  assert.equal(message.excludeFromContext, true);
   assert.equal(card.kind, "card");
-  assert.equal(text(card.props.children), message.content);
+  assert.equal(text(preview()), "Verifier · On demand");
+  assert.equal(details.props.collapsed(), true);
+
+  // Act
+  details.props.onToggle(false);
+
+  // Assert
+  assert.equal(preview(), undefined);
+  assert.equal(details.props.collapsed(), false);
+  assert.equal(text(details.props.children), "FAIL fixture:lint");
 });

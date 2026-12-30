@@ -6,11 +6,23 @@ export function draftReferenceGuide(path) {
   return /^docs\/references\/[\w.-]+\.md$/.test(path);
 }
 
-export function referencedDraftGuides(projectGuidance) {
-  const paths = new Set();
-  if (!Array.isArray(projectGuidance)) return paths;
+function* capturedGuidance({ projectGuidance, guidanceRequirements = [], changedCode = [] }) {
+  if (Array.isArray(projectGuidance)) {
+    yield* projectGuidance;
+  }
 
-  for (const { path, content } of projectGuidance) {
+  // A changed binding guide is stored once, alongside the other selected files.
+  for (const record of changedCode) {
+    if (record.state !== "present" || record.partial) continue;
+    if (guidanceRequirements.some(({ path }) => path === record.path)) {
+      yield record;
+    }
+  }
+}
+
+export function referencedDraftGuides(context) {
+  const paths = new Set();
+  for (const { path, content } of capturedGuidance(context)) {
     if (typeof content !== "string") continue;
 
     // Only explicit, local Markdown link targets or inline code paths can admit guide source.

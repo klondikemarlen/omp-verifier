@@ -3,7 +3,7 @@ import { codeFile } from "#root/omp-plugin/semantic-source-candidates.js";
 import { MAX_INVENTORY_FILE_BYTES, readDeliveryProjectText } from "#root/omp-plugin/semantic-project-source.js";
 
 function draftInvestigation(root, inventory, context, signal) {
-  const guides = referencedDraftGuides(context.projectGuidance);
+  const guides = referencedDraftGuides(context);
   const files = inventory.files.filter((file) => file.sha256 && (codeFile(file.path) || guides.has(file.path)));
   // The edit projection already excludes optional nearby source. Keep required records on every attempt.
   const initialContext = { ...context };

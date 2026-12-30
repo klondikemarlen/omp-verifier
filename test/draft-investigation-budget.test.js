@@ -84,7 +84,7 @@ test("when guidance is nested, Markdown links resolve from its directory", () =>
   ];
 
   // Act
-  const guides = referencedDraftGuides(guidance);
+  const guides = referencedDraftGuides({ projectGuidance: guidance });
 
   // Assert
   assert.deepEqual([...guides], ["docs/references/shared.md"]);
@@ -152,14 +152,42 @@ test("when a reviewer reads a referenced guide, its line becomes citable", async
   const quote = "Use a labeled result.";
   const draft = await draftWithGuide(t, named, `# Results\n${quote}`, `Follow \`${named}\`.`);
 
+  const beforeRead = structuredClone(draft.initialContext);
+
   // Act
   const read = await draft.respond({ toolName: "read_draft", arguments: { path: named, line: 2 } });
 
   // Assert
+  assert.throws(
+    () => validateSemanticCitations([{ path: named, line: 2, quote }], beforeRead),
+    /docs\/references\/named\.md:2 is not in the captured evidence/,
+  );
   assert.deepEqual(read.lines, [`2|${quote}`]);
   assert.deepEqual(validateSemanticCitations([{ path: named, line: 2, quote }], draft.initialContext), [
     { path: named, line: 2, quote },
   ]);
+});
+
+test("when binding guidance changes, reviewers can read the guide named by its current source", async (t) => {
+  // Arrange
+  const root = await projectFixture(t);
+  const path = "docs/references/current.md";
+  await mkdir(join(root, "docs", "references"), { recursive: true });
+  await writeFile(join(root, path), "Keep source order.");
+  await writeFile(join(root, "AGENTS.md"), `See [order](${path}).`);
+  await writeFile(join(root, "answer.js"), "accept();");
+  const { context } = await captureSemanticContext({
+    repositoryRoot: root,
+    changedPaths: ["AGENTS.md", "answer.js"],
+    includeReferenceGuides: true,
+  });
+  const review = draftInvestigation(root, context.sourceInventory, context, t.signal);
+
+  // Act
+  const page = await review.respond({ toolName: "read_draft", arguments: { path } });
+
+  // Assert
+  assert.deepEqual(page.lines, ["1|Keep source order."]);
 });
 
 test("when capture uses defaults, referenced guides stay out of the inventory", async (t) => {
