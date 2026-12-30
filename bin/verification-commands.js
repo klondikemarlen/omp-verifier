@@ -75,8 +75,12 @@ export function registerVerificationCommands(program) {
     .option("--investigate", "allow project source searches and additional model calls across this profile")
     .action(async (value, { allowProjectTools, investigate }) => {
       const args = value === undefined ? [] : [value];
-      if (allowProjectTools) args.push(projectToolsConsent);
-      if (investigate) args.push("--investigate");
+      if (allowProjectTools) {
+        args.push(projectToolsConsent);
+      }
+      if (investigate) {
+        args.push("--investigate");
+      }
       process.stdout.write(`${await verifierModeCommand(args)}\n`);
     });
 

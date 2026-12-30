@@ -94,7 +94,9 @@ async function updateSettings(agentDir, change) {
     }
     const { mode = current.mode, tier = current.tier } = change;
     const settings = { mode, tier };
-    if (change.investigate ?? current.investigate) settings.investigate = true;
+    if (change.investigate ?? current.investigate) {
+      settings.investigate = true;
+    }
     await atomicJson(join(directory, "mode.json"), { version: preferenceVersion, ...settings });
     return settings;
   });
@@ -127,7 +129,9 @@ function describeMode({ mode, tier, requiresAutomaticReactivation, investigate }
   const lines = [`Verifier mode: ${mode}`, `Verifier tier: ${tier}`];
   if (mode === "automatic") {
     lines.push(`Automatic checks: ${automaticTierDescriptions[tier]}`, ...automaticActivationDisclosure);
-    if (investigate) lines.push("Independent reviewers can search project source and make additional model calls.");
+    if (investigate) {
+      lines.push("Independent reviewers can search project source and make additional model calls.");
+    }
   } else if (requiresAutomaticReactivation) {
     lines.push(automaticReactivationNotice, ...automaticActivationDisclosure, `To re-enable: ${automaticActivation}`);
   }

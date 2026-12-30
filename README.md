@@ -56,8 +56,6 @@ Use a unique local commit hash (at least four hex digits). Prefix a file called 
 
 Every tier runs matching draft scripts with their declared timeouts. The tier selects model rules, which run in turn using their configured OMP roles. This feedback never replaces required delivery reviews.
 
-Use `/verifier mode automatic --allow-project-tools --investigate` to let each reviewer search indexed project code and read supporting lines across this profile. This sends the rule, changed source and guidance without the usual 24 KB approval step. Each reviewer can make up to 16 additional lookups in its own session, which can increase costs. The initial deadline is ten minutes. After a timeout you can [approve one fresh attempt](docs/references/verifier-concepts-reference.md#automatic-edit-feedback) of up to 20 minutes. Repeat the activation command without `--investigate` to return to single-call reviews.
-
 If a check hits a limit, use the `/verifier expand <code>` shown in its report to approve the stated increase once. Ignore it to leave the check blocked. The code belongs to that OMP session and checkout, not the standalone CLI. See [Automatic edit feedback](docs/references/verifier-concepts-reference.md#automatic-edit-feedback) for costs and when a fresh edit is needed.
 
 A newer change supersedes checks still in flight. The editor widget shows progress only. Failures and blockers appear in the transcript with a short preview; use OMP's tool-output expansion (Ctrl+O by default) for the full report. Clean runs add nothing to the transcript. Automatic feedback does not satisfy project-required reviews.

@@ -77,7 +77,10 @@ async function assessEdit({
 
     async function dispatch(timeoutMs, allowExpansion) {
       if (!(await canShareEvidence())) return;
-      const review = investigate ? draftInvestigation(repositoryRoot, sourceInventory, context, signal) : undefined;
+      let review;
+      if (investigate) {
+        review = draftInvestigation(repositoryRoot, sourceInventory, context, signal);
+      }
       const evidence = review?.initialContext ?? context;
       const packet = JSON.stringify({
         requestId,

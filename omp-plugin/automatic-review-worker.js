@@ -76,7 +76,9 @@ export async function runAutomaticReviewWorker({
           throw new Error(`${selector} needs a configured thinking dialect before it can run without probes`);
         }
         await request("set_event_filter", { events: [] });
-        if (investigate) await request("set_host_tools", { tools: investigate.tools });
+        if (investigate) {
+          await request("set_host_tools", { tools: investigate.tools });
+        }
         if (!(await authorizeEvidence())) {
           child.stdin.end();
           return;

@@ -81,7 +81,8 @@ export async function captureEditReview(check, repositoryRoot, changedPaths, bas
     async assess(assessment, context = payload.context) {
       await verifyFreshness();
       const reviewed = { ...payload, context };
-      return finalAssessmentResult(reviewed, normalizeSemanticAssessment(assessment, reviewed, {}), {});
+      const normalized = normalizeSemanticAssessment(assessment, reviewed, {});
+      return finalAssessmentResult(reviewed, normalized, {});
     },
   };
 }

@@ -68,15 +68,20 @@ function draftInvestigation(root, inventory, context, signal) {
     }
     const lines = await source(file);
     const end = line - 1 + 120;
-    const result = { path: read, line, lines: lines.slice(line - 1, end) };
-    if (end < lines.length) result.nextLine = end + 1;
+    const page = lines.slice(line - 1, end);
+    const result = { path: read, line, lines: page };
+    if (end < lines.length) {
+      result.nextLine = end + 1;
+    }
+
+    const content = page.join("\n");
     initialContext.targetedContext ??= [];
     initialContext.targetedContext.push({
       path: read,
       startLine: line,
       state: "present",
       source: "draft",
-      content: result.lines.join("\n"),
+      content,
     });
     return result;
   }
