@@ -1,4 +1,4 @@
-import { addEditEvidence, editComparison } from "#root/omp-plugin/automatic-edit-evidence.js";
+import { addEditEvidence, priorDraftContext } from "#root/omp-plugin/automatic-edit-evidence.js";
 import { validateFreshness } from "#root/omp-plugin/semantic-request-freshness.js";
 import { captureRequest } from "#root/omp-plugin/semantic-request-lifecycle.js";
 import { finalAssessmentResult, normalizeSemanticAssessment } from "#root/omp-plugin/semantic-assessment.js";
@@ -6,19 +6,20 @@ import { MAX_INVENTORY_FILE_BYTES } from "#root/omp-plugin/semantic-project-sour
 
 // Edit feedback is advisory and must never replace a saved manual or delivery request.
 export async function captureEditReview(check, repositoryRoot, changedPaths, baseline) {
-  const comparison = await editComparison(check.id, changedPaths, baseline);
+  const previousContext = priorDraftContext(check.id, changedPaths, baseline);
   const { payload: captured, stored } = await captureRequest({
     check,
     repositoryRoot,
     changedPaths,
     contextPaths: [],
-    previousContext: comparison?.previousContext,
+    previousContext,
     maxSourceBytes: MAX_INVENTORY_FILE_BYTES,
   });
-  const guidance = addEditEvidence(captured, comparison);
-  // Freshness uses the full capture. Citations can only refer to evidence sent to the worker.
+  // Freshness uses the original capture. Only the worker sees the comparison.
   const context = editEvidence(captured.context, captured.standard.requiredContext);
-  const payload = { ...captured, context };
+  const missingContext = [...captured.missingContext];
+  const payload = { ...captured, context, missingContext };
+  const guidance = await addEditEvidence(payload, baseline);
   const verifyFreshness = () => validateFreshness({ checkId: check.id, repositoryRoot, stored });
   return {
     payload,

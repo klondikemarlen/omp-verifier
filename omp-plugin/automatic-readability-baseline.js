@@ -20,26 +20,27 @@ export async function readabilityBaseline(root, before, tracked) {
     }
   }
   const indexed = new Set(tracked);
-  return { root, drafts, indexed, head: before.head };
+  const snapshot = { root, drafts, indexed, head: before.head };
+  return {
+    draft: (path) => drafts.get(path),
+    startingSource: (path) => startingSource(snapshot, path),
+  };
 }
 
-export async function readabilityComparison(baseline, paths) {
+export function readabilityComparison(baseline) {
   if (!baseline) return;
 
-  const sources = new Map();
   let remaining = MAX_INVENTORY_FILE_BYTES;
-  for (const path of paths) {
-    const content = await startingSource(baseline, path);
-    if (typeof content === "string") {
-      remaining -= Buffer.byteLength(content);
-    }
-    if (content === undefined || remaining < 0) {
-      return { missing: `Incomplete readability comparison for ${path}` };
-    }
-    sources.set(path, content);
-  }
   return {
-    sources,
+    async source(path) {
+      const content = await baseline.startingSource(path);
+      if (typeof content === "string") {
+        remaining -= Buffer.byteLength(content);
+      }
+      if (remaining < 0) return;
+
+      return content;
+    },
     kind: "readability",
     baseline: "Starting draft for dirty paths; starting Git commit for clean paths.",
   };

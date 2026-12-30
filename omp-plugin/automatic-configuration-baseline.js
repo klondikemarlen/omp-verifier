@@ -13,7 +13,7 @@ export async function configurationBaseline(root, before, tracked, maxPaths) {
   return { files };
 }
 
-export function configurationComparison(baseline, paths) {
+export function configurationComparison(baseline) {
   if (!baseline) {
     return {
       missing: "Configuration review needs an explicit turn intent and baseline",
@@ -27,15 +27,15 @@ export function configurationComparison(baseline, paths) {
     };
   }
 
-  const sources = new Map();
-  for (const path of paths) {
-    const content = baseline.files.has(path) ? baseline.files.get(path) : null;
-    if (!configurationPath(path) || content === undefined) {
-      return { missing: `Incomplete configuration comparison for ${path}` };
-    }
-    sources.set(path, content);
-  }
-  return { sources, kind: "configuration" };
+  return {
+    kind: "configuration",
+    source(path) {
+      if (!configurationPath(path)) return;
+      if (!baseline.files.has(path)) return null;
+
+      return baseline.files.get(path);
+    },
+  };
 }
 
 function configurationPath(path) {

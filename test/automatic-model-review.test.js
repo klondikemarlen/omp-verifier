@@ -142,7 +142,9 @@ const respondToPrompt = (${respondToPrompt});
 const draftCalls = ${JSON.stringify(draftCalls)};
 let promptId;
 function nextLookup() {
-  console.log(JSON.stringify({ type: 'host_tool_call', id: String(draftCalls.length), ...draftCalls.shift() }));
+  const id = String(draftCalls.length);
+  const call = draftCalls.shift();
+  console.log(JSON.stringify({ type: 'host_tool_call', id, ...call }));
 }
 let assessment;
 process.on('SIGTERM', () => {
@@ -688,10 +690,7 @@ test("when a deleted draft exceeds the evidence limit, Quality blocks without se
   const report = await until(() => project.details[0], project.widgets);
 
   // Assert
-  assert.match(
-    report,
-    /BLOCKED marlens-rules:scoped-readability[\s\S]*Incomplete readability comparison for answer\.js/,
-  );
+  assert.match(report, /BLOCKED marlens-rules:scoped-readability[\s\S]*could not capture changed files: answer\.js/);
   assert.equal(await project.calls(), "");
 });
 

@@ -17,62 +17,67 @@ export async function editBaseline(root, before, event, maxPaths, tier) {
   return baseline;
 }
 
-export async function editComparison(checkId, paths, baseline) {
-  let comparison;
-  if (checkId === "marlens-rules:scoped-readability") {
-    comparison = await readabilityComparison(baseline?.readability, paths);
-  } else if (checkId === "marlens-rules:configuration-intent-alignment") {
-    comparison = configurationComparison(baseline?.configuration, paths);
-  }
-  if (!comparison?.sources) return comparison;
+// Only already captured drafts can replace Git's deletion evidence.
+export function priorDraftContext(checkId, paths, baseline) {
+  if (checkId !== "marlens-rules:scoped-readability" || !baseline?.readability) return;
 
   const changedCode = [];
-  for (const [path, content] of comparison.sources) {
-    if (content === null) {
-      changedCode.push({ path, state: "absent" });
-    } else {
-      changedCode.push({ path, state: "deleted", source: "changed-code", content });
+  for (const path of paths) {
+    const content = baseline.readability.draft(path);
+    if (typeof content === "string") {
+      changedCode.push({ path, content });
     }
   }
-  const details = { intent: baseline.intent };
-  if (comparison.baseline) {
-    details.baseline = comparison.baseline;
-  }
-  return { kind: comparison.kind, details, previousContext: { changedCode } };
+  return { changedCode };
 }
 
-export function addEditEvidence(payload, comparison) {
-  if (!comparison) return;
-
+export async function addEditEvidence(payload, baseline) {
   const { context, missingContext } = payload;
-  const nextCheck = comparison.nextCheck ?? "Review the complete comparison explicitly with a handoff.";
-  if (comparison.missing) {
-    missingContext.unshift(comparison.missing);
-    return { nextCheck, needsBaseline: comparison.needsBaseline };
-  }
   if (missingContext.length) return;
 
+  const checkId = payload.check.id;
+  const paths = context.changedPaths;
+  let comparison;
+  if (checkId === "marlens-rules:scoped-readability") {
+    comparison = readabilityComparison(baseline?.readability);
+  } else if (checkId === "marlens-rules:configuration-intent-alignment") {
+    comparison = configurationComparison(baseline?.configuration);
+  }
+  if (!comparison) return;
+
+  const nextCheck = comparison.nextCheck ?? "Review the complete comparison explicitly with a handoff.";
+  if (comparison.missing) {
+    missingContext.push(comparison.missing);
+    return { nextCheck, needsBaseline: comparison.needsBaseline };
+  }
+
   const records = [];
-  for (const before of comparison.previousContext.changedCode) {
-    const { path } = before;
+  for (const path of paths) {
     const after = context.changedCode.find((record) => record.path === path);
+    const content = await comparison.source(path);
     if (
+      content === undefined ||
       !after ||
       after.partial ||
       typeof after.content !== "string" ||
-      (after.state === "deleted" && before.content !== after.content)
+      (after.state === "deleted" && content !== after.content)
     ) {
       missingContext.push(`Incomplete ${comparison.kind} comparison for ${path}`);
       return { nextCheck };
     }
-    if (after.state === "present") {
-      records.push(before);
-    } else {
+    if (after.state === "deleted") {
       records.push({ path, state: "absent-after" });
+    } else if (content === null) {
+      records.push({ path, state: "absent" });
+    } else {
+      records.push({ path, state: "deleted", source: "changed-code", content });
     }
   }
-  context.editComparison = comparison.details;
-  context.changedCode.push(...records);
+  context.editComparison = { intent: baseline.intent };
+  if (comparison.baseline) {
+    context.editComparison.baseline = comparison.baseline;
+  }
+  context.changedCode = context.changedCode.concat(records);
   return {
     instructions:
       "Compare changedCode before (deleted) and after (present) against editComparison.intent. Absent means a new file; absent-after means removal. Include state in each source citation. Block if intent is unclear.",
