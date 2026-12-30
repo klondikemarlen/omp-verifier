@@ -73,23 +73,29 @@ async function assessEdit({
       return blocked(missingContext[0], "Run the named check explicitly to supply more context.");
     }
     const { gold, rubric, requiredContext, sourceDetails } = standard;
-    const review = investigate ? draftInvestigation(repositoryRoot, sourceInventory, context, signal) : undefined;
-    const packet = JSON.stringify({
-      requestId,
-      standard: { gold, rubric, requiredContext, source: sourceDetails.text },
-      context: review?.initialContext ?? context,
-    });
-    const bytes = Buffer.byteLength(packet);
-    if (!review && bytes > PACKET_BYTES) {
-      return {
-        ...blocked(`Evidence: ${bytes} bytes exceed ${PACKET_BYTES}.`, `Send all ${bytes} bytes in one model call.`),
-        resume: () => dispatch(REVIEW_TIMEOUT_MS, false),
-      };
-    }
     return await dispatch(REVIEW_TIMEOUT_MS, true);
 
     async function dispatch(timeoutMs, allowExpansion) {
       if (!(await canShareEvidence())) return;
+      const review = investigate ? draftInvestigation(repositoryRoot, sourceInventory, context, signal) : undefined;
+      const evidence = review?.initialContext ?? context;
+      const packet = JSON.stringify({
+        requestId,
+        standard: { gold, rubric, requiredContext, source: sourceDetails.text },
+        context: evidence,
+      });
+      if (!review && allowExpansion) {
+        const bytes = Buffer.byteLength(packet);
+        if (bytes > PACKET_BYTES) {
+          return {
+            ...blocked(
+              `Evidence: ${bytes} bytes exceed ${PACKET_BYTES}.`,
+              `Send all ${bytes} bytes in one model call.`,
+            ),
+            resume: () => dispatch(REVIEW_TIMEOUT_MS, false),
+          };
+        }
+      }
       const role = automaticModelRole(check);
       const model = await resolveModel(role);
       if (!model) {
@@ -106,10 +112,11 @@ async function assessEdit({
       const stopProgress = onStart(check.label);
       let reply;
       try {
+        const instructions = [INSTRUCTIONS, review?.instructions, guidance?.instructions].filter(Boolean).join("\n");
         reply = await runAutomaticReviewWorker({
           cwd: repositoryRoot,
           model,
-          instructions: [INSTRUCTIONS, review?.instructions, guidance?.instructions].filter(Boolean).join("\n"),
+          instructions,
           investigate: review,
           message: `Assess this evidence:\n${packet}`,
           signal,
@@ -137,21 +144,21 @@ async function assessEdit({
         const result = blocked(`Reply: ${size} bytes exceed ${ANSWER_BYTES}.`, "Review the rule explicitly.");
         if (allowExpansion) {
           result.nextCheck = `Validate all ${size} bytes locally. No new model call.`;
-          result.resume = () => validateReply(reply);
+          result.resume = () => validateReply(reply, evidence);
         }
         return result;
       }
-      return validateReply(reply);
+      return validateReply(reply, evidence);
     }
 
-    async function validateReply(reply) {
+    async function validateReply(reply, evidence) {
       let assessment;
       try {
         assessment = JSON.parse(reply);
       } catch {
         throw new Error("Automatic model review did not return an assessment JSON object");
       }
-      return assess(assessment, review?.initialContext);
+      return assess(assessment, evidence);
     }
   } catch (error) {
     signal.throwIfAborted();

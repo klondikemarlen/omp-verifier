@@ -32,17 +32,17 @@ test("when a reviewer searches the draft, only lines it reads become supporting 
   const { sha256 } = await readDeliveryProjectText(root, path);
   const inventory = { files: [{ path, sha256 }], complete: true };
   const review = draftInvestigation(root, inventory, {}, t.signal);
-  const citation = { path, line: 1, quote: "reject();" };
+  const citation = { path, line: 2, quote: "accept();" };
 
   // Act
   const search = await review.respond({ toolName: "search_draft", arguments: { literal: "accept" } });
+  assert.throws(() => validateSemanticCitations([citation], review.initialContext), /not in the captured evidence/);
   const page = await review.respond({ toolName: "read_draft", arguments: { path, line: 2 } });
 
   // Assert
   assert.deepEqual(search.matches, [{ path, line: 2 }]);
   assert.equal(page.lines[0], "accept();");
-  assert.throws(() => validateSemanticCitations([citation], review.initialContext), /does not match/);
-  assert.equal(validateSemanticCitations([{ path, line: 2, quote: "accept();" }], review.initialContext)[0].line, 2);
+  assert.equal(validateSemanticCitations([citation], review.initialContext)[0].line, 2);
 });
 
 test("when an indexed file changes before a lookup, the reviewer receives no replacement source", async (t) => {

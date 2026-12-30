@@ -70,7 +70,8 @@ export async function captureEditReview(check, repositoryRoot, changedPaths, bas
   });
   const guidance = addConfigurationEvidence(captured, baseline);
   // Freshness uses the full capture. Citations can only refer to evidence sent to the worker.
-  const payload = { ...captured, context: editEvidence(captured.context, captured.standard.requiredContext) };
+  const context = editEvidence(captured.context, captured.standard.requiredContext);
+  const payload = { ...captured, context };
   const verifyFreshness = () => validateFreshness({ checkId: check.id, repositoryRoot, stored });
   return {
     payload,
