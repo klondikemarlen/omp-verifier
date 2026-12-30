@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.91.5 - 2026-12-30
+
+- One-shot reviewers now receive the assessment fields and a shell example that preserves quoted source when submitting citations.
+
 ## 1.91.4 - 2026-12-30
 
 - GitHub review now identifies the recorded PR base and the captured commit when they differ, and shows which SHA to use with `--base`.
