@@ -23,19 +23,17 @@ export function createInlineReportRenderer({ jsx, signal }) {
     const preview = content.endsWith(REPORT_DETAILS_HINT) ? content.slice(0, -REPORT_DETAILS_HINT.length) : content;
     const summary = reportText(preview, previewStyles, "preview");
     const body = reportText(expanded, expandedStyles);
+    const section = jsx("section", {
+      key: "details",
+      head: "Details · Ctrl+O",
+      collapsible: true,
+      collapsed: () => !open(),
+      onToggle: (collapsed) => open.set(!collapsed),
+      children: body,
+    });
     return jsx("card", {
       ...card,
-      children: [
-        () => (open() ? undefined : summary),
-        jsx("section", {
-          key: "details",
-          head: "Details · Ctrl+O",
-          collapsible: true,
-          collapsed: () => !open(),
-          onToggle: (collapsed) => open.set(!collapsed),
-          children: body,
-        }),
-      ],
+      children: [() => (open() ? undefined : summary), section],
     });
   };
 }

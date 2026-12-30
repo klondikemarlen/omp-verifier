@@ -91,12 +91,9 @@ export async function inventoryProjectSource(
   const referenceGuideCandidates = includeReferenceGuides ? new Set() : undefined;
   const deletedSources = new Map();
   const siblingInventory = await inventorySiblingDirectories(root, changedPaths, deletedSources, requiredSourceLimit);
-  const paths = [
-    ...new Set([
-      ...(await inventoryPaths(root, [...changedPaths, ...contextPaths], referenceGuideCandidates)),
-      ...siblingInventory.flatMap((inventory) => inventory.files),
-    ]),
-  ].sort();
+  const indexedPaths = await inventoryPaths(root, [...changedPaths, ...contextPaths], referenceGuideCandidates);
+  const siblingPaths = siblingInventory.flatMap((inventory) => inventory.files);
+  const paths = [...new Set([...indexedPaths, ...siblingPaths])].sort();
 
   // Explicit selections and rename destinations extend the boundary for binding guidance.
   const renamedBoundaryPaths = siblingInventory.flatMap((inventory) =>

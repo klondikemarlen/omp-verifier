@@ -20,6 +20,7 @@ function session() {
   feedback.arm(turn);
   return {
     feedback,
+    armNextTurn: () => feedback.arm({ ...turn }),
     prompt,
     messages,
     remember(isCurrent, results) {
@@ -49,9 +50,12 @@ test("when submissions overlap, pending feedback is delivered once", async () =>
   const second = review.context();
   freshness.resolve(true);
   const [projected, repeated] = await Promise.all([first, second]);
+  review.armNextTurn();
+  const later = await review.context();
 
   // Assert
   assert.equal(repeated, undefined);
+  assert.equal(later, undefined);
   assert.deepEqual(review.messages, [review.prompt]);
   const [message, prompt] = projected.messages;
   assert.equal(prompt, review.prompt);

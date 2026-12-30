@@ -82,6 +82,11 @@ test("when lookups run out, tools are disabled before the last page and trailing
         read("17", "answer.js", 1);
         read("18", "answer.js", 1);
         read("19", "answer.js", 1);
+        // Keep stdin responsive while withdrawal is outstanding.
+        return setTimeout(() => {
+          record({ withdrawal: "acknowledged" });
+          reply();
+        }, 50);
       }
       return reply();
     }
@@ -115,6 +120,7 @@ test("when lookups run out, tools are disabled before the last page and trailing
   assert.deepEqual(await exchange(), [
     { tools: ["search_draft", "read_draft"] },
     { tools: [] },
+    { withdrawal: "acknowledged" },
     { id: "16", remainingLookups: 0, lines: ["2|reject();"] },
     { id: "17", remainingLookups: 0, error: "Draft lookup budget exhausted" },
     { id: "18", remainingLookups: 0, error: "Draft lookup budget exhausted" },
