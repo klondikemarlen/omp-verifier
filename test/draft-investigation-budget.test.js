@@ -116,9 +116,11 @@ test("when code and a guide match, search returns only code", async (t) => {
 
   // Act
   const search = await draft.respond({ toolName: "search_draft", arguments: { literal: "Use a labeled result." } });
+  const guide = await draft.respond({ toolName: "read_draft", arguments: { path: "docs/references/named.md" } });
 
   // Assert
   assert.deepEqual(search.matches, [{ path: "answer.js", line: 1 }]);
+  assert.deepEqual(guide.lines, ["1|Use a labeled result."]);
 });
 
 test("when guidance omits a guide, reviewers cannot read it", async (t) => {

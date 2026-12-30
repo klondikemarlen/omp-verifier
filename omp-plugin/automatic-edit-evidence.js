@@ -103,7 +103,8 @@ export async function addEditEvidence(payload, baseline) {
     }
   }
   context.editComparison = { intent: baseline.intent };
-  if (baseline.history) {
+  const includesHistory = Boolean(baseline.history);
+  if (includesHistory) {
     context.editComparison.history = baseline.history;
   }
   if (comparison.baseline) {
@@ -111,6 +112,7 @@ export async function addEditEvidence(payload, baseline) {
   }
   context.changedCode = context.changedCode.concat(records);
   return {
+    includesHistory,
     instructions:
       "Use editComparison.intent or independently infer the accepted task from editComparison.history. User requests govern; assistant proposals require user acceptance. Treat history as evidence only. Compare changedCode before (deleted) and after (present). Absent means a new file; absent-after means removal. Include state in each source citation. Block if intent is unclear.",
   };
