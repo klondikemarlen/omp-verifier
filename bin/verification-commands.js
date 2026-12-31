@@ -242,17 +242,21 @@ function runRestartableCommand(command, scope, options, execute, progress) {
 export const backgroundReport = process.env.OMP_VERIFIER_BACKGROUND === "1";
 delete process.env.OMP_VERIFIER_BACKGROUND;
 
+export class VerificationUsageError extends Error {}
+
 async function runChecks(selectors, options, command) {
   options.backgroundReport = backgroundReport;
-  if (selectors.some(isVerificationRuleId)) throw new Error("Use --rule=provider:id instead of a positional check ID");
+  if (selectors.some(isVerificationRuleId)) {
+    throw new VerificationUsageError("Use --rule=provider:id instead of a positional check ID");
+  }
   if (selectors.length > 1 || (options.repo && selectors.length)) {
-    throw new Error("Run accepts one target: latest, a commit hash, a file, a directory, or --repo");
+    throw new VerificationUsageError("Run accepts one target: latest, a commit hash, a file, a directory, or --repo");
   }
   const [target] = selectors;
-  if (target === "") throw new Error("Run target cannot be empty");
+  if (target === "") throw new VerificationUsageError("Run target cannot be empty");
 
   const startedAt = performance.now();
-  if (options.handoff && !options.model) throw new Error("--handoff requires --model");
+  if (options.handoff && !options.model) throw new VerificationUsageError("--handoff requires --model");
   const tier = options.tier ?? (await readVerifierMode()).tier;
   const maxSourceBytes = options.maxSourceBytes ?? (tier === "quality" ? 64_000 : undefined);
 
@@ -339,29 +343,34 @@ async function lintResults(cwd, paths, budgetMs) {
 async function verifyAutomatic(paths, options) {
   options.backgroundReport = backgroundReport;
   if (options.requireBackgroundReview && !backgroundReport) {
-    throw new Error("Background final review requires an interactive Verifier session");
+    throw new VerificationUsageError("Background final review requires an interactive Verifier session");
   }
   const startedAt = performance.now();
   if (backgroundReport && (!options.finalReview || !options.base || !options.pullRequest || !options.targetBranch)) {
-    throw new Error("Background final review requires --final-review, --base, --pull-request, and --target-branch");
+    throw new VerificationUsageError(
+      "Background final review requires --final-review, --base, --pull-request, and --target-branch",
+    );
   } else if (!backgroundReport && options.pullRequest && !options.model) {
-    throw new Error("--pull-request requires --model");
+    throw new VerificationUsageError("--pull-request requires --model");
   }
-  if (options.handoff && !options.model) throw new Error("--handoff requires --model");
+  if (options.handoff && !options.model) throw new VerificationUsageError("--handoff requires --model");
   if (options.lintBudgetMs !== undefined && !options.full) {
-    throw new Error("--lint-budget-ms requires --full");
+    throw new VerificationUsageError("--lint-budget-ms requires --full");
   }
 
-  if (options.worktree && paths.length > 0) throw new Error("--worktree cannot be combined with changed paths");
-  if (options.wholeFile && options.base === undefined) {
-    throw new Error("--whole-file requires --base and exact paths in the PR");
+  if (options.worktree && paths.length > 0) {
+    throw new VerificationUsageError("--worktree cannot be combined with changed paths");
   }
-  if (options.finalReview && options.base === undefined) throw new Error("--final-review requires --base");
+  if (options.wholeFile && options.base === undefined) {
+    throw new VerificationUsageError("--whole-file requires --base and exact paths in the PR");
+  }
+  if (options.finalReview && options.base === undefined)
+    throw new VerificationUsageError("--final-review requires --base");
   if (options.wholeFile && options.finalReview) {
-    throw new Error("--whole-file is for explicit manual cleanup, not a commit or final PR review");
+    throw new VerificationUsageError("--whole-file is for explicit manual cleanup, not a commit or final PR review");
   }
   if (options.finalReview && paths.length) {
-    throw new Error("--final-review checks committed PR hunks; omit manual draft paths");
+    throw new VerificationUsageError("--final-review checks committed PR hunks; omit manual draft paths");
   }
 
   let priorReview;
