@@ -193,7 +193,11 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
     const otherProblems = applicable.some(
       (result) => result.status !== "PASS" && result.blockedReason !== "go-package-scope",
     );
-    nextCheck = otherProblems ? `${goRemedy} Other checks: ${nextCheck}` : goRemedy;
+    if (otherProblems) {
+      nextCheck = `${goRemedy} Other checks: ${nextCheck}`;
+    } else {
+      nextCheck = goRemedy;
+    }
   }
 
   let lintVerdicts;

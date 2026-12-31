@@ -122,7 +122,10 @@ test("when Go needs wider scope, a failed ShellCheck process keeps its own recov
   assert.equal(result.status, "BLOCKED");
   assert.match(result.lintVerdicts, /wider package-level analysis/);
   assert.match(result.lintVerdicts, /shellcheck could not complete[\s\S]*resolve the execution problem/);
-  assert.match(result.nextCheck, /main\.go.*Other checks:/);
+  assert.match(
+    result.nextCheck,
+    /main\.go.*Other checks: Resolve each reported violation or unavailable project\/tooling prerequisite, then rerun verifier:project-lint\./,
+  );
 });
 
 const disposableWrapper = `#!/bin/sh

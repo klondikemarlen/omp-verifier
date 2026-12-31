@@ -44,7 +44,9 @@ export function registerAutomaticSessionFeedback(pi, supportsAutomaticChecks) {
     if (!(await feedback.isCurrent().catch(() => false))) return;
 
     const checked = await revalidateVerificationResults([...feedback.results.values()]);
-    if (eligibleTurn !== current || !current.isLive() || pendingFeedback !== feedback) return;
+    if (eligibleTurn !== current || !current.isLive() || pendingFeedback !== feedback) {
+      return;
+    }
 
     const rows = [];
     for (const result of checked) {
