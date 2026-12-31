@@ -146,6 +146,10 @@ export async function writeFinalResults(
     const report = formatAgentRunReport(results, presentation);
     if (report) {
       output = JSON.stringify(report);
+    } else {
+      const text = results.length ? "No checks matched --failures-only." : "No applicable checks.";
+      const completion = { text, styles: [] };
+      output = JSON.stringify({ preview: completion, expanded: completion });
     }
   } else if (inlineReviewPage && reporter === "text" && reported.length === 1 && reported[0]?.reviewRequest) {
     const result = reported[0];

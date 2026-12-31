@@ -134,6 +134,7 @@ export function registerVerificationCommands(program) {
     .addOption(new Option("--pull-request <url>", "confirm the PR or MR for one-shot assessment").conflicts("githubPr"))
     .option("--target-branch <name>", "identify the exact GitHub PR target for tip scope or prior test evidence")
     .option("--final-review", "review cumulative PR hunks instead of just the tip commit; requires --base")
+    .addOption(new Option("--require-background-review").hideHelp())
     .option("--whole-file <path...>", "include unchanged lines in these selected PR files for cleanup; requires --base")
     .option("--full", "select all applicable checks without widening the source scope")
     .option(
@@ -337,6 +338,9 @@ async function lintResults(cwd, paths, budgetMs) {
 
 async function verifyAutomatic(paths, options) {
   options.backgroundReport = backgroundReport;
+  if (options.requireBackgroundReview && !backgroundReport) {
+    throw new Error("Background final review requires an interactive Verifier session");
+  }
   const startedAt = performance.now();
   if (backgroundReport && (!options.finalReview || !options.base || !options.pullRequest || !options.targetBranch)) {
     throw new Error("Background final review requires --final-review, --base, --pull-request, and --target-branch");

@@ -934,11 +934,11 @@ await test(
   async (t) => {
     // Arrange
     const run = await setupControlledRun(t);
-    const oldChild = run.nextChild();
+    const childProcessSpawnSpy = t.mock.method(ChildProcess.prototype, "spawn");
     await verifier.handler(backgroundRun, run.runCtx);
-    const oldSocket = await oldChild;
-    await run.ready;
-    const oldChildClosed = once(oldSocket, "close");
+    const pid = await run.ready;
+    const coordinator = childProcessSpawnSpy.mock.calls.find((call) => call.this.pid === pid).this;
+    const oldChildClosed = once(coordinator, "close");
     const noticesBeforeSwitch = run.notices();
 
     // Act
@@ -952,6 +952,8 @@ await test(
     });
     const nextSocket = await nextChild;
     await oldChildClosed;
+    // Let the transport's close handler and background completion handlers settle.
+    await new Promise((resolve) => setImmediate(resolve));
     const returnedEarly = foregroundFinished;
     const pending = run.messages();
     nextSocket.end();

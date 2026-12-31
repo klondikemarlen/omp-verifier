@@ -243,10 +243,10 @@ test("when background final review lacks a live target, no verification runs", a
   commitFixtureFiles(root, "latest.test.ts");
   const marker = join(root, "plugins", "invoked");
   const env = { OMP_VERIFIER_BACKGROUND: "1", OMP_VERIFIER_NATIVE_REPORT: "1", MARKER: marker };
-  await writeFile(
-    join(root, "plugins", "node_modules", "publisher", "alignment.mjs"),
-    `import { writeFileSync } from "node:fs"; writeFileSync(process.env.MARKER, "invoked");`,
-  );
+  const provider = join(root, "plugins", "node_modules", "publisher");
+  const markInvocation = `import { writeFileSync } from "node:fs"; writeFileSync(process.env.MARKER, "invoked");`;
+  await writeFile(join(provider, "alignment.mjs"), markInvocation);
+  await writeFile(join(provider, "pass.mjs"), markInvocation);
 
   // Act
   const missingTarget = run(["automatic", "--final-review", "--base", base], env);
@@ -256,6 +256,40 @@ test("when background final review lacks a live target, no verification runs", a
   assert.match(missingTarget.stderr, /requires --final-review, --base, --pull-request, and --target-branch/);
   assert.equal(missingTarget.stdout, "");
   assert.equal(existsSync(marker), false);
+});
+
+test("when no checks apply, background verification reports the empty selection", async (t) => {
+  // Arrange
+  const { root, run } = await reporterFixture(t);
+  await writeFile(join(root, "README.md"), "Notes\n");
+  commitFixtureFiles(root, "README.md");
+
+  // Act
+  const result = run(["run", "latest", "--reporter", "text"], {
+    OMP_VERIFIER_BACKGROUND: "1",
+    OMP_VERIFIER_NATIVE_REPORT: "1",
+  });
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(JSON.parse(result.stdout).preview.text, /1 not applicable \(1\)/);
+});
+
+test("when failures-only hides a passing check, background verification explains the filter", async (t) => {
+  // Arrange
+  const { root, run } = await reporterFixture(t);
+  await writeFile(join(root, "latest.test.ts"), "export const latest = 2;\n");
+  commitFixtureFiles(root, "latest.test.ts");
+
+  // Act
+  const result = run(["run", "latest", "--rule", "publisher:pass", "--failures-only", "--reporter", "text"], {
+    OMP_VERIFIER_BACKGROUND: "1",
+    OMP_VERIFIER_NATIVE_REPORT: "1",
+  });
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).preview.text, "No checks matched --failures-only.");
 });
 
 test("when verifying the latest commit without a PR, excludes earlier commits and unrelated draft files", async (t) => {

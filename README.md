@@ -38,7 +38,7 @@ verifier run test/request-selection.test.js
 verifier run --rule=marlens-rules:test-alignment test/request-selection.test.js
 ```
 
-**Keep working in interactive OMP:** put `--background` first. Progress appears in the editor, not `/jobs`. Completion displays one report without waking the agent. Only `--model` authorizes Verifier to launch reviewers; otherwise new reviews remain pending. Project scripts still run their own tools.
+**Keep working in interactive OMP:** put `--background` first. Progress appears in the editor, not `/jobs`. Verifier sends one display-only report without requesting an agent turn. [OMP 19.9.1 queues the report during an active turn](https://github.com/can1357/oh-my-pi/blob/a1f4b2567db4f911da9f62486a7c2030d35055d2/packages/coding-agent/src/session/agent-session.ts#L14415-L14429). Only `--model` authorizes Verifier to launch reviewers; otherwise new reviews remain pending. Project scripts still run their own tools.
 
 ```text
 /verifier run --background --rule=marlens-rules:final-newlines

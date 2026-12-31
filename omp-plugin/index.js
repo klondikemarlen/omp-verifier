@@ -253,6 +253,8 @@ async function executeChecks(args, { cwd, agentDir, ctx, pi, session, signal, ba
   let command = "run";
   if (background && finalReview >= 0 && finalReview < optionEnd) {
     command = "automatic";
+    // Older coordinators must reject the command before running any checks.
+    args.splice(optionEnd, 0, "--require-background-review");
   }
   args.splice(optionEnd, 0, "--reporter", "text");
   const showProgress = session.progress(ctx);
