@@ -32,7 +32,9 @@ async function reviewWorkerFixture(t, handleCommand, options = {}) {
         return reply({ dumpTools: [], model: { provider: 'fixture', id: 'reviewer' }, configuredThinkingLevel: 'off' });
       }
       if (type === 'set_event_filter') return reply();
-      if (type === 'prompt') appendFileSync(${JSON.stringify(calls)}, id + '\\n');
+      if (type === 'prompt') {
+        appendFileSync(${JSON.stringify(calls)}, id + '\\n');
+      }
       const record = data => appendFileSync(${JSON.stringify(exchange)}, JSON.stringify(data) + '\\n');
       (${handleCommand})({ assert, command, reply, send, settle, state, record });
     });

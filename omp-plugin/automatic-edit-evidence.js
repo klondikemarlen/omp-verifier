@@ -28,7 +28,9 @@ function recentExchange(branch, prompt) {
   let remaining = 24_000 - current.length;
   for (let index = branch.length - 1; index >= 0 && remaining && history.length < 9; index--) {
     const { type, message } = branch[index];
-    if (type !== "message" || !["user", "assistant"].includes(message.role)) continue;
+    if (type !== "message" || !["user", "assistant"].includes(message.role)) {
+      continue;
+    }
 
     let text = message.content;
     if (Array.isArray(text)) {
@@ -37,7 +39,9 @@ function recentExchange(branch, prompt) {
         .map((block) => block.text)
         .join("\n");
     }
-    if (!text || (history.length === 1 && message.role === "user" && text === prompt)) continue;
+    if (!text || (history.length === 1 && message.role === "user" && text === prompt)) {
+      continue;
+    }
 
     const excerpt = text.slice(-remaining);
     history.push({ role: message.role, text: excerpt, truncated: text.length > remaining });

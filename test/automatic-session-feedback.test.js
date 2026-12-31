@@ -12,7 +12,9 @@ function session() {
   const feedback = registerAutomaticSessionFeedback(
     {
       on(event, handler) {
-        if (event === "context") onContext = handler;
+        if (event === "context") {
+          onContext = handler;
+        }
       },
     },
     () => true,
