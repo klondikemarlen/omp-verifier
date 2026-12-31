@@ -140,12 +140,14 @@ export async function writeFinalResults(
     reported = results.filter(isFailureReportResult);
   }
 
-  const agentRun = onDemandReport && !nativeReport && process.env.OMP_BASH_SESSION && process.env.PI_TOOL_CALL_ID;
-  const presentation = onDemandReport && {
-    ...onDemandReport,
-    durationMs: Math.round(performance.now() - onDemandReport.startedAt),
-    failuresOnly,
-  };
+  const agentRun = Boolean(
+    onDemandReport && !nativeReport && process.env.OMP_BASH_SESSION && process.env.PI_TOOL_CALL_ID,
+  );
+  let presentation;
+  if (onDemandReport) {
+    const durationMs = Math.round(performance.now() - onDemandReport.startedAt);
+    presentation = { ...onDemandReport, durationMs, failuresOnly, agentRun };
+  }
   const rows = onDemandReport?.collection ? results : reported;
 
   let output;

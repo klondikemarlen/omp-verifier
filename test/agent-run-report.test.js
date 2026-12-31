@@ -90,11 +90,10 @@ test("when the same unavailable check runs on two historical revisions, both sur
     import { writeFinalResults } from "./bin/cli-output.js";
     const results = [{ id: "project:lint", status: "BLOCKED", summary: "Lint provider was unavailable" }];
     for (const digit of ["1", "2"]) {
-      const onDemandReport = {
-        startedAt: performance.now(),
-        labels: new Map(),
-        selectedTarget: { commit: digit.repeat(40) },
-      };
+      const startedAt = performance.now();
+      const labels = new Map();
+      const commit = digit.repeat(40);
+      const onDemandReport = { startedAt, labels, selectedTarget: { commit } };
       await writeFinalResults(results, { onDemandReport, reporter: "text" });
     }
   `;
@@ -141,7 +140,8 @@ test("when a rerun exceeds the socket limit, Bash keeps the result and the panel
   // Assert
   assert.equal(execution.code, 1);
   assert.match(execution.stdout, /Old finding/);
-  assert.match(execution.stdout, /New finding/);
+  assert.match(execution.stdout, /Verifier · Agent checks · Quality[\s\S]*New finding/);
+  assert.doesNotMatch(execution.stdout, /Verifier · Manual run/);
   assert.match(execution.stdout, /End of updated evidence/);
   assert.equal(panels.length, 1);
   assert.equal(panels[0].length, 1);

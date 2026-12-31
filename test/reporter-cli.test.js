@@ -78,13 +78,20 @@ process.exitCode = 1;
   );
   execFileSync("git", ["init", "--quiet"], { cwd: root });
   await writeFile(join(root, ".git", "info", "exclude"), "/plugins/\n/agent/\n");
+  const agentDir = join(root, "agent");
   return {
     root,
     run: (args, env) =>
       spawnSync(process.execPath, [cliPath, ...args], {
         cwd: root,
         encoding: "utf8",
-        env: { ...process.env, PI_CODING_AGENT_DIR: join(root, "agent"), ...env },
+        env: {
+          ...process.env,
+          PI_CODING_AGENT_DIR: agentDir,
+          OMP_BASH_SESSION: undefined,
+          PI_TOOL_CALL_ID: undefined,
+          ...env,
+        },
       }),
   };
 }
