@@ -99,6 +99,9 @@ async function runtimeCommand(agentDir, cwd, args, packageDirectory, controls) {
     const { stdout } = await executeRuntimeCommand(agentDir, cwd, args, packageDirectory, controls);
     return { output: stdout.trimEnd(), level: "info", hasResult: true };
   } catch (error) {
+    if (controls?.background && !(error.code === 1 && error.stdout?.startsWith("{"))) {
+      throw error;
+    }
     if (args[0] === "run" && ["SIGINT", "SIGTERM"].includes(error.signal)) {
       return {
         output: `Verification interrupted by ${error.signal}.\nNext: Rerun the same /verifier run command.`,
@@ -186,9 +189,9 @@ function createRunSession() {
       background = job;
       const signal = AbortSignal.any([controller.signal, job.signal]);
       executeRun(signal)
-        .catch((error) => {
+        .catch(() => {
           if (!signal.aborted) {
-            ctx.ui.notify(`Background verification failed: ${error.message}`, "error");
+            ctx.ui.notify("Background verification failed. Check /verifier run --help and retry.", "error");
           }
         })
         .finally(() => {
