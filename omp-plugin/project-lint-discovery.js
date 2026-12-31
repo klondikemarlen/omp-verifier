@@ -543,14 +543,14 @@ async function lintPlan(group, repositoryRoot, env) {
     !tool ||
     (!configurations.length && !(prScoped && script) && !["shellcheck", "pyflakes", "oxlint"].includes(tool))
   ) {
-    return {
-      result: blocked(
-        family.id,
-        root,
-        "No supported project lint configuration was found",
-        `Expected existing configuration for ${supportedTools} in ${family.label}, or an explicit supported project command. A tool on PATH alone does not select it. No tools or configuration were installed.`,
-      ),
-    };
+    const result = blocked(
+      family.id,
+      root,
+      "No supported project lint configuration was found",
+      `Expected existing configuration for ${supportedTools} in ${family.label}, or an explicit supported project command. A tool on PATH alone does not select it. No tools or configuration were installed.`,
+    );
+    result.remedy = `Restore the project's ${family.label} lint configuration (${supportedTools}) or bind its existing command under lint.commands.${family.id} in .omp-verifier.json.`;
+    return { result };
   }
 
   const [scriptBinary, ...scriptArguments] = script?.value.trim().split(/\s+/) ?? [];

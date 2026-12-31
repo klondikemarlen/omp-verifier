@@ -38,11 +38,11 @@ verifier run test/request-selection.test.js
 verifier run --rule=marlens-rules:test-alignment test/request-selection.test.js
 ```
 
-**Keep working in interactive OMP:** put `--background` first. Progress appears in the editor, not `/jobs`. Verifier sends one display-only report without requesting an agent turn. [OMP 19.9.1 queues the report during an active turn](https://github.com/can1357/oh-my-pi/blob/a1f4b2567db4f911da9f62486a7c2030d35055d2/packages/coding-agent/src/session/agent-session.ts#L14415-L14429). Only `--model` authorizes Verifier to launch reviewers; otherwise new reviews remain pending. Project scripts still run their own tools.
+In interactive OMP, `/verifier run` always runs in the background. Keep working while progress appears in the editor. Verifier sends one display-only report without requesting an agent turn. Only `--model` authorizes Verifier to launch reviewers; otherwise new reviews remain pending. Project scripts still run their own tools. RPC and CLI callers wait for results.
 
 ```text
-/verifier run --background --rule=marlens-rules:final-newlines
-/verifier run --background --final-review --base <base-sha> --pull-request <url> --target-branch main --model auto
+/verifier run --rule=marlens-rules:final-newlines
+/verifier run --final-review --base <base-sha> --pull-request <url> --target-branch main --model auto
 ```
 
 The second command reviews cumulative delivery changes, not just the tip. One background run can be active per session. Wait for it or use `/verifier cancel`, then repeat the command to reuse valid work. Switching sessions stops the run.

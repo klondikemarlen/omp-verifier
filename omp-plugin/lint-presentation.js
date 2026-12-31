@@ -92,7 +92,9 @@ export function lintVerdictRows(outcome, label, { canIncreaseBudget }) {
     } else {
       rows.push("No source violation established for this package.");
     }
-    if (outcome.blockedReason === "unsupported-binding") {
+    if (outcome.remedy) {
+      rows.push(`Next: ${outcome.remedy}`);
+    } else if (outcome.blockedReason === "unsupported-binding") {
       rows.push(`Next: ${bindingRemedy(outcome.tool)}`);
     } else if (outcome.execution === "interrupted" || outcome.execution === "not-started") {
       if (canIncreaseBudget) {

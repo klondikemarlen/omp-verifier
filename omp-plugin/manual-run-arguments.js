@@ -57,10 +57,7 @@ export function completeSlashRunArguments(input) {
   }
 
   const options = [];
-  if (!args.length && "--background".startsWith(optionPrefix)) {
-    options.push(complete("--background ", "--background"));
-  }
-  if (args.length === 1 && args[0] === "--background" && "--final-review".startsWith(optionPrefix)) {
+  if (!args.length && "--final-review".startsWith(optionPrefix)) {
     options.push(complete("--final-review --base ", "--final-review"));
   }
   if (!hasTarget && !completedOptions.has("--repo") && "latest".startsWith(optionPrefix)) {
