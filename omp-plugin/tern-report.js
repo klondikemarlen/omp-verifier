@@ -1,5 +1,3 @@
-export const REPORT_DETAILS_HINT = "\nCtrl+O · Show details";
-
 // OMP owns the inline surface and negotiates TSP. The same JSX is painted by
 // its text backend when native surfaces are unavailable.
 export function createInlineReportRenderer({ jsx, signal }) {
@@ -20,15 +18,11 @@ export function createInlineReportRenderer({ jsx, signal }) {
     }
 
     const open = signal(options.expanded);
-    let preview = content;
-    if (content.endsWith(REPORT_DETAILS_HINT)) {
-      preview = content.slice(0, -REPORT_DETAILS_HINT.length);
-    }
-    const summary = reportText(preview, previewStyles, "preview");
+    const summary = reportText(content, previewStyles, "preview");
     const body = reportText(expanded, expandedStyles);
     const section = jsx("section", {
       key: "details",
-      head: "Details · Ctrl+O",
+      head: "Details",
       collapsible: true,
       collapsed: () => !open(),
       onToggle: (collapsed) => open.set(!collapsed),

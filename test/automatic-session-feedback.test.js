@@ -32,6 +32,21 @@ function session() {
   };
 }
 
+test("when a failure remains current, the next prompt receives its finding", async () => {
+  // Arrange
+  const review = session();
+  review.remember(async () => true, [{ id: "lint", status: "FAIL", summary: "Unused import" }]);
+
+  // Act
+  const projected = await review.context();
+
+  // Assert
+  const [message] = projected.messages;
+  assert.deepEqual(JSON.parse(message.content.split("\n")[1]), [
+    { id: "lint", status: "FAIL", summary: "Unused import" },
+  ]);
+});
+
 test("when submissions overlap, pending feedback is delivered once", async () => {
   // Arrange
   const review = session();

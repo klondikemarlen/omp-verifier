@@ -148,6 +148,18 @@ test("when only a comment and fenced example name a guide, it remains unreadable
   assert.equal(denied.error, "Unknown indexed source or invalid line");
 });
 
+test("when only image alt text names a guide, it remains unreadable", async (t) => {
+  // Arrange
+  const path = "docs/references/private.md";
+  const draft = await draftWithGuide(t, path, "Private material", "![`docs/references/private.md`](example.png)");
+
+  // Act
+  const denied = await draft.respond({ toolName: "read_draft", arguments: { path } });
+
+  // Assert
+  assert.equal(denied.error, "Unknown indexed source or invalid line");
+});
+
 test("when a reviewer reads a referenced guide, its line becomes citable", async (t) => {
   // Arrange
   const named = "docs/references/named.md";

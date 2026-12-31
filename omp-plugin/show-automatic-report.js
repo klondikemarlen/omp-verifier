@@ -1,6 +1,6 @@
 import { registerAgentReports } from "#root/omp-plugin/agent-run-report.js";
 import { formatAutomaticEditReport } from "#root/omp-plugin/reporters.js";
-import { REPORT_DETAILS_HINT, createInlineReportRenderer } from "#root/omp-plugin/tern-report.js";
+import { createInlineReportRenderer } from "#root/omp-plugin/tern-report.js";
 
 const REPORT_TYPE = "verifier-automatic";
 const transcriptOnly = new WeakSet();
@@ -22,7 +22,6 @@ export function showReport(pi, preview, expanded, customType = "verifier-run") {
       message.content = expanded.text;
       details.previewStyles = expanded.styles;
     } else {
-      message.content += REPORT_DETAILS_HINT;
       details.expanded = expanded.text;
       details.expandedStyles = expanded.styles;
     }

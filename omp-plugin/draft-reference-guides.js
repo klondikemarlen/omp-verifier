@@ -28,6 +28,11 @@ export function referencedDraftGuides(context) {
     // Only explicit, local Markdown link targets or inline code paths can admit guide source.
     const tokens = marked.lexer(content);
     marked.walkTokens(tokens, (token) => {
+      // Marked walks children after this callback. Alt text is not navigable guidance.
+      if (token.type === "image") {
+        token.tokens = [];
+        return;
+      }
       if (token.type !== "link" && token.type !== "codespan") return;
 
       const reference = token.type === "link" ? token.href : token.text;

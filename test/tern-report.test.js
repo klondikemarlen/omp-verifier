@@ -139,7 +139,29 @@ async function registerInlineHost(t, pi) {
   await registerReportRenderers(pi);
 }
 
-test("when automatic checks fail, one display-only card reveals both verdicts", async (t) => {
+test("when automatic checks fail, one display-only message carries both verdicts", async (t) => {
+  // Arrange
+  const { pi, sent } = captureReports();
+  await registerInlineHost(t, pi);
+  const results = [
+    { id: "fixture:lint", status: "FAIL", summary: "Lint failed" },
+    { id: "fixture:review", status: "BLOCKED", summary: "Review blocked" },
+  ];
+
+  // Act
+  showAutomaticReport(pi, results, { tier: "quality", durationMs: 250 });
+
+  // Assert
+  assert.equal(sent.length, 1);
+  const [{ message, options }] = sent;
+  assert.equal(options.triggerTurn, false);
+  assert.equal(message.display, true);
+  assert.equal(message.customType, "verifier-automatic");
+  assert.equal(message.excludeFromContext, true);
+  assert.match(message.content, /FAIL fixture:lint[\s\S]*BLOCKED fixture:review/);
+});
+
+test("when automatic details open, the registered card reveals both verdicts", async (t) => {
   // Arrange
   const { pi, sent, renderers } = captureReports();
   await registerInlineHost(t, pi);
@@ -150,16 +172,11 @@ test("when automatic checks fail, one display-only card reveals both verdicts", 
 
   // Act
   showAutomaticReport(pi, results, { tier: "quality", durationMs: 250 });
-  const [{ message, options }] = sent;
+  const [{ message }] = sent;
   const card = renderers.get(message.customType)(message, { expanded: false });
   const [preview, details] = card.props.children;
 
   // Assert
-  assert.equal(sent.length, 1);
-  assert.equal(options.triggerTurn, false);
-  assert.equal(message.display, true);
-  assert.equal(message.customType, "verifier-automatic");
-  assert.equal(message.excludeFromContext, true);
   assert.equal(card.kind, "card");
   assert.equal(details.props.collapsed(), true);
   assert.equal(
@@ -179,6 +196,24 @@ test("when automatic checks fail, one display-only card reveals both verdicts", 
   );
 });
 
+test("when a manual report has details, one display message carries the verdict", async (t) => {
+  // Arrange
+  const { pi, sent } = captureReports();
+  await registerInlineHost(t, pi);
+
+  // Act
+  showReport(pi, { text: "Verifier · On demand", styles: [] }, { text: "FAIL fixture:lint", styles: [] });
+
+  // Assert
+  assert.equal(sent.length, 1);
+  const [{ message }] = sent;
+  assert.equal(message.customType, "verifier-run");
+  assert.equal(message.display, true);
+  assert.equal(message.content, "Verifier · On demand");
+  assert.equal(message.excludeFromContext, true);
+  assert.equal(message.details.expanded, "FAIL fixture:lint");
+});
+
 test("when a manual result has details, one registered card reveals its verdict", async (t) => {
   // Arrange
   const { pi, sent, renderers } = captureReports();
@@ -191,11 +226,6 @@ test("when a manual result has details, one registered card reveals its verdict"
   const [preview, details] = card.props.children;
 
   // Assert
-  assert.equal(sent.length, 1);
-  assert.equal(message.customType, "verifier-run");
-  assert.equal(message.display, true);
-  assert.equal(message.content, "Verifier · On demand\nCtrl+O · Show details");
-  assert.equal(message.excludeFromContext, true);
   assert.equal(card.kind, "card");
   assert.equal(text(preview()), "Verifier · On demand");
   assert.equal(details.props.collapsed(), true);
