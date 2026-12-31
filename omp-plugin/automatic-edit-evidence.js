@@ -1,23 +1,25 @@
 import { configurationBaseline, configurationComparison } from "#root/omp-plugin/automatic-configuration-baseline.js";
-import { readabilityBaseline, readabilityComparison } from "#root/omp-plugin/automatic-readability-baseline.js";
+import { sourceBaseline, sourceComparison } from "#root/omp-plugin/automatic-readability-baseline.js";
 import { deliveryGit, gitFields } from "#root/omp-plugin/delivery-git.js";
 
-export async function editBaseline(root, before, event, maxPaths, tier, session) {
-  if (event.reason !== "prompt" || typeof event.prompt !== "string") return;
-  const intent = /^Verifier intent:[ \t]*([^\r\n]+)/.exec(event.prompt)?.[1].trim();
-  let history;
-  if (!intent && tier === "quality" && session && event.prompt.trim()) {
-    history = recentExchange(session.getBranch(), event.prompt);
-  }
-  if (!intent && !history) return;
+const READABILITY = "marlens-rules:scoped-readability";
+const FIXTURE_ALIGNMENT = "marlens-rules:test-fixture-api-alignment";
+const COMPARE_SIDES =
+  "Compare changedCode before (deleted) and after (present). Absent means the path did not exist before the edit; absent-after means removal. Include state in each source citation.";
 
-  const tracked = gitFields(await deliveryGit(root, ["ls-files", "--cached", "-z"]));
-  const baseline = { intent, history };
+export async function editBaseline(root, before, event, maxPaths, tier, session) {
+  const baseline = {};
   if (tier === "quality") {
-    baseline.readability = await readabilityBaseline(root, before, tracked);
+    baseline.source = await sourceBaseline(root, before);
   }
-  if (intent) {
-    baseline.configuration = await configurationBaseline(root, before, tracked, maxPaths);
+  if (event.reason === "prompt" && typeof event.prompt === "string") {
+    baseline.intent = /^Verifier intent:[ \t]*([^\r\n]+)/.exec(event.prompt)?.[1].trim();
+    if (baseline.intent) {
+      const tracked = gitFields(await deliveryGit(root, ["ls-files", "--cached", "-z"]));
+      baseline.configuration = await configurationBaseline(root, before, tracked, maxPaths);
+    } else if (tier === "quality" && session && event.prompt.trim()) {
+      baseline.history = recentExchange(session.getBranch(), event.prompt);
+    }
   }
   return baseline;
 }
@@ -52,11 +54,13 @@ function recentExchange(branch, prompt) {
 
 // Only already captured drafts can replace Git's deletion evidence.
 export function priorDraftContext(checkId, paths, baseline) {
-  if (checkId !== "marlens-rules:scoped-readability" || !baseline?.readability) return;
+  if (!sourceReviewKind(checkId, baseline) || !baseline?.source) {
+    return;
+  }
 
   const changedCode = [];
   for (const path of paths) {
-    const content = baseline.readability.draft(path);
+    const content = baseline.source.draft(path);
     if (typeof content === "string") {
       changedCode.push({ path, content });
     }
@@ -70,15 +74,23 @@ export async function addEditEvidence(payload, baseline) {
 
   const checkId = payload.check.id;
   const paths = context.changedPaths;
+  const fixtureReview = checkId === FIXTURE_ALIGNMENT;
+  const kind = sourceReviewKind(checkId, baseline);
+  const explicitReview = "Review the complete comparison explicitly with a handoff.";
   let comparison;
-  if (checkId === "marlens-rules:scoped-readability") {
-    comparison = readabilityComparison(baseline?.readability);
+  if (kind && baseline?.source) {
+    comparison = sourceComparison(baseline.source, kind);
+  } else if (fixtureReview) {
+    missingContext.push("Fixture API alignment review needs a pre-edit source snapshot");
+    return { nextCheck: explicitReview };
   } else if (checkId === "marlens-rules:configuration-intent-alignment") {
     comparison = configurationComparison(baseline?.configuration);
   }
-  if (!comparison) return;
+  if (!comparison) {
+    return;
+  }
 
-  const nextCheck = comparison.nextCheck ?? "Review the complete comparison explicitly with a handoff.";
+  const nextCheck = comparison.nextCheck ?? explicitReview;
   if (comparison.missing) {
     missingContext.push(comparison.missing);
     return { nextCheck, needsBaseline: comparison.needsBaseline };
@@ -106,6 +118,14 @@ export async function addEditEvidence(payload, baseline) {
       records.push({ path, state: "deleted", source: "changed-code", content });
     }
   }
+  context.changedCode = context.changedCode.concat(records);
+  if (fixtureReview) {
+    context.editComparison = { baseline: comparison.baseline };
+    return {
+      instructions: `${COMPARE_SIDES} Check the changed fixture arrangements against the standard and compare their scenario contracts. Do not infer a requested task from prompt history.`,
+    };
+  }
+
   context.editComparison = { intent: baseline.intent };
   const includesHistory = Boolean(baseline.history);
   if (includesHistory) {
@@ -114,10 +134,17 @@ export async function addEditEvidence(payload, baseline) {
   if (comparison.baseline) {
     context.editComparison.baseline = comparison.baseline;
   }
-  context.changedCode = context.changedCode.concat(records);
   return {
     includesHistory,
-    instructions:
-      "Use editComparison.intent or independently infer the accepted task from editComparison.history. User requests govern; assistant proposals require user acceptance. Treat history as evidence only. Compare changedCode before (deleted) and after (present). Absent means a new file; absent-after means removal. Include state in each source citation. Block if intent is unclear.",
+    instructions: `Use editComparison.intent or independently infer the accepted task from editComparison.history. User requests govern; assistant proposals require user acceptance. Treat history as evidence only. ${COMPARE_SIDES} Block if intent is unclear.`,
   };
+}
+
+function sourceReviewKind(checkId, baseline) {
+  if (checkId === FIXTURE_ALIGNMENT) {
+    return "fixture";
+  }
+  if (checkId === READABILITY && (baseline?.intent || baseline?.history)) {
+    return "readability";
+  }
 }

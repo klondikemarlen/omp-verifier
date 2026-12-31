@@ -276,10 +276,9 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
         },
       ),
     endTurn: () => events.get("agent_end")({}, ctx),
-    async edit(value, prompt, adjacent) {
+    async edit(value, prompt) {
       await this.startTurn(prompt);
       await writeFile(file, `${value}\n`);
-      if (adjacent) await writeFile(join(cwd, "other.txt"), adjacent);
       this.endTurn();
     },
     calls: () =>
@@ -445,10 +444,14 @@ test("when a packet exceeds the default, sends only the approved rule and refuse
       { id: "publisher:other", cost: "low" },
     ],
   });
+  const adjacentFile = join(project.cwd, "other.txt");
   await project.activate("budget");
 
   // Act
-  await project.edit("answer\n" + "a".repeat(13000), undefined, "b".repeat(13000));
+  await project.startTurn();
+  await writeFile(project.file, "answer\n" + "a".repeat(13000) + "\n");
+  await writeFile(adjacentFile, "b".repeat(13000));
+  project.endTurn();
   const report = await until(() => project.reports[0], project.widgets);
   const [first, second] = Array.from(report.matchAll(/\/verifier expand (\w+)/g), (match) => match[1]);
   assert.equal(await project.calls(), "");
@@ -467,16 +470,22 @@ test("when a packet exceeds the default, sends only the approved rule and refuse
 test("when a packet fits exactly, sends it without approval and expires the previous offer", async (t) => {
   // Arrange
   const project = await automaticReviewFixture(t, { checks: [{ id: "publisher:answer", cost: "low" }] });
+  const adjacentFile = join(project.cwd, "other.txt");
   await project.activate("budget");
   // Keep both source byte counts at five digits while adjusting the packet size.
   const draft = "answer\n" + "a".repeat(15000);
-  const adjacent = "b".repeat(10000);
-  await project.edit(draft, undefined, adjacent);
+  await project.startTurn();
+  await writeFile(project.file, `${draft}\n`);
+  await writeFile(adjacentFile, "b".repeat(10000));
+  project.endTurn();
   const blocked = await until(() => project.reports[0], project.widgets);
   const excess = Number(blocked.match(/Evidence: (\d+) bytes/)[1]) - 24000;
 
   // Act
-  await project.edit(draft.slice(0, -excess), undefined, adjacent);
+  await project.startTurn();
+  await writeFile(project.file, `${draft.slice(0, -excess)}\n`);
+  await writeFile(adjacentFile, "c".repeat(10000));
+  project.endTurn();
   await until(() => project.reports[1], project.widgets);
   const expired = await project.expand(blocked.match(/\/verifier expand (\w+)/)[1]);
 
@@ -539,6 +548,64 @@ test("when the worker times out, grants one longer attempt without another offer
   assert.match(retry, /timed out after 20 minutes/);
   assert.doesNotMatch(retry, /\/verifier expand/);
   assert.deepEqual(deadlines, [600_000, 1_200_000]);
+});
+
+const fixtureAlignment = {
+  id: "marlens-rules:test-fixture-api-alignment",
+  cost: "high",
+  pathTriggers: ["test/**"],
+};
+
+test("when a fixture starts dirty, review cites the starting draft without sharing the conversation", async (t) => {
+  // Arrange
+  const filename = "test/dirty.test.cts";
+  const project = await automaticReviewFixture(t, {
+    checks: [fixtureAlignment],
+    filename,
+    extraCitations: [{ path: filename, state: "deleted", line: 1, quote: "createFixture('draft');" }],
+  });
+  await mkdir(dirname(project.file));
+  await writeFile(project.file, "createFixture('committed');\n");
+  execFileSync("git", ["add", filename], { cwd: project.cwd });
+  execFileSync("git", ["commit", "-qm", "Record fixture"], { cwd: project.cwd });
+  await writeFile(project.file, "createFixture('draft');\n");
+  await verifierTierCommand(["quality"], project.agentDir);
+  await verifierModeCommand(
+    ["automatic", "--allow-project-tools", "--investigate", "--prompt-history"],
+    project.agentDir,
+  );
+
+  // Act
+  await project.edit("createFixture('changed');", "Private conversation.");
+  const report = await until(() => project.details[0], project.widgets);
+  const packet = await project.packet();
+
+  // Assert
+  assert.match(report, /FAIL marlens-rules:test-fixture-api-alignment/);
+  assert.match(report, /test\/dirty\.test\.cts:1 \(deleted\): "createFixture\('draft'\);"/);
+  assert.equal(packet.context.editComparison.history, undefined);
+  assert.doesNotMatch(JSON.stringify(packet), /Private conversation/);
+});
+
+test("when a fixture is new, review receives absence evidence without requiring intent", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [fixtureAlignment], filename: "test/new.test.js" });
+  await mkdir(dirname(project.file));
+  await project.activate("quality");
+
+  // Act
+  await project.edit("createFixture('new');");
+  await until(() => project.details[0], project.widgets);
+  const packet = await project.packet();
+
+  // Assert
+  assert.deepEqual(
+    packet.context.changedCode.map(({ state, content }) => [state, content]),
+    [
+      ["present", "createFixture('new');\n"],
+      ["absent", undefined],
+    ],
+  );
 });
 
 const readabilityCheck = {
@@ -1334,7 +1401,7 @@ test("when OMP reports a structured HTTP 429, automatic review reports a safe bl
       status: "error",
       agentInvoked: true,
       sessionSettled: true,
-      error: { httpStatus: 429, message: "private-path" },
+      error: { httpStatus: 429, message: "private-path", retryable: true },
     }),
   });
   await project.activate("balanced");
@@ -1358,7 +1425,9 @@ test("when only raw error text mentions a rate limit, automatic review reports a
       type: "prompt_result",
       id,
       status: "error",
-      error: { message: "private-path HTTP 429" },
+      agentInvoked: true,
+      sessionSettled: true,
+      error: { message: "private-path HTTP 429", retryable: true },
     }),
   });
   await project.activate("balanced");

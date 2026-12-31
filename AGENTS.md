@@ -15,6 +15,8 @@ npm run reinstall
 
 - Do not claim the release installed until the installed version and changed behavior are observed in a new OMP process.
 
+For `omp-plugin/automatic-review-worker.js` prompt-result diagnostics, use the [OMP 19.9.1 RPC producer evidence](docs/references/omp-rpc-prompt-result.md#http-status-in-prompt-results) when reviewing which fields can appear in reports.
+
 ## Project lint requirement
 
 - Advisor lint feedback uses the declared `verifier:project-lint` check with the actual changed paths; it discovers this checkout's existing `npm run lint` command. Do not duplicate it as a separate `project:lint` requirement or replace scoped automatic selection with a clean-worktree manual check. Development/readiness still requires observed `npm run lint` exit 0 for all maintained JavaScript and module entries, with zero warnings. Violations are FAIL; missing dependencies/configuration or an unexecuted check is BLOCKED. Restore the documented setup before retrying, and do not provision linters in consumer repositories.
