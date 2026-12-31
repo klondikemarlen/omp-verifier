@@ -816,6 +816,28 @@ test("when a tracked file already has a draft, readability compares against the 
   );
 });
 
+test("when unrelated dirty notes fill the draft budget, readability still compares the dirty code", async (t) => {
+  // Arrange
+  const project = await automaticReviewFixture(t, { checks: [readabilityCheck], filename: "answer.js" });
+  await project.activate("quality");
+  await writeFile(join(project.cwd, "a-notes.txt"), "x".repeat(256_000));
+  await writeFile(project.file, "export const answer = 2;\n");
+
+  // Act
+  await project.edit("export const answer = 3;", "Verifier intent: Update the answer.");
+  await until(() => project.details[0], project.widgets);
+  const packet = await project.packet();
+
+  // Assert
+  assert.deepEqual(
+    packet.context.changedCode.map(({ path, state, content }) => [path, state, content]),
+    [
+      ["answer.js", "present", "export const answer = 3;\n"],
+      ["answer.js", "deleted", "export const answer = 2;\n"],
+    ],
+  );
+});
+
 test("when Quality reviews deletion of a dirty tracked file, it validates a citation to the deleted draft", async (t) => {
   // Arrange
   const project = await automaticReviewFixture(t, { checks: [readabilityCheck], filename: "answer.js" });

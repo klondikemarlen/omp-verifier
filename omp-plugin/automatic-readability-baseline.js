@@ -1,4 +1,5 @@
 import { deliveryGit } from "#root/omp-plugin/delivery-git.js";
+import { codeFile } from "#root/omp-plugin/semantic-source-candidates.js";
 import {
   MAX_INVENTORY_FILE_BYTES,
   pinnedProjectSource,
@@ -8,7 +9,8 @@ import {
 export async function sourceBaseline(root, before) {
   const drafts = new Map();
   let remaining = MAX_INVENTORY_FILE_BYTES;
-  for (const [path, fingerprint] of before.paths) {
+  // Preserve the code budget before admitting other fixture formats.
+  for (const [path, fingerprint] of codeFirst(before.paths)) {
     if (fingerprint === null) {
       drafts.set(path, null);
       continue;
@@ -27,6 +29,19 @@ export async function sourceBaseline(root, before) {
     draft: (path) => drafts.get(path),
     startingSource: (path) => startingSource(snapshot, path),
   };
+}
+
+function* codeFirst(paths) {
+  for (const entry of paths) {
+    if (codeFile(entry[0])) {
+      yield entry;
+    }
+  }
+  for (const entry of paths) {
+    if (!codeFile(entry[0])) {
+      yield entry;
+    }
+  }
 }
 
 export function sourceComparison(baseline, kind) {
