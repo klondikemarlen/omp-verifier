@@ -378,7 +378,7 @@ Pyflakes needs explicit selection because it has no project configuration file. 
 
 ### Go Module Lint for Working Files
 
-Go analyzes packages, so checking a single file without its siblings can report missing definitions. By default a file-only check stays BLOCKED. To check a wider scope separately, run `omp-verifier lint --budget-ms 60000 path/to/file.go` from the repository root. That result does not clear a file-only blocker.
+Go analyzes packages, so checking a single file without its siblings can report missing definitions. By default a file-only check stays BLOCKED. To check a wider scope separately, run `omp-verifier lint --budget-ms 60000 path/to/file.go` from the repository root. If the command isn't on `PATH`, substitute `node ~/.omp/agent/verifier/omp-verifier.mjs` for `omp-verifier` in the default profile. That result does not clear a file-only blocker.
 
 To use the whole module for working-file selections and automatic edits, put this binding in `.omp-verifier.json` beside that module's `go.mod`:
 
@@ -396,7 +396,9 @@ To use the whole module for working-file selections and automatic edits, put thi
 }
 ```
 
-Use your existing non-fixing module wrapper or `["golangci-lint", "run", "--fix=false", "./..."]`. Do not append paths. Each selected module runs once, and findings in unselected siblings count. The report identifies the module and command. Nested modules need their own binding. This permission does not widen commit, collection or PR checks.
+Use your existing non-fixing module wrapper or `["golangci-lint", "run", "--fix=false", "./..."]`. Do not append paths. Each selected module runs once, and findings in unselected siblings count. A successful interactive report shows the first three modules with command previews and counts any others. Nested modules need their own binding. This permission does not widen commit, collection or PR checks.
+
+Keep wrapper inputs inside the module and write logs or caches outside it. Changes to other module files, including ignored files, can invalidate a result. Verifier checks file metadata without reading arbitrary wrapper inputs or following symlinks. It does not track external dependencies, symlink targets outside the module or Git internals. If the bounded inventory cannot be captured, the check stops rather than reporting a pass.
 
 ### Selected Paths Through Existing Bindings
 
