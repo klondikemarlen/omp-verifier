@@ -5,11 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import {
-  completeSemanticEvaluation,
-  readSemanticDiagnostics,
-  readSemanticEvaluation,
-} from "#root/omp-plugin/semantic-evaluations.js";
+import { readSemanticDiagnostics } from "#root/omp-plugin/semantic-diagnostics.js";
+import { completeSemanticEvaluation, readSemanticEvaluation } from "#root/omp-plugin/semantic-evaluations.js";
 import { runAutomaticVerificationForPaths } from "#root/omp-plugin/verifications.js";
 
 const CHECK_ID = "publisher:heading-placement";

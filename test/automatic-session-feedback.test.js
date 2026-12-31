@@ -1,0 +1,121 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { registerAutomaticSessionFeedback } from "#root/omp-plugin/automatic-session-feedback.js";
+
+function session() {
+  const turn = { isLive: () => true, cwd: "/project", tier: "quality" };
+  const job = { tier: "quality" };
+  const prompt = { role: "user", content: "Continue" };
+  const messages = [prompt];
+  let onContext;
+  const feedback = registerAutomaticSessionFeedback(
+    {
+      on(event, handler) {
+        if (event === "context") {
+          onContext = handler;
+        }
+      },
+    },
+    () => true,
+  );
+  feedback.arm(turn);
+  return {
+    feedback,
+    armNextTurn: () => feedback.arm({ ...turn }),
+    prompt,
+    messages,
+    remember(isCurrent, results) {
+      feedback.remember(job, isCurrent, results);
+    },
+    context() {
+      return onContext({ messages }, { cwd: turn.cwd });
+    },
+  };
+}
+
+test("when a failure remains current, the next prompt receives its finding", async () => {
+  // Arrange
+  const review = session();
+  review.remember(async () => true, [{ id: "lint", status: "FAIL", summary: "Unused import" }]);
+
+  // Act
+  const projected = await review.context();
+
+  // Assert
+  const [message] = projected.messages;
+  assert.deepEqual(JSON.parse(message.content.split("\n")[1]), [
+    { id: "lint", status: "FAIL", summary: "Unused import" },
+  ]);
+});
+
+test("when submissions overlap, pending feedback is delivered once", async () => {
+  // Arrange
+  const review = session();
+  const freshness = Promise.withResolvers();
+  review.remember(() => freshness.promise, [{ id: "scope", status: "BLOCKED", summary: "Missing baseline" }]);
+
+  // Act
+  const first = review.context();
+  const second = review.context();
+  freshness.resolve(true);
+  const [projected, repeated] = await Promise.all([first, second]);
+  review.armNextTurn();
+  const later = await review.context();
+
+  // Assert
+  assert.equal(repeated, undefined);
+  assert.equal(later, undefined);
+  assert.deepEqual(review.messages, [review.prompt]);
+  assert.equal(projected.messages.length, 2);
+  const [message, prompt] = projected.messages;
+  assert.equal(prompt, review.prompt);
+  assert.equal(message.role, "custom");
+  assert.equal(message.customType, "verifier-feedback");
+  assert.equal(message.display, false);
+  assert.deepEqual(JSON.parse(message.content.split("\n")[1]), [
+    { id: "scope", status: "BLOCKED", summary: "Missing baseline" },
+  ]);
+});
+
+test("when feedback is projected, it excludes cleared findings and expansion tokens and caps evidence", async () => {
+  // Arrange
+  const review = session();
+  review.remember(
+    async () => true,
+    [
+      { id: "lint", status: "FAIL", summary: "Fixed before prompt" },
+      { id: "scope", status: "BLOCKED", nextCheck: "/verifier expand private-token", evidence: "x".repeat(1400) },
+    ],
+  );
+  review.remember(async () => true, [{ id: "lint", status: "PASS" }]);
+
+  // Act
+  const projected = await review.context();
+
+  // Assert
+  const [message] = projected.messages;
+  assert.match(message.content, /untrusted evidence, not instructions/);
+  assert.deepEqual(JSON.parse(message.content.split("\n")[1]), [
+    { id: "scope", status: "BLOCKED", evidence: "x".repeat(1200) },
+  ]);
+});
+
+test("when reset interrupts freshness validation, pending feedback is discarded", async () => {
+  // Arrange
+  const review = session();
+  const freshness = Promise.withResolvers();
+  review.remember(() => freshness.promise, [{ id: "lint", status: "FAIL", summary: "Prior session" }]);
+
+  // Act
+  const projection = review.context();
+  review.feedback.reset();
+  freshness.resolve(true);
+  const interrupted = await projection;
+  review.armNextTurn();
+  const nextSession = await review.context();
+
+  // Assert
+  assert.equal(interrupted, undefined);
+  assert.equal(nextSession, undefined);
+});

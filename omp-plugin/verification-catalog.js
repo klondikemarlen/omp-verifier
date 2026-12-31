@@ -133,7 +133,7 @@ async function discoverProjectPolicy(root, changedPaths, { collection }) {
 
       config = JSON.parse(await readFile(configPath, "utf8"));
     } catch (error) {
-      if (error?.code === "ENOENT") continue;
+      if (error?.code === "ENOENT" || error?.code === "ENOTDIR") continue;
       blockedResults.push(
         blocked(suppressionResultId(configPath, root), "Invalid verification suppression configuration", error.message),
       );

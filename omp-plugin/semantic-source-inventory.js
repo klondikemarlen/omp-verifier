@@ -13,16 +13,33 @@ import {
   ROOT_REVIEW_CONFIG,
 } from "#root/omp-plugin/semantic-project-source.js";
 import { codeFile } from "#root/omp-plugin/semantic-source-candidates.js";
+import { draftReferenceGuide, referencedDraftGuides } from "#root/omp-plugin/draft-reference-guides.js";
 
 const execFileAsync = promisify(execFile);
 const MAX_INVENTORY_FILES = 1_200;
 const MAX_INVENTORY_READ_BYTES = 8_000_000;
 const SKIPPED_DIRECTORIES = new Set([
-  ".git", "node_modules", "vendor", "dist", "build", "coverage", "target", ".next", ".cache", ".turbo",
+  ".git",
+  "node_modules",
+  "vendor",
+  "dist",
+  "build",
+  "coverage",
+  "target",
+  ".next",
+  ".cache",
+  ".turbo",
 ]);
 const PROJECT_GUIDANCE_NAMES = new Set([
-  ROOT_REVIEW_CONFIG, "AGENTS.md", "CLAUDE.md", "WATCHDOG.md", "WATCHDOG.yml", "WATCHDOG.yaml", "CONTRIBUTING.md",
-  "README.md", "copilot-instructions.md",
+  ROOT_REVIEW_CONFIG,
+  "AGENTS.md",
+  "CLAUDE.md",
+  "WATCHDOG.md",
+  "WATCHDOG.yml",
+  "WATCHDOG.yaml",
+  "CONTRIBUTING.md",
+  "README.md",
+  "copilot-instructions.md",
 ]);
 
 export async function deliveryGuidance(root, changedPaths, contextPaths) {
@@ -36,19 +53,22 @@ export async function deliveryGuidance(root, changedPaths, contextPaths) {
   }
 
   // Probe recognized guidance names only. Do not list directory entries or Git trees.
-  const candidates = [...directories].flatMap(directory => Array.from(PROJECT_GUIDANCE_NAMES, name =>
-    directory === "." ? name : `${directory}/${name}`));
+  const candidates = [...directories].flatMap((directory) =>
+    Array.from(PROJECT_GUIDANCE_NAMES, (name) => (directory === "." ? name : `${directory}/${name}`)),
+  );
   const guidancePaths = new Set(boundaryPaths.filter(isGuidancePath));
   for (let offset = 0; offset < candidates.length; offset += 64) {
-    const presentPaths = await Promise.all(candidates.slice(offset, offset + 64).map(async path => {
-      try {
-        await lstat(resolve(root, path));
-        return path;
-      } catch (error) {
-        if (error.code !== "ENOENT" && error.code !== "ENOTDIR") return path;
-        return undefined;
-      }
-    }));
+    const presentPaths = await Promise.all(
+      candidates.slice(offset, offset + 64).map(async (path) => {
+        try {
+          await lstat(resolve(root, path));
+          return path;
+        } catch (error) {
+          if (error.code !== "ENOENT" && error.code !== "ENOTDIR") return path;
+          return undefined;
+        }
+      }),
+    );
     for (const path of presentPaths) {
       if (path !== undefined) guidancePaths.add(path);
     }
@@ -64,22 +84,26 @@ export async function deliveryGuidance(root, changedPaths, contextPaths) {
   return { boundaryPaths, guidancePaths: [...guidancePaths].sort(), availableText };
 }
 
-export async function inventoryProjectSource(root, {
-  changedPaths,
-  contextPaths,
-  requiredSourceLimit,
-}) {
+export async function inventoryProjectSource(
+  root,
+  { changedPaths, contextPaths, requiredSourceLimit, includeReferenceGuides },
+) {
+  let referenceGuideCandidates;
+  if (includeReferenceGuides) {
+    referenceGuideCandidates = new Set();
+  }
   const deletedSources = new Map();
   const siblingInventory = await inventorySiblingDirectories(root, changedPaths, deletedSources, requiredSourceLimit);
-  const paths = [...new Set([
-    ...await inventoryPaths(root, [...changedPaths, ...contextPaths]),
-    ...siblingInventory.flatMap(inventory => inventory.files),
-  ])].sort();
+  const indexedPaths = await inventoryPaths(root, [...changedPaths, ...contextPaths], referenceGuideCandidates);
+  const siblingPaths = siblingInventory.flatMap((inventory) => inventory.files);
+  const paths = [...new Set([...indexedPaths, ...siblingPaths])].sort();
 
   // Explicit selections and rename destinations extend the boundary for binding guidance.
-  const renamedBoundaryPaths = siblingInventory.flatMap(inventory => (inventory.renames ?? []).map(rename => rename.to));
+  const renamedBoundaryPaths = siblingInventory.flatMap((inventory) =>
+    (inventory.renames ?? []).map((rename) => rename.to),
+  );
   const boundaryPaths = [...changedPaths, ...contextPaths, ...renamedBoundaryPaths];
-  const guidancePaths = paths.filter(path => relevantGuidance(path, boundaryPaths));
+  const guidancePaths = paths.filter((path) => relevantGuidance(path, boundaryPaths));
   const orderedPaths = prioritizedInventory(paths, changedPaths, contextPaths);
   const selectedPaths = orderedPaths.slice(0, MAX_INVENTORY_FILES);
   const files = [];
@@ -110,28 +134,57 @@ export async function inventoryProjectSource(root, {
   }
 
   const omittedFiles = paths.length - selectedPaths.length;
-  return {
+  const sourceInventory = {
+    files,
+    complete: !omittedFiles && !readTruncated,
+    ...(omittedFiles ? { omittedFiles } : {}),
+    ...(readTruncated ? { note: "Some source inventory content could not be inspected within retrieval limits." } : {}),
+  };
+
+  async function indexReferenceGuides(context) {
+    let remainingSlots = MAX_INVENTORY_FILES - selectedPaths.length;
+    for (const path of referencedDraftGuides(context)) {
+      if (!referenceGuideCandidates.has(path)) continue;
+
+      if (remainingSlots === 0) {
+        sourceInventory.complete = false;
+        sourceInventory.omittedFiles = (sourceInventory.omittedFiles ?? 0) + 1;
+        continue;
+      }
+
+      remainingSlots--;
+      const remainingBytes = Math.max(0, MAX_INVENTORY_READ_BYTES - readBytes);
+      const result = await readDeliveryProjectText(root, path, Math.min(MAX_INVENTORY_FILE_BYTES, remainingBytes));
+      if (result.sha256 && result.size <= remainingBytes) {
+        files.push({ path, size: result.size, sha256: result.sha256 });
+        readBytes += result.size;
+      } else {
+        sourceInventory.complete = false;
+      }
+    }
+  }
+
+  const inventory = {
     deletedSources,
     siblingInventory,
     boundaryPaths,
     guidancePaths,
     selectedPaths,
     availableText,
-    sourceInventory: {
-      files,
-      complete: !omittedFiles && !readTruncated,
-      ...(omittedFiles ? { omittedFiles } : {}),
-      ...(readTruncated ? { note: "Some source inventory content could not be inspected within retrieval limits." } : {}),
-    },
+    sourceInventory,
     callerInventory: {
       inventoryFileLimit: MAX_INVENTORY_FILES,
       inventoryReadByteLimit: MAX_INVENTORY_READ_BYTES,
       inspectedFiles: files.length,
       omittedFiles,
       omittedPathExamples: orderedPaths.slice(MAX_INVENTORY_FILES, MAX_INVENTORY_FILES + 30),
-      unreadable: files.filter(record => record.unreadable),
+      unreadable: files.filter((record) => record.unreadable),
     },
   };
+  if (referenceGuideCandidates?.size) {
+    inventory.indexReferenceGuides = indexReferenceGuides;
+  }
+  return inventory;
 }
 
 export function relevantGuidance(path, changedPaths) {
@@ -140,29 +193,34 @@ export function relevantGuidance(path, changedPaths) {
   }
 
   const guidanceDirectory = dirname(path);
-  return changedPaths.some(changedPath => guidanceDirectory === "."
-    || dirname(changedPath) === guidanceDirectory
-    || changedPath.startsWith(`${guidanceDirectory}/`));
+  return changedPaths.some(
+    (changedPath) =>
+      guidanceDirectory === "." ||
+      dirname(changedPath) === guidanceDirectory ||
+      changedPath.startsWith(`${guidanceDirectory}/`),
+  );
 }
 
 export async function readUnavailableSourceStates(root, paths) {
-  return Promise.all(paths.map(async path => {
-    try {
-      const entry = await lstat(resolve(root, path), { bigint: true });
-      return {
-        path,
-        state: "present",
-        size: String(entry.size),
-        mode: String(entry.mode),
-        inode: String(entry.ino),
-        device: String(entry.dev),
-        modified: String(entry.mtimeNs),
-        changed: String(entry.ctimeNs),
-      };
-    } catch (error) {
-      return { path, state: "unavailable", reason: error.code ?? error.message };
-    }
-  }));
+  return Promise.all(
+    paths.map(async (path) => {
+      try {
+        const entry = await lstat(resolve(root, path), { bigint: true });
+        return {
+          path,
+          state: "present",
+          size: String(entry.size),
+          mode: String(entry.mode),
+          inode: String(entry.ino),
+          device: String(entry.dev),
+          modified: String(entry.mtimeNs),
+          changed: String(entry.ctimeNs),
+        };
+      } catch (error) {
+        return { path, state: "unavailable", reason: error.code ?? error.message };
+      }
+    }),
+  );
 }
 
 async function gitInventory(root) {
@@ -190,8 +248,14 @@ async function directoryInventory(root) {
 
     for (const entry of entries) {
       if (entry.isDirectory()) {
-        if (!SKIPPED_DIRECTORIES.has(entry.name) && (!entry.name.startsWith(".") || entry.name === ".github" || entry.name === ".cursor")) {
-          await visit(resolve(directory, entry.name), relativeDirectory ? `${relativeDirectory}/${entry.name}` : entry.name);
+        if (
+          !SKIPPED_DIRECTORIES.has(entry.name) &&
+          (!entry.name.startsWith(".") || entry.name === ".github" || entry.name === ".cursor")
+        ) {
+          await visit(
+            resolve(directory, entry.name),
+            relativeDirectory ? `${relativeDirectory}/${entry.name}` : entry.name,
+          );
         }
       } else if (entry.isFile()) {
         paths.push(relativeDirectory ? `${relativeDirectory}/${entry.name}` : entry.name);
@@ -203,22 +267,41 @@ async function directoryInventory(root) {
   return paths;
 }
 
-async function inventoryPaths(root, boundaryPaths) {
-  const trackedPaths = await gitInventory(root) ?? await directoryInventory(root);
-  return [...new Set([
-    ...trackedPaths.map(path => path.replaceAll("\\", "/").replace(/^\.\//, "")),
-    ...boundaryPaths,
-  ])]
-    .filter(path => path && (codeFile(path) || isGuidancePath(path)))
+async function inventoryPaths(root, boundaryPaths, referenceGuideCandidates) {
+  const trackedPaths = (await gitInventory(root)) ?? (await directoryInventory(root));
+  return [
+    ...new Set([...trackedPaths.map((path) => path.replaceAll("\\", "/").replace(/^\.\//, "")), ...boundaryPaths]),
+  ]
+    .filter((path) => {
+      if (path && (codeFile(path) || isGuidancePath(path))) return true;
+
+      if (referenceGuideCandidates && draftReferenceGuide(path)) {
+        referenceGuideCandidates.add(path);
+      }
+      return false;
+    })
     .sort();
 }
 
 async function renamedProjectPaths(root, revision) {
-  const { stdout } = await execFileAsync("git", [
-    "-C", root, "diff", "--no-ext-diff", "--no-textconv", "--find-renames",
-    `-l${MAX_INVENTORY_FILES}`, "--diff-filter=R", "--name-status", "-z",
-    ...(revision ? [revision] : []), "--",
-  ], { maxBuffer: 4_000_000, timeout: 5_000 });
+  const { stdout } = await execFileAsync(
+    "git",
+    [
+      "-C",
+      root,
+      "diff",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--find-renames",
+      `-l${MAX_INVENTORY_FILES}`,
+      "--diff-filter=R",
+      "--name-status",
+      "-z",
+      ...(revision ? [revision] : []),
+      "--",
+    ],
+    { maxBuffer: 4_000_000, timeout: 5_000 },
+  );
   const fields = stdout.split("\0");
   const renames = new Map();
 
@@ -230,7 +313,12 @@ async function renamedProjectPaths(root, revision) {
   return renames;
 }
 
-async function inventoryHistoricalSiblings(root, directory, remainingEntries, { changedPaths, deletedSources, maxSourceBytes }) {
+async function inventoryHistoricalSiblings(
+  root,
+  directory,
+  remainingEntries,
+  { changedPaths, deletedSources, maxSourceBytes },
+) {
   // Only genuinely absent directories may use history, not links or inaccessible paths.
   let ancestor = resolve(root, directory);
   while (true) {
@@ -247,7 +335,7 @@ async function inventoryHistoricalSiblings(root, directory, remainingEntries, { 
   }
 
   const references = new Set();
-  const boundaryPaths = changedPaths.filter(path => dirname(path) === directory);
+  const boundaryPaths = changedPaths.filter((path) => dirname(path) === directory);
   if (boundaryPaths.length > remainingEntries) throw new Error("sibling directory entry limit reached");
 
   for (const path of boundaryPaths) {
@@ -278,10 +366,12 @@ async function inventoryHistoricalSiblings(root, directory, remainingEntries, { 
     if (!entries.length) throw new Error("historical sibling inventory is unavailable");
 
     snapshots.push({ revision: revision || "index", sha256: createHash("sha256").update(stdout).digest("hex") });
-    const candidates = entries.map(entry => {
-      const name = entry.slice(entry.indexOf("\t") + 1);
-      return revision ? `${directory}/${name}` : name;
-    }).filter(path => dirname(path) === directory && codeFile(path) && !changedPaths.includes(path));
+    const candidates = entries
+      .map((entry) => {
+        const name = entry.slice(entry.indexOf("\t") + 1);
+        return revision ? `${directory}/${name}` : name;
+      })
+      .filter((path) => dirname(path) === directory && codeFile(path) && !changedPaths.includes(path));
     const currentPaths = candidates.length ? await renamedProjectPaths(root, revision) : new Map();
 
     for (const path of candidates) {
@@ -295,7 +385,7 @@ async function inventoryHistoricalSiblings(root, directory, remainingEntries, { 
 }
 
 async function inventorySiblingDirectories(root, changedPaths, deletedSources, maxSourceBytes) {
-  const directories = [...new Set(changedPaths.map(path => dirname(path)))].sort();
+  const directories = [...new Set(changedPaths.map((path) => dirname(path)))].sort();
   const inventories = [];
   let inspectedEntries = 0;
 
@@ -317,8 +407,7 @@ async function inventorySiblingDirectories(root, changedPaths, deletedSources, m
         }
         inspectedEntries += 1;
         const filePath = path === "." ? entry.name : `${path}/${entry.name}`;
-        if (codeFile(filePath) && !changedPaths.includes(filePath)
-          && (entry.isFile() || entry.isSymbolicLink())) {
+        if (codeFile(filePath) && !changedPaths.includes(filePath) && (entry.isFile() || entry.isSymbolicLink())) {
           inventory.files.push(filePath);
         }
       }
@@ -353,10 +442,10 @@ async function inventorySiblingDirectories(root, changedPaths, deletedSources, m
 }
 
 function prioritizedInventory(paths, changedPaths, contextPaths) {
-  const priority = path => {
+  const priority = (path) => {
     if (changedPaths.includes(path) || contextPaths.includes(path)) return 0;
     if (relevantGuidance(path, changedPaths)) return 1;
-    if (codeFile(path) && changedPaths.some(changedPath => dirname(path) === dirname(changedPath))) return 2;
+    if (codeFile(path) && changedPaths.some((changedPath) => dirname(path) === dirname(changedPath))) return 2;
     return 3;
   };
   return [...paths].sort((left, right) => priority(left) - priority(right) || left.localeCompare(right));
@@ -364,6 +453,5 @@ function prioritizedInventory(paths, changedPaths, contextPaths) {
 
 function isGuidancePath(path) {
   const fileName = basename(path);
-  return PROJECT_GUIDANCE_NAMES.has(fileName)
-    || (path.startsWith(".cursor/rules/") && fileName.endsWith(".mdc"));
+  return PROJECT_GUIDANCE_NAMES.has(fileName) || (path.startsWith(".cursor/rules/") && fileName.endsWith(".mdc"));
 }

@@ -2,6 +2,7 @@ import draftInvestigation from "#root/omp-plugin/draft-investigation.js";
 import { runAutomaticReviewWorker } from "#root/omp-plugin/automatic-review-worker.js";
 import { REVIEW_TIMEOUT_MS, ReviewerTimeout } from "#root/omp-plugin/reviewer-process.js";
 import { captureEditReview } from "#root/omp-plugin/automatic-edit-review.js";
+import { InvalidSemanticCitation } from "#root/omp-plugin/semantic-citations.js";
 import { automaticModelRole } from "#root/omp-plugin/verification-tier.js";
 
 const PACKET_BYTES = 24_000;
@@ -14,6 +15,13 @@ const INSTRUCTIONS = [
   "For FAIL, also include findings: [{path, summary}], one for each violation on a cited changed path. Do not include findings for PASS or BLOCKED.",
   "Use BLOCKED if evidence is insufficient. Never execute commands or suggest that this satisfies delivery review.",
 ].join("\n");
+const CITATION_CORRECTION = [
+  "Return one complete corrected JSON assessment for the same request using only the evidence already supplied.",
+  "For every citation, use its exact captured path and quote an exact source excerpt without the line label.",
+  "Use the displayed line number, or count from the excerpt's startLine when lines are not numbered.",
+  "Omit invalid supporting citations that are not needed. Cite changed source for PASS or FAIL.",
+  "If the evidence cannot support the verdict, return BLOCKED and name the missing prerequisite.",
+].join(" ");
 
 export async function* runAutomaticModelReview({
   repositoryRoot,
@@ -60,11 +68,12 @@ async function assessEdit({
 }) {
   const blocked = (summary, nextCheck) => ({ id: check.id, status: "BLOCKED", summary, nextCheck });
   try {
-    const { payload, guidance, sourceInventory, verifyFreshness, assess } = await captureEditReview(
+    const { payload, guidance, sourceInventory, verifyFreshness, assess, assessCaptured } = await captureEditReview(
       check,
       repositoryRoot,
       paths,
       baseline,
+      investigate,
     );
     const { requestId, standard, context, missingContext } = payload;
     if (missingContext.length) {
@@ -76,7 +85,7 @@ async function assessEdit({
     return await dispatch(REVIEW_TIMEOUT_MS, true);
 
     async function dispatch(timeoutMs, allowExpansion) {
-      if (!(await canShareEvidence())) return;
+      if (!(await canShareEvidence(guidance?.includesHistory))) return;
       let review;
       if (investigate) {
         review = draftInvestigation(repositoryRoot, sourceInventory, context, signal);
@@ -118,6 +127,20 @@ async function assessEdit({
       signal.throwIfAborted();
       const stopProgress = onStart(check.label);
       let reply;
+      let verdict;
+
+      function citationCorrection(text) {
+        if (Buffer.byteLength(text) > ANSWER_BYTES) return;
+
+        try {
+          verdict = assessCaptured(parseReply(text), evidence);
+        } catch (error) {
+          if (!(error instanceof InvalidSemanticCitation)) throw error;
+
+          const location = error.index === undefined ? ` ${error.message}.` : ` Check citations[${error.index}].`;
+          return `The verifier rejected a citation in your assessment.${location} ${CITATION_CORRECTION}`;
+        }
+      }
       try {
         const instructions = [INSTRUCTIONS, review?.instructions, guidance?.instructions].filter(Boolean).join("\n");
         reply = await runAutomaticReviewWorker({
@@ -125,12 +148,13 @@ async function assessEdit({
           model,
           instructions,
           investigate: review,
+          citationCorrection: review ? citationCorrection : undefined,
           message: `Assess this evidence:\n${packet}`,
           signal,
           timeoutMs,
           async authorizeEvidence() {
             await verifyFreshness();
-            return canShareEvidence();
+            return canShareEvidence(guidance?.includesHistory);
           },
         });
       } catch (error) {
@@ -146,6 +170,12 @@ async function assessEdit({
       }
       signal.throwIfAborted();
       if (reply === undefined) return;
+      if (verdict) {
+        // A valid first reply was normalized while the investigation worker was still open.
+        await verifyFreshness();
+        return verdict;
+      }
+
       const size = Buffer.byteLength(reply);
       if (size > ANSWER_BYTES) {
         const result = blocked(`Reply: ${size} bytes exceed ${ANSWER_BYTES}.`, "Review the rule explicitly.");
@@ -159,13 +189,7 @@ async function assessEdit({
     }
 
     async function validateReply(reply, evidence) {
-      let assessment;
-      try {
-        assessment = JSON.parse(reply);
-      } catch {
-        throw new Error("Automatic model review did not return an assessment JSON object");
-      }
-      return assess(assessment, evidence);
+      return assess(parseReply(reply), evidence);
     }
   } catch (error) {
     signal.throwIfAborted();
@@ -173,6 +197,14 @@ async function assessEdit({
       ...blocked("Automatic model review did not complete", "Run the named check explicitly to investigate."),
       evidence: error.message,
     };
+  }
+}
+
+function parseReply(reply) {
+  try {
+    return JSON.parse(reply);
+  } catch {
+    throw new Error("Automatic model review did not return an assessment JSON object");
   }
 }
 

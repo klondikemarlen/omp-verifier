@@ -6,10 +6,10 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";
+import { readSemanticDiagnostics } from "#root/omp-plugin/semantic-diagnostics.js";
 import {
   completeSemanticEvaluation,
   prepareSemanticEvaluation,
-  readSemanticDiagnostics,
   readSemanticEvaluation,
   recordSemanticReviewPage,
 } from "#root/omp-plugin/semantic-evaluations.js";
@@ -30,18 +30,40 @@ async function createFixture({ count = 2, bytes = 140_000, guidance = GUIDE, unt
   const provider = join(packageDirectory, "publisher");
   await mkdir(provider, { recursive: true });
   await mkdir(join(root, "src"));
-  await writeFile(join(provider, "package.json"), JSON.stringify({
-    name: "publisher", version: "1.0.0", omp: { extensions: ["./index.js"], verifications: [{
-      id: CHECK_ID, mode: "agentic", label: "Value Alignment",
-      description: "Review nonnegative values and their shared limits.", contract: "./contract.json",
-    }] },
-  }));
-  await writeFile(join(provider, "standard.md"), "# Value Alignment\nValues must be nonnegative and respect shared limits.\n");
-  await writeFile(join(provider, "contract.json"), JSON.stringify({
-    version: 1, standardId: CHECK_ID, source: "./standard.md", gold: "Values are nonnegative and agree across files.",
-    requiredContext: ["changed-code", "project-guidance"],
-    rubric: [{ id: "values", question: "Do values and shared limits agree?" }],
-  }));
+  await writeFile(
+    join(provider, "package.json"),
+    JSON.stringify({
+      name: "publisher",
+      version: "1.0.0",
+      omp: {
+        extensions: ["./index.js"],
+        verifications: [
+          {
+            id: CHECK_ID,
+            mode: "agentic",
+            label: "Value Alignment",
+            description: "Review nonnegative values and their shared limits.",
+            contract: "./contract.json",
+          },
+        ],
+      },
+    }),
+  );
+  await writeFile(
+    join(provider, "standard.md"),
+    "# Value Alignment\nValues must be nonnegative and respect shared limits.\n",
+  );
+  await writeFile(
+    join(provider, "contract.json"),
+    JSON.stringify({
+      version: 1,
+      standardId: CHECK_ID,
+      source: "./standard.md",
+      gold: "Values are nonnegative and agree across files.",
+      requiredContext: ["changed-code", "project-guidance"],
+      rubric: [{ id: "values", question: "Do values and shared limits agree?" }],
+    }),
+  );
   await writeFile(join(root, "README.md"), "# Fixture\nFollow the source ownership guide.\n");
   await writeFile(join(root, "src/README.md"), guidance);
   const changedPaths = Array.from({ length: count }, (_, index) => `src/value-${index}.js`);
@@ -49,15 +71,23 @@ async function createFixture({ count = 2, bytes = 140_000, guidance = GUIDE, unt
   execFileSync("git", ["init", "--quiet"], { cwd: root });
   execFileSync("git", ["add", "."], { cwd: root });
   if (untrackedLast) execFileSync("git", ["rm", "--cached", "--quiet", "--", changedPaths.at(-1)], { cwd: root });
-  execFileSync("git", ["-c", "user.name=Verifier Tests", "-c", "user.email=tests@example.invalid", "commit", "--quiet", "-m", "fixture"], { cwd: root });
+  execFileSync(
+    "git",
+    ["-c", "user.name=Verifier Tests", "-c", "user.email=tests@example.invalid", "commit", "--quiet", "-m", "fixture"],
+    { cwd: root },
+  );
   const { checks } = await discoverVerificationChecks({ packageDirectory });
-  const check = checks.find(entry => entry.id === CHECK_ID);
+  const check = checks.find((entry) => entry.id === CHECK_ID);
   const initial = await prepareSemanticEvaluation({ check, cwd: root, changedPaths, maxSourceBytes: 256_000 });
   if (!initial.reviewRequest) {
     await rm(root, { recursive: true, force: true });
     throw new Error(`Fixture preparation failed: ${JSON.stringify(initial)}`);
   }
-  const continued = await readSemanticEvaluation({ cwd: root, requestPath: initial.reviewRequest.path, continuation: true });
+  const continued = await readSemanticEvaluation({
+    cwd: root,
+    requestPath: initial.reviewRequest.path,
+    continuation: true,
+  });
   return { root, provider, initial, continued, changedPaths, check };
 }
 
@@ -72,10 +102,11 @@ function assessmentFor(review, status = "PASS") {
   };
   if (batchIndex !== null) {
     const context = review.reviewRequest.context;
-    const record = [...context.changedCode, ...context.projectGuidance, ...context.targetedContext]
-      .find(entry => entry.content?.trim());
+    const record = [...context.changedCode, ...context.projectGuidance, ...context.targetedContext].find((entry) =>
+      entry.content?.trim(),
+    );
     const lines = record.content.split("\n");
-    const firstLine = lines.findIndex(line => line.trim());
+    const firstLine = lines.findIndex((line) => line.trim());
     const citationLine = (record.startLine ?? 1) + firstLine;
     citation = {
       path: record.path,
@@ -89,15 +120,22 @@ function assessmentFor(review, status = "PASS") {
     summary: status === "PASS" ? "Values satisfy the supplied standard." : "A required value check remains unresolved.",
     rationale: "Source values are nonnegative; cross-file integration must also respect the shared limits.",
     citations: [citation],
-    ...(status === "FAIL" ? {
-      findings: [{
-        path: sourcePath,
-        summary: "The value violates the shared limit.",
-      }],
-    } : {}),
+    ...(status === "FAIL"
+      ? {
+          findings: [
+            {
+              path: sourcePath,
+              summary: "The value violates the shared limit.",
+            },
+          ],
+        }
+      : {}),
     ...(batchIndex === null
-      ? { coveredBatches: review.reviewRequest.continuation.batches.map(batch => batch.index) }
-      : { batchIndex, crossBatchNotes: "Compare the exported values with the other batches under the same source ownership guide." }),
+      ? { coveredBatches: review.reviewRequest.continuation.batches.map((batch) => batch.index) }
+      : {
+          batchIndex,
+          crossBatchNotes: "Compare the exported values with the other batches under the same source ownership guide.",
+        }),
   };
 }
 
@@ -105,14 +143,19 @@ async function completeBatches(fixture, firstStatus = "PASS") {
   let review = fixture.continued;
   while (review.reviewRequest?.continuation.phase === "batch") {
     const status = review.reviewRequest.continuation.batchIndex === 0 ? firstStatus : "PASS";
-    review = await completeSemanticEvaluation({ cwd: fixture.root, requestPath: review.reviewRequest.path, assessment: assessmentFor(review, status) });
+    review = await completeSemanticEvaluation({
+      cwd: fixture.root,
+      requestPath: review.reviewRequest.path,
+      assessment: assessmentFor(review, status),
+    });
   }
   return review;
 }
 
 async function finalize(fixture, review, overrides = {}) {
   return completeSemanticEvaluation({
-    cwd: fixture.root, requestPath: review.reviewRequest.path,
+    cwd: fixture.root,
+    requestPath: review.reviewRequest.path,
     assessment: { ...assessmentFor(review), ...overrides },
   });
 }
@@ -129,7 +172,7 @@ test("when required source exceeds the aggregate tier, complete checkpoints perm
     assert.equal(final.status, "PASS", final.evidence);
     assert.deepEqual(aggregate.reviewRequest.scope.changedPaths, fixture.changedPaths);
     assert.equal(aggregate.status, "PENDING");
-    assert.ok(fixture.initial.reviewRequest.missingContext.some(reason => reason.includes("required-scope")));
+    assert.ok(fixture.initial.reviewRequest.missingContext.some((reason) => reason.includes("required-scope")));
   } finally {
     await rm(fixture.root, { recursive: true, force: true });
   }
@@ -142,19 +185,28 @@ test("when a continuation partitions source, it captures shared guidance once ac
     // Act
     const batches = [];
     for (const entry of fixture.continued.reviewRequest.continuation.batches) {
-      const review = await readSemanticEvaluation({ cwd: fixture.root, requestPath: fixture.continued.reviewRequest.path, batchIndex: entry.index });
+      const review = await readSemanticEvaluation({
+        cwd: fixture.root,
+        requestPath: fixture.continued.reviewRequest.path,
+        batchIndex: entry.index,
+      });
       batches.push(review.reviewRequest.context);
     }
 
     // Assert
-    const guides = batches.flatMap(context => context.projectGuidance).filter(record => record.path === "src/README.md");
-    assert.deepEqual(guides.map(record => record.content), [GUIDE]);
+    const guides = batches
+      .flatMap((context) => context.projectGuidance)
+      .filter((record) => record.path === "src/README.md");
+    assert.deepEqual(
+      guides.map((record) => record.content),
+      [GUIDE],
+    );
   } finally {
     await rm(fixture.root, { recursive: true, force: true });
   }
 });
 
-test("when a checkpoint changes a batch packet, renewing retains the costs of both delivered views", async t => {
+test("when a checkpoint changes a batch packet, renewing retains the costs of both delivered views", async (t) => {
   // Arrange
   const fixture = await createFixture();
   t.after(() => rm(fixture.root, { recursive: true, force: true }));
@@ -179,11 +231,27 @@ test("when a checkpoint changes a batch packet, renewing retains the costs of bo
   assert.equal(progress.uniquePages, 0);
   assert.equal(predecessor.requestId, fixture.continued.reviewRequest.requestId);
   assert.deepEqual(predecessor.earlierPackets, {
-    packets: 1, payloadBytes: firstPage.totalBytes, pages: firstPage.count, uniquePages: firstPage.count, repeatedPages: 0,
+    packets: 1,
+    payloadBytes: firstPage.totalBytes,
+    pages: firstPage.count,
+    uniquePages: firstPage.count,
+    repeatedPages: 0,
   });
   assert.deepEqual(predecessor.packets, [
-    { batchIndex: 0, payloadBytes: revisitedPage.totalBytes, pages: revisitedPage.count, uniquePages: 1, repeatedPages: 0 },
-    { batchIndex: 1, payloadBytes: secondBatchPage.totalBytes, pages: secondBatchPage.count, uniquePages: 0, repeatedPages: 0 },
+    {
+      batchIndex: 0,
+      payloadBytes: revisitedPage.totalBytes,
+      pages: revisitedPage.count,
+      uniquePages: 1,
+      repeatedPages: 0,
+    },
+    {
+      batchIndex: 1,
+      payloadBytes: secondBatchPage.totalBytes,
+      pages: secondBatchPage.count,
+      uniquePages: 0,
+      repeatedPages: 0,
+    },
   ]);
 });
 
@@ -196,7 +264,11 @@ test("when checkpoints remain unassessed, early final PASS leaves the continuati
     draft.coveredBatches = [0, 1];
 
     // Act
-    const early = await completeSemanticEvaluation({ cwd: fixture.root, requestPath: fixture.continued.reviewRequest.path, assessment: draft });
+    const early = await completeSemanticEvaluation({
+      cwd: fixture.root,
+      requestPath: fixture.continued.reviewRequest.path,
+      assessment: draft,
+    });
     const aggregate = await completeBatches(fixture);
     const final = await finalize(fixture, aggregate);
 
@@ -256,7 +328,11 @@ test("when a checkpoint has an invalid citation, correction on the same request 
     draft.citations[0].quote = "not captured source";
 
     // Act
-    const rejected = await completeSemanticEvaluation({ cwd: fixture.root, requestPath: fixture.continued.reviewRequest.path, assessment: draft });
+    const rejected = await completeSemanticEvaluation({
+      cwd: fixture.root,
+      requestPath: fixture.continued.reviewRequest.path,
+      assessment: draft,
+    });
     const next = await finalize(fixture, fixture.continued);
 
     // Assert
@@ -276,16 +352,28 @@ test("when a different process resumes a request, it receives the next batch and
     await finalize(fixture, fixture.continued);
 
     // Act
-    const output = execFileSync(process.execPath, ["--input-type=module", "-e", `
+    const output = execFileSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
       import { readSemanticEvaluation } from ${JSON.stringify(moduleUrl)};
       console.log(JSON.stringify(await readSemanticEvaluation({cwd:process.argv[1],requestPath:process.argv[2]})));
-    `, fixture.root, fixture.continued.reviewRequest.path], { encoding: "utf8" });
+    `,
+        fixture.root,
+        fixture.continued.reviewRequest.path,
+      ],
+      { encoding: "utf8" },
+    );
     const resumed = JSON.parse(output);
 
     // Assert
     assert.equal(resumed.reviewRequest.continuation.batchIndex, 1);
-    assert.equal(resumed.reviewRequest.continuation.batches[0].assessment.crossBatchNotes,
-      "Compare the exported values with the other batches under the same source ownership guide.");
+    assert.equal(
+      resumed.reviewRequest.continuation.batches[0].assessment.crossBatchNotes,
+      "Compare the exported values with the other batches under the same source ownership guide.",
+    );
     assert.deepEqual(resumed.reviewRequest.scope.changedPaths, fixture.changedPaths);
   } finally {
     await rm(fixture.root, { recursive: true, force: true });
@@ -319,12 +407,16 @@ test("when context renewal supersedes a continuation, it discards earlier checkp
     const next = await finalize(fixture, fixture.continued);
 
     // Act
-    const renewed = await readSemanticEvaluation({ cwd: fixture.root, requestPath: next.reviewRequest.path, contextPaths: ["src/README.md#L1-L2"] });
+    const renewed = await readSemanticEvaluation({
+      cwd: fixture.root,
+      requestPath: next.reviewRequest.path,
+      contextPaths: ["src/README.md#L1-L2"],
+    });
 
     // Assert
     assert.notEqual(renewed.reviewRequest.requestId, next.reviewRequest.requestId);
     assert.equal(renewed.reviewRequest.continuation.batchIndex, 0);
-    assert.ok(renewed.reviewRequest.continuation.batches.every(batch => batch.assessment === undefined));
+    assert.ok(renewed.reviewRequest.continuation.batches.every((batch) => batch.assessment === undefined));
     assert.deepEqual(renewed.reviewRequest.scope.changedPaths, fixture.changedPaths);
   } finally {
     await rm(fixture.root, { recursive: true, force: true });
@@ -336,7 +428,11 @@ test("when the final review cites source from an earlier batch, exact saved sour
   const fixture = await createFixture();
   try {
     const aggregate = await completeBatches(fixture);
-    const earlier = await readSemanticEvaluation({ cwd: fixture.root, requestPath: aggregate.reviewRequest.path, batchIndex: 0 });
+    const earlier = await readSemanticEvaluation({
+      cwd: fixture.root,
+      requestPath: aggregate.reviewRequest.path,
+      batchIndex: 0,
+    });
     const citations = assessmentFor(earlier).citations;
 
     // Act
@@ -380,8 +476,8 @@ test("when required cardinality exceeds one capture, continuation retains every 
 
     // Assert
     assert.equal(final.status, "PASS", final.evidence);
-    const records = aggregate.reviewRequest.continuation.batches.flatMap(batch => batch.evidenceRecords);
-    const changedPaths = records.filter(record => record.source === "changed-code").map(record => record.path);
+    const records = aggregate.reviewRequest.continuation.batches.flatMap((batch) => batch.evidenceRecords);
+    const changedPaths = records.filter((record) => record.source === "changed-code").map((record) => record.path);
     assert.deepEqual([...new Set(changedPaths)].toSorted(), fixture.changedPaths.toSorted());
   } finally {
     await rm(fixture.root, { recursive: true, force: true });
@@ -404,8 +500,8 @@ test("when a source and guide exceed a batch, evidence checkpoints retain both b
     assert.equal(final.status, "PASS", final.evidence);
     assert.deepEqual(aggregate.reviewRequest.scope.changedPaths, fixture.changedPaths);
     const ledger = aggregate.reviewRequest.continuation.batches;
-    assert.ok(ledger.every(batch => batch.usedBytes <= 256_000));
-    assert.ok(ledger.some(batch => batch.evidenceRecords.some(record => record.path === "src/README.md")));
+    assert.ok(ledger.every((batch) => batch.usedBytes <= 256_000));
+    assert.ok(ledger.some((batch) => batch.evidenceRecords.some((record) => record.path === "src/README.md")));
   } finally {
     await rm(fixture.root, { recursive: true, force: true });
   }
@@ -416,7 +512,11 @@ test("when another batch has all page receipts, it cannot authorize an unread ba
   const fixture = await createFixture();
   try {
     await recordSemanticReviewPage({ cwd: fixture.root, page: buildSemanticReviewPage(fixture.continued) });
-    const later = await readSemanticEvaluation({ cwd: fixture.root, requestPath: fixture.continued.reviewRequest.path, batchIndex: 1 });
+    const later = await readSemanticEvaluation({
+      cwd: fixture.root,
+      requestPath: fixture.continued.reviewRequest.path,
+      batchIndex: 1,
+    });
     const firstPage = buildSemanticReviewPage(later);
     for (let index = 0; index < firstPage.count; index += 1) {
       await recordSemanticReviewPage({ cwd: fixture.root, page: buildSemanticReviewPage(later, index) });
@@ -431,12 +531,14 @@ test("when another batch has all page receipts, it cannot authorize an unread ba
     assert.equal(result.reviewProgress.nextPage, 1);
 
     const cliPath = join(process.cwd(), "bin", "omp-verifier.js");
-    const resumed = execFileSync(process.execPath, [
-      cliPath, "review", fixture.continued.reviewRequest.path, "--resume", "--reporter", "text",
-    ], {
-      cwd: fixture.root,
-      encoding: "utf8",
-    });
+    const resumed = execFileSync(
+      process.execPath,
+      [cliPath, "review", fixture.continued.reviewRequest.path, "--resume", "--reporter", "text"],
+      {
+        cwd: fixture.root,
+        encoding: "utf8",
+      },
+    );
     assert.match(resumed, /^Batch index: 0\b/m);
     assert.match(resumed, /^Page index: 1\b/m);
   } finally {
@@ -454,7 +556,10 @@ test("when an untracked late-batch source is deleted, renewal retains its authen
 
     // Act
     const renewed = await prepareSemanticEvaluation({
-      check: fixture.check, cwd: fixture.root, changedPaths: fixture.changedPaths, maxSourceBytes: 256_000,
+      check: fixture.check,
+      cwd: fixture.root,
+      changedPaths: fixture.changedPaths,
+      maxSourceBytes: 256_000,
     });
     const aggregate = await completeBatches({ ...fixture, continued: renewed });
     const final = await finalize(fixture, aggregate, {
@@ -477,7 +582,8 @@ test("when integration finds a cross-batch violation after local checkpoints, th
 
     // Act
     const final = await finalize(fixture, aggregate, {
-      status: "FAIL", summary: "The exported values disagree across boundaries.",
+      status: "FAIL",
+      summary: "The exported values disagree across boundaries.",
       rationale: "Local values are nonnegative, but value0 and value1 violate the required shared equality constraint.",
       findings: [{ path: "src/value-1.js", summary: "value1 differs from the required shared value0." }],
       citations: [
@@ -550,7 +656,7 @@ for (const changedAfterCheckpoint of [false, true]) {
           requestPath: fixture.continued.reviewRequest.path,
           batchIndex: batch.index,
         });
-        chunks.push(...review.reviewRequest.context.changedCode.filter(record => typeof record.content === "string"));
+        chunks.push(...review.reviewRequest.context.changedCode.filter((record) => typeof record.content === "string"));
       }
       const aggregate = await completeBatches(fixture);
       if (changedAfterCheckpoint) {
@@ -561,7 +667,7 @@ for (const changedAfterCheckpoint of [false, true]) {
       const final = await finalize(fixture, aggregate);
 
       // Assert
-      assert.equal(chunks.map(record => record.content).join("\n"), original);
+      assert.equal(chunks.map((record) => record.content).join("\n"), original);
       assert.equal(chunks[0].startLine ?? 1, 1);
       const lastChunk = chunks.at(-1);
       assert.equal((lastChunk.startLine ?? 1) + lastChunk.content.split("\n").length - 1, lineCount);

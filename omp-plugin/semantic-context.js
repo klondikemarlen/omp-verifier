@@ -64,6 +64,8 @@ export async function captureSemanticContext({
   legacyRequest = false,
   boundedBatch = false,
   continuationBundle = false,
+  includeReferenceGuides,
+  exactChangedPaths,
 }) {
   const sourceByteLimit = validateSourceByteLimit(maxSourceBytes);
   const contextPathLimit = validateContextPathLimit(maxContextPaths);
@@ -149,6 +151,7 @@ export async function captureSemanticContext({
       changedPaths: normalizedChangedPaths,
       contextPaths: normalizedContextPaths,
       requiredSourceLimit,
+      includeReferenceGuides,
     });
   }
   const { bindingGuidancePaths, deferredGuides } = selectBindingGuidance(inventory, {
@@ -190,6 +193,7 @@ export async function captureSemanticContext({
       requestedContext,
       previousContext,
       deletedSources: inventory.deletedSources,
+      exactChangedPaths,
       sourceByteLimit,
       recovery,
       delivery,
@@ -249,6 +253,10 @@ export async function captureSemanticContext({
       },
       budget,
     );
+  if (inventory.indexReferenceGuides) {
+    await inventory.indexReferenceGuides({ projectGuidance, guidanceRequirements, changedCode });
+  }
+
   if (pinnedSupport.length) {
     await capturePinnedSupport(
       {

@@ -5,7 +5,7 @@ import { finalAssessmentResult, normalizeSemanticAssessment } from "#root/omp-pl
 import { MAX_INVENTORY_FILE_BYTES } from "#root/omp-plugin/semantic-project-source.js";
 
 // Edit feedback is advisory and must never replace a saved manual or delivery request.
-export async function captureEditReview(check, repositoryRoot, changedPaths, baseline) {
+export async function captureEditReview(check, repositoryRoot, changedPaths, baseline, investigate) {
   const previousContext = priorDraftContext(check.id, changedPaths, baseline);
   const { payload: captured, stored } = await captureRequest({
     check,
@@ -14,23 +14,38 @@ export async function captureEditReview(check, repositoryRoot, changedPaths, bas
     contextPaths: [],
     previousContext,
     maxSourceBytes: MAX_INVENTORY_FILE_BYTES,
+    includeReferenceGuides: investigate,
+    exactChangedPaths: true,
   });
   // Freshness uses the original capture. Only the worker sees the comparison.
   const context = editEvidence(captured.context, captured.standard.requiredContext);
   const missingContext = [...captured.missingContext];
   const payload = { ...captured, context, missingContext };
   const guidance = await addEditEvidence(payload, baseline);
-  const verifyFreshness = () => validateFreshness({ checkId: check.id, repositoryRoot, stored });
+  const verifyFreshness = () =>
+    validateFreshness({
+      checkId: check.id,
+      repositoryRoot,
+      stored,
+      includeReferenceGuides: investigate,
+      exactChangedPaths: true,
+    });
+
+  function assessCaptured(assessment, context = payload.context) {
+    const reviewed = { ...payload, context };
+    const normalized = normalizeSemanticAssessment(assessment, reviewed, {});
+    return finalAssessmentResult(reviewed, normalized, {});
+  }
+
   return {
     payload,
     guidance,
     sourceInventory: captured.context.sourceInventory,
     verifyFreshness,
-    async assess(assessment, context = payload.context) {
+    assessCaptured,
+    async assess(assessment, context) {
       await verifyFreshness();
-      const reviewed = { ...payload, context };
-      const normalized = normalizeSemanticAssessment(assessment, reviewed, {});
-      return finalAssessmentResult(reviewed, normalized, {});
+      return assessCaptured(assessment, context);
     },
   };
 }

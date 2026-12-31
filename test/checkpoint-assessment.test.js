@@ -6,10 +6,10 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { readSemanticDiagnostics } from "#root/omp-plugin/semantic-diagnostics.js";
 import {
   completeSemanticEvaluation,
   prepareSemanticEvaluation,
-  readSemanticDiagnostics,
   readSemanticEvaluation,
 } from "#root/omp-plugin/semantic-evaluations.js";
 import { discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";

@@ -19,6 +19,7 @@ export async function runAutomaticReviewWorker({
   signal,
   authorizeEvidence,
   investigate,
+  citationCorrection,
   timeoutMs,
 }) {
   const selector = `${model.provider}/${model.id}`;
@@ -53,11 +54,78 @@ export async function runAutomaticReviewWorker({
       const lines = createInterface({ input: child.stdout });
       const frames = lines[Symbol.asyncIterator]();
       const send = (command) => child.stdin.write(`${JSON.stringify(command)}\n`);
-      async function request(type, fields = {}) {
+      let lookupToolsActive = false;
+
+      async function request(type, fields = {}, queuedLookups) {
         send({ type, id: type, ...fields });
-        const frame = await readReviewerFrame(frames, (event) => event.type === "response" && event.id === type);
+        const frame = await readReviewerFrame(frames, (event) => {
+          if (event.type === "host_tool_call") {
+            if (!queuedLookups) throw new Error("Unexpected draft tool request");
+            queuedLookups.push(event);
+          }
+          return event.type === "response" && event.id === type;
+        });
         if (!frame.success) throw new Error(`OMP could not complete ${type}`);
         return frame.data;
+      }
+
+      async function sendLookupResult(call, evidence) {
+        if (!(await authorizeEvidence())) {
+          throw new Error("Draft review permission changed");
+        }
+        signal.throwIfAborted();
+        const text = JSON.stringify(evidence);
+        send({
+          type: "host_tool_result",
+          id: call.id,
+          result: {
+            content: [
+              {
+                type: "text",
+                text,
+              },
+            ],
+          },
+        });
+      }
+
+      async function handleLookup(call) {
+        if (!investigate) throw new Error("Unexpected draft tool request");
+
+        const evidence = await investigate.respond(call);
+        if (lookupToolsActive && evidence.remainingLookups === 0) {
+          // Withdraw tools before releasing the last result so the next model call can give a verdict.
+          // Calls already emitted in this batch still need their own budget-exhausted responses.
+          const queuedLookups = [];
+          await request("set_host_tools", { tools: [] }, queuedLookups);
+          lookupToolsActive = false;
+          await sendLookupResult(call, evidence);
+          for (const queued of queuedLookups) {
+            const denial = await investigate.respond(queued);
+            await sendLookupResult(queued, denial);
+          }
+          return;
+        }
+        await sendLookupResult(call, evidence);
+      }
+
+      async function prompt(id, text, onLookup) {
+        if (!(await authorizeEvidence())) return;
+
+        signal.throwIfAborted();
+        send({ type: "prompt", id, message: text });
+        const result = await readReviewerPromptOutcome(frames, id, onLookup);
+        if (
+          result.type !== "prompt_result" ||
+          result.status !== "completed" ||
+          result.agentInvoked !== true ||
+          result.sessionSettled !== true
+        ) {
+          throw new Error("OMP did not settle the automatic review prompt");
+        }
+        const data = await request("get_last_assistant_text");
+        if (typeof data?.text !== "string") throw new Error("Automatic model review returned no text");
+        return data.text;
       }
       try {
         const state = await request("get_state");
@@ -78,47 +146,18 @@ export async function runAutomaticReviewWorker({
         await request("set_event_filter", { events: [] });
         if (investigate) {
           await request("set_host_tools", { tools: investigate.tools });
+          lookupToolsActive = true;
         }
-        if (!(await authorizeEvidence())) {
-          child.stdin.end();
-          return;
-        }
-        signal.throwIfAborted();
-        const id = "automatic-review";
-        send({ type: "prompt", id, message });
-        const result = await readReviewerPromptOutcome(frames, id, async (call) => {
-          if (!investigate) {
-            throw new Error("Unexpected draft tool request");
+        reply = await prompt("automatic-review", message, handleLookup);
+        if (investigate && citationCorrection && reply !== undefined) {
+          const correction = await citationCorrection(reply);
+          if (correction) {
+            if (lookupToolsActive) {
+              await request("set_host_tools", { tools: [] });
+            }
+            reply = await prompt("automatic-review-correction", correction, rejectLookup);
           }
-          const evidence = await investigate.respond(call);
-          if (!(await authorizeEvidence())) {
-            throw new Error("Draft review permission changed");
-          }
-          const text = JSON.stringify(evidence);
-          send({
-            type: "host_tool_result",
-            id: call.id,
-            result: {
-              content: [
-                {
-                  type: "text",
-                  text,
-                },
-              ],
-            },
-          });
-        });
-        if (
-          result.type !== "prompt_result" ||
-          result.status !== "completed" ||
-          result.agentInvoked !== true ||
-          result.sessionSettled !== true
-        ) {
-          throw new Error("OMP did not settle the automatic review prompt");
         }
-        const { text } = await request("get_last_assistant_text");
-        if (typeof text !== "string") throw new Error("Automatic model review returned no text");
-        reply = text;
         child.stdin.end();
       } finally {
         lines.close();
@@ -127,4 +166,8 @@ export async function runAutomaticReviewWorker({
     },
   });
   return reply;
+}
+
+function rejectLookup() {
+  throw new Error("Unexpected draft tool request");
 }

@@ -1,7 +1,9 @@
 import { registerAgentReports } from "#root/omp-plugin/agent-run-report.js";
 import { formatAutomaticEditReport } from "#root/omp-plugin/reporters.js";
+import { createInlineReportRenderer } from "#root/omp-plugin/tern-report.js";
 
 const REPORT_TYPE = "verifier-automatic";
+const transcriptOnly = new WeakSet();
 
 export function showAutomaticReport(pi, results, { tier, durationMs }) {
   const preview = formatAutomaticEditReport(results, { tier, durationMs });
@@ -15,10 +17,14 @@ export function showReport(pi, preview, expanded, customType = "verifier-run") {
   const details = { previewStyles: preview.styles };
   const message = { customType, content: preview.text, details, display: true };
   if (expanded) {
-    message.content += "\nCtrl+O · Show details";
     message.excludeFromContext = true;
-    details.expanded = expanded.text;
-    details.expandedStyles = expanded.styles;
+    if (transcriptOnly.has(pi)) {
+      message.content = expanded.text;
+      details.previewStyles = expanded.styles;
+    } else {
+      details.expanded = expanded.text;
+      details.expandedStyles = expanded.styles;
+    }
   } else {
     message.attribution = "user";
   }
@@ -51,35 +57,18 @@ function showAgentRunPanel(pi, reports) {
 }
 
 export async function registerReportRenderers(pi) {
-  let jsx;
+  let tui;
   try {
-    ({ jsx } = await import("@oh-my-pi/pi-tui"));
+    tui = await import("@oh-my-pi/pi-tui");
   } catch {
-    // Headless consumers still receive the transcript payload.
+    // No disclosure control is available. Deliver the full report once.
+    transcriptOnly.add(pi);
     return;
   }
-  function renderReport(message, options) {
-    const expanded = options.expanded && typeof message.details?.expanded === "string";
-    const text = expanded ? message.details.expanded : message.content;
-    if (typeof text !== "string") return;
-    const styles = expanded ? message.details?.expandedStyles : message.details?.previewStyles;
-    const spans = reportSpans(text, styles);
-    return jsx("card", { children: [jsx("text", { spans, wrap: "word" })] });
-  }
 
+  transcriptOnly.delete(pi);
+  const renderReport = createInlineReportRenderer(tui);
   pi.registerMessageRenderer(REPORT_TYPE, renderReport);
   pi.registerMessageRenderer("verifier-run", renderReport);
   registerAgentReports(pi, pi.pi.getAgentDir(), (reports) => showAgentRunPanel(pi, reports));
-}
-
-export function reportSpans(text, styles = []) {
-  const spans = [];
-  let cursor = 0;
-  for (const { start, end, color } of styles) {
-    if (start > cursor) spans.push({ t: text.slice(cursor, start) });
-    spans.push({ t: text.slice(start, end), s: color });
-    cursor = end;
-  }
-  spans.push({ t: text.slice(cursor) });
-  return spans;
 }

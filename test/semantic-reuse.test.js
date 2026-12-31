@@ -6,11 +6,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 
+import { readSemanticDiagnostics } from "#root/omp-plugin/semantic-diagnostics.js";
 import {
   completeSemanticEvaluation,
   prepareSemanticEvaluation,
   readSemanticEvaluation,
-  readSemanticDiagnostics,
   recordSemanticReviewPage,
 } from "#root/omp-plugin/semantic-evaluations.js";
 import { discoverVerificationChecks } from "#root/omp-plugin/verification-catalog.js";

@@ -1,8 +1,15 @@
 import { normalizedProjectPath } from "#root/omp-plugin/semantic-project-source.js";
 
+export class InvalidSemanticCitation extends Error {
+  constructor(message, index, options) {
+    super(message, options);
+    this.index = index;
+  }
+}
+
 export function validateSemanticCitations(citations, context) {
   if (!Array.isArray(citations) || citations.length === 0)
-    throw new Error("PASS and FAIL assessments require at least one citation");
+    throw new InvalidSemanticCitation("PASS and FAIL assessments require at least one citation");
   const records = new Map();
   for (const group of [
     context.changedCode,
@@ -24,24 +31,27 @@ export function validateSemanticCitations(citations, context) {
 
   return citations.map((citation, index) => {
     if (!citation || typeof citation !== "object" || Array.isArray(citation)) {
-      throw new Error(`citations[${index}] must be an object`);
+      throw new InvalidSemanticCitation(`citations[${index}] must be an object`, index);
     }
-    const path = context.externalContext?.some((record) => record.path === citation.path)
-      ? citation.path
-      : normalizedProjectPath(citation.path, `citations[${index}].path`);
+    const path = citationPath(citation, context, index);
     if (!Number.isInteger(citation.line) || citation.line < 1) {
-      throw new Error(`citations[${index}].line must be a positive integer`);
+      throw new InvalidSemanticCitation(`citations[${index}].line must be a positive integer`, index);
     }
     if (typeof citation.quote !== "string" || !citation.quote.trim() || citation.quote.length > 2_000) {
-      throw new Error(`citations[${index}].quote must be a non-empty excerpt no longer than 2,000 characters`);
+      throw new InvalidSemanticCitation(
+        `citations[${index}].quote must be a non-empty excerpt no longer than 2,000 characters`,
+        index,
+      );
     }
     const hunkScoped = Boolean(context.deliveryIdentity);
     const citationState = hunkScoped || context.editComparison ? citation.state : undefined;
     if (citationState !== undefined && citationState !== "present" && citationState !== "deleted") {
-      throw new Error(`citations[${index}].state must be "present" or "deleted"`);
+      throw new InvalidSemanticCitation(`citations[${index}].state must be "present" or "deleted"`, index);
     }
     const excerpts = records.get(path);
-    if (!excerpts) throw new Error(`citation ${path}:${citation.line} is not in the captured evidence`);
+    if (!excerpts) {
+      throw new InvalidSemanticCitation(`citation ${path}:${citation.line} is not in the captured evidence`, index);
+    }
     const quote = citation.quote.replaceAll("\r\n", "\n");
     const quoteLines = quote.split("\n");
     const matches = excerpts.filter((excerpt) => {
@@ -53,8 +63,9 @@ export function validateSemanticCitations(citations, context) {
       return actualLines.length === quoteLines.length && actualLines.join("\n").includes(quote);
     });
     if (context.editComparison && matches.some((match) => match.state !== matches[0].state)) {
-      throw new Error(
+      throw new InvalidSemanticCitation(
         `citation ${path}:${citation.line} requires state "present" or "deleted" to identify the captured side`,
+        index,
       );
     }
     let hunk;
@@ -65,8 +76,9 @@ export function validateSemanticCitations(citations, context) {
       );
       hunk = hunks[0];
       if (hunks.some((match) => match.state !== hunk.state)) {
-        throw new Error(
+        throw new InvalidSemanticCitation(
           `citation ${path}:${citation.line} requires state "present" or "deleted" to identify the captured side`,
+          index,
         );
       }
     }
@@ -76,7 +88,12 @@ export function validateSemanticCitations(citations, context) {
         (match) => match.source === "supporting-hunk" && match.reference === `${context.supportHeadCommit}:${path}`,
       );
     const record = hunk ?? pinnedExcerpt ?? matches[0];
-    if (!record) throw new Error(`citation ${path}:${citation.line} does not match the captured source excerpt`);
+    if (!record) {
+      throw new InvalidSemanticCitation(
+        `citation ${path}:${citation.line} does not match the captured source excerpt`,
+        index,
+      );
+    }
     return {
       path,
       line: citation.line,
@@ -86,6 +103,16 @@ export function validateSemanticCitations(citations, context) {
       ...(record.source === "supporting-hunk" ? { source: record.source } : {}),
     };
   });
+}
+
+function citationPath(citation, context, index) {
+  if (context.externalContext?.some((record) => record.path === citation.path)) return citation.path;
+
+  try {
+    return normalizedProjectPath(citation.path, `citations[${index}].path`);
+  } catch (error) {
+    throw new InvalidSemanticCitation(error.message, index, { cause: error });
+  }
 }
 
 export default validateSemanticCitations;

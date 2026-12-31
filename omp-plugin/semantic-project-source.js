@@ -130,7 +130,7 @@ async function readProjectText(
   try {
     fileRealPath = await realpath(absolutePath);
   } catch (error) {
-    if (error.code === "ENOENT" || (exactPath && error.code === "ENOTDIR")) return { missing: true };
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return { missing: true };
     return { error: error.message };
   }
   if (!insideRoot(root, fileRealPath)) return { error: "path resolves outside the project" };
