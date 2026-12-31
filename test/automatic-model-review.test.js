@@ -596,7 +596,8 @@ test("when a fixture starts dirty, review cites the starting draft without shari
 
 test("when a fixture is new, review receives absence evidence without requiring intent", async (t) => {
   // Arrange
-  const project = await automaticReviewFixture(t, { checks: [fixtureAlignment], filename: "test/new.test.js" });
+  const filename = "test/new.test.js";
+  const project = await automaticReviewFixture(t, { checks: [fixtureAlignment], filename });
   await mkdir(dirname(project.file));
   await project.activate("quality");
 
@@ -607,10 +608,10 @@ test("when a fixture is new, review receives absence evidence without requiring 
 
   // Assert
   assert.deepEqual(
-    packet.context.changedCode.map(({ state, content }) => [state, content]),
+    packet.context.changedCode.map(({ path, state, content }) => [path, state, content]),
     [
-      ["present", "createFixture('new');\n"],
-      ["absent", undefined],
+      [filename, "present", "createFixture('new');\n"],
+      [filename, "absent", undefined],
     ],
   );
 });
