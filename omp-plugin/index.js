@@ -99,12 +99,11 @@ async function runtimeCommand(agentDir, cwd, args, packageDirectory, controls) {
     const { stdout } = await executeRuntimeCommand(agentDir, cwd, args, packageDirectory, controls);
     return { output: stdout.trimEnd(), level: "info", hasResult: true };
   } catch (error) {
-    if (
-      controls?.background &&
-      error.code === 2 &&
-      /^error: .+\n\nUsage: omp-verifier (run|automatic)\b/.test(error.stderr)
-    ) {
-      return { output: error.stderr.split("\n", 1)[0], level: "error" };
+    if (controls?.background && error.code === 2 && error.stdout) {
+      const { usageError } = JSON.parse(error.stdout);
+      if (typeof usageError === "string") {
+        return { output: usageError, level: "error" };
+      }
     }
     if (controls?.background && !(error.code === 1 && error.stdout?.startsWith("{"))) {
       throw error;

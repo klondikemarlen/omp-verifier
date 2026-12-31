@@ -737,7 +737,11 @@ async function setupControlledRun(t, { holdShutdown = false } = {}) {
       progress("Late progress from terminated verification");
       socket.off("end", report);
       report();
-      if (!${holdShutdown}) socket.end();
+      if (${holdShutdown}) {
+        socket.write("T");
+      } else {
+        socket.end();
+      }
     });
     socket.once("connect", () => progress("Controlled repository running"));
     socket.once("end", report);
@@ -862,6 +866,7 @@ await test(
     const pid = await run.ready;
     const coordinator = childProcessSpawnSpy.mock.calls.find((call) => call.this.pid === pid).this;
     const oldChildClosed = once(coordinator, "close");
+    const stopping = once(oldSocket, "data");
     const noticesBeforeSwitch = run.notices();
 
     // Act
@@ -886,6 +891,7 @@ await test(
     await verifier.handler("run --repo", { ...run.runCtx, ui: nextUI });
     const nextSocket = await nextChild;
     await nextRunning.promise;
+    const [acknowledgement] = await stopping;
     oldSocket.end();
     await oldChildClosed;
     // Let the transport's close handler and background completion handlers settle.
@@ -896,6 +902,7 @@ await test(
     await nextCompletion.promise;
 
     // Assert
+    assert.equal(acknowledgement.toString(), "T");
     assert.deepEqual(lastOldWidget, { key: "verifier-run-progress", lines: undefined });
     assert.deepEqual(pending, []);
     assert.deepEqual(run.notices(), noticesBeforeSwitch);

@@ -239,7 +239,7 @@ function runRestartableCommand(command, scope, options, execute, progress) {
   return timeVerificationRun(cwd, command, run, progress);
 }
 
-const backgroundReport = process.env.OMP_VERIFIER_BACKGROUND === "1";
+export const backgroundReport = process.env.OMP_VERIFIER_BACKGROUND === "1";
 delete process.env.OMP_VERIFIER_BACKGROUND;
 
 async function runChecks(selectors, options, command) {
