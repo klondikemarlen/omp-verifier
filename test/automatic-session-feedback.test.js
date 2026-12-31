@@ -133,6 +133,37 @@ test("when a Go sibling changes, only the unrelated feedback reaches the next pr
   ]);
 });
 
+test("when a job streams another finding during validation, the next prompt receives it once", async () => {
+  // Arrange
+  const review = session();
+  const isCurrent = async () => true;
+  const late = { id: "review", status: "BLOCKED", summary: "Missing baseline" };
+  const initial = {
+    id: "lint",
+    status: "FAIL",
+    summary: "Unused import",
+    get freshness() {
+      review.remember(isCurrent, [late]);
+      return undefined;
+    },
+  };
+  review.remember(isCurrent, [initial]);
+
+  // Act
+  const first = await review.context();
+  review.armNextTurn();
+  const second = await review.context();
+  review.armNextTurn();
+  const third = await review.context();
+
+  // Assert
+  assert.deepEqual(JSON.parse(first.messages[0].content.split("\n")[1]), [
+    { id: "lint", status: "FAIL", summary: "Unused import" },
+  ]);
+  assert.deepEqual(JSON.parse(second.messages[0].content.split("\n")[1]), [late]);
+  assert.equal(third, undefined);
+});
+
 test("when reset interrupts freshness validation, pending feedback is discarded", async () => {
   // Arrange
   const review = session();

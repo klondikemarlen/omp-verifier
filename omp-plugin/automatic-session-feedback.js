@@ -14,8 +14,8 @@ export function registerAutomaticSessionFeedback(pi, supportsAutomaticChecks) {
   let pendingFeedback;
   let eligibleTurn;
 
-  function remember(job, isCurrent, results) {
-    for (const result of results) {
+  function remember(job, isCurrent, findings) {
+    for (const result of findings) {
       if (result.status !== "FAIL" && result.status !== "BLOCKED") {
         if (pendingFeedback?.job === job) {
           pendingFeedback.results.delete(result.id);
@@ -23,7 +23,8 @@ export function registerAutomaticSessionFeedback(pi, supportsAutomaticChecks) {
         continue;
       }
       if (pendingFeedback?.job !== job) {
-        pendingFeedback = { job, isCurrent, results: new Map() };
+        const results = new Map();
+        pendingFeedback = { job, isCurrent, results };
       }
 
       pendingFeedback.results.set(result.id, result);
@@ -43,18 +44,25 @@ export function registerAutomaticSessionFeedback(pi, supportsAutomaticChecks) {
     if (!feedback?.results.size || feedback.job.tier !== current.tier) return;
     if (!(await feedback.isCurrent().catch(() => false))) return;
 
-    const checked = await revalidateVerificationResults([...feedback.results.values()]);
+    const snapshot = [...feedback.results.values()];
+    const checked = await revalidateVerificationResults(snapshot);
     if (eligibleTurn !== current || !current.isLive() || pendingFeedback !== feedback) {
       return;
     }
 
+    // The same job can stream more findings while validation reads the checkout.
     const rows = [];
-    for (const result of checked) {
-      if (feedback.results.get(result.id) === result) {
+    for (const [index, result] of snapshot.entries()) {
+      if (feedback.results.get(result.id) !== result) continue;
+
+      feedback.results.delete(result.id);
+      if (checked[index] === result) {
         rows.push(feedbackRow(result));
       }
     }
-    pendingFeedback = undefined;
+    if (!feedback.results.size) {
+      pendingFeedback = undefined;
+    }
     if (!rows.length) return;
 
     eligibleTurn = undefined;

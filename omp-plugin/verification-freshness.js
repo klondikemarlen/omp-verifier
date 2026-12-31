@@ -36,7 +36,10 @@ export async function captureVerificationFreshness(scope, { delivery, renames, c
 
   const baseRef = source?.baseRef;
   const sortedPaths = [...paths].sort();
-  const moduleRoots = goModules?.length ? [...goModules].sort() : undefined;
+  let moduleRoots;
+  if (goModules?.length) {
+    moduleRoots = [...goModules].sort();
+  }
   const inputs = {
     version: VERSION,
     paths: sortedPaths,
