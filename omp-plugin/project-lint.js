@@ -802,12 +802,14 @@ export async function verifyProjectLint({
   for (const plan of discovery.plans) {
     cancellationSignal?.throwIfAborted();
 
+    let command;
+    if (plan.moduleWide) command = lintCommandPreview(plan);
     const group = {
       language: plan.language,
       root: plan.root,
       tool: plan.tool,
       moduleWide: plan.moduleWide,
-      command: plan.moduleWide ? lintCommandPreview(plan) : undefined,
+      command,
       wholeProjectTrigger: plan.wholeProjectTrigger,
     };
     if (budgetExhausted || Date.now() >= deadline) {

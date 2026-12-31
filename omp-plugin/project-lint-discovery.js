@@ -761,7 +761,8 @@ export async function discoverProjectLinters({
           moduleRoot = await goModuleRoot(repositoryRoot, absolute);
         }
         const moduleWide = moduleRoot && goModules.includes(relative(repositoryRoot, moduleRoot) || ".");
-        const root = moduleWide ? moduleRoot : await owningProject(repositoryRoot, absolute, family);
+        let root = moduleRoot;
+        if (!moduleWide) root = await owningProject(repositoryRoot, absolute, family);
         const key = `${family.id}\0${root}`;
         if (!groups.has(key)) {
           groups.set(key, {

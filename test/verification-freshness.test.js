@@ -135,7 +135,7 @@ async function waitForMarker(markers, name) {
   assert.fail(`Offline check did not reach ${name}`);
 }
 
-async function goFixture(t, { hold = false, pass = false } = {}) {
+async function goFixture(t) {
   const cwd = await projectFixture(t);
   const markers = await mkdtemp(join(tmpdir(), "verifier-go-freshness-"));
   t.after(() => rm(markers, { recursive: true, force: true }));
@@ -145,29 +145,12 @@ async function goFixture(t, { hold = false, pass = false } = {}) {
     writeProjectFile(cwd, GO_SIBLING, "package sample\nfunc unused() {}\n"),
     writeProjectFile(cwd, "module/go.mod", "module example.invalid/sample\n\ngo 1.26\n"),
   ]);
-  const moduleRoot = join(cwd, "module");
-  await bindLint(moduleRoot, "go", ["./tools/check-go"], { scope: "module" });
-  await writeProjectFile(
-    moduleRoot,
-    "tools/check-go",
-    `#!/bin/sh
-test "$#" -eq 0 && test -f sibling.go || exit 2
-printf '%s\\n' '${GO_DIAGNOSTIC}' > '${join(markers, "go-read")}'
-if ${hold}; then
-  attempts=0
-  while [ ! -f '${join(markers, "release-go")}' ]; do
-    attempts=$((attempts + 1))
-    [ "$attempts" -lt 200 ] || exit 2
-    sleep 0.01
-  done
-fi
-if ${pass}; then exit 0; fi
-cat '${join(markers, "go-read")}'
-exit 1
-`,
-  );
+  return { cwd, markers, moduleRoot: join(cwd, "module") };
+}
+
+async function writeGoWrapper(moduleRoot, script) {
+  await writeProjectFile(moduleRoot, "tools/check-go", `#!/bin/sh\n${script}\n`);
   await chmod(join(moduleRoot, "tools/check-go"), 0o755);
-  return { cwd, markers };
 }
 
 function setEnvironment(t, name, value) {
@@ -200,7 +183,14 @@ function assertSuperseded(result, id = FAST_CHECK) {
 
 test("when selecting a nested Go file, lint reports the sibling violation from that module's wrapper", async (t) => {
   // Arrange
-  const { cwd, markers } = await goFixture(t);
+  const { cwd, markers, moduleRoot } = await goFixture(t);
+  await bindLint(moduleRoot, "go", ["./tools/check-go"], { scope: "module" });
+  await writeGoWrapper(
+    moduleRoot,
+    `test "$#" -eq 0 && test -f sibling.go || exit 2
+echo '${GO_DIAGNOSTIC}'
+exit 1`,
+  );
   const packageDirectory = await installedVerifier(t, markers);
   await writeFile(join(cwd, "go.mod"), "module example.invalid/parent\n");
   await mkdir(join(cwd, "module", "dev"));
@@ -223,7 +213,13 @@ test("when selecting a nested Go file, lint reports the sibling violation from t
 
 test("when resuming a check, Go module lint reruns a prior PASS", async (t) => {
   // Arrange
-  const { cwd, markers } = await goFixture(t, { pass: true });
+  const { cwd, markers, moduleRoot } = await goFixture(t);
+  await bindLint(moduleRoot, "go", ["./tools/check-go"], { scope: "module" });
+  await writeGoWrapper(
+    moduleRoot,
+    `test "$#" -eq 0 && test -f sibling.go || exit 2
+echo '${GO_DIAGNOSTIC}' > '${join(markers, "go-read")}'`,
+  );
   const packageDirectory = await installedVerifier(t, markers);
   setEnvironment(t, "PI_CODING_AGENT_DIR", join(markers, "agent"));
   const run = () =>
@@ -252,7 +248,21 @@ test("when resuming a check, Go module lint reruns a prior PASS", async (t) => {
 
 test("when an ignored Go sibling changes during lint, automatic feedback discards the old finding", async (t) => {
   // Arrange
-  const { cwd, markers } = await goFixture(t, { hold: true });
+  const { cwd, markers, moduleRoot } = await goFixture(t);
+  await bindLint(moduleRoot, "go", ["./tools/check-go"], { scope: "module" });
+  await writeGoWrapper(
+    moduleRoot,
+    `test "$#" -eq 0 && test -f sibling.go || exit 2
+echo '${GO_DIAGNOSTIC}' > '${join(markers, "go-read")}'
+attempts=0
+while [ ! -f '${join(markers, "release-go")}' ]; do
+  attempts=$((attempts + 1))
+  [ "$attempts" -lt 200 ] || exit 2
+  sleep 0.01
+done
+cat '${join(markers, "go-read")}'
+exit 1`,
+  );
   await writeFile(join(cwd, ".gitignore"), `${GO_SIBLING}\n`);
   const pending = runAutomaticEditChecks(cwd, [GO_FILE], {
     packageDirectory: join(markers, "missing-packages"),
@@ -272,35 +282,129 @@ test("when an ignored Go sibling changes during lint, automatic feedback discard
   assert.equal(late.evidence, undefined);
 });
 
-const moduleInputChanges = [
-  ["adds a Go file", (cwd) => writeFile(join(cwd, "module/new.go"), "package sample\n")],
-  ["removes a Go file", (cwd) => rm(join(cwd, GO_SIBLING))],
-  ["adds a linter config", (cwd) => writeFile(join(cwd, ".golangci.yml"), 'version: "2"\n')],
-  ["adds a workspace checksum", (cwd) => writeFile(join(cwd, "go.work.sum"), "changed\n")],
-  ["edits the bound wrapper", (cwd) => writeFile(join(cwd, "module/tools/check-go"), "#!/bin/sh\nexit 0\n")],
-  ["withdraws module authorization", (cwd) => bindLint(join(cwd, "module"), "go", ["./tools/check-go"])],
-];
-for (const [description, change] of moduleInputChanges) {
-  test(`when the checkout ${description}, a retained module lint diagnostic expires`, async (t) => {
-    // Arrange
-    const { cwd } = await goFixture(t);
-    const scope = { repositoryRoot: cwd, changedPaths: [GO_FILE] };
-    const freshness = await captureVerificationFreshness(scope, { goModules: ["module"] });
-    const saved = JSON.parse(
-      JSON.stringify({ id: PROJECT_LINT, status: "FAIL", evidence: GO_DIAGNOSTIC, scope, freshness }),
-    );
-
-    // Act
-    await change(cwd);
-
-    // Assert
-    assertSuperseded(await revalidateVerificationResult(saved), PROJECT_LINT);
-  });
+async function savedModuleFinding(cwd) {
+  const scope = { repositoryRoot: cwd, changedPaths: [GO_FILE] };
+  const freshness = await captureVerificationFreshness(scope, { goModules: ["module"] });
+  const result = { id: PROJECT_LINT, status: "FAIL", evidence: GO_DIAGNOSTIC, scope, freshness };
+  const saved = JSON.parse(JSON.stringify(result));
+  assert.equal((await revalidateVerificationResult(saved)).evidence, GO_DIAGNOSTIC);
+  return saved;
 }
+
+test("when a Go file is added, the saved module finding expires", async (t) => {
+  // Arrange
+  const { cwd, moduleRoot } = await goFixture(t);
+  await bindLint(moduleRoot, "go", ["golangci-lint", "run", "--fix=false", "./..."], { scope: "module" });
+  const saved = await savedModuleFinding(cwd);
+
+  // Act
+  await writeFile(join(moduleRoot, "new.go"), "package sample\n");
+
+  // Assert
+  const result = await revalidateVerificationResult(saved);
+  assertSuperseded(result, PROJECT_LINT);
+  assert.equal(result.evidence, undefined);
+});
+
+test("when a Go sibling is deleted, the saved module finding expires", async (t) => {
+  // Arrange
+  const { cwd, moduleRoot } = await goFixture(t);
+  await bindLint(moduleRoot, "go", ["golangci-lint", "run", "--fix=false", "./..."], { scope: "module" });
+  const saved = await savedModuleFinding(cwd);
+
+  // Act
+  await rm(join(cwd, GO_SIBLING));
+
+  // Assert
+  const result = await revalidateVerificationResult(saved);
+  assertSuperseded(result, PROJECT_LINT);
+  assert.equal(result.evidence, undefined);
+});
+
+test("when a parent linter config appears, the saved module finding expires", async (t) => {
+  // Arrange
+  const { cwd, moduleRoot } = await goFixture(t);
+  await bindLint(moduleRoot, "go", ["golangci-lint", "run", "--fix=false", "./..."], { scope: "module" });
+  const saved = await savedModuleFinding(cwd);
+
+  // Act
+  await writeFile(join(cwd, ".golangci.yml"), 'version: "2"\n');
+
+  // Assert
+  const result = await revalidateVerificationResult(saved);
+  assertSuperseded(result, PROJECT_LINT);
+  assert.equal(result.evidence, undefined);
+});
+
+test("when the workspace checksum appears, the saved module finding expires", async (t) => {
+  // Arrange
+  const { cwd, moduleRoot } = await goFixture(t);
+  await bindLint(moduleRoot, "go", ["golangci-lint", "run", "--fix=false", "./..."], { scope: "module" });
+  const saved = await savedModuleFinding(cwd);
+
+  // Act
+  await writeFile(join(cwd, "go.work.sum"), "changed\n");
+
+  // Assert
+  const result = await revalidateVerificationResult(saved);
+  assertSuperseded(result, PROJECT_LINT);
+  assert.equal(result.evidence, undefined);
+});
+
+test("when the bound wrapper changes, the saved module finding expires", async (t) => {
+  // Arrange
+  const { cwd, moduleRoot } = await goFixture(t);
+  await bindLint(moduleRoot, "go", ["./tools/check-go"], { scope: "module" });
+  await writeGoWrapper(moduleRoot, `echo '${GO_DIAGNOSTIC}'\nexit 1`);
+  const saved = await savedModuleFinding(cwd);
+
+  // Act
+  await writeGoWrapper(moduleRoot, "exit 0");
+
+  // Assert
+  const result = await revalidateVerificationResult(saved);
+  assertSuperseded(result, PROJECT_LINT);
+  assert.equal(result.evidence, undefined);
+});
+
+test("when only a wrapper's policy file changes, the saved module finding expires", async (t) => {
+  // Arrange
+  const { cwd, moduleRoot } = await goFixture(t);
+  await bindLint(moduleRoot, "go", ["./tools/check-go"], { scope: "module" });
+  await writeGoWrapper(moduleRoot, "exec golangci-lint run --config policy/lint.yml --fix=false ./...");
+  await writeProjectFile(moduleRoot, "policy/lint.yml", 'version: "2"\n');
+  const saved = await savedModuleFinding(cwd);
+
+  // Act
+  await writeFile(join(moduleRoot, "policy/lint.yml"), 'version: "2"\nlinters:\n  disable: [unused]\n');
+
+  // Assert
+  const result = await revalidateVerificationResult(saved);
+  assertSuperseded(result, PROJECT_LINT);
+  assert.equal(result.evidence, undefined);
+});
+
+test("when module authorization is withdrawn, the saved module finding expires", async (t) => {
+  // Arrange
+  const { cwd, moduleRoot } = await goFixture(t);
+  await bindLint(moduleRoot, "go", ["./tools/check-go"], { scope: "module" });
+  await writeGoWrapper(moduleRoot, `echo '${GO_DIAGNOSTIC}'\nexit 1`);
+  const saved = await savedModuleFinding(cwd);
+
+  // Act
+  await bindLint(moduleRoot, "go", ["./tools/check-go"]);
+
+  // Assert
+  const result = await revalidateVerificationResult(saved);
+  assertSuperseded(result, PROJECT_LINT);
+  assert.equal(result.evidence, undefined);
+});
 
 test("when a Go sibling exceeds the capture limit, automatic lint blocks before invoking the wrapper", async (t) => {
   // Arrange
-  const { cwd, markers } = await goFixture(t);
+  const { cwd, markers, moduleRoot } = await goFixture(t);
+  await bindLint(moduleRoot, "go", ["./tools/check-go"], { scope: "module" });
+  await writeGoWrapper(moduleRoot, `touch '${join(markers, "go-read")}'`);
   await truncate(join(cwd, GO_SIBLING), 64 * 1024 * 1024 + 1);
 
   // Act
@@ -319,7 +423,9 @@ test("when a Go sibling exceeds the capture limit, automatic lint blocks before 
 
 test("when checking a pinned commit, lint ignores an inherited Go module opt-in", async (t) => {
   // Arrange
-  const { cwd, markers } = await goFixture(t);
+  const { cwd, markers, moduleRoot } = await goFixture(t);
+  await bindLint(moduleRoot, "go", ["./tools/check-go"], { scope: "module" });
+  await writeGoWrapper(moduleRoot, `touch '${join(markers, "go-read")}'`);
   const packageDirectory = await installedVerifier(t, markers);
   const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
   git("add", "module");
