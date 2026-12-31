@@ -51,7 +51,7 @@ test("when a model review passes, its explanation appears once alongside the evi
 
   // Assert
   assert.deepEqual(expanded.text.match(/The total includes the last item\./g), [result.summary]);
-  assert.match(expanded.text, /PASS publisher:review[\s\S]*Evidence: The loop visits every index\./);
+  assert.ok(expanded.text.includes(`PASS publisher:review\n  ${result.summary}\n  Evidence: ${result.evidence}`));
 });
 
 test("when a foreground review passes, check details retain the explanation once", () => {
@@ -67,7 +67,7 @@ test("when a foreground review passes, check details retain the explanation once
   const { text } = formatOnDemandReport([result], { labels: new Map(), durationMs: 20 });
 
   // Assert
-  assert.match(text, /Check details[\s\S]*PASS publisher:review/);
+  assert.ok(text.includes(`Check details\n\nPASS publisher:review\n  ${result.summary}`));
   assert.deepEqual(text.match(/The total includes the last item\./g), [result.summary]);
 });
 

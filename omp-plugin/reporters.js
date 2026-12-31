@@ -320,7 +320,9 @@ export function formatOnDemandReport(results, options) {
       report.detail(result, { compact: true, transcript, label: null });
     } else if (result.status === "PASS" && !result.evaluation) {
       const summary = stripVTControlCharacters(result.summary).split(/\r\n?|\n/, 1)[0];
-      if (summary) report.append(` — ${summary}`);
+      if (summary) {
+        report.append(` — ${summary}`);
+      }
     }
   }
 

@@ -872,7 +872,7 @@ await test(
   async (t) => {
     // Arrange
     const run = await setupControlledRun(t);
-    const launches = t.mock.method(ChildProcess.prototype, "spawn");
+    const childProcessSpawnSpy = t.mock.method(ChildProcess.prototype, "spawn");
     const child = run.nextChild();
 
     // Act
@@ -890,7 +890,7 @@ await test(
     assert.match(run.notices().at(-1).message, /already in progress/i);
     assert.deepEqual(pending, []);
     const coordinator = join(run.runCtx.agentDir, "verifier", "omp-verifier.mjs");
-    const launchedCommands = launches.mock.calls.map((call) => call.arguments[0].args);
+    const launchedCommands = childProcessSpawnSpy.mock.calls.map((call) => call.arguments[0].args);
     assert.equal(launchedCommands.filter((args) => args.includes(coordinator)).length, 1);
     assert.equal(reports.length, 1);
     // Without the optional TUI the single transcript message carries the full verdict.

@@ -430,7 +430,9 @@ async function verifyAutomatic(paths, options) {
       }
     };
     const current = await options.confirmResults(results);
-    if (current !== results) return writeResults(current, options);
+    if (current !== results) {
+      return writeResults(current, options);
+    }
   }
   await reportSelectedChecks(results, options, progress);
 }
