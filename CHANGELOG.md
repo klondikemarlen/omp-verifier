@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.93.1 - 2026-12-31
+
+- Automatic review blockers distinguish rejected prompts, missing agent invocation, aborts, errors and unconfirmed settlement without displaying provider messages.
+
 ## 1.93.0 - 2026-12-30
 
 - Review deleted drafts even when a file replaces the containing directory.

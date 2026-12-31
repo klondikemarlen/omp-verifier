@@ -115,14 +115,7 @@ export async function runAutomaticReviewWorker({
         signal.throwIfAborted();
         send({ type: "prompt", id, message: text });
         const result = await readReviewerPromptOutcome(frames, id, onLookup);
-        if (
-          result.type !== "prompt_result" ||
-          result.status !== "completed" ||
-          result.agentInvoked !== true ||
-          result.sessionSettled !== true
-        ) {
-          throw new Error("OMP did not settle the automatic review prompt");
-        }
+        requireCompletedReview(result);
         const data = await request("get_last_assistant_text");
         if (typeof data?.text !== "string") throw new Error("Automatic model review returned no text");
         return data.text;
@@ -166,6 +159,33 @@ export async function runAutomaticReviewWorker({
     },
   });
   return reply;
+}
+
+// These messages reach the report. Never include provider text or arbitrary frame fields.
+function requireCompletedReview(result) {
+  const isResponse = result.type === "response";
+  const isResult = result.type === "prompt_result";
+  const completed = isResult && result.status === "completed";
+
+  if (isResponse && result.success === false) {
+    throw new Error("OMP rejected the automatic review prompt");
+  } else if (isResponse && result.success === true && result.data?.agentInvoked === false) {
+    throw new Error("OMP handled the review prompt without invoking an agent");
+  } else if (isResult && result.status === "aborted") {
+    throw new Error("OMP aborted the automatic review prompt");
+  } else if (isResult && result.status === "error" && result.error?.httpStatus === 429) {
+    throw new Error("OMP reported an automatic review error (HTTP 429)");
+  } else if (isResult && result.status === "error") {
+    throw new Error("OMP reported an automatic review error");
+  } else if (completed && result.agentInvoked === false) {
+    throw new Error("OMP completed the review prompt without invoking an agent");
+  } else if (completed && result.agentInvoked === true && result.sessionSettled === true) {
+    return;
+  } else if (completed && result.agentInvoked === true) {
+    throw new Error("The review agent completed but OMP did not confirm session settlement");
+  } else {
+    throw new Error("Automatic review prompt outcome is unknown");
+  }
 }
 
 function rejectLookup() {
