@@ -34,6 +34,7 @@ test("when changed untracked JavaScript has no supported lint configuration, ver
   // Assert
   assert.equal(result.status, "BLOCKED");
   assert.match(result.summary, /javascript|eslint|lint/i);
+  assert.match(result.lintVerdicts, /Next: Restore .*eslint.*lint\.commands\.javascript in \.omp-verifier\.json/);
 });
 
 test("when a script merely contains a lint-like name, unsupported JavaScript lint is BLOCKED", async (t) => {

@@ -99,6 +99,12 @@ async function runtimeCommand(agentDir, cwd, args, packageDirectory, controls) {
     const { stdout } = await executeRuntimeCommand(agentDir, cwd, args, packageDirectory, controls);
     return { output: stdout.trimEnd(), level: "info", hasResult: true };
   } catch (error) {
+    if (controls?.background && error.code === 2 && error.stdout) {
+      const { usageError } = JSON.parse(error.stdout);
+      if (typeof usageError === "string") {
+        return { output: usageError, level: "error" };
+      }
+    }
     if (controls?.background && !(error.code === 1 && error.stdout?.startsWith("{"))) {
       throw error;
     }
@@ -163,24 +169,16 @@ function verificationReport(output, args) {
 
 function createRunSession() {
   const controller = new AbortController();
-  // One widget per session. Restore the preceding run if the newest one finishes first.
-  const active = [];
-  const visible = () => active.findLast((run) => run.lines);
+  let progressUI;
   let background;
   return {
     signal: controller.signal,
     end() {
       controller.abort();
-      visible()?.ui.setWidget(RUN_WIDGET, undefined);
-      active.length = 0;
+      progressUI?.setWidget(RUN_WIDGET, undefined);
+      progressUI = undefined;
     },
     start(ctx, executeRun) {
-      if (!ctx.hasUI || ctx.mode !== "tui" || !ctx.ui.setWidget) {
-        return ctx.ui.notify(
-          "Background verification needs an interactive OMP session. Run in the foreground instead.",
-          "warning",
-        );
-      }
       if (background) {
         return ctx.ui.notify("Verification already in progress. Wait or use /verifier cancel.", "warning");
       }
@@ -196,6 +194,10 @@ function createRunSession() {
         })
         .finally(() => {
           background = undefined;
+          if (progressUI) {
+            progressUI.setWidget(RUN_WIDGET, undefined);
+            progressUI = undefined;
+          }
           if (job.signal.aborted && !controller.signal.aborted) {
             ctx.ui.notify("Verification cancelled. Repeat the command to reuse current results.", "info");
           }
@@ -207,24 +209,10 @@ function createRunSession() {
       }
       background.abort();
     },
-    progress(ctx) {
-      if (!ctx.hasUI || ctx.mode === "rpc" || !ctx.ui.setWidget) return;
-      const run = { ui: ctx.ui };
-      active.push(run);
-      return (lines) => {
-        if (controller.signal.aborted) return;
-        if (lines.length) {
-          run.lines = lines;
-          if (visible() === run) run.ui.setWidget(RUN_WIDGET, lines);
-          return;
-        }
-
-        const index = active.indexOf(run);
-        if (index < 0) return;
-        const wasVisible = visible() === run;
-        active.splice(index, 1);
-        if (wasVisible) run.ui.setWidget(RUN_WIDGET, visible()?.lines);
-      };
+    progress(ctx, lines) {
+      if (controller.signal.aborted || !ctx.ui.setWidget) return;
+      progressUI = ctx.ui;
+      ctx.ui.setWidget(RUN_WIDGET, lines);
     },
   };
 }
@@ -237,10 +225,9 @@ async function runVerification(input, cwd, agentDir, ctx, pi, session) {
     return ctx.ui.notify(`${error.message}. Quote the full file path and retry.`, "error");
   }
 
-  const background = args[0] === "--background";
+  const background = ctx.hasUI && ctx.mode === "tui";
   const run = (signal) => executeChecks(args, { cwd, agentDir, ctx, pi, session, signal, background });
   if (background) {
-    args.shift();
     return session.start(ctx, run);
   }
   return run(session.signal);
@@ -257,20 +244,16 @@ async function executeChecks(args, { cwd, agentDir, ctx, pi, session, signal, ba
     args.splice(optionEnd, 0, "--require-background-review");
   }
   args.splice(optionEnd, 0, "--reporter", "text");
-  const showProgress = session.progress(ctx);
-  let result;
-  try {
-    if (background) {
-      showProgress(["Verifier · Running checks · /verifier cancel"]);
-    }
-    result = await runtimeCommand(agentDir, cwd, [command, ...args], ctx.verificationPackageDirectory, {
-      background,
-      onProgress: showProgress,
-      signal,
-    });
-  } finally {
-    showProgress?.([]);
+  let onProgress;
+  if (background) {
+    onProgress = (lines) => session.progress(ctx, lines);
+    onProgress(["Verifier · Running checks · /verifier cancel"]);
   }
+  const result = await runtimeCommand(agentDir, cwd, [command, ...args], ctx.verificationPackageDirectory, {
+    background,
+    onProgress,
+    signal,
+  });
   if (signal.aborted) return;
 
   // Help, inline review pages and older pinned runtimes return plain text.

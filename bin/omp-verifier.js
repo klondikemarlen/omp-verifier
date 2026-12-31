@@ -5,7 +5,11 @@ import { Command, CommanderError } from "commander";
 import { registerFindingsReportCommands } from "#root/bin/findings-report-commands.js";
 import { registerLifecycleCommands } from "#root/bin/lifecycle-commands.js";
 import { registerSemanticCommands } from "#root/bin/semantic-commands.js";
-import { registerVerificationCommands } from "#root/bin/verification-commands.js";
+import {
+  backgroundReport,
+  registerVerificationCommands,
+  VerificationUsageError,
+} from "#root/bin/verification-commands.js";
 import { InvalidSemanticRequestFilename, isOwnedReviewSuccessor } from "#root/omp-plugin/semantic-evaluations.js";
 
 const program = new Command()
@@ -56,5 +60,13 @@ try {
       );
     }
     process.exitCode = 2;
+  }
+  if (
+    backgroundReport &&
+    process.exitCode === 2 &&
+    (error instanceof CommanderError || error instanceof VerificationUsageError)
+  ) {
+    const [usageError] = error.message.split("\n");
+    process.stdout.write(JSON.stringify({ usageError }));
   }
 }

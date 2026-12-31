@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.95.0 - 2026-12-31
+
+- Use `/verifier run` directly. Interactive checks always run in the background; remove `--background` from saved commands.
+- Missing lint configuration now names the supported tools and where to bind an existing command.
+
 ## 1.94.0 - 2026-12-31
 
 - Use `/verifier run --background` in interactive OMP to keep working and receive one report without starting an agent turn. Stop it with `/verifier cancel`.

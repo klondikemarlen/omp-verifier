@@ -254,7 +254,10 @@ test("when background final review lacks a live target, no verification runs", a
   // Assert
   assert.equal(missingTarget.status, 2);
   assert.match(missingTarget.stderr, /requires --final-review, --base, --pull-request, and --target-branch/);
-  assert.equal(missingTarget.stdout, "");
+  assert.match(
+    JSON.parse(missingTarget.stdout).usageError,
+    /requires --final-review, --base, --pull-request, and --target-branch/,
+  );
   assert.equal(existsSync(marker), false);
 });
 
