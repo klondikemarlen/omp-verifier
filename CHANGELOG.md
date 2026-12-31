@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.93.2 - 2026-12-31
+
+- Quality fixture reviews compare changed tests with their starting source without requiring or sharing prompt history.
+
 ## 1.93.1 - 2026-12-31
 
 - Automatic review blockers distinguish rejected prompts, missing agent invocation, aborts, errors and unconfirmed settlement without displaying provider messages.
