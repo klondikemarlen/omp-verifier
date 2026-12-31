@@ -700,7 +700,7 @@ await test("when a legacy coordinator returns one report, displays it outside mo
 const backgroundRun = "run --repo";
 const backgroundTestOptions = { timeout: 5000 };
 
-async function setupControlledRun(t) {
+async function setupControlledRun(t, { holdShutdown = false } = {}) {
   const agentDir = await mkdtemp(join(tmpdir(), "verifier-background-"));
   const server = createServer();
   const sockets = new Set();
@@ -737,7 +737,7 @@ async function setupControlledRun(t) {
       progress("Late progress from terminated verification");
       socket.off("end", report);
       report();
-      socket.end();
+      if (!${holdShutdown}) socket.end();
     });
     socket.once("connect", () => progress("Controlled repository running"));
     socket.once("end", report);
@@ -854,9 +854,11 @@ await test(
   backgroundTestOptions,
   async (t) => {
     // Arrange
-    const run = await setupControlledRun(t);
+    const run = await setupControlledRun(t, { holdShutdown: true });
     const childProcessSpawnSpy = t.mock.method(ChildProcess.prototype, "spawn");
+    const oldChild = run.nextChild();
     await verifier.handler(backgroundRun, run.runCtx);
+    const oldSocket = await oldChild;
     const pid = await run.ready;
     const coordinator = childProcessSpawnSpy.mock.calls.find((call) => call.this.pid === pid).this;
     const oldChildClosed = once(coordinator, "close");
@@ -868,10 +870,14 @@ await test(
     const widgetsAtSwitch = run.widgets.length;
     const nextChild = run.nextChild();
     const nextCompletion = Promise.withResolvers();
+    const nextRunning = Promise.withResolvers();
     const nextUI = {
       ...run.runCtx.ui,
       setWidget(key, lines) {
         run.runCtx.ui.setWidget(key, lines);
+        if (lines?.includes("Controlled repository running")) {
+          nextRunning.resolve();
+        }
         if (!lines) {
           nextCompletion.resolve();
         }
@@ -879,10 +885,13 @@ await test(
     };
     await verifier.handler("run --repo", { ...run.runCtx, ui: nextUI });
     const nextSocket = await nextChild;
+    await nextRunning.promise;
+    oldSocket.end();
     await oldChildClosed;
     // Let the transport's close handler and background completion handlers settle.
     await new Promise((resolve) => setImmediate(resolve));
     const pending = run.messages();
+    const liveWidgets = run.widgets.slice(widgetsAtSwitch);
     nextSocket.end();
     await nextCompletion.promise;
 
@@ -892,11 +901,30 @@ await test(
     assert.deepEqual(run.notices(), noticesBeforeSwitch);
     assert.equal(run.messages().length, 1);
     assert.equal(run.messages()[0].message.content, "PASS fixture:controlled");
-    assert.ok(run.widgets.slice(widgetsAtSwitch).some(({ lines }) => lines?.includes("Controlled repository running")));
+    assert.ok(liveWidgets.every(({ lines }) => lines !== undefined));
+    assert.ok(liveWidgets.at(-1).lines.includes("Controlled repository running"));
     assert.ok(run.widgets.every(({ lines }) => !lines?.includes("Late progress from terminated verification")));
     assert.deepEqual(run.widgets.at(-1), { key: "verifier-run-progress", lines: undefined });
   },
 );
+
+await test("when an interactive option is unknown, identifies the rejected option", backgroundTestOptions, async () => {
+  // Arrange
+  const cleared = Promise.withResolvers();
+  const ui = {
+    ...ctx.ui,
+    setWidget(_, lines) {
+      if (!lines) cleared.resolve();
+    },
+  };
+
+  // Act
+  await verifier.handler("run --worktree", { ...scopedCtx, hasUI: true, mode: "tui", ui });
+  await cleared.promise;
+
+  // Assert
+  assert.deepEqual(registrations.notices.at(-1), { level: "error", message: "error: unknown option '--worktree'" });
+});
 
 await test("when slash run receives a positional check ID, it asks for --rule", async () => {
   // Arrange
