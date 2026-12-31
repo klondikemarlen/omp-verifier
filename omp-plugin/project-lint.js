@@ -749,7 +749,7 @@ function passedLintGroup(group, evidence, outputTruncated) {
 function lintGroupNotStarted(group, budgetMs) {
   return {
     ...group,
-    status: "ERROR",
+    status: "BLOCKED",
     execution: "not-started",
     summary: `Lint command never started before the overall time budget (${budgetMs} ms) expired`,
   };

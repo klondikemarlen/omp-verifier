@@ -924,7 +924,7 @@ process.exitCode = lint.status ?? 2;
   assert.match(lint.lintVerdicts, /FAIL — ESLint reported violations · javascript \(api\)/);
   assert.match(lint.lintVerdicts, /ERROR — lint did not complete · javascript \(web\)/);
   assert.match(lint.lintVerdicts, /Partial diagnostics do not establish a completed lint verdict/);
-  assert.match(lint.lintVerdicts, /ERROR — lint did not complete · javascript \(worker\)/);
+  assert.match(lint.lintVerdicts, /BLOCKED — lint did not complete · javascript \(worker\)/);
   assert.match(lint.evidence, /javascript \(api\): FAIL[^\n]*\n[\s\S]*apiUnused/);
   assert.match(
     lint.evidence,

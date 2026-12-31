@@ -84,7 +84,12 @@ function validString(value, name, required = true) {
 }
 
 function resultFromOutput(check, output, { reportNotApplicable = false, executedEntryPath } = {}) {
-  if (output.length > MAX_OUTPUT_BYTES) return verificationError(check.id, "Verification output exceeded the limit");
+  if (output.length > MAX_OUTPUT_BYTES)
+    return blocked(
+      check.id,
+      "Verification output exceeded the limit",
+      "Reduce the provider output and rerun the check.",
+    );
 
   let result;
   try {
@@ -323,7 +328,11 @@ async function executeVerificationCheck(
     signal?.throwIfAborted();
 
     if (error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
-      return verificationError(check.id, "Verification output exceeded the limit");
+      return blocked(
+        check.id,
+        "Verification output exceeded the limit",
+        "Reduce the provider output and rerun the check.",
+      );
     }
     // execFile kills for maxBuffer or timeout; cancellation was handled above.
     if (error?.killed && timeoutMs > 0) {

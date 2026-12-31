@@ -141,6 +141,7 @@ export async function assessSemanticRequest(
       };
     }
     const reviewers = new Set();
+    let dispatchFailure;
     const dispatchStart = performance.now();
     try {
       onDispatch?.(readProgress);
@@ -159,15 +160,8 @@ export async function assessSemanticRequest(
         },
       });
     } catch (error) {
-      const state = await readCurrentState(cacheDirectory, stateKey).catch(() => undefined);
-      const currentRequestId = state?.oneShotAssessment?.ownerHash === owner.ownerHash ? state.requestId : requestId;
-      attempt.requestId = currentRequestId;
-      return semanticExecutionError(
-        checkId,
-        error instanceof ReviewerTimeout ? "One-shot reviewer timed out" : "One-shot reviewer did not complete",
-        "Check reviewer runtime and model availability, then retry the exact current request.",
-        currentRequestId,
-      );
+      dispatchFailure =
+        error instanceof ReviewerTimeout ? "One-shot reviewer timed out" : "One-shot reviewer did not complete";
     } finally {
       attempt.durationMs = Math.round(performance.now() - dispatchStart);
     }
@@ -188,6 +182,15 @@ export async function assessSemanticRequest(
         );
       }
       attempt.requestId = currentState.requestId;
+      // A staged verdict is provisional until the owning reviewer finishes successfully.
+      if (dispatchFailure) {
+        return semanticExecutionError(
+          checkId,
+          dispatchFailure,
+          "Check reviewer runtime and model availability, then retry the exact current request.",
+          currentState.requestId,
+        );
+      }
       if (!staged.settlement) {
         return semanticExecutionError(
           checkId,

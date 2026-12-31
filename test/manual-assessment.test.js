@@ -403,11 +403,12 @@ test("when a reviewer exits without a verdict or is interrupted, the same reques
   const request = await prepareRequest(fixture);
   const options = assessOptions(fixture.cwd, request);
 
+  let staged;
+
   // Act
   const empty = await assessSemanticRequest(options, () => {});
   const interrupted = await assessSemanticRequest(options, (dispatch) => {
-    const candidate = submitVerdict(dispatch, request.requestId);
-    assert.equal(candidate.status, "PASS");
+    staged = submitVerdict(dispatch, request.requestId);
     throw new Error("reviewer cancelled mid-run");
   });
   const current = await readSemanticDiagnostics(options);
@@ -418,6 +419,7 @@ test("when a reviewer exits without a verdict or is interrupted, the same reques
   // Assert
   assert.equal(empty.status, "ERROR");
   assert.match(empty.summary, /exited without settling/);
+  assert.equal(staged.status, "PASS");
   assert.equal(interrupted.status, "ERROR");
   assert.equal(interrupted.evidence, undefined);
   assert.match(interrupted.nextCheck, /retry the exact current request/);
@@ -439,20 +441,24 @@ test("when the reviewer submits ERROR and exits normally, the exact request reta
     rationale: "The capture command stopped before returning available source.",
   };
 
+  const redispatch = t.mock.fn();
+  let candidate;
+
   // Act
   const result = await assessSemanticRequest(options, ({ cwd, leaseOwner, requestPath }) => {
-    const candidate = spawnSync(
+    candidate = spawnSync(
       process.execPath,
       [CLI, "evaluate", requestPath, "--assessment", JSON.stringify(assessment)],
       { cwd, encoding: "utf8", env: { ...process.env, OMP_VERIFIER_ASSESSMENT_OWNER: leaseOwner } },
     );
-    assert.equal(candidate.status, 1, candidate.stderr);
-    assert.equal(JSON.parse(candidate.stdout)[0].status, "ERROR");
   });
-  const retained = await assessSemanticRequest(options, () => assert.fail("retained outcome was redispatched"));
+  const retained = await assessSemanticRequest(options, redispatch);
   const diagnostics = await readSemanticDiagnostics(options);
 
   // Assert
+  assert.equal(candidate.status, 1, candidate.stderr);
+  assert.equal(JSON.parse(candidate.stdout)[0].status, "ERROR");
+  assert.equal(redispatch.mock.callCount(), 0);
   assert.equal(result.status, "ERROR");
   assert.equal(result.summary, assessment.summary);
   assert.deepEqual(retained, result);
