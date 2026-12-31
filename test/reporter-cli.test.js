@@ -225,7 +225,10 @@ process.exitCode = 1;
 
   // Assert
   assert.equal(result.status, 1, result.stderr);
-  const blocked = JSON.parse(result.stdout).expanded.text;
+  const { preview, expanded } = JSON.parse(result.stdout);
+  const blocked = expanded.text;
+  assert.doesNotMatch(preview.text, /publisher:alignment|Stale finding/);
+  assert.doesNotMatch(blocked, /Stale finding/);
   assert.match(blocked, /verifier:pr-eligibility/);
   assert.match(blocked, /no longer open/);
   assert.doesNotMatch(blocked, /publisher:alignment/);

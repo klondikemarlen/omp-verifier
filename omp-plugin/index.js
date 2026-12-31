@@ -244,12 +244,13 @@ async function runVerification(input, cwd, agentDir, ctx, pi, session) {
 }
 
 async function executeChecks(args, { cwd, agentDir, ctx, pi, session, signal, background }) {
-  let command = "run";
-  if (background && args[0] === "--final-review") {
-    command = "automatic";
-  }
   const separator = args.indexOf("--");
   const optionEnd = separator === -1 ? args.length : separator;
+  const finalReview = args.indexOf("--final-review");
+  let command = "run";
+  if (background && finalReview >= 0 && finalReview < optionEnd) {
+    command = "automatic";
+  }
   args.splice(optionEnd, 0, "--reporter", "text");
   const showProgress = session.progress(ctx);
   let result;

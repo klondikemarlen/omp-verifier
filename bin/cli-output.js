@@ -21,9 +21,7 @@ import { revalidateVerificationResults } from "#root/omp-plugin/verification-fre
 
 const terminalStyles = { accent: "cyan", strong: "bold", success: "green", error: "red", warning: "yellow" };
 const nativeReport = process.env.OMP_VERIFIER_NATIVE_REPORT === "1";
-export const backgroundReport = nativeReport && process.env.OMP_VERIFIER_BACKGROUND === "1";
 delete process.env.OMP_VERIFIER_NATIVE_REPORT;
-delete process.env.OMP_VERIFIER_BACKGROUND;
 
 // OMP captures both streams through one pipe. A shell pipeline, file or
 // command substitution belongs to the caller even with the same tool ID.
@@ -115,6 +113,7 @@ export async function writeFinalResults(
     pageIndex = 0,
     review = false,
     inlineReviewPage = true,
+    backgroundReport = false,
     cwd = process.cwd(),
     onDemandReport,
   } = {},

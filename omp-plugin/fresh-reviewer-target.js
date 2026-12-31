@@ -9,7 +9,9 @@ const COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const PATH_SEGMENT = /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/;
 
 export async function captureFinalReviewTarget(cwd, { base, pullRequest, targetBranch }) {
-  const [baseCommit, headCommit] = await Promise.all([resolveCommit(cwd, base), resolveCommit(cwd, "HEAD")]);
+  const resolvingBase = resolveCommit(cwd, base);
+  const resolvingHead = resolveCommit(cwd, "HEAD");
+  const [baseCommit, headCommit] = await Promise.all([resolvingBase, resolvingHead]);
   const delivery = { baseRef: base, baseCommit, headCommit };
   const confirm = () => confirmFreshReviewerTarget({ cwd, delivery, pullRequest, targetBranch });
   const target = await confirm();

@@ -1,7 +1,7 @@
 import { InvalidArgumentError, Option } from "commander";
 
 import { addReportingOptions, parseLintBudget, parseWholeNumber } from "#root/bin/cli-options.js";
-import { backgroundReport, writeFinalResults, writeJson, writeResults } from "#root/bin/cli-output.js";
+import { writeFinalResults, writeJson, writeResults } from "#root/bin/cli-output.js";
 import { collectionProgress } from "#root/bin/collection-progress.js";
 import { collectionPlan } from "#root/omp-plugin/collection-plan.js";
 import { announceCollection, collectionObserver, collectionRelay } from "#root/omp-plugin/collection-messages.js";
@@ -238,7 +238,11 @@ function runRestartableCommand(command, scope, options, execute, progress) {
   return timeVerificationRun(cwd, command, run, progress);
 }
 
+const backgroundReport = process.env.OMP_VERIFIER_BACKGROUND === "1";
+delete process.env.OMP_VERIFIER_BACKGROUND;
+
 async function runChecks(selectors, options, command) {
+  options.backgroundReport = backgroundReport;
   if (selectors.some(isVerificationRuleId)) throw new Error("Use --rule=provider:id instead of a positional check ID");
   if (selectors.length > 1 || (options.repo && selectors.length)) {
     throw new Error("Run accepts one target: latest, a commit hash, a file, a directory, or --repo");
@@ -332,6 +336,7 @@ async function lintResults(cwd, paths, budgetMs) {
 }
 
 async function verifyAutomatic(paths, options) {
+  options.backgroundReport = backgroundReport;
   const startedAt = performance.now();
   if (backgroundReport && (!options.finalReview || !options.base || !options.pullRequest || !options.targetBranch)) {
     throw new Error("Background final review requires --final-review, --base, --pull-request, and --target-branch");
