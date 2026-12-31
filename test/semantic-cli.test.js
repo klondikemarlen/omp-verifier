@@ -309,7 +309,7 @@ test("when a manual text run prepares one semantic check, opens the evidence pag
   assert.match(pending.stdout, /^Semantic review page\nReview state: PENDING\n/);
   assert.match(pending.stdout, /Request ID: [a-f0-9-]+\nPage index: 0 of 1/);
   assert.match(pending.stdout, /Next command: .* evaluate /);
-  assert.doesNotMatch(pending.stdout, /Verifier · On demand|Check details/);
+  assert.doesNotMatch(pending.stdout, /Verifier · Manual run|Check details/);
 });
 
 test("when a semantic rule has no cost, only Quality prepares a request", async (t) => {
