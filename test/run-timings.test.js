@@ -613,8 +613,9 @@ await delay(30_000);
   assert.deepEqual(JSON.parse(verified.stdout), [
     {
       id,
-      status: "BLOCKED",
+      status: "ERROR",
       summary: "Verification timed out",
+      nextCheck: `Inspect ${id} execution and rerun the same check.`,
       scope: {
         mode: "changed-files",
         attribution: "provider-owned",
@@ -629,7 +630,7 @@ await delay(30_000);
   const [{ startedAt, durationMs, ...observation }] = record.checks;
   assert.deepEqual(observation, {
     id,
-    status: "BLOCKED",
+    status: "ERROR",
     timeoutMs,
     timedOut: true,
   });

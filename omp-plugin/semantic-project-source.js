@@ -5,6 +5,7 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 
+import { SemanticCaptureError } from "#root/omp-plugin/semantic-capture-error.js";
 import { readSourceRange } from "#root/omp-plugin/source-range.js";
 
 const execFileAsync = promisify(execFile);
@@ -130,8 +131,7 @@ async function readProjectText(
   try {
     fileRealPath = await realpath(absolutePath);
   } catch (error) {
-    if (error.code === "ENOENT" || error.code === "ENOTDIR") return { missing: true };
-    return { error: error.message };
+    return projectTextReadFailure(error);
   }
   if (!insideRoot(root, fileRealPath)) return { error: "path resolves outside the project" };
   if (exactPath && fileRealPath !== absolutePath) {
@@ -144,7 +144,7 @@ async function readProjectText(
   try {
     fileStat = await stat(fileRealPath);
   } catch (error) {
-    return { error: error.message };
+    return projectTextReadFailure(error);
   }
   if (!fileStat.isFile()) return { error: "path is not a regular file" };
 
@@ -161,7 +161,7 @@ async function readProjectText(
   try {
     contents = await readFile(fileRealPath);
   } catch (error) {
-    return { error: error.message };
+    return projectTextReadFailure(error);
   }
   if (contents.includes(0)) return { error: "file is not text" };
 
@@ -174,6 +174,16 @@ async function readProjectText(
       contents.byteLength <= maxBytes &&
       (path !== ROOT_REVIEW_CONFIG || isUtf8(contents)),
   };
+}
+
+function projectTextReadFailure(error) {
+  if (error.code === "ENOENT" || error.code === "ENOTDIR") return { missing: true };
+  return { error: "project text could not be read", captureFailed: true };
+}
+
+export function requireSourceCapture(result, source) {
+  if (result.captureFailed) throw new SemanticCaptureError(`Could not capture ${source}`);
+  return result;
 }
 
 export { deletedProjectSource, insideRoot, normalizedProjectPath, readDeliveryProjectText, readProjectText };

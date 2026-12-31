@@ -7,7 +7,7 @@ const CHECK_ID = /^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$/;
 const COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const TARGET_URL =
   /^https:\/\/[a-zA-Z0-9][a-zA-Z0-9.-]*(?:\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*){2,}\/(?:pull|-\/merge_requests)\/[1-9][0-9]*\/?$/;
-const TERMINAL_STATUSES = new Set(["PASS", "FAIL", "BLOCKED"]);
+const TERMINAL_STATUSES = new Set(["PASS", "FAIL", "BLOCKED", "ERROR"]);
 const REVIEW_SCOPES = new Set(["commit", "final"]);
 const SEPARATE_PREPARATIONS = new Set(["initial", "fresh-preparation"]);
 const RENEWAL_REASONS = new Set([

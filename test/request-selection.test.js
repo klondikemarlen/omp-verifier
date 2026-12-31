@@ -425,7 +425,7 @@ console.log(JSON.stringify({ status: "PASS", summary: "Reported after the deadli
   // Assert
   assert.equal(result.status, 1, result.stderr);
   const check = JSON.parse(result.stdout).find(({ id }) => id === "publisher:deadline");
-  assert.equal(check.status, "BLOCKED");
+  assert.equal(check.status, "ERROR");
   assert.match(check.summary, /timed out/);
   await assert.rejects(readFile(join(project, "soft-timeout.txt")), { code: "ENOENT" });
 });
@@ -512,15 +512,15 @@ console.log(JSON.stringify({
   const constrainedChecks = JSON.parse(constrained.stdout);
   assert.equal(constrainedChecks.length, 2);
   assert.equal(constrainedChecks.find((check) => check.id === "publisher:optional")?.status, "PASS");
-  const blockedLint = constrainedChecks.find((check) => check.id === "verifier:project-lint");
-  assert.equal(blockedLint?.status, "BLOCKED");
-  assert.match(blockedLint.summary, /Shared project lint budget of 1 ms expired; Never started: javascript \(\.\)/);
-  assert.match(blockedLint.nextCheck, /automatic --full.*scope.*--lint-budget-ms/);
-  assert.match(blockedLint.evidence, /\b1\s*ms\b/i);
-  assert.match(blockedLint.lintVerdicts, /BLOCKED — lint did not complete · javascript \(\.\)/);
-  assert.match(blockedLint.lintVerdicts, /Next: retry the same scope with a larger lint budget/);
+  const timedOutLint = constrainedChecks.find((check) => check.id === "verifier:project-lint");
+  assert.equal(timedOutLint?.status, "ERROR");
+  assert.match(timedOutLint.summary, /Shared project lint budget of 1 ms expired; Never started: javascript \(\.\)/);
+  assert.match(timedOutLint.nextCheck, /automatic --full.*scope.*--lint-budget-ms/);
+  assert.match(timedOutLint.evidence, /\b1\s*ms\b/i);
+  assert.match(timedOutLint.lintVerdicts, /ERROR — lint did not complete · javascript \(\.\)/);
+  assert.match(timedOutLint.lintVerdicts, /Next: retry the same scope with a larger lint budget/);
 
-  assert.match(constrained.stderr, /verifier:project-lint returned BLOCKED/);
+  assert.match(constrained.stderr, /verifier:project-lint returned ERROR/);
   assert.match(recovered.stderr, /verifier:project-lint returned PASS/);
   for (const result of [constrained, recovered]) {
     assert.match(result.stderr, /verifier:project-lint started .*enforced timeout: \d+ ms/);

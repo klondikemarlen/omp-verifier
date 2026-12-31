@@ -13,6 +13,7 @@ import {
   discoverVerificationChecks,
   projectPath,
 } from "#root/omp-plugin/verification-catalog.js";
+import { DeliveryCaptureError } from "#root/omp-plugin/delivery-git.js";
 import { captureDeliveryScope } from "#root/omp-plugin/delivery-scope.js";
 import { selectedFile } from "#root/omp-plugin/run-target.js";
 import { readViewedPaths } from "#root/omp-plugin/github-viewed-paths.js";
@@ -27,6 +28,7 @@ import {
 } from "#root/omp-plugin/run-timings.js";
 import {
   captureVerificationFreshness,
+  VerificationFreshnessPrerequisite,
   ObsoleteVerificationSource,
   obsoleteVerificationResult,
   revalidateVerificationResult,
@@ -38,7 +40,7 @@ const execFileAsync = promisify(execFile);
 const MAX_OUTPUT_BYTES = 64_000;
 const MAX_COLLECTION_PATH_BYTES = 64 * 1024;
 const MAX_FIELD_LENGTH = 4_000;
-const STATUSES = new Set(["PASS", "FAIL", "BLOCKED"]);
+const STATUSES = new Set(["PASS", "FAIL", "BLOCKED", "ERROR"]);
 const NODE_RUNTIME = "node";
 export const DEFAULT_PROJECT_LINT_BUDGET_MS = 100_000;
 export const MAX_PROJECT_LINT_BUDGET_MS = 600_000;
@@ -55,6 +57,23 @@ function blocked(id, summary, evidence) {
   return { id, status: "BLOCKED", summary, ...(evidence ? { evidence } : {}) };
 }
 
+export function selectedInputFailure(id, summary, error) {
+  if (error instanceof VerificationFreshnessPrerequisite) {
+    return blocked(id, summary, error.message);
+  }
+  return verificationError(id, summary, error.code);
+}
+
+function verificationError(id, summary, evidence) {
+  return {
+    id,
+    status: "ERROR",
+    summary,
+    ...(evidence ? { evidence } : {}),
+    nextCheck: `Inspect ${id} execution and rerun the same check.`,
+  };
+}
+
 function validString(value, name, required = true) {
   if (typeof value !== "string" || (required && !value.trim()) || value.length > MAX_FIELD_LENGTH) {
     throw new Error(
@@ -65,18 +84,17 @@ function validString(value, name, required = true) {
 }
 
 function resultFromOutput(check, output, { reportNotApplicable = false, executedEntryPath } = {}) {
-  if (output.length > MAX_OUTPUT_BYTES) return blocked(check.id, "Verification output exceeded the limit");
+  if (output.length > MAX_OUTPUT_BYTES) return verificationError(check.id, "Verification output exceeded the limit");
 
   let result;
   try {
     result = JSON.parse(output);
   } catch {
     return {
-      ...blocked(
-        check.id,
-        "Verification did not return one JSON result",
-        output.slice(0, MAX_FIELD_LENGTH) || "Check stdout was empty.",
-      ),
+      id: check.id,
+      status: "ERROR",
+      summary: "Verification did not return one JSON result",
+      evidence: output ? "Check stdout was not valid JSON." : "Check stdout was empty.",
       nextCheck: `Fix ${check.id} to write one JSON object with status and summary, then rerun that check.`,
     };
   }
@@ -86,7 +104,9 @@ function resultFromOutput(check, output, { reportNotApplicable = false, executed
     const summary = validString(result.summary, "summary");
     const notApplicable = result.status === "N/A";
     if (notApplicable && !reportNotApplicable) return null;
-    if (!notApplicable && !STATUSES.has(result.status)) throw new Error("status must be PASS, FAIL, BLOCKED, or N/A");
+    if (!notApplicable && !STATUSES.has(result.status)) {
+      throw new Error("status must be PASS, FAIL, BLOCKED, ERROR, or N/A");
+    }
     const evidence = result.evidence === undefined ? undefined : validString(result.evidence, "evidence", false);
     const nextCheck = result.nextCheck === undefined ? undefined : validString(result.nextCheck, "nextCheck", false);
     if (notApplicable) {
@@ -138,7 +158,7 @@ function resultFromOutput(check, output, { reportNotApplicable = false, executed
         : {}),
     };
   } catch (error) {
-    return blocked(check.id, "Verification returned an invalid result", error.message);
+    return verificationError(check.id, "Verification returned an invalid result", error.message);
   }
 }
 
@@ -297,35 +317,30 @@ async function executeVerificationCheck(
       maxBuffer: MAX_OUTPUT_BYTES,
       signal,
     });
-    if (stderr) return blocked(check.id, "Verification wrote to stderr", stderr.slice(0, MAX_FIELD_LENGTH));
+    if (stderr) return verificationError(check.id, "Verification wrote to stderr");
     return resultFromOutput(check, stdout.trim(), { reportNotApplicable, executedEntryPath: entryPath });
   } catch (error) {
     signal?.throwIfAborted();
 
     if (error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
-      return blocked(check.id, "Verification output exceeded the limit");
+      return verificationError(check.id, "Verification output exceeded the limit");
     }
     // execFile kills for maxBuffer or timeout; cancellation was handled above.
     if (error?.killed && timeoutMs > 0) {
-      return markVerificationTimeout(blocked(check.id, "Verification timed out"));
+      return markVerificationTimeout(verificationError(check.id, "Verification timed out"));
     }
 
-    if (typeof error?.code === "number" && !error.stderr) {
-      const result = resultFromOutput(check, String(error.stdout || "").trim(), { executedEntryPath: entryPath });
-      if (result?.status === "FAIL" || result?.status === "BLOCKED") return result;
+    if (typeof error.code === "number") {
+      if (!error.stderr && error.stdout?.trim()) {
+        const result = resultFromOutput(check, error.stdout.trim(), { executedEntryPath: entryPath });
+        if (result && result.status !== "PASS") return result;
+      }
+      return verificationError(check.id, `Verification exited with code ${error.code}`);
     }
-    if (typeof error?.code === "number")
-      return blocked(
-        check.id,
-        `Verification exited with code ${error.code}`,
-        String(error.stderr || error.stdout || "").slice(0, MAX_FIELD_LENGTH),
-      );
-    if (error?.signal) {
-      const evidence = [`Verification process terminated by ${error.signal}.`, error.stderr].filter(Boolean).join("\n");
-      return blocked(check.id, "Verification could not run", evidence.slice(0, MAX_FIELD_LENGTH));
+    if (error.signal) {
+      return verificationError(check.id, `Verification process terminated by ${error.signal}`);
     }
-
-    return blocked(check.id, "Verification could not run", error.message);
+    return verificationError(check.id, "Verification could not run", error.code);
   }
 }
 
@@ -524,6 +539,9 @@ export async function runInstalledVerificationChecks({
   try {
     source = await resolveRunScope(cwd, target);
   } catch (error) {
+    if (error instanceof DeliveryCaptureError) {
+      return [verificationError("verifier:target", "Could not capture verification target", error.message)];
+    }
     return [blocked("verifier:target", "Could not resolve verification target", error.message)];
   }
   const { repositoryRoot, changedPaths, delivery, renames } = source;
@@ -604,7 +622,11 @@ export async function runInstalledVerificationChecks({
       } catch (error) {
         if (error instanceof ObsoleteVerificationSource)
           return [...skippedResults, obsoleteVerificationResult(check.id)];
-        return [...skippedResults, { ...blocked(check.id, "Could not verify selected inputs", error.message), scope }];
+        verificationCancellationSignal()?.throwIfAborted();
+        return [
+          ...skippedResults,
+          { ...selectedInputFailure(check.id, "Could not verify selected inputs", error), scope },
+        ];
       }
     }),
   );
@@ -694,7 +716,9 @@ export async function runAutomaticVerification({
   }
   const sourceRecovery = hunkScoped || maxSourceBytes === undefined ? AUTOMATIC_SOURCE_RECOVERY : undefined;
   const tipApplicabilityPath =
-    !full && delivery?.reviewScope === "commit" && !results.some((result) => result.status === "BLOCKED")
+    !full &&
+    delivery?.reviewScope === "commit" &&
+    !results.some(({ status }) => status === "BLOCKED" || status === "ERROR")
       ? delivery.singleModifiedTipPath
       : undefined;
 
@@ -718,7 +742,7 @@ export async function runAutomaticVerification({
           results.push(obsoleteVerificationResult(check.id));
         } else {
           results.push({
-            ...blocked(check.id, "Could not snapshot selected verification inputs", error.message),
+            ...selectedInputFailure(check.id, "Could not snapshot selected verification inputs", error),
             matches,
             scope,
           });
@@ -779,7 +803,7 @@ export async function runAutomaticVerification({
       result.lintBudgetMs = lintBudgetMs ?? DEFAULT_PROJECT_LINT_BUDGET_MS;
     }
     const settled = { ...result, matches, scope: result.scope ?? scope };
-    if (publishResult && settled.freshness && ["FAIL", "BLOCKED"].includes(settled.status)) {
+    if (publishResult && settled.freshness && ["FAIL", "BLOCKED", "ERROR"].includes(settled.status)) {
       const current = await revalidateVerificationResult(settled);
       results.push(current);
       if (current === settled) await publishResult(current);
@@ -804,7 +828,7 @@ export async function runAutomaticVerification({
       results.push(result);
     } catch (error) {
       if (error instanceof ObsoleteVerificationSource) results.push(obsoleteVerificationResult(id));
-      else results.push({ ...blocked(id, "Could not snapshot final review inputs", error.message), scope });
+      else results.push({ ...selectedInputFailure(id, "Could not snapshot final review inputs", error), scope });
     }
   }
   return revalidateVerificationResults(results);
@@ -856,6 +880,9 @@ export async function runAutomaticVerificationForPaths({
       });
       changedPaths = delivery.changedPaths;
     } catch (error) {
+      if (error instanceof DeliveryCaptureError) {
+        return [verificationError("verifier:auto-selection", "Could not capture base changes", error.message)];
+      }
       return [automaticSelectionBlocker("Could not inspect base changes", error.message)];
     }
   }

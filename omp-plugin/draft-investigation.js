@@ -1,3 +1,4 @@
+import { AutomaticReviewIssue, captureReadFailure } from "#root/omp-plugin/automatic-review-issue.js";
 import { referencedDraftGuides } from "#root/omp-plugin/draft-reference-guides.js";
 import { codeFile } from "#root/omp-plugin/semantic-source-candidates.js";
 import { MAX_INVENTORY_FILE_BYTES, readDeliveryProjectText } from "#root/omp-plugin/semantic-project-source.js";
@@ -15,7 +16,10 @@ function draftInvestigation(root, inventory, context, signal) {
     if (!sources.has(file.path)) {
       const record = await readDeliveryProjectText(root, file.path, MAX_INVENTORY_FILE_BYTES);
       if (record.sha256 !== file.sha256) {
-        throw new Error(`Draft source unavailable or changed: ${file.path}`);
+        throw (
+          captureReadFailure(file.path, record) ??
+          new AutomaticReviewIssue(`Draft source unavailable or changed: ${file.path}`)
+        );
       }
       sources.set(file.path, record.content.split(/\r?\n/));
     }

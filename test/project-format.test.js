@@ -120,6 +120,20 @@ test("when YAML selects a plugin for an override, checks files supported by that
   assert.equal(await readFile(join(root, "value.custom"), "utf8"), "  example\n");
 });
 
+test("when Prettier cannot parse selected source, reports an execution error rather than a formatting violation", async (t) => {
+  // Arrange
+  const root = await checkoutWithPrettier(t);
+  await writeFile(join(root, "broken.js"), "export const privateValue = ;\n");
+
+  // Act
+  const result = await checkProjectFormat(root, ["broken.js"]);
+
+  // Assert
+  assert.equal(result.status, "ERROR");
+  assert.equal(result.evidence, '"broken.js"');
+  assert.match(result.nextCheck, /formatter in check mode/);
+});
+
 test("when a configured Prettier plugin is unavailable, reports a blocker instead of using defaults", async (t) => {
   // Arrange
   const root = await checkoutWithPrettier(t);

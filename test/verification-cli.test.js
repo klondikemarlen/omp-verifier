@@ -406,7 +406,29 @@ process.exitCode = 1;
   }
 });
 
-test("when a check reports PASS but exits nonzero, blocks verification", async () => {
+test("when a provider reports ERROR, preserves its recovery instructions without exposing a violation", async (t) => {
+  // Arrange
+  const root = await collectionFixture(
+    t,
+    `
+    console.log(JSON.stringify({ status: "ERROR", summary: "Capture failed", nextCheck: "Retry the reader" }));
+    process.exitCode = 1;
+  `,
+  );
+
+  // Act
+  const result = runVerifier(root, "run", "lib/a.js", "--rule=publisher:source", "--failures-only");
+
+  // Assert
+  assert.equal(result.status, 1, result.stderr);
+  const [row] = JSON.parse(result.stdout);
+  assert.equal(row.status, "ERROR");
+  assert.equal(row.summary, "Capture failed");
+  assert.equal(row.nextCheck, "Retry the reader");
+  assert.equal(row.findings, undefined);
+});
+
+test("when a check reports PASS but exits nonzero, reports an execution error", async () => {
   // Arrange
   const root = await mkdtemp(join(tmpdir(), "omp-verifier-contradictory-exit-"));
   const packageDirectory = join(root, "plugins", "node_modules", "publisher");
@@ -441,7 +463,7 @@ test("when a check reports PASS but exits nonzero, blocks verification", async (
 
     // Assert
     assert.equal(result.status, 1);
-    assert.equal(JSON.parse(result.stdout)[0].status, "BLOCKED");
+    assert.equal(JSON.parse(result.stdout)[0].status, "ERROR");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

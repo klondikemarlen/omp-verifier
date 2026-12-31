@@ -4,7 +4,7 @@ export function registerAutomaticSessionFeedback(pi, supportsAutomaticChecks) {
 
   function remember(job, isCurrent, results) {
     for (const result of results) {
-      if (result.status !== "FAIL" && result.status !== "BLOCKED") {
+      if (result.status !== "FAIL" && result.status !== "BLOCKED" && result.status !== "ERROR") {
         if (pendingFeedback?.job === job) {
           pendingFeedback.rows.delete(result.id);
         }

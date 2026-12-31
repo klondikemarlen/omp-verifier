@@ -570,7 +570,7 @@ test("when PR lint times out, retry guidance preserves the original delivery sco
   const result = executePrLint(root, delivery, { budgetMs: 500 });
 
   // Assert
-  assert.equal(result.status, "BLOCKED");
+  assert.equal(result.status, "ERROR");
   assert.equal(result.exitCode, 1);
   assert.equal(result.lintBudgetExhaustedMs, 500);
   assert.match(result.nextCheck, /automatic --full.*same scope.*--lint-budget-ms/);

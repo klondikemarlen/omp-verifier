@@ -1,5 +1,6 @@
 import { hasExactGitPathSegments, InvalidSupportingRange } from "#root/omp-plugin/semantic-delivery-hunks.js";
 import { normalizedProjectPath } from "#root/omp-plugin/semantic-project-source.js";
+import { SemanticCaptureError } from "#root/omp-plugin/semantic-capture-error.js";
 
 const MAX_SURROUNDING_SELECTORS = 8;
 const MAX_SUPPORTING_RANGES = 8;
@@ -155,7 +156,7 @@ export async function capturePinnedSupport(
     try {
       records = await readPinnedSupport(selection, maxBytes, targetedContext);
     } catch (error) {
-      if (error instanceof InvalidSupportingRange) throw error;
+      if (error instanceof InvalidSupportingRange || error instanceof SemanticCaptureError) throw error;
 
       if (selection.kind === "range") {
         throw new Error(`cannot select --supporting-range ${selector}: ${error.message}`, {

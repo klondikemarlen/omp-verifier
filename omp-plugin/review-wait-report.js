@@ -3,7 +3,7 @@ import { readTimingRuns } from "#root/omp-plugin/timing-history.js";
 
 const RUN_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
-const TERMINAL_STATUSES = new Set(["PASS", "FAIL", "BLOCKED"]);
+const TERMINAL_STATUSES = new Set(["PASS", "FAIL", "BLOCKED", "ERROR"]);
 const SCOPE_FIELDS = ["generation", "headCommit", "baseCommit", "comparisonCommit", "reviewScope"];
 
 export async function explainReviewWait(cwd, selector) {

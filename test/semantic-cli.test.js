@@ -554,8 +554,44 @@ test("when a local commit needs a reviewer, it reaches model selection without a
 
   // Assert
   const [result] = JSON.parse(reviewed.stdout);
-  assert.equal(result.status, "BLOCKED");
+  assert.equal(result.status, "ERROR");
   assert.equal(result.summary, "One-shot reviewer did not complete", result.evidence);
+});
+
+test("when Git cannot read a committed blob that exists, capture reports a safe error and a new run retries", async (t) => {
+  // Arrange
+  const { root, run } = await createSemanticCliProject(t);
+  const git = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+  const tools = join(root, ".git", "tools");
+  await mkdir(tools);
+  await writeFile(
+    join(tools, "git"),
+    `#!/bin/sh
+if [ "$GIT_NO_LAZY_FETCH" = 1 ] && [ "$1" = cat-file ] && [ "$2" = blob ]; then
+  echo PRIVATE_GIT_FAILURE >&2
+  exit 42
+fi
+exec "${git}" "$@"
+`,
+    { mode: 0o700 },
+  );
+  const args = ["run", "latest", "--rule", "publisher:alignment", "--tier", "quality"];
+  const env = { OMP_VERIFIER_SEMANTIC_CACHE: join(root, ".git", "private-cache") };
+
+  // Act
+  const failed = run(args, undefined, { ...env, PATH: `${tools}:${process.env.PATH}` });
+  const retried = run(args, undefined, env);
+
+  // Assert
+  assert.equal(failed.status, 1, failed.stderr);
+  const [error] = JSON.parse(failed.stdout);
+  assert.equal(error.status, "ERROR", `${error.summary}: ${error.evidence ?? ""}`);
+  assert.match(error.summary, /capture committed source blob/);
+  assert.match(error.nextCheck, /retry with the same complete scope/);
+  assert.doesNotMatch(failed.stdout + failed.stderr, /PRIVATE_GIT_FAILURE/);
+  const [pending] = JSON.parse(retried.stdout);
+  assert.equal(pending.status, "PENDING", pending.summary);
+  assert.ok(pending.reviewRequest.scope.changedPaths.includes(selectedPolicy));
 });
 
 async function multipleReviewProject(t, names) {
@@ -673,18 +709,18 @@ exit 1
   // Assert
   assert.equal(result.status, 1, result.stderr);
   assert.equal((await readdir(root)).includes("stalled"), false);
-  assert.match(result.stderr, /BLOCKED publisher:second [^\n]*\n.*RUN publisher:third/);
+  assert.match(result.stderr, /ERROR publisher:second [^\n]*\n.*RUN publisher:third/);
   assert.deepEqual(
     JSON.parse(result.stdout).map(({ id, status }) => [id, status]),
     [
-      ["publisher:alignment", "BLOCKED"],
-      ["publisher:second", "BLOCKED"],
-      ["publisher:third", "BLOCKED"],
+      ["publisher:alignment", "ERROR"],
+      ["publisher:second", "ERROR"],
+      ["publisher:third", "ERROR"],
     ],
   );
 });
 
-test("when a reviewer exits without a verdict, progress reports the blocker after preparation", async (t) => {
+test("when a reviewer exits without a verdict, progress reports the execution error after preparation", async (t) => {
   // Arrange
   const { root, run } = await createSemanticCliProject(t);
   await writeFile(join(root, "omp"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
@@ -697,12 +733,12 @@ test("when a reviewer exits without a verdict, progress reports the blocker afte
 
   // Assert
   assert.equal(visible.status, 1, visible.stderr);
-  assert.equal(JSON.parse(visible.stdout)[0].status, "BLOCKED");
+  assert.equal(JSON.parse(visible.stdout)[0].status, "ERROR");
   assert.match(visible.stderr, /returned PENDING[\s\S]+RUN publisher:alignment · \d+s · 0 waiting/);
-  assert.match(visible.stderr, /BLOCKED publisher:alignment .*ms review; \d+ ms run elapsed.*did not complete/);
+  assert.match(visible.stderr, /ERROR publisher:alignment .*ms review; \d+ ms run elapsed.*did not complete/);
   assert.equal(visible.stderr.includes("\x1b"), false);
   assert.equal(quiet.stderr, "");
-  assert.equal(JSON.parse(quiet.stdout)[0].status, "BLOCKED");
+  assert.equal(JSON.parse(quiet.stdout)[0].status, "ERROR");
 });
 
 test("when a draft uses the default tier, it runs bounded checks and prepares matching low-cost review", async (t) => {

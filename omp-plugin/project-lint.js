@@ -83,6 +83,7 @@ function lintTimeoutSummary(outcomes, repositoryRoot, budgetMs) {
     ["Finished FAIL (lint violations)", (result) => result.status === "FAIL"],
     ["Restored PASS", (result) => result.execution === "restored"],
     ["Discovery BLOCKED", (result) => result.execution === "discovery"],
+    ["Execution ERROR", (result) => result.status === "ERROR" && !result.execution],
     ["Other BLOCKED", (result) => result.status === "BLOCKED" && !result.execution],
     ["Not applicable", (result) => result.status === "N/A"],
     [
@@ -119,7 +120,7 @@ function lintTimeoutSummary(outcomes, repositoryRoot, budgetMs) {
 function lintVerdictSummary(outcomes, repositoryRoot, exhaustedBudgetMs) {
   const rows = [];
   const canIncreaseBudget = exhaustedBudgetMs < MAX_PROJECT_LINT_BUDGET_MS;
-  for (const status of ["FAIL", "BLOCKED"]) {
+  for (const status of ["FAIL", "ERROR", "BLOCKED"]) {
     for (const outcome of outcomes) {
       if (outcome.status !== status) continue;
 
@@ -143,11 +144,12 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
     };
   let status = "PASS";
   if (applicable.some((result) => result.status === "BLOCKED")) status = "BLOCKED";
+  if (applicable.some((result) => result.status === "ERROR")) status = "ERROR";
   if (applicable.some((result) => result.status === "FAIL")) status = "FAIL";
 
   let summary = `Lint execution for ${applicable.length} applicable project/language group(s)`;
   let nextCheck =
-    "Resolve each reported violation or unavailable project/tooling prerequisite, then rerun verifier:project-lint.";
+    "Resolve the reported violations, execution errors or missing prerequisites, then rerun verifier:project-lint.";
   const bindingNextCheck = unsupportedBindingNextCheck(applicable);
   if (exhaustedBudgetMs !== undefined) {
     summary = lintTimeoutSummary(outcomes, repositoryRoot, exhaustedBudgetMs);
@@ -747,7 +749,7 @@ function passedLintGroup(group, evidence, outputTruncated) {
 function lintGroupNotStarted(group, budgetMs) {
   return {
     ...group,
-    status: "BLOCKED",
+    status: "ERROR",
     execution: "not-started",
     summary: `Lint command never started before the overall time budget (${budgetMs} ms) expired`,
   };
@@ -870,7 +872,7 @@ export async function verifyProjectLint({
         }
         outcomes.push({
           ...group,
-          status: "BLOCKED",
+          status: "ERROR",
           execution: "interrupted",
           summary,
           evidence,
@@ -882,7 +884,12 @@ export async function verifyProjectLint({
 
       const completedWithExit = !failure && !signal && code !== null;
       const unprovenFailure = completedWithExit && plan.requiresDiagnostics && !reportedFindings;
-      const status = completedWithExit && code === 1 && !unprovenFailure ? "FAIL" : "BLOCKED";
+      let status = "BLOCKED";
+      if (signal || (failure && !["ENOENT", "EACCES"].includes(failure.code))) {
+        status = "ERROR";
+      } else if (completedWithExit && code === 1 && !unprovenFailure) {
+        status = "FAIL";
+      }
       const summary =
         status === "FAIL"
           ? `${plan.tool} reported lint violations`

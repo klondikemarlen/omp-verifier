@@ -96,7 +96,19 @@ export async function checkProjectFormat(root, paths) {
       const contents = await readBoundedFile(source, Math.min(MAX_FILE_BYTES, remainingBytes));
       remainingBytes -= contents.length;
       const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(contents);
-      if (!(await prettier.check(text, { ...config, filepath: source, parser }))) {
+      let formatted;
+      try {
+        formatted = await prettier.check(text, { ...config, filepath: source, parser });
+      } catch (error) {
+        if (error.code === "ERR_MODULE_NOT_FOUND" || error.code === "MODULE_NOT_FOUND") throw error;
+        return {
+          status: "ERROR",
+          summary: "Prettier could not check the selected source",
+          evidence: boundedEvidence(JSON.stringify(relative(root, source))),
+          nextCheck: "Run the project formatter in check mode on this file and retry after resolving the error.",
+        };
+      }
+      if (!formatted) {
         mismatches.push(JSON.stringify(relative(root, source)));
       }
       checked++;

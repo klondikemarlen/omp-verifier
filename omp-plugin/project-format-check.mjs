@@ -14,7 +14,7 @@ try {
   }
   const result = await checkProjectFormat(root, paths);
   process.stdout.write(`${JSON.stringify(result)}\n`);
-  if (result.status === "FAIL" || result.status === "BLOCKED") process.exitCode = 1;
+  if (["FAIL", "BLOCKED", "ERROR"].includes(result.status)) process.exitCode = 1;
 } catch (error) {
   process.stdout.write(
     `${JSON.stringify({ status: "BLOCKED", summary: "Formatting could not run", evidence: error.message.slice(0, 4000) })}\n`,

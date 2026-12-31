@@ -3,6 +3,7 @@ import { InvalidArgumentError, Option } from "commander";
 import { writeResults } from "#root/bin/cli-output.js";
 import { assessSemanticRequest } from "#root/omp-plugin/manual-assessment.js";
 import { isOneShotModelSelector } from "#root/omp-plugin/one-shot-reviewer-process.js";
+import { semanticExecutionError } from "#root/omp-plugin/semantic-request-errors.js";
 import { selectedRequestPath } from "#root/omp-plugin/semantic-request-store.js";
 
 export function addAssessmentOptions(command, { required = false } = {}) {
@@ -64,13 +65,26 @@ export async function reportSelectedChecks(results, options, progress) {
     while (!interrupted && next < queue.length) {
       const index = queue[next++];
       const result = results[index];
-      const path =
-        result.reviewRequest?.path ?? (await selectedRequestPath(cwd, result.id, result.evaluation.requestId));
-      const run = (observe) =>
-        assessRequest(path, options, (readProgress) => {
+      const run = async (observe) => {
+        let path = result.reviewRequest?.path;
+        if (!path) {
+          try {
+            path = await selectedRequestPath(cwd, result.id, result.evaluation.requestId);
+          } catch {
+            return semanticExecutionError(
+              result.id,
+              "Could not locate the retained semantic request",
+              "Restore access to the private request cache, then prepare fresh verification with the same scope.",
+              result.evaluation.requestId,
+            );
+          }
+        }
+
+        return assessRequest(path, options, (readProgress) => {
           if (interrupted) throw new Error(`Review cancelled by ${interrupted}`);
           observe?.(readProgress);
         });
+      };
       const assessed = progress
         ? await progress.assess(result.id, { waiting: () => queue.length - next, recheck: queue.length > 1 }, run)
         : await run();

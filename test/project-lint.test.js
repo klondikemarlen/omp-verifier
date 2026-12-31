@@ -542,11 +542,13 @@ export default [{
 for (const termination of [
   {
     description: "exits 1 without a recognizable finding",
+    status: "BLOCKED",
     script: "process.exitCode = 1;\n",
     evidence: /Lint command exited with code 1/,
   },
   {
     description: "is killed by SIGTERM",
+    status: "ERROR",
     script: 'process.kill(process.pid, "SIGTERM");\n',
     evidence: /Lint command terminated by SIGTERM/,
   },
@@ -565,12 +567,12 @@ for (const termination of [
     });
 
     // Assert
-    assert.equal(result.status, "BLOCKED", result.evidence);
+    assert.equal(result.status, termination.status, result.evidence);
     const [, cause, truncation] = result.evidence.split("\n");
     assert.match(cause, termination.evidence);
     assert.match(truncation, /output truncated.*64000-byte retention limit/);
     assert.doesNotMatch(result.evidence, /overall time budget|reported lint violations/);
-    assert.match(result.lintVerdicts, /BLOCKED — lint did not complete · javascript \(\.\)/);
+    assert.ok(result.lintVerdicts.includes(`${termination.status} — lint did not complete · javascript (.)`));
     assert.match(result.lintVerdicts, termination.evidence);
     assert.match(result.lintVerdicts, /No source violation established/);
     assert.match(result.lintVerdicts, /Next: resolve the execution problem/);
@@ -829,7 +831,7 @@ test("when a later project's lint exceeds the shared budget, bounded recovery co
   // Assert
   assert.equal(timedOut.status, 1);
   const [blocked] = JSON.parse(timedOut.stdout);
-  assert.equal(blocked.status, "BLOCKED");
+  assert.equal(blocked.status, "ERROR");
   assert.match(blocked.summary, /Shared project lint budget of 2000 ms expired/);
   assert.match(blocked.summary, /Interrupted: javascript \(web\)/);
   assert.match(blocked.summary, /Finished PASS: javascript \(api\)/);
@@ -840,7 +842,7 @@ test("when a later project's lint exceeds the shared budget, bounded recovery co
   assert.match(blocked.summary, /No findings recognized in the interrupted output/);
   assert.match(blocked.nextCheck, /lint --budget-ms.*same lint-selected paths/);
   assert.match(blocked.evidence, /javascript \(api\): PASS/);
-  assert.match(blocked.evidence, /javascript \(web\): BLOCKED/);
+  assert.match(blocked.evidence, /javascript \(web\): ERROR/);
   assert.match(blocked.evidence, /web service npm run lint -- --no-fix/);
   assert.match(blocked.evidence, /overall time budget/);
   assert.equal(recovered.status, 0, recovered.stderr);
@@ -920,15 +922,15 @@ process.exitCode = lint.status ?? 2;
   assert.match(lint.summary, /Findings reported before interruption: javascript \(web\)/);
   assert.ok(!lint.summary.includes(root));
   assert.match(lint.lintVerdicts, /FAIL — ESLint reported violations · javascript \(api\)/);
-  assert.match(lint.lintVerdicts, /BLOCKED — lint did not complete · javascript \(web\)/);
+  assert.match(lint.lintVerdicts, /ERROR — lint did not complete · javascript \(web\)/);
   assert.match(lint.lintVerdicts, /Partial diagnostics do not establish a completed lint verdict/);
-  assert.match(lint.lintVerdicts, /BLOCKED — lint did not complete · javascript \(worker\)/);
+  assert.match(lint.lintVerdicts, /ERROR — lint did not complete · javascript \(worker\)/);
   assert.match(lint.evidence, /javascript \(api\): FAIL[^\n]*\n[\s\S]*apiUnused/);
   assert.match(
     lint.evidence,
-    /javascript \(web\): BLOCKED[^\n]*eslint reported findings before interruption[\s\S]*webUnused/,
+    /javascript \(web\): ERROR[^\n]*eslint reported findings before interruption[\s\S]*webUnused/,
   );
-  assert.match(lint.evidence, /javascript \(web\): BLOCKED[^\n]*overall time budget/);
+  assert.match(lint.evidence, /javascript \(web\): ERROR[^\n]*overall time budget/);
   assert.match(lint.evidence, /output truncated.*64000-byte retention limit/);
   assert.doesNotMatch(lint.evidence, /workerUnused/);
   assert.match(lint.nextCheck, /Resolve the reported lint violations.*lint --budget-ms/);

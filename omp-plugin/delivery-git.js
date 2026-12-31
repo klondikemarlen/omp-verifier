@@ -4,6 +4,8 @@ import { promisify } from "node:util";
 
 import { gitOptions } from "#root/omp-plugin/checkout-git.js";
 
+export class DeliveryCaptureError extends Error {}
+
 const execFileAsync = promisify(execFile);
 const MAX_METADATA_BYTES = 2_000_000;
 const MAX_RANGES_PER_PATH = 20_000;
@@ -105,7 +107,7 @@ function recordRange(ranges, firstValue, countValue) {
 function recordHunk(prefix, lineRanges, removedLineRanges) {
   const match = HUNK_HEADER.exec(prefix);
   if (!match) {
-    throw new Error("delivery scope cannot read Git hunk coordinates");
+    throw new DeliveryCaptureError("delivery scope cannot read Git hunk coordinates");
   }
 
   const [, oldFirst, oldCount, newFirst, newCount] = match;
@@ -200,19 +202,18 @@ async function captureDiffRanges(repositoryRoot, path, diffArgs, { inputObject, 
   });
   const diffClosed = once(diff, "close");
   const rangesRead = readHunkRanges(diff.stdout, includeRemoved);
-  let diagnostic;
+  let wroteDiagnostic = false;
   if (includeRemoved) {
-    diff.stderr.on("data", (chunk) => {
-      diagnostic ??= chunk.subarray(0, 4096).toString("utf8").trim();
+    diff.stderr.on("data", () => {
+      wroteDiagnostic = true;
     });
   }
 
   async function requireRanges() {
     const [[code], ranges] = await Promise.all([diffClosed, rangesRead]);
-    if ((code !== 0 && code !== 1) || diagnostic !== undefined) {
+    if ((code !== 0 && code !== 1) || wroteDiagnostic) {
       const source = includeRemoved ? "committed source" : "working source";
-      const detail = diagnostic ? `: ${diagnostic}` : "";
-      throw new Error(`delivery scope could not capture ${source} ranges for ${path}${detail}`);
+      throw new DeliveryCaptureError(`delivery scope could not capture ${source} ranges for ${path}`);
     }
     return ranges;
   }
@@ -231,7 +232,7 @@ async function captureDiffRanges(repositoryRoot, path, diffArgs, { inputObject, 
     try {
       const [ranges, [blobCode]] = await Promise.all([requireRanges(), once(blob, "close")]);
       if (blobCode !== 0) {
-        throw new Error(`delivery scope could not read Git source for ${path}`);
+        throw new DeliveryCaptureError(`delivery scope could not read Git source for ${path}`);
       }
       return ranges;
     } finally {

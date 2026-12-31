@@ -1,4 +1,4 @@
-const CHECK_STATUSES = new Set(["PASS", "FAIL", "BLOCKED", "SUPPRESSED", "PENDING"]);
+const CHECK_STATUSES = new Set(["PASS", "FAIL", "BLOCKED", "ERROR", "SUPPRESSED", "PENDING"]);
 
 export function validCheckResult(result) {
   return (
@@ -16,7 +16,7 @@ export function validCheckResult(result) {
 
 export function isDeterministicBlocker(result) {
   return (
-    (result.status === "FAIL" || result.status === "BLOCKED") &&
+    ["FAIL", "BLOCKED", "ERROR"].includes(result.status) &&
     !result.evaluation &&
     result.scope?.attribution !== "semantic-findings"
   );

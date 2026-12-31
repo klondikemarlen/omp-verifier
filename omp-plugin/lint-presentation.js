@@ -83,7 +83,7 @@ export function lintVerdictRows(outcome, label, { canIncreaseBudget }) {
     }
     rows.push("Next: fix the reported violations, then rerun the same scope.");
   } else {
-    rows.push(`BLOCKED — lint did not complete · ${label}`, `Reason: ${outcome.summary}`);
+    rows.push(`${outcome.status} — lint did not complete · ${label}`, `Reason: ${outcome.summary}`);
     if (outcome.executionReason) {
       rows.push(`Execution: ${outcome.executionReason}`);
     }

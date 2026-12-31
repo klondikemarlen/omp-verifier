@@ -3,6 +3,8 @@ import { promisify } from "node:util";
 
 import { isOneShotModelSelector } from "#root/omp-plugin/one-shot-reviewer-process.js";
 
+export class ReviewerModelLookupError extends Error {}
+
 async function configuredReviewerModel(cwd, role) {
   let settings;
   try {
@@ -12,9 +14,7 @@ async function configuredReviewerModel(cwd, role) {
     });
     settings = JSON.parse(stdout);
   } catch {
-    throw new Error(
-      "Could not read `omp config get modelRoles --json` in the owning checkout; retry the same request after restoring configuration access.",
-    );
+    throw new ReviewerModelLookupError("Could not read reviewer model settings from OMP");
   }
 
   const selector = settings?.value?.[role];

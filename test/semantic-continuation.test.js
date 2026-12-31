@@ -281,6 +281,44 @@ test("when checkpoints remain unassessed, early final PASS leaves the continuati
   }
 });
 
+test("when a batch cannot execute, ERROR terminates the whole request without a checkpoint and preparation retries it", async (t) => {
+  // Arrange
+  const fixture = await createFixture();
+  t.after(() => rm(fixture.root, { recursive: true, force: true }));
+  const { path: requestPath, requestId } = fixture.continued.reviewRequest;
+  const cwd = fixture.root;
+
+  // Act
+  const failed = await completeSemanticEvaluation({
+    cwd,
+    requestPath,
+    assessment: {
+      requestId,
+      batchIndex: 0,
+      status: "ERROR",
+      summary: "The batch evidence runner exited unexpectedly.",
+      rationale: "The runner did not deliver the captured batch to the reviewer.",
+    },
+  });
+  const retained = await readSemanticEvaluation({ cwd, requestPath });
+  const retry = await prepareSemanticEvaluation({
+    cwd,
+    check: fixture.check,
+    changedPaths: fixture.changedPaths,
+    maxSourceBytes: 256_000,
+    allowReuse: true,
+  });
+
+  // Assert
+  assert.equal(failed.status, "ERROR");
+  assert.match(failed.nextCheck, /prepare fresh verification/);
+  assert.equal(failed.evaluation.continuation.batches[0].status, "PENDING");
+  assert.deepEqual(retained, failed);
+  assert.equal(retry.status, "PENDING");
+  assert.notEqual(retry.reviewRequest.requestId, requestId);
+  assert.deepEqual(retry.reviewRequest.scope.changedPaths, fixture.changedPaths);
+});
+
 for (const status of ["FAIL", "BLOCKED"]) {
   test(`when a saved batch is ${status}, the final assessment cannot overwrite it with PASS`, async () => {
     // Arrange

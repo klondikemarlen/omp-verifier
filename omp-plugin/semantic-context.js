@@ -3,6 +3,7 @@ import { realpath } from "node:fs/promises";
 
 import { pinnedExternalSource, readExternalText } from "#root/omp-plugin/external-context.js";
 import { deliveryFindingEligibility } from "#root/omp-plugin/finding-scope.js";
+import { SemanticCaptureError } from "#root/omp-plugin/semantic-capture-error.js";
 import {
   fileSupportHeadCommit,
   hasExactGitPathSegments,
@@ -18,6 +19,7 @@ import {
   normalizedProjectPath,
   readDeliveryProjectText,
   readProjectText,
+  requireSourceCapture,
 } from "#root/omp-plugin/semantic-project-source.js";
 import {
   MisplacedContextRanges,
@@ -522,6 +524,7 @@ async function captureSupportingHunks({ paths, rejections, readHunks, sourceByte
     try {
       records = await readHunks(path, sourceByteLimit);
     } catch (error) {
+      if (error instanceof SemanticCaptureError) throw error;
       markUnavailable(path, error.message);
       continue;
     }
@@ -552,7 +555,10 @@ async function captureTargetedContext(
     if (recoveredSelectorPaths.has(path)) continue;
 
     const range = selector.startLine ? selector : undefined;
-    const result = await readText(root, path, MAX_FILE_EVIDENCE_BYTES, range, MAX_TARGETED_RANGE_BYTES);
+    const result = requireSourceCapture(
+      await readText(root, path, MAX_FILE_EVIDENCE_BYTES, range, MAX_TARGETED_RANGE_BYTES),
+      "selected supporting source",
+    );
     if (result.missing || result.error) {
       targetedContext.push({ path, state: "unavailable", reason: result.error ?? "path is absent" });
       missingContextPaths.push(path);
@@ -578,7 +584,10 @@ async function captureExternalContext(externalSelectors, externalSnapshot, bound
       record = undefined;
     }
     if (!record) {
-      const result = await readExternalText(source, source.startLine ? source : undefined);
+      const result = requireSourceCapture(
+        await readExternalText(source, source.startLine ? source : undefined),
+        "pinned external evidence",
+      );
       const identity = {
         path: source.url,
         selector: source.selector,

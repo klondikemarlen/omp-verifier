@@ -52,7 +52,12 @@ export async function readSemanticDiagnostics({ cwd, requestPath, includeCheckLa
     phase = "reading-pages";
   }
 
-  const nextAction = finalResult ? null : diagnosticNextAction(superseded, phase);
+  let nextAction = null;
+  if (!finalResult) {
+    nextAction = diagnosticNextAction(superseded, phase);
+  } else if (finalResult.status === "ERROR") {
+    nextAction = "Correct the execution failure and prepare fresh verification with the same scope.";
+  }
   let pickup = null;
   if (!finalResult) {
     const running = await hasActiveRequestLease(

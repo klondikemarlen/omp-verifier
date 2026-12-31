@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.98.0 - 2026-12-31
+
+- Reports now distinguish `ERROR` (a check, reviewer or evidence capture failed) from `BLOCKED` (a prerequisite is missing). Neither is a source violation or a pass. JSON consumers should handle `ERROR` alongside the existing verdicts.
+
 ## 1.95.0 - 2026-12-31
 
 - Use `/verifier run` directly. Interactive checks always run in the background; remove `--background` from saved commands.

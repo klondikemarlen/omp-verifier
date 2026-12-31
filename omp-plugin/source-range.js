@@ -47,11 +47,17 @@ export async function readSourceRange(path, range, maxScanBytes) {
       }
     }
     const after = await file.stat({ bigint: true });
-    if (before.size !== after.size || before.mtimeNs !== after.mtimeNs || before.ctimeNs !== after.ctimeNs || BigInt(size) !== after.size) {
-      return { error: "source changed while the selected range was being captured" };
+    if (
+      before.size !== after.size ||
+      before.mtimeNs !== after.mtimeNs ||
+      before.ctimeNs !== after.ctimeNs ||
+      BigInt(size) !== after.size
+    ) {
+      return { error: "source changed while the selected range was being captured", captureFailed: true };
     }
     const endLine = range.endLine ?? Math.min(lineCount, requestedEndLine);
-    if (startLine > lineCount) return { error: `requested line ${startLine} is beyond end of file`, rangeRecovery: true };
+    if (startLine > lineCount)
+      return { error: `requested line ${startLine} is beyond end of file`, rangeRecovery: true };
     if (endLine > lineCount) return { error: `requested line ${endLine} is beyond end of file`, rangeRecovery: true };
 
     let content = Buffer.concat(parts, selectedBytes).toString("utf8");
@@ -71,7 +77,8 @@ export async function readSourceRange(path, range, maxScanBytes) {
       partial: startLine !== 1 || endLine < lineCount,
     };
   } catch (error) {
-    return error?.code === "ENOENT" ? { missing: true } : { error: error.message };
+    if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return { missing: true };
+    return { error: "project text range could not be read", captureFailed: true };
   } finally {
     await file?.close();
   }

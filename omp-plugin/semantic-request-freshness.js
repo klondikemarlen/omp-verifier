@@ -7,13 +7,17 @@ import { captureSemanticContext, validateSourceByteLimit } from "#root/omp-plugi
 import { validateSemanticContinuation } from "#root/omp-plugin/semantic-continuation.js";
 import { loadSemanticContract } from "#root/omp-plugin/semantic-contracts.js";
 import { retainedPinnedSupport } from "#root/omp-plugin/semantic-pinned-support.js";
+import { SemanticCaptureError } from "#root/omp-plugin/semantic-capture-error.js";
 
 export async function currentDefinition(check) {
   let manifestContents;
   try {
     manifestContents = await readFile(check.manifestPath, "utf8");
   } catch (error) {
-    throw new Error(`plugin manifest is unavailable: ${error.message}`, { cause: error });
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") {
+      throw new Error("plugin manifest is unavailable", { cause: error });
+    }
+    throw new SemanticCaptureError("Could not capture the provider manifest", { cause: error });
   }
 
   let manifest;

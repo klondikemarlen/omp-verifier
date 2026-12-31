@@ -139,13 +139,20 @@ async function registerInlineHost(t, pi) {
   await registerReportRenderers(pi);
 }
 
-test("when automatic checks fail, one display-only message carries both verdicts", async (t) => {
+test("when automatic checks error, fail or are blocked, one display-only message distinguishes them", async (t) => {
   // Arrange
   const { pi, sent } = captureReports();
   await registerInlineHost(t, pi);
   const results = [
     { id: "fixture:lint", status: "FAIL", summary: "Lint failed" },
     { id: "fixture:review", status: "BLOCKED", summary: "Review blocked" },
+    {
+      id: "fixture:capture",
+      status: "ERROR",
+      summary: "Evidence capture failed",
+      evidence: "The capture process exited unexpectedly.",
+      nextCheck: "Recapture the evidence before reviewing.",
+    },
   ];
 
   // Act
@@ -158,7 +165,11 @@ test("when automatic checks fail, one display-only message carries both verdicts
   assert.equal(message.display, true);
   assert.equal(message.customType, "verifier-automatic");
   assert.equal(message.excludeFromContext, true);
+  assert.match(message.content, /^ERROR Verifier · Quality/);
+  assert.match(message.content, /ERROR fixture:capture/);
+  assert.match(message.content, /Recapture the evidence before reviewing\./);
   assert.match(message.content, /FAIL fixture:lint[\s\S]*BLOCKED fixture:review/);
+  assert.match(message.content, /1 error \| 1 failed \| 1 blocked \(3\)/);
 });
 
 test("when automatic details open, the registered card reveals both verdicts", async (t) => {

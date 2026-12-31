@@ -1,3 +1,4 @@
+import { captureReadFailure } from "#root/omp-plugin/automatic-review-issue.js";
 import { MAX_FILE_EVIDENCE_BYTES, readDeliveryProjectText } from "#root/omp-plugin/semantic-project-source.js";
 
 export async function configurationBaseline(root, before, tracked, maxPaths) {
@@ -8,7 +9,7 @@ export async function configurationBaseline(root, before, tracked, maxPaths) {
     if (files.size === maxPaths) return { unavailable: true, maxPaths };
 
     const file = await readDeliveryProjectText(root, path, MAX_FILE_EVIDENCE_BYTES);
-    files.set(path, file.missing ? null : file.content);
+    files.set(path, file.missing ? null : (captureReadFailure(path, file) ?? file.content));
   }
   return { files };
 }
@@ -33,7 +34,9 @@ export function configurationComparison(baseline) {
       if (!configurationPath(path)) return;
       if (!baseline.files.has(path)) return null;
 
-      return baseline.files.get(path);
+      const draft = baseline.files.get(path);
+      if (draft instanceof Error) throw draft;
+      return draft;
     },
   };
 }

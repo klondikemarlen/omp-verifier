@@ -145,9 +145,9 @@ test("when a lint check returns N/A but exits unsuccessfully, consumers preserve
 
   // Assert
   assert.equal(automatic.length, 1);
-  assert.equal(automatic[0].status, "BLOCKED");
+  assert.equal(automatic[0].status, "ERROR");
   assert.match(automatic[0].summary, /exited with code 1/i);
   assert.equal(manual.length, 1);
-  assert.equal(manual[0].status, "BLOCKED");
+  assert.equal(manual[0].status, "ERROR");
   assert.match(manual[0].summary, /exited with code 1/i);
 });

@@ -370,6 +370,27 @@ test("when findings storage is not private, check output remains available but r
   assert.equal(JSON.parse(checked.stdout).find((result) => result.id === "publisher:alignment").status, "FAIL");
 });
 
+test("when an executable crashes, failures-only retains the safe execution error in the findings report", async (t) => {
+  // Arrange
+  const { run, root, target } = await reportFixture(t);
+  const entry = join(root, "plugins", "node_modules", "publisher", "alignment.mjs");
+  await writeFile(entry, `throw new Error("private-check-exception");\n`);
+
+  // Act
+  const verification = run(["automatic", "--base", target.baseCommit, "--full", "--failures-only"]);
+  const capture = captureId(verification, "publisher:alignment");
+  const composed = composeReport(run, [{ target, captures: [capture] }]);
+  const report = run(["report", "show", reportId(composed), "--reporter", "text"]);
+
+  // Assert
+  assert.equal(JSON.parse(verification.stdout).find(({ id }) => id === "publisher:alignment").status, "ERROR");
+  assert.match(composed.stdout, /^Verifier · 1 check · 0 attributed findings · 1 execution error\n/);
+  assert.equal(report.status, 0, report.stderr);
+  assert.match(report.stdout, /ERROR publisher:alignment/);
+  assert.match(report.stdout, /Next check:/);
+  assert.doesNotMatch(`${verification.stdout}\n${report.stdout}`, /private-check-exception/);
+});
+
 test("when one unavailable check has two diagnostics, the note counts one check", async (t) => {
   // Arrange
   const { run, root } = await reportFixture(t);

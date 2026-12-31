@@ -14,8 +14,8 @@ const CONFIG_PATH = fileURLToPath(new URL("./one-shot-reviewer.omp.yml", import.
 const GUARD_PATH = fileURLToPath(new URL("./one-shot-reviewer-guard.js", import.meta.url));
 const USAGE_DRAIN_TIMEOUT_MS = 1_000;
 const SUBMISSION = [
-  "Submit JSON with the current requestId, status (PASS, FAIL or BLOCKED), summary and rationale explaining the standard. Follow any additional coordinator requirements.",
-  "PASS and FAIL require citations: [{path, line, quote}]. Copy exact captured source, including apostrophes. Only FAIL includes findings: [{path, line, summary}]. If required evidence is unavailable, submit BLOCKED naming the prerequisite.",
+  "Submit JSON with the current requestId, status (PASS, FAIL, BLOCKED or ERROR), summary and rationale. Follow any additional coordinator requirements.",
+  "PASS and FAIL require citations: [{path, line, quote}]. Copy exact captured source, including apostrophes. Only FAIL includes findings: [{path, line, summary}]. If required evidence is unavailable, submit BLOCKED naming the prerequisite. If review execution or capture of available evidence failed, submit ERROR describing the failure without private runtime details and give a recovery step in nextCheck.",
   "Use a quoted Bash heredoc, not single-quoted inline JSON. Substitute the current request path and JSON; put the closing delimiter alone on its line:",
   `node "$OMP_VERIFIER_COORDINATOR" evaluate "<current request path>" --assessment - --reporter text <<'ASSESSMENT'`,
   "<assessment JSON>",
