@@ -20,7 +20,10 @@ export function createInlineReportRenderer({ jsx, signal }) {
     }
 
     const open = signal(options.expanded);
-    const preview = content.endsWith(REPORT_DETAILS_HINT) ? content.slice(0, -REPORT_DETAILS_HINT.length) : content;
+    let preview = content;
+    if (content.endsWith(REPORT_DETAILS_HINT)) {
+      preview = content.slice(0, -REPORT_DETAILS_HINT.length);
+    }
     const summary = reportText(preview, previewStyles, "preview");
     const body = reportText(expanded, expandedStyles);
     const section = jsx("section", {

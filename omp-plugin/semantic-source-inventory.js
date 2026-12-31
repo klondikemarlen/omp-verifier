@@ -88,7 +88,10 @@ export async function inventoryProjectSource(
   root,
   { changedPaths, contextPaths, requiredSourceLimit, includeReferenceGuides },
 ) {
-  const referenceGuideCandidates = includeReferenceGuides ? new Set() : undefined;
+  let referenceGuideCandidates;
+  if (includeReferenceGuides) {
+    referenceGuideCandidates = new Set();
+  }
   const deletedSources = new Map();
   const siblingInventory = await inventorySiblingDirectories(root, changedPaths, deletedSources, requiredSourceLimit);
   const indexedPaths = await inventoryPaths(root, [...changedPaths, ...contextPaths], referenceGuideCandidates);
@@ -161,7 +164,7 @@ export async function inventoryProjectSource(
     }
   }
 
-  return {
+  const inventory = {
     deletedSources,
     siblingInventory,
     boundaryPaths,
@@ -169,7 +172,6 @@ export async function inventoryProjectSource(
     selectedPaths,
     availableText,
     sourceInventory,
-    ...(referenceGuideCandidates?.size ? { indexReferenceGuides } : {}),
     callerInventory: {
       inventoryFileLimit: MAX_INVENTORY_FILES,
       inventoryReadByteLimit: MAX_INVENTORY_READ_BYTES,
@@ -179,6 +181,10 @@ export async function inventoryProjectSource(
       unreadable: files.filter((record) => record.unreadable),
     },
   };
+  if (referenceGuideCandidates?.size) {
+    inventory.indexReferenceGuides = indexReferenceGuides;
+  }
+  return inventory;
 }
 
 export function relevantGuidance(path, changedPaths) {
