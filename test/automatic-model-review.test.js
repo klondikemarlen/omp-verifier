@@ -1108,7 +1108,7 @@ test("when one Quality review worker fails, reports the blocker and continues to
 
   // Assert
   assert.equal(project.reports.length, 1);
-  assert.match(project.reports[0], /BLOCKED publisher:rejected[\s\S]*OMP did not settle/);
+  assert.match(project.reports[0], /BLOCKED publisher:rejected[\s\S]*OMP rejected the automatic review prompt/);
   assert.match(project.reports[0], /^FAIL[\s\S]*publisher:later[\s\S]*Captured answer/);
 });
 
@@ -1225,7 +1225,7 @@ test("when OMP rejects the review prompt before invoking the model, reports BLOC
   // Arrange
   const project = await automaticReviewFixture(t, {
     checks: [{ id: "publisher:quick", cost: "low" }],
-    respondToPrompt: ({ id }) => ({ type: "response", id, command: "prompt", success: false }),
+    respondToPrompt: ({ id }) => ({ type: "response", id, command: "prompt", success: false, error: "private-path" }),
   });
   await project.activate("balanced");
 
@@ -1238,8 +1238,77 @@ test("when OMP rejects the review prompt before invoking the model, reports BLOC
 
   // Assert
   assert.match(report, /Automatic model review did not complete/);
-  assert.match(report, /OMP did not settle the automatic review prompt/);
+  assert.match(report, /OMP rejected the automatic review prompt/);
+  assert.doesNotMatch(report, /private-path/);
 });
+
+for (const [condition, respondToPrompt, expected] of [
+  [
+    "OMP handles the prompt locally",
+    ({ id }) => ({ type: "response", id, command: "prompt", success: true, data: { agentInvoked: false } }),
+    /handled the review prompt without invoking an agent/,
+  ],
+  [
+    "the prompt completes without an agent",
+    ({ id }) => ({ type: "prompt_result", id, status: "completed", agentInvoked: false, sessionSettled: true }),
+    /completed the review prompt without invoking an agent/,
+  ],
+  [
+    "the review is aborted",
+    ({ id }) => ({ type: "prompt_result", id, status: "aborted", agentInvoked: true, sessionSettled: true }),
+    /aborted the automatic review prompt/,
+  ],
+  [
+    "OMP reports a structured HTTP 429",
+    ({ id }) => ({
+      type: "prompt_result",
+      id,
+      status: "error",
+      agentInvoked: true,
+      sessionSettled: true,
+      error: { httpStatus: 429, message: "private-path" },
+    }),
+    /automatic review error \(HTTP 429\)/,
+  ],
+  [
+    "only raw error text mentions a rate limit",
+    ({ id }) => ({ type: "prompt_result", id, status: "error", error: { message: "private-path HTTP 429" } }),
+    /reported an automatic review error(?! \(HTTP)/,
+  ],
+  [
+    "the agent completes without settlement",
+    ({ id }) => ({ type: "prompt_result", id, status: "completed", agentInvoked: true, sessionSettled: false }),
+    /agent completed but OMP did not confirm session settlement/,
+  ],
+  [
+    "the prompt status is unrecognized",
+    ({ id }) => ({ type: "prompt_result", id, status: "private-path", agentInvoked: true, sessionSettled: true }),
+    /prompt outcome is unknown/,
+  ],
+]) {
+  test(`when ${condition}, automatic review reports a safe blocker`, async (t) => {
+    // Arrange
+    const project = await automaticReviewFixture(t, {
+      checks: [{ id: "publisher:quick", cost: "low" }],
+      respondToPrompt,
+    });
+    await project.activate("balanced");
+
+    // Act
+    await project.edit("Captured answer");
+    const report = await until(() => project.reports.at(-1), project.widgets);
+
+    // Assert
+    assert.match(report, /^BLOCKED/);
+    assert.match(report, expected);
+    assert.doesNotMatch(report, /private-path|Captured answer/);
+    const prompts = (await project.calls())
+      .trim()
+      .split("\n")
+      .filter((line) => line !== "cancelled");
+    assert.deepEqual(prompts, ["fixture/tiny:off Explain the value for publisher:quick."]);
+  });
+}
 
 test("when a held worker handshake completes without changes, sends the current evidence and shows its finding", async (t) => {
   // Arrange
