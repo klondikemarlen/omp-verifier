@@ -191,7 +191,7 @@ function createReport() {
       append(value, color);
     }
     append(` (${results.length})\nDuration  ${formatDuration(durationMs)}`);
-    return { text, styles };
+    return build();
   }
 
   function appendReport(report) {
@@ -203,10 +203,15 @@ function createReport() {
   }
 
   function snapshot() {
-    return { text, styles: styles.slice() };
+    const savedStyles = styles.slice();
+    return { text, styles: savedStyles };
   }
 
-  return { append, appendReport, row, detail, finish, snapshot };
+  function build() {
+    return { text, styles };
+  }
+
+  return { append, appendReport, row, detail, finish, snapshot, build };
 }
 
 export function isFailureReportResult({ status }) {
@@ -289,24 +294,23 @@ function fileTarget(paths) {
 
 function runTarget(results, { collection, selectedTarget, targetDirectory }) {
   if (collection) {
-    return {
-      key: JSON.stringify([targetDirectory, "collection", collection.repo, collection.target]),
-      label: `Target   ${checkLabel(collection.target)}`,
-    };
+    const key = JSON.stringify([targetDirectory, "collection", collection.repo, collection.target]);
+    const label = `Target   ${checkLabel(collection.target)}`;
+    return { key, label };
   }
 
   const final = results.find(({ scope }) => scope?.reviewScope === "final")?.scope;
   if (final) {
-    return {
-      key: JSON.stringify(["final", final.baseCommit, final.headCommit]),
-      label: `Final review   ${final.baseCommit.slice(0, 12)}..${final.headCommit.slice(0, 12)}`,
-    };
+    const key = JSON.stringify(["final", final.baseCommit, final.headCommit]);
+    const label = `Final review   ${final.baseCommit.slice(0, 12)}..${final.headCommit.slice(0, 12)}`;
+    return { key, label };
   }
 
   const commit =
     selectedTarget?.commit ?? results.find(({ scope }) => scope?.reviewScope === "commit")?.scope.headCommit;
   if (commit) {
-    return { key: `commit:${commit}`, label: `Commit   ${commit.slice(0, 12)}` };
+    const label = `Commit   ${commit.slice(0, 12)}`;
+    return { key: `commit:${commit}`, label };
   }
 
   const paths = new Set();
@@ -314,25 +318,32 @@ function runTarget(results, { collection, selectedTarget, targetDirectory }) {
     paths.add(selectedTarget);
   } else {
     for (const { scope } of results) {
-      for (const path of scope?.changedPaths ?? []) paths.add(path);
+      for (const path of scope?.changedPaths ?? []) {
+        paths.add(path);
+      }
     }
   }
   const label = fileTarget(paths);
   if (label) {
-    const key = JSON.stringify([targetDirectory, "files", Array.from(paths).sort()]);
+    const sortedPaths = [...paths].sort();
+    const key = JSON.stringify([targetDirectory, "files", sortedPaths]);
     return { key, label };
   }
 }
 
 function appendReportHeading(report, origin, tier) {
   report.append(` · ${origin}`);
-  if (tier) report.append(` · ${tier[0].toUpperCase()}${tier.slice(1)}`);
+  if (tier) {
+    report.append(` · ${tier[0].toUpperCase()}${tier.slice(1)}`);
+  }
 }
 
 function appendRunHeading(report, origin, tier, target) {
   report.append("Verifier", "accent");
   appendReportHeading(report, origin, tier);
-  if (target) report.append(`\n${target}`);
+  if (target) {
+    report.append(`\n${target}`);
+  }
 }
 
 const AGENT_CHECKS = "Agent checks";
@@ -364,11 +375,16 @@ function formatRunPanel(results, options, origin, target) {
 export function formatAgentBatchReport(reports) {
   const targets = new Map();
   for (const { target } of reports) {
-    if (target) targets.set(target.key, target.label);
+    if (target) {
+      targets.set(target.key, target.label);
+    }
   }
   let target;
-  if (targets.size === 1) target = targets.values().next().value;
-  if (targets.size > 1) target = `${targets.size} targets`;
+  if (targets.size === 1) {
+    target = targets.values().next().value;
+  } else if (targets.size > 1) {
+    target = `${targets.size} targets`;
+  }
 
   const heading = createReport();
   appendRunHeading(heading, AGENT_CHECKS, undefined, target);
@@ -378,11 +394,14 @@ export function formatAgentBatchReport(reports) {
     heading.append("\n\n");
     heading.appendReport(expanded);
   }
-  return { preview, expanded: heading.snapshot() };
+  const expanded = heading.build();
+  return { preview, expanded };
 }
 
 export function formatOnDemandReport(results, options) {
-  return formatRunDetails(results, options, MANUAL_RUN, runTarget(results, options));
+  const origin = options.agentRun ? AGENT_CHECKS : MANUAL_RUN;
+  const target = runTarget(results, options);
+  return formatRunDetails(results, options, origin, target);
 }
 
 function formatRunDetails(results, options, origin, target) {
@@ -478,7 +497,9 @@ export function formatAutomaticEditReport(results, { tier, durationMs, changedPa
   report.append(" Verifier", "strong");
   appendReportHeading(report, "Automatic edit", tier);
   const target = changedPaths ? fileTarget(changedPaths) : runTarget(results, {})?.label;
-  if (target) report.append(`\n${target}`);
+  if (target) {
+    report.append(`\n${target}`);
+  }
   let visibleFailures = failed;
   let visibleBlockers = blockerSections(blocked);
   if (!expanded) {
