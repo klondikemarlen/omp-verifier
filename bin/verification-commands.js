@@ -1,10 +1,11 @@
 import { InvalidArgumentError, Option } from "commander";
 
 import { addReportingOptions, parseLintBudget, parseWholeNumber } from "#root/bin/cli-options.js";
-import { writeFinalResults, writeJson, writeResults } from "#root/bin/cli-output.js";
+import { backgroundReport, writeFinalResults, writeJson, writeResults } from "#root/bin/cli-output.js";
 import { collectionProgress } from "#root/bin/collection-progress.js";
 import { collectionPlan } from "#root/omp-plugin/collection-plan.js";
-import { announceCollection, collectionObserver } from "#root/omp-plugin/collection-messages.js";
+import { announceCollection, collectionObserver, collectionRelay } from "#root/omp-plugin/collection-messages.js";
+import { captureFinalReviewTarget } from "#root/omp-plugin/fresh-reviewer-target.js";
 import { runCollection } from "#root/omp-plugin/collection-run.js";
 import { addAssessmentOptions, reportSelectedChecks } from "#root/bin/one-shot-assessment.js";
 import { formatRunTimings, formatVerificationInventory } from "#root/omp-plugin/reporters.js";
@@ -331,8 +332,13 @@ async function lintResults(cwd, paths, budgetMs) {
 }
 
 async function verifyAutomatic(paths, options) {
+  const startedAt = performance.now();
+  if (backgroundReport && (!options.finalReview || !options.base || !options.pullRequest || !options.targetBranch)) {
+    throw new Error("Background final review requires --final-review, --base, --pull-request, and --target-branch");
+  } else if (!backgroundReport && options.pullRequest && !options.model) {
+    throw new Error("--pull-request requires --model");
+  }
   if (options.handoff && !options.model) throw new Error("--handoff requires --model");
-  if (options.pullRequest && !options.model) throw new Error("--pull-request requires --model");
   if (options.lintBudgetMs !== undefined && !options.full) {
     throw new Error("--lint-budget-ms requires --full");
   }
@@ -362,11 +368,23 @@ async function verifyAutomatic(paths, options) {
   const tipTargetBranch = githubPr ? options.targetBranch : undefined;
 
   const cwd = process.cwd();
+  const relay = backgroundReport ? collectionRelay() : undefined;
   let progress;
-  if (options.progress || (process.stdout.isTTY && process.stderr.isTTY)) {
-    progress = createAutomaticProgress(options.model);
+  if (relay || options.progress || (process.stdout.isTTY && process.stderr.isTTY)) {
+    progress = createAutomaticProgress(options.model, relay);
   }
-  const publishResult = progress || process.env.PI_TOOL_CALL_ID ? publishVerificationFinding : undefined;
+  const publishResult =
+    !backgroundReport && (progress || process.env.PI_TOOL_CALL_ID) ? publishVerificationFinding : undefined;
+
+  let review;
+  if (backgroundReport) {
+    options.onDemandReport = { startedAt, labels: new Map() };
+    try {
+      review = await captureFinalReviewTarget(cwd, options);
+    } catch (error) {
+      return writeResults([finalReviewBlocker(error)], options);
+    }
+  }
 
   const scope = {
     paths: selectedPaths,
@@ -382,6 +400,10 @@ async function verifyAutomatic(paths, options) {
     closeout: options.closeout,
     maxSourceBytes: options.maxSourceBytes,
   };
+  if (review) {
+    scope.target = review.target;
+    scope.model = options.model;
+  }
   const results = await runRestartableCommand(
     "automatic",
     scope,
@@ -395,13 +417,34 @@ async function verifyAutomatic(paths, options) {
       }),
     progress,
   );
+  if (review) {
+    options.confirmResults = async (rows) => {
+      try {
+        await review.revalidate(rows);
+        return rows;
+      } catch (error) {
+        return [finalReviewBlocker(error)];
+      }
+    };
+    const current = await options.confirmResults(results);
+    if (current !== results) return writeResults(current, options);
+  }
   await reportSelectedChecks(results, options, progress);
 }
 
-function createAutomaticProgress(model) {
+function finalReviewBlocker(error) {
+  return {
+    id: "verifier:pr-eligibility",
+    status: "BLOCKED",
+    summary: "Could not confirm the live PR/MR for final review",
+    evidence: error.message,
+  };
+}
+
+function createAutomaticProgress(model, relay) {
   const started = performance.now();
   const stderr = process.stderr;
-  const mutable = stderr.isTTY;
+  const mutable = !relay && stderr.isTTY;
   let findingLine;
   let renderedRows = 0;
   const active = new Map();
@@ -436,6 +479,11 @@ function createAutomaticProgress(model) {
   }
 
   function write(message) {
+    if (relay) {
+      relay([message]);
+      return;
+    }
+
     clearFinding();
     stderr.write(`[verifier progress] ${message}\n`);
     drawFinding();
@@ -479,8 +527,9 @@ function createAutomaticProgress(model) {
         write(`Selection took ${elapsedMs} ms. Inspect review activity: /verifier timings ${runId}`);
         return;
       }
+      const parent = backgroundReport ? "" : " Parent job unknown.";
       write(
-        `Automatic verification coordinator finished (${elapsedMs} ms elapsed). Parent job unknown. Inspect review activity: /verifier timings ${runId}`,
+        `Automatic verification coordinator finished (${elapsedMs} ms elapsed).${parent} Inspect review activity: /verifier timings ${runId}`,
       );
     },
     interrupted(signal) {

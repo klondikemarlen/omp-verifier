@@ -35,6 +35,25 @@ test("when a Quality run has a finding and a pending review, the card expands wi
   assert.doesNotMatch(expanded.text, /private|Reviewer action/);
 });
 
+test("when a model review passes, its explanation appears once alongside the evidence", () => {
+  // Arrange
+  const result = {
+    id: "publisher:review",
+    status: "PASS",
+    summary: "The total includes the last item.",
+    evidence: "The loop visits every index.",
+    evaluation: { mode: "agentic" },
+  };
+  const options = { tier: "quality", labels: new Map(), durationMs: 120 };
+
+  // Act
+  const { expanded } = formatAgentRunReport([result], options);
+
+  // Assert
+  assert.deepEqual(expanded.text.match(/The total includes the last item\./g), [result.summary]);
+  assert.match(expanded.text, /PASS publisher:review[\s\S]*Evidence: The loop visits every index\./);
+});
+
 test("when a lint binding blocks a Bash run, the panel gives one explanation and remedy", () => {
   // Arrange
   const result = {

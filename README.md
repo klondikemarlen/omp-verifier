@@ -38,6 +38,15 @@ verifier run test/request-selection.test.js
 verifier run --rule=marlens-rules:test-alignment test/request-selection.test.js
 ```
 
+**Keep working in interactive OMP:** put `--background` first. Progress appears in the editor, not `/jobs`. Completion displays one report without waking the agent. Only `--model` authorizes Verifier to launch reviewers; otherwise new reviews remain pending. Project scripts still run their own tools.
+
+```text
+/verifier run --background --rule=marlens-rules:final-newlines
+/verifier run --background --final-review --base <base-sha> --pull-request <url> --target-branch main --model auto
+```
+
+The second command reviews cumulative delivery changes, not just the tip. One background run can be active per session. Wait for it or use `/verifier cancel`, then repeat the command to reuse valid work. Switching sessions stops the run.
+
 **Repository cleanup:** Start with one rule. Use `--repo` for the whole checkout or name a directory for its subtree. Both select Git-tracked files using their working contents, not untracked files or a commit snapshot.
 
 ```bash

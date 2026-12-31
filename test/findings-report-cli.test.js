@@ -109,7 +109,7 @@ if (paths === null || paths.includes(${JSON.stringify(SOURCE_PATH)})) {
   git("add", SOURCE_PATH);
   git("-c", "user.name=Verifier Tests", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", "PR head");
   const headCommit = git("rev-parse", "HEAD");
-  const run = (args, { input, workingDirectory = cwd, profile = agentDir } = {}) =>
+  const run = (args, { input, workingDirectory = cwd, profile = agentDir, env } = {}) =>
     spawnSync(process.execPath, [CLI, ...args], {
       cwd: workingDirectory,
       encoding: "utf8",
@@ -120,6 +120,7 @@ if (paths === null || paths.includes(${JSON.stringify(SOURCE_PATH)})) {
         OMP_VERIFIER_COORDINATOR: CLI,
         OMP_VERIFIER_PACKAGE_DIRECTORY: join(root, "plugins", "node_modules"),
         PI_CODING_AGENT_DIR: profile,
+        ...env,
       },
     });
 
@@ -153,6 +154,24 @@ function reportId(composition) {
   assert.equal(composition.status, 0, composition.stderr);
   return composition.stdout.match(/ ([a-f0-9]{64}) --reporter text\n$/)[1];
 }
+
+test("when a background review lacks model authorization, reports pending without delivering a review page", async (t) => {
+  // Arrange
+  const { run } = await reportFixture(t);
+
+  // Act
+  const result = run(["run", "latest", "--tier", "quality", "--rule", "publisher:focus", "--reporter", "text"], {
+    env: { OMP_VERIFIER_NATIVE_REPORT: "1", OMP_VERIFIER_BACKGROUND: "1" },
+  });
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  const { preview, expanded } = JSON.parse(result.stdout);
+  assert.match(preview.text, /1 pending/, expanded.text);
+  assert.match(expanded.text, /publisher:focus/);
+  assert.doesNotMatch(expanded.text, /stale-edit and rescue sequence/);
+  assert.doesNotMatch(result.stderr, /findings capture/);
+});
 
 test("when an automatic failure and an accepted semantic failure share a PR, the exact compact note links both retained results", async (t) => {
   // Arrange

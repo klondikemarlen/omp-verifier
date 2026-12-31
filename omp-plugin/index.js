@@ -57,6 +57,7 @@ const SUBCOMMANDS = [
     advanced: true,
   },
   { name: "demo", description: "Preview automatic and on-demand reports without running checks" },
+  { name: "cancel", description: "Stop the background verification in this session", advanced: true },
   { name: "expand", description: "Approve one increase using the code in a blocked automatic report", advanced: true },
   {
     name: "generation",
@@ -79,13 +80,16 @@ const bundledCli = fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.u
 
 async function executeRuntimeCommand(agentDir, cwd, args, packageDirectory, controls) {
   const entry = packageDirectory ? bundledCli : runtimePaths(agentDir).launcher;
-  const isRun = args[0] === "run";
+  const isRun = args[0] === "run" || args[0] === "automatic";
   const env = {
     ...process.env,
     PI_CODING_AGENT_DIR: agentDir,
     ...(isRun && { OMP_VERIFIER_NATIVE_REPORT: "1" }),
     ...(packageDirectory && { OMP_VERIFIER_PACKAGE_DIRECTORY: packageDirectory }),
   };
+  if (controls?.background) {
+    env.OMP_VERIFIER_BACKGROUND = "1";
+  }
   if (isRun) return executeNativeRun([entry, ...args], cwd, env, controls);
   return execute("node", [entry, ...args], { cwd, env, timeout: 600_000, maxBuffer: 1_000_000 });
 }
@@ -159,12 +163,46 @@ function createRunSession() {
   // One widget per session. Restore the preceding run if the newest one finishes first.
   const active = [];
   const visible = () => active.findLast((run) => run.lines);
+  let background;
   return {
     signal: controller.signal,
     end() {
       controller.abort();
       visible()?.ui.setWidget(RUN_WIDGET, undefined);
       active.length = 0;
+    },
+    start(ctx, executeRun) {
+      if (!ctx.hasUI || ctx.mode !== "tui" || !ctx.ui.setWidget) {
+        return ctx.ui.notify(
+          "Background verification needs an interactive OMP session. Run in the foreground instead.",
+          "warning",
+        );
+      }
+      if (background) {
+        return ctx.ui.notify("Verification already in progress. Wait or use /verifier cancel.", "warning");
+      }
+
+      const job = new AbortController();
+      background = job;
+      const signal = AbortSignal.any([controller.signal, job.signal]);
+      void executeRun(signal)
+        .catch((error) => {
+          if (!signal.aborted) {
+            ctx.ui.notify(`Background verification failed: ${error.message}`, "error");
+          }
+        })
+        .finally(() => {
+          background = undefined;
+          if (job.signal.aborted && !controller.signal.aborted) {
+            ctx.ui.notify("Verification cancelled. Repeat the command to reuse current results.", "info");
+          }
+        });
+    },
+    cancel(ctx) {
+      if (!background) {
+        return ctx.ui.notify("No background verification is running.", "info");
+      }
+      background.abort();
     },
     progress(ctx) {
       if (!ctx.hasUI || ctx.mode === "rpc" || !ctx.ui.setWidget) return;
@@ -196,15 +234,28 @@ async function runVerification(input, cwd, agentDir, ctx, pi, session) {
     return ctx.ui.notify(`${error.message}. Quote the full file path and retry.`, "error");
   }
 
+  const background = args[0] === "--background";
+  const run = (signal) => executeChecks(args, { cwd, agentDir, ctx, pi, session, signal, background });
+  if (background) {
+    args.shift();
+    return session.start(ctx, run);
+  }
+  return run(session.signal);
+}
+
+async function executeChecks(args, { cwd, agentDir, ctx, pi, session, signal, background }) {
+  const command = background && args[0] === "--final-review" ? "automatic" : "run";
   const separator = args.indexOf("--");
   const optionEnd = separator === -1 ? args.length : separator;
   args.splice(optionEnd, 0, "--reporter", "text");
-  const { signal } = session;
-  if (signal.aborted) return;
   const showProgress = session.progress(ctx);
   let result;
   try {
-    result = await runtimeCommand(agentDir, cwd, ["run", ...args], ctx.verificationPackageDirectory, {
+    if (background) {
+      showProgress(["Verifier · Running checks · /verifier cancel"]);
+    }
+    result = await runtimeCommand(agentDir, cwd, [command, ...args], ctx.verificationPackageDirectory, {
+      background,
       onProgress: showProgress,
       signal,
     });
@@ -216,6 +267,11 @@ async function runVerification(input, cwd, agentDir, ctx, pi, session) {
   // Help, inline review pages and older pinned runtimes return plain text.
   if (result.hasResult && result.output.startsWith("{")) {
     const report = JSON.parse(result.output);
+    // An older active generation can still return a single plain report.
+    if (background && report.preview) {
+      if (!pi.sendMessage) return ctx.ui.notify(report.expanded.text, result.level);
+      return showReport(pi, report.preview, report.expanded);
+    }
     if (!ctx.hasUI || !pi.sendMessage) return ctx.ui.notify(report.text, result.level);
     return showReport(pi, report);
   }
@@ -436,6 +492,10 @@ export default async function verifierPlugin(pi) {
         invocationRecorded = await commandUsage.record(agentDir, submittedAction);
       }
 
+      if (runSession.signal.aborted) return;
+      if (action === "cancel" && !actionArguments.trim()) {
+        return runSession.cancel(ctx);
+      }
       if (action === "run") {
         return runVerification(actionArguments, cwd, agentDir, ctx, pi, runSession);
       }

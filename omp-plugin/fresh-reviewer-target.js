@@ -8,6 +8,25 @@ const GITHUB_HOST = "github.com";
 const COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const PATH_SEGMENT = /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/;
 
+export async function captureFinalReviewTarget(cwd, { base, pullRequest, targetBranch }) {
+  const [baseCommit, headCommit] = await Promise.all([resolveCommit(cwd, base), resolveCommit(cwd, "HEAD")]);
+  const delivery = { baseRef: base, baseCommit, headCommit };
+  const confirm = () => confirmFreshReviewerTarget({ cwd, delivery, pullRequest, targetBranch });
+  const target = await confirm();
+
+  async function revalidate(results) {
+    await confirm();
+    for (const { scope } of results) {
+      if (scope?.reviewScope !== "final") continue;
+      if (scope.baseCommit !== baseCommit || scope.headCommit !== headCommit) {
+        throw new Error("The selected final review revisions do not match the confirmed PR/MR");
+      }
+    }
+  }
+
+  return { target, revalidate };
+}
+
 export async function confirmFreshReviewerTarget({ cwd, delivery, pullRequest, targetBranch }) {
   if (delivery == null) {
     if (pullRequest == null && targetBranch == null) return null;

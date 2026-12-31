@@ -272,7 +272,10 @@ function appendRunHeading(report, results, tier) {
   const commit = results.find(({ scope }) => scope?.reviewScope === "commit")?.scope.headCommit;
   report.append("Verifier", "accent");
   report.append(` · ${heading}`);
-  if (commit) {
+  const final = results.find(({ scope }) => scope?.reviewScope === "final")?.scope;
+  if (final) {
+    report.append(`\nFinal review   ${final.baseCommit.slice(0, 12)}..${final.headCommit.slice(0, 12)}`);
+  } else if (commit) {
     report.append(`\nCommit   ${commit.slice(0, 12)}`);
   } else {
     const paths = new Set(results.flatMap(({ scope }) => scope?.changedPaths ?? []));
@@ -312,13 +315,12 @@ export function formatOnDemandReport(results, options) {
     } else {
       report.row(result.status, name);
     }
-    if (result.status === "PASS") {
-      const summary = stripVTControlCharacters(result.summary).split(/\r\n?|\n/, 1)[0];
-      if (summary) report.append(` — ${summary}`);
-    }
     if (transcript && (result.status !== "PASS" || result.evaluation)) {
       report.append("\n");
       report.detail(result, { compact: true, transcript, label: null });
+    } else if (result.status === "PASS" && !result.evaluation) {
+      const summary = stripVTControlCharacters(result.summary).split(/\r\n?|\n/, 1)[0];
+      if (summary) report.append(` — ${summary}`);
     }
   }
 

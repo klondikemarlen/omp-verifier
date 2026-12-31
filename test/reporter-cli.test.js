@@ -8,7 +8,7 @@ import test from "node:test";
 
 const cliPath = fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
 
-async function reporterFixture(t, { includeBlockedCheck = false } = {}) {
+async function reporterFixture(t, { includeBlockedCheck = false, executionScope = "changed-files" } = {}) {
   const root = await mkdtemp(join(tmpdir(), "omp-verifier-reporters-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const packageDirectory = join(root, "plugins", "node_modules", "publisher");
@@ -32,7 +32,7 @@ async function reporterFixture(t, { includeBlockedCheck = false } = {}) {
             label: "Alignment",
             description: "Check ordered comments",
             entry: "./alignment.mjs",
-            executionScope: "changed-files",
+            executionScope,
             pathTriggers: ["**/*.test.ts"],
           },
           {
@@ -40,7 +40,7 @@ async function reporterFixture(t, { includeBlockedCheck = false } = {}) {
             label: "Passing check",
             description: "Already meets Gold",
             entry: "./pass.mjs",
-            executionScope: "changed-files",
+            executionScope,
             pathTriggers: ["**/*.test.ts"],
           },
           ...(includeBlockedCheck
@@ -79,11 +79,11 @@ process.exitCode = 1;
   await writeFile(join(root, ".git", "info", "exclude"), "/plugins/\n/agent/\n");
   return {
     root,
-    run: (args) =>
+    run: (args, env) =>
       spawnSync(process.execPath, [cliPath, ...args], {
         cwd: root,
         encoding: "utf8",
-        env: { ...process.env, PI_CODING_AGENT_DIR: join(root, "agent") },
+        env: { ...process.env, PI_CODING_AGENT_DIR: join(root, "agent"), ...env },
       }),
   };
 }
@@ -94,6 +94,127 @@ function commitFixtureFiles(root, ...paths) {
   git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Fixture commit");
   return git("rev-parse", "HEAD");
 }
+
+async function backgroundDelivery(t) {
+  const { root, run } = await reporterFixture(t, { executionScope: "changed-lines" });
+  const pullRequest = "https://github.com/example/project/pull/7";
+  const fixtureBin = join(root, "plugins");
+  const live = join(fixtureBin, "live.json");
+  const closed = join(fixtureBin, "closed");
+  const git = (...args) => execFileSync("git", args, { cwd: root });
+  git("remote", "add", "origin", "https://github.com/example/project.git");
+  await writeFile(join(root, "README.md"), "Base\n");
+  const base = commitFixtureFiles(root, "README.md");
+  await writeFile(join(root, "older.test.ts"), "export const older = 1;\n");
+  commitFixtureFiles(root, "older.test.ts");
+  await writeFile(join(root, "latest.test.ts"), "export const latest = 2;\n");
+  const head = commitFixtureFiles(root, "latest.test.ts");
+  await writeFile(join(root, "draft.test.ts"), "export const draft = 3;\n");
+
+  await writeFile(
+    live,
+    JSON.stringify({
+      number: 7,
+      html_url: pullRequest,
+      state: "open",
+      base: { ref: "main", sha: base, repo: { full_name: "example/project" } },
+      head: { sha: head, repo: { full_name: "example/project" } },
+    }),
+  );
+  await writeFile(
+    join(fixtureBin, "gh"),
+    `#!/bin/sh
+test "$*" = 'api --hostname github.com repos/example/project/pulls/7' || exit 1
+cat "$FIXTURE_LIVE"
+`,
+    { mode: 0o755 },
+  );
+  await writeFile(
+    join(fixtureBin, "node_modules", "publisher", "alignment.mjs"),
+    `
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+if (existsSync(process.env.FIXTURE_CLOSED)) {
+  const path = process.env.FIXTURE_LIVE;
+  const live = JSON.parse(readFileSync(path, "utf8"));
+  writeFileSync(path, JSON.stringify({ ...live, state: "closed" }));
+}
+const files = JSON.parse(process.env.OMP_VERIFIER_CHANGED_PATHS).sort().join(", ");
+process.stdout.write(JSON.stringify({ status: "FAIL", summary: files }));
+process.exitCode = 1;
+`,
+  );
+  const args = [
+    "automatic",
+    "--final-review",
+    "--base",
+    base,
+    "--pull-request",
+    pullRequest,
+    "--target-branch",
+    "main",
+    "--reporter",
+    "text",
+  ];
+  const env = {
+    PATH: `${fixtureBin}:${process.env.PATH}`,
+    FIXTURE_LIVE: live,
+    FIXTURE_CLOSED: closed,
+    OMP_VERIFIER_BACKGROUND: "1",
+    OMP_VERIFIER_NATIVE_REPORT: "1",
+    OMP_VERIFIER_COLLECTION_PROGRESS: "1",
+    OMP_VERIFIER_RETAIN_FINDINGS: "1",
+    PI_TOOL_CALL_ID: "fixture",
+  };
+
+  return { run, args, env, closed, base, head };
+}
+
+test("when final review runs in the background, reports only the cumulative committed paths", async (t) => {
+  // Arrange
+  const { run, args, env, base, head } = await backgroundDelivery(t);
+
+  // Act
+  const first = run(args, env);
+
+  // Assert
+  assert.equal(first.status, 1, first.stderr);
+  const { preview, expanded } = JSON.parse(first.stdout);
+  assert.ok(preview.text.includes(`Final review   ${base.slice(0, 12)}..${head.slice(0, 12)}`));
+  assert.match(preview.text, /1 failed/, expanded.text);
+  assert.match(expanded.text, /latest\.test\.ts, older\.test\.ts/);
+  assert.doesNotMatch(expanded.text, /draft\.test\.ts/);
+  assert.match(first.stderr, /^omp-verifier-progress .*Automatic verification started/m);
+  assert.doesNotMatch(first.stderr, /findings capture/);
+});
+
+test("when the PR closes during a background check, its finding is withdrawn", async (t) => {
+  // Arrange
+  const { run, args, env, closed } = await backgroundDelivery(t);
+  await writeFile(closed, "");
+
+  // Act
+  const result = run(args, env);
+
+  // Assert
+  assert.equal(result.status, 1, result.stderr);
+  const blocked = JSON.parse(result.stdout).expanded.text;
+  assert.match(blocked, /verifier:pr-eligibility/);
+  assert.match(blocked, /no longer open/);
+  assert.doesNotMatch(blocked, /publisher:alignment/);
+});
+
+test("when background final review lacks a live target, no verification runs", async (t) => {
+  // Arrange
+  const { run, base, env } = await backgroundDelivery(t);
+
+  // Act
+  const missingTarget = run(["automatic", "--final-review", "--base", base], env);
+
+  // Assert
+  assert.equal(missingTarget.status, 2);
+  assert.match(missingTarget.stderr, /requires --final-review, --base, --pull-request, and --target-branch/);
+  assert.equal(missingTarget.stdout, "");
+});
 
 test("when verifying the latest commit without a PR, excludes earlier commits and unrelated draft files", async (t) => {
   // Arrange

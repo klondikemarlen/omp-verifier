@@ -106,6 +106,9 @@ export async function reportSelectedChecks(results, options, progress) {
     }
   }
   if (interrupted) progress?.interrupted(interrupted);
+  if (options.confirmResults && !interrupted) {
+    results = await options.confirmResults(results);
+  }
   await reportOneShotResults(results, options);
   if (interrupted) process.exitCode = 1;
 }

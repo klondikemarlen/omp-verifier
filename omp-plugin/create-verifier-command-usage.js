@@ -6,7 +6,7 @@ import { privateDirectory } from "#root/bin/runtime/private-directory.mjs";
 import { acquireFileLease } from "#root/bin/runtime/storage-lock.mjs";
 
 const IMPLICIT_STATUS = "implicit-status";
-const BACKFILLED_COUNT_KEYS = ["tier", "mode", "expand"];
+const BACKFILLED_COUNT_KEYS = ["tier", "mode", "expand", "cancel"];
 const MAX_RECORD_BYTES = 4096;
 const LEASE_WAIT_MS = 1000;
 const READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
