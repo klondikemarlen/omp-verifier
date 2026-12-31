@@ -623,9 +623,12 @@ await test("when widget traffic exceeds 16 MiB, the final repository report stil
     for (let i = 0; i < 4096; i++) {
       if (!process.stderr.write(line)) await once(process.stderr, "drain");
     }
-    console.log(JSON.stringify({ text: "Repository complete", styles: [] }));
+    const preview = { text: "Repository complete", styles: [] };
+    const expanded = { text: "PASS fixture:volume", styles: [] };
+    console.log(JSON.stringify({ preview, expanded }));
   `,
   );
+  const messagesStart = registrations.messages.length;
   let received = 0;
   const cleared = Promise.withResolvers();
 
@@ -652,7 +655,11 @@ await test("when widget traffic exceeds 16 MiB, the final repository report stil
 
   // Assert
   assert.equal(received, 16 * 1024 * 1024);
-  assert.equal(registrations.notices.at(-1).message, "Repository complete");
+  const reports = registrations.messages.slice(messagesStart);
+  assert.deepEqual(
+    reports.map(({ message }) => message.content),
+    ["PASS fixture:volume"],
+  );
 });
 
 await test("when RPC requests a repository check, the command waits for its report", async () => {
@@ -892,8 +899,9 @@ await test(
     const nextSocket = await nextChild;
     await nextRunning.promise;
     const [acknowledgement] = await stopping;
+    const stillRunning = coordinator.exitCode === null && coordinator.signalCode === null;
     oldSocket.end();
-    await oldChildClosed;
+    const termination = await oldChildClosed;
     // Let the transport's close handler and background completion handlers settle.
     await new Promise((resolve) => setImmediate(resolve));
     const pending = run.messages();
@@ -903,6 +911,8 @@ await test(
 
     // Assert
     assert.equal(acknowledgement.toString(), "T");
+    assert.equal(stillRunning, true);
+    assert.deepEqual(termination, [0, null]);
     assert.deepEqual(lastOldWidget, { key: "verifier-run-progress", lines: undefined });
     assert.deepEqual(pending, []);
     assert.deepEqual(run.notices(), noticesBeforeSwitch);
