@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.97.0 - 2026-12-31
+
+- Distinguish **Agent checks**, **Automatic edit** and **Manual run** before expanding a report. Separate historical checks keep their revision labels in one agent panel.
+
 ## 1.96.0 - 2026-12-31
 
 - Set `scope: "module"` on an existing Go lint binding to check the whole module for working files and automatic edits. Findings in sibling files count. Without this opt-in, the file-only blocker now explains how to run a separate wider check.
