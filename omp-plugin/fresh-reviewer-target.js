@@ -8,6 +8,9 @@ const GITHUB_HOST = "github.com";
 const COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const PATH_SEGMENT = /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/;
 
+// Only messages built from public revision information may enter the session report.
+export class ReviewTargetMismatch extends Error {}
+
 export async function captureFinalReviewTarget(cwd, { base, pullRequest, targetBranch }) {
   const resolvingBase = resolveCommit(cwd, base);
   const resolvingHead = resolveCommit(cwd, "HEAD");
@@ -21,7 +24,7 @@ export async function captureFinalReviewTarget(cwd, { base, pullRequest, targetB
     for (const { scope } of results) {
       if (scope?.reviewScope !== "final") continue;
       if (scope.baseCommit !== baseCommit || scope.headCommit !== headCommit) {
-        throw new Error("The selected final review revisions do not match the confirmed PR/MR");
+        throw new ReviewTargetMismatch("The selected final review revisions do not match the confirmed PR/MR");
       }
     }
   }
@@ -65,17 +68,17 @@ export async function confirmFreshReviewerTarget({ cwd, delivery, pullRequest, t
   }
   if (remoteBase !== delivery.baseCommit) {
     if (target.host === GITHUB_HOST) {
-      throw new Error(
+      throw new ReviewTargetMismatch(
         `GitHub PR base.sha ${remoteBase} differs from captured base ${delivery.baseCommit}. ` +
           `The target branch tip can differ from the PR base. Fetch the recorded commit and prepare a new review with --base ${remoteBase}.`,
       );
     }
-    throw new Error("live PR/MR base commit no longer matches the captured delivery base");
+    throw new ReviewTargetMismatch("live PR/MR base commit no longer matches the captured delivery base");
   }
 
   const [localBase, localHead] = await Promise.all([resolveCommit(cwd, delivery.baseRef), resolveCommit(cwd, "HEAD")]);
   if (localBase !== delivery.baseCommit || localHead !== delivery.headCommit) {
-    throw new Error("owning checkout base or HEAD no longer matches the captured delivery");
+    throw new ReviewTargetMismatch("owning checkout base or HEAD no longer matches the captured delivery");
   }
 
   return {
@@ -181,10 +184,13 @@ async function readHost(cwd, tool, host, endpoint, resource) {
 }
 
 function requireOpenReview(isOpen, observedBranch, observedHead, targetBranch, headCommit) {
-  if (!isOpen) throw new Error("identified PR/MR is no longer open");
-  if (observedBranch !== targetBranch) throw new Error("live PR/MR target branch does not match the intended branch");
-  if (observedHead !== headCommit)
-    throw new Error("live PR/MR head commit no longer matches the captured delivery head");
+  if (!isOpen) {
+    throw new ReviewTargetMismatch("identified PR/MR is no longer open");
+  } else if (observedBranch !== targetBranch) {
+    throw new ReviewTargetMismatch("live PR/MR target branch does not match the intended branch");
+  } else if (observedHead !== headCommit) {
+    throw new ReviewTargetMismatch("live PR/MR head commit no longer matches the captured delivery head");
+  }
 }
 
 async function githubBase(cwd, target, remoteProjects, targetBranch, headCommit) {

@@ -5,7 +5,7 @@ import { writeFinalResults, writeJson, writeResults } from "#root/bin/cli-output
 import { collectionProgress } from "#root/bin/collection-progress.js";
 import { collectionPlan } from "#root/omp-plugin/collection-plan.js";
 import { announceCollection, collectionObserver, collectionRelay } from "#root/omp-plugin/collection-messages.js";
-import { captureFinalReviewTarget } from "#root/omp-plugin/fresh-reviewer-target.js";
+import { captureFinalReviewTarget, ReviewTargetMismatch } from "#root/omp-plugin/fresh-reviewer-target.js";
 import { runCollection } from "#root/omp-plugin/collection-run.js";
 import { addAssessmentOptions, reportSelectedChecks } from "#root/bin/one-shot-assessment.js";
 import { formatRunTimings, formatVerificationInventory } from "#root/omp-plugin/reporters.js";
@@ -443,11 +443,15 @@ async function verifyAutomatic(paths, options) {
 }
 
 function finalReviewBlocker(error) {
+  let evidence = "Check the delivery base, checkout remotes and access to the PR/MR host.";
+  if (error instanceof ReviewTargetMismatch) {
+    evidence = error.message;
+  }
   return {
     id: "verifier:pr-eligibility",
     status: "BLOCKED",
     summary: "Could not confirm the live PR/MR for final review",
-    evidence: error.message,
+    evidence,
   };
 }
 
