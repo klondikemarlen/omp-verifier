@@ -121,7 +121,10 @@ test("when a turn misformats a file, reports only that finding on the edited pat
   await project.begin();
 
   // Assert
-  assert.match(finding.join("\n"), /FAIL Verifier · Budget[\s\S]*× FAIL Project Formatting[\s\S]*answer\.js/);
+  assert.match(
+    finding.join("\n"),
+    /^FAIL Verifier · Automatic edit · Budget\nFile +answer\.js[\s\S]*× FAIL Project Formatting[\s\S]*answer\.js/,
+  );
   assert.match(finding.join("\n"), /Checks +1 failed \| 1 passed \(2\)\nDuration +\d/);
   assert.doesNotMatch(finding.join("\n"), /Project Lint|unrelated|Automatic checks do not cover/);
   assert.equal(await readFile(project.file, "utf8"), bad);
@@ -314,7 +317,7 @@ test("when Balanced edits one of 671 dirty files, checks only that file without 
   const report = (await until(() => project.reports[0])).join("\n");
 
   // Assert
-  assert.match(report, /FAIL Verifier · Balanced[\s\S]*× FAIL Project Formatting[\s\S]*answer\.js/);
+  assert.match(report, /FAIL Verifier · Automatic edit · Balanced[\s\S]*× FAIL Project Formatting[\s\S]*answer\.js/);
   assert.doesNotMatch(report, /BLOCKED|\/verifier expand|unrelated/);
   assert.equal(await project.invocations(), 1);
 });
@@ -420,7 +423,7 @@ test("when Quality checks an edit, runs expensive and manual rules only on unsup
   const { message } = await until(() => project.messages.at(-1));
 
   // Assert
-  assert.match(message.content, /FAIL Verifier · Quality/);
+  assert.match(message.content, /^FAIL Verifier · Automatic edit · Quality\nFiles +2 in the working tree\n/);
   const report = message.details.expanded;
   assert.match(report, /FAIL sample:manual/);
   assert.match(report, /FAIL sample:slow/);
@@ -448,7 +451,7 @@ test("when switching from Budget to Balanced, both run eligible scripts only on 
   const { message, options } = project.messages.at(-1);
 
   // Assert
-  assert.match(budgetReport, /FAIL Verifier · Budget/);
+  assert.match(budgetReport, /FAIL Verifier · Automatic edit · Budget/);
   assert.match(budgetReport, /FAIL verifier:project-format/);
   for (const { message } of project.messages) {
     for (const id of ["eligible", "manual", "slow", "hunk", "high-cost"]) {
@@ -456,7 +459,10 @@ test("when switching from Budget to Balanced, both run eligible scripts only on 
     }
     assert.doesNotMatch(message.details.expanded, /sample:unmatched|notes\.txt/);
   }
-  assert.match(balancedPreview, /FAIL Verifier · Balanced[\s\S]*× FAIL Sample file check[\s\S]*answer\.js/);
+  assert.match(
+    balancedPreview,
+    /FAIL Verifier · Automatic edit · Balanced[\s\S]*× FAIL Sample file check[\s\S]*answer\.js/,
+  );
   assert.match(balancedPreview, /x…\n {2}… Preview shortened/);
   assert.match(balancedPreview, /Checks +5 failed \| 2 passed \(7\)/);
   assert.doesNotMatch(balancedPreview, /notes\.txt|third detail/);

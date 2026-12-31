@@ -82,6 +82,38 @@ test("when Bash verification returns multiple actionable results, the turn publi
   assert.deepEqual(panels, [["FAIL current finding\nDuration  2 ms", "BLOCKED second commit"]]);
 });
 
+test("when the same unavailable check runs on two historical revisions, both survive in one agent panel", async (t) => {
+  // Arrange
+  const { agentDir, events, context, panels } = await terminal(t);
+  const call = { toolName: "bash", toolCallId: "historical" };
+  const script = `
+    import { writeFinalResults } from "./bin/cli-output.js";
+    const results = [{ id: "project:lint", status: "BLOCKED", summary: "Lint provider was unavailable" }];
+    for (const digit of ["1", "2"]) {
+      const onDemandReport = {
+        startedAt: performance.now(),
+        labels: new Map(),
+        selectedTarget: { commit: digit.repeat(40) },
+      };
+      await writeFinalResults(results, { onDemandReport, reporter: "text" });
+    }
+  `;
+
+  // Act
+  await events.get("tool_call")(call, context);
+  const execution = await runInTerminal(agentDir, call.toolCallId, script).catch((error) => error);
+  events.get("tool_execution_end")(call);
+  events.get("agent_end")({}, context);
+  await waitForImmediate();
+
+  // Assert
+  assert.equal(execution.code, 1);
+  assert.equal(panels.length, 1);
+  assert.equal(panels[0].length, 2);
+  assert.match(panels[0][0], /^Verifier · Agent checks\nCommit +111111111111[\s\S]*Lint provider was unavailable/);
+  assert.match(panels[0][1], /^Verifier · Agent checks\nCommit +222222222222[\s\S]*Lint provider was unavailable/);
+});
+
 test("when a rerun exceeds the socket limit, Bash keeps the result and the panel drops the stale finding", async (t) => {
   // Arrange
   const { agentDir, events, context, panels } = await terminal(t);

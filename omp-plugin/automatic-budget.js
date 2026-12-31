@@ -148,9 +148,10 @@ export function registerAutomaticBudget(pi, agentDir) {
     widgetUi = undefined;
   }
 
-  function publishAutomaticError(error, tier, nextCheck) {
+  function publishAutomaticError(error, job, nextCheck) {
     showAutomaticReport(pi, [{ id: "verifier:automatic", status: "BLOCKED", summary: error.message, nextCheck }], {
-      tier,
+      tier: job.tier,
+      changedPaths: job.paths,
       durationMs: 0,
     });
   }
@@ -216,7 +217,7 @@ export function registerAutomaticBudget(pi, agentDir) {
           });
           publishAutomaticError(
             new Error(`${count} paths exceed ${job.pathLimit}.`),
-            tier,
+            job,
             `${command} — check this edit once; more files may be read and sent to models.`,
           );
           continue;
@@ -286,7 +287,7 @@ export function registerAutomaticBudget(pi, agentDir) {
           }
           if (!outdated()) {
             const durationMs = Math.round(performance.now() - started);
-            showAutomaticReport(pi, current, { tier, durationMs });
+            showAutomaticReport(pi, current, { tier, durationMs, changedPaths: paths });
           }
         }
         if (!outdated()) clear();
@@ -294,7 +295,7 @@ export function registerAutomaticBudget(pi, agentDir) {
         if (!outdated()) {
           clear();
           const currentTier = await automaticTier().catch(() => undefined);
-          if (currentTier === tier && !outdated()) publishAutomaticError(error, tier);
+          if (currentTier === tier && !outdated()) publishAutomaticError(error, job);
         }
       } finally {
         active = undefined;
@@ -312,6 +313,7 @@ export function registerAutomaticBudget(pi, agentDir) {
       else
         showAutomaticReport(pi, [{ ...result, label: finding.label }], {
           tier: job.tier,
+          changedPaths: job.paths,
           durationMs: Math.round(performance.now() - started),
         });
     } catch (error) {
@@ -319,6 +321,7 @@ export function registerAutomaticBudget(pi, agentDir) {
         feedback.remember(job, isCurrent, [{ id: finding.id, status: "BLOCKED", summary: error.message }]);
         showAutomaticReport(pi, [{ id: finding.id, status: "BLOCKED", summary: error.message }], {
           tier: job.tier,
+          changedPaths: job.paths,
           durationMs: Math.round(performance.now() - started),
         });
       }

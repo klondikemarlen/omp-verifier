@@ -78,7 +78,10 @@ function validUpdate(update) {
   if (typeof update?.key !== "string" || !/^[a-f0-9]{64}$/.test(update.key)) {
     return false;
   }
-  return update.report === null || (validReport(update.report?.preview) && validReport(update.report?.expanded));
+  if (update.report === null) return true;
+  const { target, preview, expanded } = update.report ?? {};
+  if (target !== undefined && (typeof target?.key !== "string" || typeof target.label !== "string")) return false;
+  return validReport(preview) && validReport(expanded);
 }
 
 function receive(socket, deliver) {

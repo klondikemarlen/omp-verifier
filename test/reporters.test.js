@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { formatAgentRunReport, formatOnDemandReport, formatVerificationResults } from "#root/omp-plugin/reporters.js";
+import {
+  formatAgentBatchReport,
+  formatAgentRunReport,
+  formatOnDemandReport,
+  formatVerificationResults,
+} from "#root/omp-plugin/reporters.js";
 
 test("when a Quality run has a finding and a pending review, the card expands without private review inputs", () => {
   // Arrange
@@ -29,10 +34,56 @@ test("when a Quality run has a finding and a pending review, the card expands wi
   const { preview, expanded } = formatAgentRunReport(results, { tier: "quality", labels: new Map(), durationMs: 120 });
 
   // Assert
-  assert.match(preview.text, /Quality[\s\S]*src\/item\.js[\s\S]*1 failed.*1 pending/);
+  assert.match(preview.text, /^Verifier · Agent checks · Quality\nFile +src\/item\.js[\s\S]*1 failed.*1 pending/);
   assert.doesNotMatch(preview.text, /omitted|private/);
+  assert.match(expanded.text, /^Verifier · Agent checks · Quality\nFile +src\/item\.js\n/);
   assert.match(expanded.text, /src\/item\.js:12.*last item is omitted[\s\S]*Check the loop boundary/);
   assert.doesNotMatch(expanded.text, /private|Reviewer action/);
+});
+
+test("when an agent checks two historical revisions, the batch numbers targets and keeps both revision diagnostics", () => {
+  // Arrange
+  const options = { tier: "quality", labels: new Map(), durationMs: 20 };
+  const firstRevision = "1".repeat(40);
+  const secondRevision = "2".repeat(40);
+  const first = formatAgentRunReport(
+    [{ id: "publisher:first", status: "BLOCKED", summary: "First provider was unavailable" }],
+    { ...options, selectedTarget: { commit: firstRevision } },
+  );
+  const second = formatAgentRunReport(
+    [{ id: "publisher:second", status: "BLOCKED", summary: "Second provider was unavailable" }],
+    { ...options, selectedTarget: { commit: secondRevision } },
+  );
+
+  // Act
+  const { preview, expanded } = formatAgentBatchReport([first, second]);
+
+  // Assert
+  assert.equal(preview.text, "Verifier · Agent checks\n2 targets\n2 check scopes need attention");
+  assert.ok(expanded.text.startsWith(preview.text));
+  assert.match(expanded.text, /Commit +111111111111[\s\S]*First provider was unavailable/);
+  assert.match(expanded.text, /Commit +222222222222[\s\S]*Second provider was unavailable/);
+});
+
+test("when multiple agent checks share a historical revision, the batch shows that revision instead of a target count", () => {
+  // Arrange
+  const commit = "3".repeat(40);
+  const options = { labels: new Map(), durationMs: 20 };
+  const first = formatAgentRunReport(
+    [{ id: "publisher:first", status: "BLOCKED", summary: "First provider was unavailable" }],
+    { ...options, selectedTarget: { commit } },
+  );
+  const second = formatAgentRunReport(
+    [{ id: "publisher:second", status: "BLOCKED", summary: "Second provider was unavailable" }],
+    { ...options, selectedTarget: { commit } },
+  );
+
+  // Act
+  const { preview, expanded } = formatAgentBatchReport([first, second]);
+
+  // Assert
+  assert.equal(preview.text, "Verifier · Agent checks\nCommit   333333333333\n2 check scopes need attention");
+  assert.ok(expanded.text.startsWith(preview.text));
 });
 
 test("when a model review passes, its explanation appears once alongside the evidence", () => {
@@ -134,7 +185,10 @@ test("when a directory run mixes file results, groups passes and identifies fail
   });
 
   // Assert
-  assert.match(text, /^Verifier · Balanced · test\nTest alignment \(publisher:alignment\) · 1 failed · 2 passed\n/);
+  assert.match(
+    text,
+    /^Verifier · Manual run · Balanced\nTarget +test\nTest alignment \(publisher:alignment\) · 1 failed · 2 passed\n/,
+  );
   assert.match(
     text,
     /FAIL publisher:alignment · test\/third\.js\n {2}Missing ordered comments\n {2}Evidence: test\/third\.js:17: Assert occurs before Act/,
