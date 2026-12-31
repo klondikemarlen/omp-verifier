@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.94.0 - 2026-12-31
+
+- Use `/verifier run --background` in interactive OMP to keep working and receive one report without starting an agent turn. Stop it with `/verifier cancel`.
+
 ## 1.93.2 - 2026-12-31
 
 - Quality fixture reviews compare changed tests with their starting source without requiring or sharing prompt history.

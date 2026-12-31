@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { ChildProcess, execFileSync } from "node:child_process";
+import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -734,6 +736,239 @@ await test(
     // Assert
     assert.deepEqual(visible, second.lines);
     assert.equal(widgets.at(-1), undefined);
+  },
+);
+
+await test("when no interactive session can host a background run, the command offers foreground execution", async () => {
+  // Arrange
+  const rpc = { ...ctx, mode: "rpc", hasUI: true };
+  const before = registrations.messages.length;
+
+  // Act
+  await verifier.handler("run --background --repo", rpc);
+
+  // Assert
+  assert.match(registrations.notices.at(-1).message, /interactive OMP session.*foreground/);
+  assert.equal(registrations.messages.length, before);
+});
+
+await test("when a legacy coordinator returns one report, displays it outside model context", async (t) => {
+  // Arrange
+  const agentDir = await mkdtemp(join(tmpdir(), "verifier-legacy-"));
+  t.after(() => rm(agentDir, { recursive: true, force: true }));
+  await mkdir(join(agentDir, "verifier"));
+  await writeFile(
+    join(agentDir, "verifier", "omp-verifier.mjs"),
+    `console.log(JSON.stringify({ text: "FAIL fixture:legacy", styles: [] }));`,
+  );
+  const before = registrations.messages.length;
+  const notice = Promise.withResolvers();
+  const ui = { setWidget() {}, notify: notice.resolve };
+
+  // Act
+  await verifier.handler("run --background", { agentDir, ui, hasUI: true, mode: "tui" });
+  const text = await notice.promise;
+
+  // Assert
+  assert.equal(text, "FAIL fixture:legacy");
+  assert.equal(registrations.messages.length, before);
+});
+
+const backgroundRun = "run --background --repo";
+const backgroundTestOptions = { timeout: 5000 };
+
+async function setupControlledRun(t) {
+  const agentDir = await mkdtemp(join(tmpdir(), "verifier-background-"));
+  const server = createServer();
+  const sockets = new Set();
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
+  });
+  t.after(async () => {
+    for (const socket of sockets) {
+      socket.destroy();
+    }
+    server.close();
+    registrations.events.get("session_switch")();
+    await rm(agentDir, { recursive: true, force: true });
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+
+  await mkdir(join(agentDir, "verifier"));
+  await writeFile(
+    join(agentDir, "verifier", "omp-verifier.mjs"),
+    `
+    import { createConnection } from "node:net";
+    const socket = createConnection(${server.address().port}, "127.0.0.1");
+    const progress = (line) => {
+      console.error("omp-verifier-progress " + JSON.stringify({ lines: [line, String(process.pid)] }));
+    };
+    const report = () => {
+      const background = process.env.OMP_VERIFIER_BACKGROUND === "1";
+      const text = background ? "Background repository complete" : "Foreground repository complete";
+      const payload = { text, styles: [] };
+      const expanded = { text: "PASS fixture:controlled", styles: [] };
+      console.log(JSON.stringify(background ? { preview: payload, expanded } : payload));
+    };
+    process.once("SIGTERM", () => {
+      progress("Late progress from terminated verification");
+      socket.off("end", report);
+      report();
+      socket.end();
+    });
+    socket.once("connect", () => progress("Controlled repository running"));
+    socket.once("end", report);
+  `,
+  );
+
+  const messagesStart = registrations.messages.length;
+  const noticesStart = registrations.notices.length;
+  const widgets = [];
+  const ready = Promise.withResolvers();
+  const cleared = Promise.withResolvers();
+  const cancelled = Promise.withResolvers();
+  const runCtx = {
+    ...ctx,
+    agentDir,
+    cwd: scopedCheckout,
+    hasUI: true,
+    mode: "tui",
+    ui: {
+      notify(message, level) {
+        ctx.ui.notify(message, level);
+        if (/cancelled/i.test(message)) {
+          cancelled.resolve(message);
+        }
+      },
+      setWidget(key, lines) {
+        widgets.push({ key, lines });
+        if (lines?.includes("Controlled repository running")) {
+          ready.resolve(Number(lines[1]));
+        }
+        if (!lines) {
+          cleared.resolve();
+        }
+      },
+    },
+  };
+
+  return {
+    runCtx,
+    widgets,
+    ready: ready.promise,
+    cleared: cleared.promise,
+    cancelled: cancelled.promise,
+    nextChild: async () => (await once(server, "connection"))[0],
+    messages: () => registrations.messages.slice(messagesStart),
+    notices: () => registrations.notices.slice(noticesStart),
+  };
+}
+
+await test(
+  "when a background run is repeated before completion, refuses overlap and publishes one report",
+  backgroundTestOptions,
+  async (t) => {
+    // Arrange
+    const run = await setupControlledRun(t);
+    const childProcessSpawnSpy = t.mock.method(ChildProcess.prototype, "spawn");
+    const child = run.nextChild();
+
+    // Act
+    await verifier.handler(backgroundRun, run.runCtx);
+    const socket = await child;
+    await run.ready;
+    await verifier.handler(backgroundRun, run.runCtx);
+    const pending = run.messages();
+    socket.end();
+    await run.cleared;
+    const reports = run.messages();
+
+    // Assert
+    assert.match(run.widgets[0].lines.join("\n"), /running checks.*\/verifier cancel/i);
+    assert.match(run.notices().at(-1).message, /already in progress/i);
+    assert.deepEqual(pending, []);
+    const coordinator = join(run.runCtx.agentDir, "verifier", "omp-verifier.mjs");
+    const launchedCommands = childProcessSpawnSpy.mock.calls.map((call) => call.arguments[0].args);
+    assert.equal(launchedCommands.filter((args) => args.includes(coordinator)).length, 1);
+    assert.equal(reports.length, 1);
+    // Without the optional TUI the single transcript message carries the full verdict.
+    assert.equal(reports[0].message.content, "PASS fixture:controlled");
+    assert.equal(reports[0].message.excludeFromContext, true);
+    assert.equal(reports[0].message.display, true);
+    assert.equal(reports[0].options.deliverAs, undefined);
+    assert.equal(reports[0].options.triggerTurn, false);
+    assert.deepEqual(run.widgets.at(-1), { key: "verifier-run-progress", lines: undefined });
+  },
+);
+
+await test(
+  "when a background run is cancelled, discards its late result and waits for shutdown",
+  backgroundTestOptions,
+  async (t) => {
+    // Arrange
+    const run = await setupControlledRun(t);
+    const child = run.nextChild();
+    await verifier.handler(backgroundRun, run.runCtx);
+    const socket = await child;
+    const pid = await run.ready;
+    const childClosed = once(socket, "close");
+
+    // Act
+    await verifier.handler("cancel", run.runCtx);
+    await run.cancelled;
+
+    // Assert
+    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    await childClosed;
+    assert.deepEqual(run.messages(), []);
+    assert.ok(run.widgets.every(({ lines }) => !lines?.includes("Late progress from terminated verification")));
+    assert.deepEqual(run.widgets.at(-1), { key: "verifier-run-progress", lines: undefined });
+  },
+);
+
+await test(
+  "when switching sessions, discards old background output and leaves foreground runs usable",
+  backgroundTestOptions,
+  async (t) => {
+    // Arrange
+    const run = await setupControlledRun(t);
+    const childProcessSpawnSpy = t.mock.method(ChildProcess.prototype, "spawn");
+    await verifier.handler(backgroundRun, run.runCtx);
+    const pid = await run.ready;
+    const coordinator = childProcessSpawnSpy.mock.calls.find((call) => call.this.pid === pid).this;
+    const oldChildClosed = once(coordinator, "close");
+    const noticesBeforeSwitch = run.notices();
+
+    // Act
+    registrations.events.get("session_switch")();
+    const lastOldWidget = run.widgets.at(-1);
+    const widgetsAtSwitch = run.widgets.length;
+    const nextChild = run.nextChild();
+    let foregroundFinished = false;
+    const foreground = verifier.handler("run --repo", run.runCtx).then(() => {
+      foregroundFinished = true;
+    });
+    const nextSocket = await nextChild;
+    await oldChildClosed;
+    // Let the transport's close handler and background completion handlers settle.
+    await new Promise((resolve) => setImmediate(resolve));
+    const returnedEarly = foregroundFinished;
+    const pending = run.messages();
+    nextSocket.end();
+    await foreground;
+
+    // Assert
+    assert.deepEqual(lastOldWidget, { key: "verifier-run-progress", lines: undefined });
+    assert.equal(returnedEarly, false);
+    assert.deepEqual(pending, []);
+    assert.deepEqual(run.notices(), noticesBeforeSwitch);
+    assert.equal(run.messages().length, 1);
+    assert.equal(run.messages()[0].message.content, "Foreground repository complete");
+    assert.ok(run.widgets.slice(widgetsAtSwitch).some(({ lines }) => lines?.includes("Controlled repository running")));
+    assert.ok(run.widgets.every(({ lines }) => !lines?.includes("Late progress from terminated verification")));
+    assert.deepEqual(run.widgets.at(-1), { key: "verifier-run-progress", lines: undefined });
   },
 );
 

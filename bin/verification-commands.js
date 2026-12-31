@@ -4,7 +4,8 @@ import { addReportingOptions, parseLintBudget, parseWholeNumber } from "#root/bi
 import { writeFinalResults, writeJson, writeResults } from "#root/bin/cli-output.js";
 import { collectionProgress } from "#root/bin/collection-progress.js";
 import { collectionPlan } from "#root/omp-plugin/collection-plan.js";
-import { announceCollection, collectionObserver } from "#root/omp-plugin/collection-messages.js";
+import { announceCollection, collectionObserver, collectionRelay } from "#root/omp-plugin/collection-messages.js";
+import { captureFinalReviewTarget, ReviewTargetMismatch } from "#root/omp-plugin/fresh-reviewer-target.js";
 import { runCollection } from "#root/omp-plugin/collection-run.js";
 import { addAssessmentOptions, reportSelectedChecks } from "#root/bin/one-shot-assessment.js";
 import { formatRunTimings, formatVerificationInventory } from "#root/omp-plugin/reporters.js";
@@ -133,6 +134,7 @@ export function registerVerificationCommands(program) {
     .addOption(new Option("--pull-request <url>", "confirm the PR or MR for one-shot assessment").conflicts("githubPr"))
     .option("--target-branch <name>", "identify the exact GitHub PR target for tip scope or prior test evidence")
     .option("--final-review", "review cumulative PR hunks instead of just the tip commit; requires --base")
+    .addOption(new Option("--require-background-review").hideHelp())
     .option("--whole-file <path...>", "include unchanged lines in these selected PR files for cleanup; requires --base")
     .option("--full", "select all applicable checks without widening the source scope")
     .option(
@@ -237,7 +239,11 @@ function runRestartableCommand(command, scope, options, execute, progress) {
   return timeVerificationRun(cwd, command, run, progress);
 }
 
+const backgroundReport = process.env.OMP_VERIFIER_BACKGROUND === "1";
+delete process.env.OMP_VERIFIER_BACKGROUND;
+
 async function runChecks(selectors, options, command) {
+  options.backgroundReport = backgroundReport;
   if (selectors.some(isVerificationRuleId)) throw new Error("Use --rule=provider:id instead of a positional check ID");
   if (selectors.length > 1 || (options.repo && selectors.length)) {
     throw new Error("Run accepts one target: latest, a commit hash, a file, a directory, or --repo");
@@ -331,8 +337,17 @@ async function lintResults(cwd, paths, budgetMs) {
 }
 
 async function verifyAutomatic(paths, options) {
+  options.backgroundReport = backgroundReport;
+  if (options.requireBackgroundReview && !backgroundReport) {
+    throw new Error("Background final review requires an interactive Verifier session");
+  }
+  const startedAt = performance.now();
+  if (backgroundReport && (!options.finalReview || !options.base || !options.pullRequest || !options.targetBranch)) {
+    throw new Error("Background final review requires --final-review, --base, --pull-request, and --target-branch");
+  } else if (!backgroundReport && options.pullRequest && !options.model) {
+    throw new Error("--pull-request requires --model");
+  }
   if (options.handoff && !options.model) throw new Error("--handoff requires --model");
-  if (options.pullRequest && !options.model) throw new Error("--pull-request requires --model");
   if (options.lintBudgetMs !== undefined && !options.full) {
     throw new Error("--lint-budget-ms requires --full");
   }
@@ -363,10 +378,25 @@ async function verifyAutomatic(paths, options) {
 
   const cwd = process.cwd();
   let progress;
-  if (options.progress || (process.stdout.isTTY && process.stderr.isTTY)) {
+  if (backgroundReport) {
+    progress = createAutomaticProgress(options.model, collectionRelay());
+  } else if (options.progress || (process.stdout.isTTY && process.stderr.isTTY)) {
     progress = createAutomaticProgress(options.model);
   }
-  const publishResult = progress || process.env.PI_TOOL_CALL_ID ? publishVerificationFinding : undefined;
+  let publishResult;
+  if (!backgroundReport && (progress || process.env.PI_TOOL_CALL_ID)) {
+    publishResult = publishVerificationFinding;
+  }
+
+  let review;
+  if (backgroundReport) {
+    options.onDemandReport = { startedAt, labels: new Map() };
+    try {
+      review = await captureFinalReviewTarget(cwd, options);
+    } catch (error) {
+      return writeResults([finalReviewBlocker(error)], options);
+    }
+  }
 
   const scope = {
     paths: selectedPaths,
@@ -382,6 +412,10 @@ async function verifyAutomatic(paths, options) {
     closeout: options.closeout,
     maxSourceBytes: options.maxSourceBytes,
   };
+  if (review) {
+    scope.target = review.target;
+    scope.model = options.model;
+  }
   const results = await runRestartableCommand(
     "automatic",
     scope,
@@ -395,13 +429,41 @@ async function verifyAutomatic(paths, options) {
       }),
     progress,
   );
+  if (review) {
+    options.confirmResults = async (rows) => {
+      try {
+        await review.revalidate(rows);
+        return rows;
+      } catch (error) {
+        return [finalReviewBlocker(error)];
+      }
+    };
+    const current = await options.confirmResults(results);
+    if (current !== results) {
+      return writeResults(current, options);
+    }
+  }
   await reportSelectedChecks(results, options, progress);
 }
 
-function createAutomaticProgress(model) {
+function finalReviewBlocker(error) {
+  let evidence = "Check the delivery base, checkout remotes and access to the PR/MR host.";
+  if (error instanceof ReviewTargetMismatch) {
+    evidence = error.message;
+  }
+  return {
+    id: "verifier:pr-eligibility",
+    status: "BLOCKED",
+    summary: "Could not confirm the live PR/MR for final review",
+    evidence,
+  };
+}
+
+function createAutomaticProgress(model, relay) {
   const started = performance.now();
+  const activity = relay && collectionObserver();
   const stderr = process.stderr;
-  const mutable = stderr.isTTY;
+  const mutable = !relay && stderr.isTTY;
   let findingLine;
   let renderedRows = 0;
   const active = new Map();
@@ -436,6 +498,11 @@ function createAutomaticProgress(model) {
   }
 
   function write(message) {
+    if (relay) {
+      relay([message]);
+      return;
+    }
+
     clearFinding();
     stderr.write(`[verifier progress] ${message}\n`);
     drawFinding();
@@ -443,9 +510,13 @@ function createAutomaticProgress(model) {
 
   return {
     started() {
+      if (relay) {
+        announceCollection();
+      }
       write("Automatic verification started.");
     },
     checkStarted(check, elapsedMs) {
+      activity?.step(check);
       let details = `${elapsedMs} ms run elapsed`;
       if (check.timeoutMs !== undefined) {
         details += `; enforced timeout: ${check.timeoutMs} ms`;
@@ -454,9 +525,11 @@ function createAutomaticProgress(model) {
       write(`Check ${check.id} started (${details}).`);
     },
     checkReturned(check) {
+      activity?.result(check);
       write(`Check ${check.id} returned ${check.status} (${check.durationMs} ms check elapsed).`);
     },
     checkRestored(check) {
+      activity?.result(check);
       write(`Check ${check.id} restored ${check.status} from the interrupted run.`);
     },
     findingChanged(finding, { stale = false } = {}) {
@@ -479,8 +552,9 @@ function createAutomaticProgress(model) {
         write(`Selection took ${elapsedMs} ms. Inspect review activity: /verifier timings ${runId}`);
         return;
       }
+      const parent = backgroundReport ? "" : " Parent job unknown.";
       write(
-        `Automatic verification coordinator finished (${elapsedMs} ms elapsed). Parent job unknown. Inspect review activity: /verifier timings ${runId}`,
+        `Automatic verification coordinator finished (${elapsedMs} ms elapsed).${parent} Inspect review activity: /verifier timings ${runId}`,
       );
     },
     interrupted(signal) {
@@ -509,6 +583,9 @@ function createAutomaticProgress(model) {
         if (!active.has(id)) return;
         const phase = reviewPhase(snapshot);
         const now = performance.now();
+        if (phase !== review.phase) {
+          activity?.step(id);
+        }
         if (mutable || phase !== review.phase || now - review.lastShown >= 15000) {
           review.phase = phase;
           review.lastShown = now;
@@ -525,6 +602,7 @@ function createAutomaticProgress(model) {
       let result;
       try {
         result = await run((readProgress) => {
+          activity?.step(id);
           review.started = performance.now();
           review.lastShown = review.started;
           active.set(id, review);
@@ -541,6 +619,7 @@ function createAutomaticProgress(model) {
 
       const duration =
         review.started === undefined ? "" : `${Math.round(performance.now() - review.started)} ms review; `;
+      activity?.result(result);
       const status = recheck && result.status === "PASS" ? "Provisional PASS" : result.status;
       write(`${status} ${id} (${duration}${elapsed()})${formatReviewAdvice(result)}`);
       return result;

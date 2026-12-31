@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +9,7 @@ import test from "node:test";
 
 const cliPath = fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
 
-async function reporterFixture(t, { includeBlockedCheck = false } = {}) {
+async function reporterFixture(t, { includeBlockedCheck = false, executionScope = "changed-files" } = {}) {
   const root = await mkdtemp(join(tmpdir(), "omp-verifier-reporters-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const packageDirectory = join(root, "plugins", "node_modules", "publisher");
@@ -32,7 +33,7 @@ async function reporterFixture(t, { includeBlockedCheck = false } = {}) {
             label: "Alignment",
             description: "Check ordered comments",
             entry: "./alignment.mjs",
-            executionScope: "changed-files",
+            executionScope,
             pathTriggers: ["**/*.test.ts"],
           },
           {
@@ -40,7 +41,7 @@ async function reporterFixture(t, { includeBlockedCheck = false } = {}) {
             label: "Passing check",
             description: "Already meets Gold",
             entry: "./pass.mjs",
-            executionScope: "changed-files",
+            executionScope,
             pathTriggers: ["**/*.test.ts"],
           },
           ...(includeBlockedCheck
@@ -79,11 +80,11 @@ process.exitCode = 1;
   await writeFile(join(root, ".git", "info", "exclude"), "/plugins/\n/agent/\n");
   return {
     root,
-    run: (args) =>
+    run: (args, env) =>
       spawnSync(process.execPath, [cliPath, ...args], {
         cwd: root,
         encoding: "utf8",
-        env: { ...process.env, PI_CODING_AGENT_DIR: join(root, "agent") },
+        env: { ...process.env, PI_CODING_AGENT_DIR: join(root, "agent"), ...env },
       }),
   };
 }
@@ -94,6 +95,202 @@ function commitFixtureFiles(root, ...paths) {
   git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Fixture commit");
   return git("rev-parse", "HEAD");
 }
+
+async function openPullRequest(root, base, head) {
+  const pullRequest = "https://github.com/example/project/pull/7";
+  const fixtureBin = join(root, "plugins");
+  const live = join(fixtureBin, "live.json");
+  execFileSync("git", ["remote", "add", "origin", "https://github.com/example/project.git"], { cwd: root });
+
+  await writeFile(
+    live,
+    JSON.stringify({
+      number: 7,
+      html_url: pullRequest,
+      state: "open",
+      base: { ref: "main", sha: base, repo: { full_name: "example/project" } },
+      head: { sha: head, repo: { full_name: "example/project" } },
+    }),
+  );
+  await writeFile(
+    join(fixtureBin, "gh"),
+    `#!/bin/sh
+test "$*" = 'api --hostname github.com repos/example/project/pulls/7' || exit 1
+cat "$FIXTURE_LIVE"
+`,
+    { mode: 0o755 },
+  );
+  return { pullRequest, PATH: `${fixtureBin}:${process.env.PATH}`, FIXTURE_LIVE: live };
+}
+
+test("when final review runs in the background, reports only the cumulative committed paths", async (t) => {
+  // Arrange
+  const { root, run } = await reporterFixture(t, { executionScope: "changed-lines" });
+  await writeFile(join(root, "README.md"), "Base\n");
+  const base = commitFixtureFiles(root, "README.md");
+  await writeFile(join(root, "older.test.ts"), "export const older = 1;\n");
+  commitFixtureFiles(root, "older.test.ts");
+  await writeFile(join(root, "latest.test.ts"), "export const latest = 2;\n");
+  const head = commitFixtureFiles(root, "latest.test.ts");
+  await writeFile(join(root, "draft.test.ts"), "export const draft = 3;\n");
+  const { pullRequest, PATH, FIXTURE_LIVE } = await openPullRequest(root, base, head);
+  const args = [
+    "automatic",
+    "--final-review",
+    "--base",
+    base,
+    "--pull-request",
+    pullRequest,
+    "--target-branch",
+    "main",
+    "--reporter",
+    "text",
+  ];
+  const env = {
+    PATH,
+    FIXTURE_LIVE,
+    OMP_VERIFIER_BACKGROUND: "1",
+    OMP_VERIFIER_NATIVE_REPORT: "1",
+    OMP_VERIFIER_COLLECTION_PROGRESS: "1",
+    OMP_VERIFIER_RETAIN_FINDINGS: "1",
+    PI_TOOL_CALL_ID: "fixture",
+  };
+  await writeFile(
+    join(root, "plugins", "node_modules", "publisher", "alignment.mjs"),
+    `
+const files = JSON.stringify(JSON.parse(process.env.OMP_VERIFIER_CHANGED_PATHS).sort());
+process.stdout.write(JSON.stringify({ status: "FAIL", summary: files }));
+process.exitCode = 1;
+`,
+  );
+
+  // Act
+  const first = run(args, env);
+
+  // Assert
+  assert.equal(first.status, 1, first.stderr);
+  const { preview, expanded } = JSON.parse(first.stdout);
+  assert.ok(preview.text.includes(`Final review   ${base.slice(0, 12)}..${head.slice(0, 12)}`));
+  assert.match(preview.text, /1 failed/, expanded.text);
+  assert.ok(expanded.text.includes('["latest.test.ts","older.test.ts"]'), expanded.text);
+  assert.doesNotMatch(expanded.text, /draft\.test\.ts/);
+  assert.match(first.stderr, /^omp-verifier-progress .*Automatic verification started/m);
+  assert.match(first.stderr, /"type":"collection"[\s\S]*"type":"advance"[\s\S]*Check publisher:alignment returned/);
+  assert.doesNotMatch(first.stderr, /findings capture/);
+});
+
+test("when the PR closes during a background check, its finding is withdrawn", async (t) => {
+  // Arrange
+  const { root, run } = await reporterFixture(t, { executionScope: "changed-lines" });
+  await writeFile(join(root, "README.md"), "Base\n");
+  const base = commitFixtureFiles(root, "README.md");
+  await writeFile(join(root, "latest.test.ts"), "export const latest = 2;\n");
+  const head = commitFixtureFiles(root, "latest.test.ts");
+  const { pullRequest, PATH, FIXTURE_LIVE } = await openPullRequest(root, base, head);
+  const args = [
+    "automatic",
+    "--final-review",
+    "--base",
+    base,
+    "--pull-request",
+    pullRequest,
+    "--target-branch",
+    "main",
+    "--reporter",
+    "text",
+  ];
+  const env = {
+    PATH,
+    FIXTURE_LIVE,
+    OMP_VERIFIER_BACKGROUND: "1",
+    OMP_VERIFIER_NATIVE_REPORT: "1",
+    OMP_VERIFIER_COLLECTION_PROGRESS: "1",
+    OMP_VERIFIER_RETAIN_FINDINGS: "1",
+    PI_TOOL_CALL_ID: "fixture",
+  };
+  await writeFile(
+    join(root, "plugins", "node_modules", "publisher", "alignment.mjs"),
+    `
+import { readFileSync, writeFileSync } from "node:fs";
+const path = process.env.FIXTURE_LIVE;
+const live = JSON.parse(readFileSync(path, "utf8"));
+writeFileSync(path, JSON.stringify({ ...live, state: "closed" }));
+process.stdout.write(JSON.stringify({ status: "FAIL", summary: "Stale finding" }));
+process.exitCode = 1;
+`,
+  );
+
+  // Act
+  const result = run(args, env);
+
+  // Assert
+  assert.equal(result.status, 1, result.stderr);
+  const { preview, expanded } = JSON.parse(result.stdout);
+  const blocked = expanded.text;
+  assert.doesNotMatch(preview.text, /publisher:alignment|Stale finding/);
+  assert.doesNotMatch(blocked, /Stale finding/);
+  assert.match(blocked, /verifier:pr-eligibility/);
+  assert.match(blocked, /no longer open/);
+  assert.doesNotMatch(blocked, /publisher:alignment/);
+});
+
+test("when background final review lacks a live target, no verification runs", async (t) => {
+  // Arrange
+  const { root, run } = await reporterFixture(t, { executionScope: "changed-lines" });
+  await writeFile(join(root, "README.md"), "Base\n");
+  const base = commitFixtureFiles(root, "README.md");
+  await writeFile(join(root, "latest.test.ts"), "export const latest = 2;\n");
+  commitFixtureFiles(root, "latest.test.ts");
+  const marker = join(root, "plugins", "invoked");
+  const env = { OMP_VERIFIER_BACKGROUND: "1", OMP_VERIFIER_NATIVE_REPORT: "1", MARKER: marker };
+  const provider = join(root, "plugins", "node_modules", "publisher");
+  const markInvocation = `import { writeFileSync } from "node:fs"; writeFileSync(process.env.MARKER, "invoked");`;
+  await writeFile(join(provider, "alignment.mjs"), markInvocation);
+  await writeFile(join(provider, "pass.mjs"), markInvocation);
+
+  // Act
+  const missingTarget = run(["automatic", "--final-review", "--base", base], env);
+
+  // Assert
+  assert.equal(missingTarget.status, 2);
+  assert.match(missingTarget.stderr, /requires --final-review, --base, --pull-request, and --target-branch/);
+  assert.equal(missingTarget.stdout, "");
+  assert.equal(existsSync(marker), false);
+});
+
+test("when no checks apply, background verification reports the empty selection", async (t) => {
+  // Arrange
+  const { root, run } = await reporterFixture(t);
+  await writeFile(join(root, "README.md"), "Notes\n");
+  commitFixtureFiles(root, "README.md");
+
+  // Act
+  const result = run(["run", "latest", "--reporter", "text"], {
+    OMP_VERIFIER_BACKGROUND: "1",
+    OMP_VERIFIER_NATIVE_REPORT: "1",
+  });
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(JSON.parse(result.stdout).preview.text, /1 not applicable \(1\)/);
+});
+
+test("when failures-only hides a passing check, background verification explains the filter", async (t) => {
+  // Arrange
+  const { root, run } = await reporterFixture(t);
+  await writeFile(join(root, "latest.test.ts"), "export const latest = 2;\n");
+  commitFixtureFiles(root, "latest.test.ts");
+
+  // Act
+  const result = run(["run", "latest", "--rule", "publisher:pass", "--failures-only", "--reporter", "text"], {
+    OMP_VERIFIER_BACKGROUND: "1",
+    OMP_VERIFIER_NATIVE_REPORT: "1",
+  });
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).preview.text, "No checks matched --failures-only.");
+});
 
 test("when verifying the latest commit without a PR, excludes earlier commits and unrelated draft files", async (t) => {
   // Arrange

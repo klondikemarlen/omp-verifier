@@ -113,6 +113,7 @@ export async function writeFinalResults(
     pageIndex = 0,
     review = false,
     inlineReviewPage = true,
+    backgroundReport = false,
     cwd = process.cwd(),
     onDemandReport,
   } = {},
@@ -141,7 +142,16 @@ export async function writeFinalResults(
 
   let output;
   let reviewPage;
-  if (inlineReviewPage && reporter === "text" && reported.length === 1 && reported[0]?.reviewRequest) {
+  if (backgroundReport && presentation) {
+    const report = formatAgentRunReport(results, presentation);
+    if (report) {
+      output = JSON.stringify(report);
+    } else {
+      const text = results.length ? "No checks matched --failures-only." : "No applicable checks.";
+      const completion = { text, styles: [] };
+      output = JSON.stringify({ preview: completion, expanded: completion });
+    }
+  } else if (inlineReviewPage && reporter === "text" && reported.length === 1 && reported[0]?.reviewRequest) {
     const result = reported[0];
     let currentPageIndex = pageIndex;
     if (result.evaluation?.supersededBy) currentPageIndex = 0;
@@ -182,7 +192,7 @@ export async function writeFinalResults(
     }
   }
 
-  if (reporter === "text" && output === undefined) {
+  if (!backgroundReport && reporter === "text" && output === undefined) {
     if (onDemandReport) {
       output = renderRunReport(formatOnDemandReport(rows, presentation));
     } else {
@@ -203,7 +213,7 @@ export async function writeFinalResults(
         page: reviewPage,
       });
     }
-    if (process.env.OMP_VERIFIER_RETAIN_FINDINGS === "1") {
+    if (!backgroundReport && process.env.OMP_VERIFIER_RETAIN_FINDINGS === "1") {
       await retainFindingsForAdvice(reported, reporter);
     }
   }

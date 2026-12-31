@@ -12,7 +12,14 @@ const SOURCE_PATH = "tests/workflow-step.test.ts";
 const SOURCE_LINE = 'test("when the editor is stale, a rescuer can finish", () => {});';
 const ALIGNMENT_EVIDENCE = `${SOURCE_PATH}:1: 10 direct expect calls; expected exactly 1.  \r\n\r\n${SOURCE_PATH}:1: ordered AAA markers not recognized.\n`;
 
-async function reportFixture(t) {
+async function reportFixture(
+  t,
+  {
+    focusMode = "agentic",
+    sourceLine = SOURCE_LINE,
+    question = "Do assertions protect the stale-edit and rescue sequence?",
+  } = {},
+) {
   const root = await mkdtemp(join(tmpdir(), "omp-verifier-findings-report-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const cwd = join(root, "project");
@@ -48,7 +55,7 @@ async function reportFixture(t) {
             id: "publisher:focus",
             label: "Fixture Assertion Focus",
             description: "Assesses the protected stale-edit and rescue sequence",
-            mode: "agentic",
+            mode: focusMode,
             contract: "./focus.json",
             pathTriggers: [SOURCE_PATH],
           },
@@ -85,7 +92,7 @@ if (paths === null || paths.includes(${JSON.stringify(SOURCE_PATH)})) {
       rubric: [
         {
           id: "outcome",
-          question: "Do assertions protect the stale-edit and rescue sequence?",
+          question,
         },
       ],
     }),
@@ -105,11 +112,11 @@ if (paths === null || paths.includes(${JSON.stringify(SOURCE_PATH)})) {
     "PR base",
   );
   const baseCommit = git("rev-parse", "HEAD");
-  await writeFile(join(cwd, SOURCE_PATH), `${SOURCE_LINE}\n`);
+  await writeFile(join(cwd, SOURCE_PATH), `${sourceLine}\n`);
   git("add", SOURCE_PATH);
   git("-c", "user.name=Verifier Tests", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", "PR head");
   const headCommit = git("rev-parse", "HEAD");
-  const run = (args, { input, workingDirectory = cwd, profile = agentDir } = {}) =>
+  const run = (args, { input, workingDirectory = cwd, profile = agentDir, env } = {}) =>
     spawnSync(process.execPath, [CLI, ...args], {
       cwd: workingDirectory,
       encoding: "utf8",
@@ -120,6 +127,7 @@ if (paths === null || paths.includes(${JSON.stringify(SOURCE_PATH)})) {
         OMP_VERIFIER_COORDINATOR: CLI,
         OMP_VERIFIER_PACKAGE_DIRECTORY: join(root, "plugins", "node_modules"),
         PI_CODING_AGENT_DIR: profile,
+        ...env,
       },
     });
 
@@ -153,6 +161,28 @@ function reportId(composition) {
   assert.equal(composition.status, 0, composition.stderr);
   return composition.stdout.match(/ ([a-f0-9]{64}) --reporter text\n$/)[1];
 }
+
+test("when a background review lacks model authorization, reports pending without delivering a review page", async (t) => {
+  // Arrange
+  const { run } = await reportFixture(t, {
+    focusMode: "agentic",
+    sourceLine: 'test("when saved, the draft is retained", () => {});',
+    question: "Does the saved draft survive reopening?",
+  });
+
+  // Act
+  const result = run(["run", "latest", "--tier", "quality", "--rule", "publisher:focus", "--reporter", "text"], {
+    env: { OMP_VERIFIER_NATIVE_REPORT: "1", OMP_VERIFIER_BACKGROUND: "1" },
+  });
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr);
+  const { preview, expanded } = JSON.parse(result.stdout);
+  assert.match(preview.text, /1 pending/, expanded.text);
+  assert.match(expanded.text, /publisher:focus/);
+  assert.doesNotMatch(expanded.text, /Does the saved draft survive reopening/);
+  assert.doesNotMatch(result.stderr, /findings capture/);
+});
 
 test("when an automatic failure and an accepted semantic failure share a PR, the exact compact note links both retained results", async (t) => {
   // Arrange

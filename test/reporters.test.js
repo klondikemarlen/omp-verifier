@@ -35,6 +35,42 @@ test("when a Quality run has a finding and a pending review, the card expands wi
   assert.doesNotMatch(expanded.text, /private|Reviewer action/);
 });
 
+test("when a model review passes, its explanation appears once alongside the evidence", () => {
+  // Arrange
+  const result = {
+    id: "publisher:review",
+    status: "PASS",
+    summary: "The total includes the last item.",
+    evidence: "The loop visits every index.",
+    evaluation: { mode: "agentic" },
+  };
+  const options = { tier: "quality", labels: new Map(), durationMs: 120 };
+
+  // Act
+  const { expanded } = formatAgentRunReport([result], options);
+
+  // Assert
+  assert.deepEqual(expanded.text.match(/The total includes the last item\./g), [result.summary]);
+  assert.ok(expanded.text.includes(`PASS publisher:review\n  ${result.summary}\n  Evidence: ${result.evidence}`));
+});
+
+test("when a foreground review passes, check details retain the explanation once", () => {
+  // Arrange
+  const result = {
+    id: "publisher:review",
+    status: "PASS",
+    summary: "The total includes the last item.",
+    evaluation: { mode: "agentic" },
+  };
+
+  // Act
+  const { text } = formatOnDemandReport([result], { labels: new Map(), durationMs: 20 });
+
+  // Assert
+  assert.ok(text.includes(`Check details\n\nPASS publisher:review\n  ${result.summary}`));
+  assert.deepEqual(text.match(/The total includes the last item\./g), [result.summary]);
+});
+
 test("when a lint binding blocks a Bash run, the panel gives one explanation and remedy", () => {
   // Arrange
   const result = {
