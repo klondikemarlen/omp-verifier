@@ -44,6 +44,87 @@ function executePrLint(root, delivery, { changedPaths = delivery.changedPaths, b
   return result;
 }
 
+test("when a selected Go path needs package analysis, both remedies offer a separate wider check", async (t) => {
+  // Arrange
+  const root = await projectFixture(t);
+  const source = "-new file.go";
+  await writeProjectFile(root, source, "package example\n");
+  const wrapper = await makeTool(root, "wrapper");
+  await bindLint(root, "go", [wrapper, "lint"]);
+
+  // Act
+  const result = await verifyProjectLint({ cwd: root, changedPaths: [source], changedFilesOnly: true });
+
+  // Assert
+  assert.equal(result.status, "BLOCKED");
+  for (const message of [result.lintVerdicts, result.nextCheck]) {
+    assert.match(message, /wider package-level analysis.*omp-verifier lint --budget-ms 60000 '\.\/-new file\.go'/);
+    assert.doesNotMatch(message, /retry the same scope/);
+  }
+  await assert.rejects(access(join(root, "invocations.log")));
+});
+
+test("when two files select one Go module, the report names the single wider invocation", async (t) => {
+  // Arrange
+  const root = await projectFixture(t);
+  await writeProjectFile(root, "go.mod", "module example\n");
+  await writeProjectFile(root, "first.go", "package example\n");
+  await writeProjectFile(root, "second.go", "package example\n");
+  const wrapper = await makeTool(root, "wrapper", { marker: "ran\n" });
+  await bindLint(root, "go", [wrapper, "lint", "go"], { scope: "module" });
+
+  // Act
+  const result = await verifyProjectLint({
+    cwd: root,
+    changedPaths: ["first.go", "second.go"],
+    changedFilesOnly: true,
+    goModules: ["."],
+  });
+
+  // Assert
+  assert.equal(result.status, "PASS");
+  assert.match(result.summary, /go \(\.\) · whole module: .*wrapper lint go/);
+  assert.equal(await readFile(join(root, "invocations.log"), "utf8"), "ran\n");
+});
+
+test("when a module opts in locally, a pinned delivery still refuses its wider command", async (t) => {
+  // Arrange
+  const root = await projectFixture(t);
+  await writeProjectFile(root, "go.mod", "module example\n");
+  await writeProjectFile(root, "main.go", "package example\n");
+  const wrapper = await makeTool(root, "wrapper");
+  await bindLint(root, "go", [wrapper, "lint"], { scope: "module" });
+  const delivery = await captureLintDelivery(root, ["main.go"]);
+
+  // Act
+  const result = executePrLint(root, delivery, {
+    env: { OMP_VERIFIER_LINT_CHANGED_FILES_ONLY: "1", OMP_VERIFIER_LINT_GO_MODULES: '["."]' },
+  });
+
+  // Assert
+  assert.equal(result.status, "BLOCKED");
+  assert.match(result.lintVerdicts, /Go lint cannot be confined/);
+  await assert.rejects(access(join(root, "invocations.log")));
+});
+
+test("when Go needs wider scope, a failed ShellCheck process keeps its own recovery step", async (t) => {
+  // Arrange
+  const root = await projectFixture(t);
+  await writeProjectFile(root, "main.go", "package example\n");
+  await writeProjectFile(root, "run.sh", "#!/bin/sh\n");
+  await makeTool(root, "shellcheck", { exitCode: 2 });
+  const delivery = await captureLintDelivery(root, ["main.go", "run.sh"]);
+
+  // Act
+  const result = executePrLint(root, delivery);
+
+  // Assert
+  assert.equal(result.status, "BLOCKED");
+  assert.match(result.lintVerdicts, /wider package-level analysis/);
+  assert.match(result.lintVerdicts, /shellcheck could not complete[\s\S]*resolve the execution problem/);
+  assert.match(result.nextCheck, /main\.go.*Other checks:/);
+});
+
 const disposableWrapper = `#!/bin/sh
 if [ "$1" = lint ] && [ "$2" = api ]; then
   shift 2

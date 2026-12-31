@@ -1,25 +1,35 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { access, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, readFile, rename, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { setTimeout } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 
 import { captureDeliveryScope } from "#root/omp-plugin/delivery-scope.js";
-import { revalidateVerificationResult } from "#root/omp-plugin/verification-freshness.js";
 import { withVerificationRestart } from "#root/omp-plugin/verification-restart.js";
+import { bindLint, projectFixture, writeProjectFile } from "#root/test/project-lint-fixture.js";
 import {
+  runAutomaticEditChecks,
   runAutomaticVerification,
   runAutomaticVerificationForPaths,
   runCurrentAutomaticVerification,
+  runInstalledVerificationChecks,
+  runVerificationCheck,
 } from "#root/omp-plugin/verifications.js";
+
+import { captureVerificationFreshness, revalidateVerificationResult } from "#root/omp-plugin/verification-freshness.js";
 
 const SOURCE = "source.js";
 const FAST_CHECK = "publisher:fast";
 const SLOW_CHECK = "publisher:slow";
 const INITIAL_SOURCE = "initial broken source\n";
 const DIAGNOSTIC = "source.js:1:8: fix the broken value";
+const PROJECT_LINT = "verifier:project-lint";
+const GO_FILE = "module/selected.go";
+const GO_SIBLING = "module/sibling.go";
+const GO_DIAGNOSTIC = "sibling.go:2:3: unused function";
 
 async function fixture(
   t,
@@ -125,12 +135,234 @@ async function waitForMarker(markers, name) {
   assert.fail(`Offline check did not reach ${name}`);
 }
 
+async function goFixture(t, { hold = false, pass = false } = {}) {
+  const cwd = await projectFixture(t);
+  const markers = await mkdtemp(join(tmpdir(), "verifier-go-freshness-"));
+  t.after(() => rm(markers, { recursive: true, force: true }));
+
+  await Promise.all([
+    writeProjectFile(cwd, GO_FILE, "package sample\n"),
+    writeProjectFile(cwd, GO_SIBLING, "package sample\nfunc unused() {}\n"),
+    writeProjectFile(cwd, "module/go.mod", "module example.invalid/sample\n\ngo 1.26\n"),
+  ]);
+  const moduleRoot = join(cwd, "module");
+  await bindLint(moduleRoot, "go", ["./tools/check-go"], { scope: "module" });
+  await writeProjectFile(
+    moduleRoot,
+    "tools/check-go",
+    `#!/bin/sh
+test "$#" -eq 0 && test -f sibling.go || exit 2
+printf '%s\\n' '${GO_DIAGNOSTIC}' > '${join(markers, "go-read")}'
+if ${hold}; then
+  attempts=0
+  while [ ! -f '${join(markers, "release-go")}' ]; do
+    attempts=$((attempts + 1))
+    [ "$attempts" -lt 200 ] || exit 2
+    sleep 0.01
+  done
+fi
+if ${pass}; then exit 0; fi
+cat '${join(markers, "go-read")}'
+exit 1
+`,
+  );
+  await chmod(join(moduleRoot, "tools/check-go"), 0o755);
+  return { cwd, markers };
+}
+
+function setEnvironment(t, name, value) {
+  const previous = process.env[name];
+  process.env[name] = value;
+  t.after(() => {
+    if (previous === undefined) delete process.env[name];
+    else process.env[name] = previous;
+  });
+}
+
+async function installedVerifier(t, markers) {
+  const packageDirectory = join(markers, "node_modules");
+  await mkdir(packageDirectory);
+  await symlink(fileURLToPath(new URL("../", import.meta.url)), join(packageDirectory, "omp-verifier"));
+  await writeFile(
+    join(markers, "package.json"),
+    JSON.stringify({ name: "omp-plugins", dependencies: { "omp-verifier": "fixture" } }),
+  );
+  setEnvironment(t, "OMP_VERIFIER_PACKAGE_DIRECTORY", packageDirectory);
+  return packageDirectory;
+}
+
 function assertSuperseded(result, id = FAST_CHECK) {
   assert.equal(result.id, id);
   assert.equal(result.status, "SUPERSEDED");
   assert.equal(result.stale, true);
   assert.doesNotMatch(JSON.stringify(result), /fix the broken value|Replace the broken value|No broken value/);
 }
+
+test("when selecting a nested Go file, lint reports the sibling violation from that module's wrapper", async (t) => {
+  // Arrange
+  const { cwd, markers } = await goFixture(t);
+  const packageDirectory = await installedVerifier(t, markers);
+  await writeFile(join(cwd, "go.mod"), "module example.invalid/parent\n");
+  await mkdir(join(cwd, "module", "dev"));
+
+  // Act
+  const [result] = await runInstalledVerificationChecks({
+    cwd,
+    packageDirectory,
+    target: GO_FILE,
+    rule: PROJECT_LINT,
+    tier: "quality",
+  });
+
+  // Assert
+  assert.equal(result.status, "FAIL", JSON.stringify(result));
+  assert.match(result.evidence, /whole module/);
+  assert.ok(result.evidence.includes(GO_DIAGNOSTIC));
+  assert.deepEqual(result.scope.changedPaths, [GO_FILE]);
+});
+
+test("when resuming a check, Go module lint reruns a prior PASS", async (t) => {
+  // Arrange
+  const { cwd, markers } = await goFixture(t, { pass: true });
+  const packageDirectory = await installedVerifier(t, markers);
+  setEnvironment(t, "PI_CODING_AGENT_DIR", join(markers, "agent"));
+  const run = () =>
+    runInstalledVerificationChecks({
+      cwd,
+      packageDirectory,
+      target: GO_FILE,
+      rule: PROJECT_LINT,
+      tier: "quality",
+    });
+
+  await withVerificationRestart({ cwd, packageDirectory, command: "run", scope: { target: GO_FILE } }, async () => {
+    const [first] = await run();
+    assert.equal(first.status, "PASS", JSON.stringify(first));
+    const marker = join(markers, "go-read");
+    await rm(marker);
+
+    // Act
+    const [repeated] = await run();
+
+    // Assert
+    assert.equal(repeated.status, "PASS");
+    assert.equal((await readFile(marker, "utf8")).trim(), GO_DIAGNOSTIC);
+  });
+});
+
+test("when an ignored Go sibling changes during lint, automatic feedback discards the old finding", async (t) => {
+  // Arrange
+  const { cwd, markers } = await goFixture(t, { hold: true });
+  await writeFile(join(cwd, ".gitignore"), `${GO_SIBLING}\n`);
+  const pending = runAutomaticEditChecks(cwd, [GO_FILE], {
+    packageDirectory: join(markers, "missing-packages"),
+    tier: "budget",
+  });
+  await waitForMarker(markers, "go-read");
+
+  // Act
+  await writeFile(join(cwd, GO_SIBLING), "package sample\n");
+  await writeFile(join(markers, "release-go"), "");
+  const {
+    results: [late],
+  } = await pending;
+
+  // Assert
+  assertSuperseded(late, PROJECT_LINT);
+  assert.equal(late.evidence, undefined);
+});
+
+const moduleInputChanges = [
+  ["adds a Go file", (cwd) => writeFile(join(cwd, "module/new.go"), "package sample\n")],
+  ["removes a Go file", (cwd) => rm(join(cwd, GO_SIBLING))],
+  ["adds a linter config", (cwd) => writeFile(join(cwd, ".golangci.yml"), 'version: "2"\n')],
+  ["adds a workspace checksum", (cwd) => writeFile(join(cwd, "go.work.sum"), "changed\n")],
+  ["edits the bound wrapper", (cwd) => writeFile(join(cwd, "module/tools/check-go"), "#!/bin/sh\nexit 0\n")],
+  ["withdraws module authorization", (cwd) => bindLint(join(cwd, "module"), "go", ["./tools/check-go"])],
+];
+for (const [description, change] of moduleInputChanges) {
+  test(`when the checkout ${description}, a retained module lint diagnostic expires`, async (t) => {
+    // Arrange
+    const { cwd } = await goFixture(t);
+    const scope = { repositoryRoot: cwd, changedPaths: [GO_FILE] };
+    const freshness = await captureVerificationFreshness(scope, { goModules: ["module"] });
+    const saved = JSON.parse(
+      JSON.stringify({ id: PROJECT_LINT, status: "FAIL", evidence: GO_DIAGNOSTIC, scope, freshness }),
+    );
+
+    // Act
+    await change(cwd);
+
+    // Assert
+    assertSuperseded(await revalidateVerificationResult(saved), PROJECT_LINT);
+  });
+}
+
+test("when a Go sibling exceeds the capture limit, automatic lint blocks before invoking the wrapper", async (t) => {
+  // Arrange
+  const { cwd, markers } = await goFixture(t);
+  await truncate(join(cwd, GO_SIBLING), 64 * 1024 * 1024 + 1);
+
+  // Act
+  const {
+    results: [result],
+  } = await runAutomaticEditChecks(cwd, [GO_FILE], {
+    packageDirectory: join(markers, "missing-packages"),
+    tier: "budget",
+  });
+
+  // Assert
+  assert.equal(result.status, "BLOCKED");
+  assert.match(result.evidence, /requires a bounded regular source file: module\/sibling\.go/);
+  await assert.rejects(access(join(markers, "go-read")), { code: "ENOENT" });
+});
+
+test("when checking a pinned commit, lint ignores an inherited Go module opt-in", async (t) => {
+  // Arrange
+  const { cwd, markers } = await goFixture(t);
+  const packageDirectory = await installedVerifier(t, markers);
+  const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+  git("add", "module");
+  git("commit", "--quiet", "-m", "Go module");
+  const commit = git("rev-parse", "HEAD");
+  setEnvironment(t, "OMP_VERIFIER_LINT_GO_MODULES", '["module"]');
+
+  // Act
+  const [result] = await runInstalledVerificationChecks({
+    cwd,
+    packageDirectory,
+    target: { commit },
+    rule: PROJECT_LINT,
+    tier: "quality",
+  });
+
+  // Assert
+  assert.equal(result.status, "BLOCKED");
+  assert.match(result.evidence, /cannot be confined to changed files/);
+  await assert.rejects(access(join(markers, "go-read")), { code: "ENOENT" });
+});
+
+test("when a different provider claims the lint ID, it cannot inherit the Go module opt-in", async (t) => {
+  // Arrange
+  const cwd = await projectFixture(t);
+  const script = join(cwd, "other.mjs");
+  await writeFile(
+    script,
+    `
+    const modules = process.env.OMP_VERIFIER_LINT_GO_MODULES;
+    console.log(JSON.stringify(modules
+      ? { status: "FAIL", summary: "Unexpected module scope" }
+      : { status: "PASS", summary: "No module scope inherited" }));
+  `,
+  );
+  setEnvironment(t, "OMP_VERIFIER_LINT_GO_MODULES", '["module"]');
+
+  // Act
+  const result = await runVerificationCheck({ id: PROJECT_LINT, entryPath: script, timeoutMs: 2_000 }, cwd, [GO_FILE]);
+
+  // Assert
+  assert.equal(result.status, "PASS");
+});
 
 test("when three edits and a current PASS overtake an old FAIL, the old invocation cannot publish advice", async (t) => {
   // Arrange

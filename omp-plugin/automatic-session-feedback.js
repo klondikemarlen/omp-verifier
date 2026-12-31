@@ -1,3 +1,15 @@
+import { revalidateVerificationResults } from "#root/omp-plugin/verification-freshness.js";
+
+function feedbackRow(result) {
+  const { id, status, summary, findings, nextCheck } = result;
+  const evidence = (result.lintVerdicts ?? result.evidence)?.slice(0, 1200);
+  const row = { id, status, summary, findings, evidence };
+  if (!nextCheck?.startsWith("/verifier expand ")) {
+    row.nextCheck = nextCheck;
+  }
+  return row;
+}
+
 export function registerAutomaticSessionFeedback(pi, supportsAutomaticChecks) {
   let pendingFeedback;
   let eligibleTurn;
@@ -6,22 +18,15 @@ export function registerAutomaticSessionFeedback(pi, supportsAutomaticChecks) {
     for (const result of results) {
       if (result.status !== "FAIL" && result.status !== "BLOCKED") {
         if (pendingFeedback?.job === job) {
-          pendingFeedback.rows.delete(result.id);
+          pendingFeedback.results.delete(result.id);
         }
         continue;
       }
       if (pendingFeedback?.job !== job) {
-        const rows = new Map();
-        pendingFeedback = { job, isCurrent, rows };
+        pendingFeedback = { job, isCurrent, results: new Map() };
       }
 
-      const { id, status, summary, findings, nextCheck } = result;
-      const evidence = (result.lintVerdicts ?? result.evidence)?.slice(0, 1200);
-      const row = { id, status, summary, findings, evidence };
-      if (!nextCheck?.startsWith("/verifier expand ")) {
-        row.nextCheck = nextCheck;
-      }
-      pendingFeedback.rows.set(id, row);
+      pendingFeedback.results.set(result.id, result);
     }
   }
 
@@ -35,16 +40,22 @@ export function registerAutomaticSessionFeedback(pi, supportsAutomaticChecks) {
     }
 
     const feedback = pendingFeedback;
-    if (!feedback?.rows.size || feedback.job.tier !== current.tier) return;
+    if (!feedback?.results.size || feedback.job.tier !== current.tier) return;
     if (!(await feedback.isCurrent().catch(() => false))) return;
-    if (eligibleTurn !== current || !current.isLive() || pendingFeedback !== feedback || !feedback.rows.size) {
-      return;
-    }
 
+    const checked = await revalidateVerificationResults([...feedback.results.values()]);
+    if (eligibleTurn !== current || !current.isLive() || pendingFeedback !== feedback) return;
+
+    const rows = [];
+    for (const result of checked) {
+      if (feedback.results.get(result.id) === result) rows.push(feedbackRow(result));
+    }
     pendingFeedback = undefined;
+    if (!rows.length) return;
+
     eligibleTurn = undefined;
     const timestamp = Date.now();
-    const evidence = JSON.stringify([...feedback.rows.values()]);
+    const evidence = JSON.stringify(rows);
     const message = {
       role: "custom",
       customType: "verifier-feedback",

@@ -1,17 +1,52 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, open, realpath } from "node:fs/promises";
-import { dirname, isAbsolute, join } from "node:path";
+import { lstat, open, opendir, realpath } from "node:fs/promises";
+import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { validRelativePath } from "#root/omp-plugin/checkout-path.js";
 import { changedEntries, deliveryGit } from "#root/omp-plugin/delivery-git.js";
 import { capturedDeliverySource } from "#root/omp-plugin/delivery-scope.js";
+import { goModuleBinding } from "#root/omp-plugin/project-lint-discovery.js";
 
 const VERSION = 1;
 const MAX_PATHS = 2_000;
 const MAX_PATH_BYTES = 96_000;
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
 const MAX_SOURCE_BYTES = 512 * 1024 * 1024;
+const MAX_GO_MODULE_ENTRIES = 20_000;
+const GO_CONFIGURATION_FILES = new Set([
+  ".omp-verifier.json",
+  ".golangci.yml",
+  ".golangci.yaml",
+  ".golangci.toml",
+  ".golangci.json",
+  "go.mod",
+  "go.sum",
+  "go.work",
+  "go.work.sum",
+]);
+const GO_SOURCE_EXTENSIONS = new Set([
+  ".go",
+  ".s",
+  ".S",
+  ".sx",
+  ".c",
+  ".cc",
+  ".cpp",
+  ".cxx",
+  ".m",
+  ".h",
+  ".hh",
+  ".hpp",
+  ".hxx",
+  ".f",
+  ".F",
+  ".for",
+  ".f90",
+  ".swig",
+  ".swigcxx",
+  ".syso",
+]);
 const READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 const COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const DIGEST = /^[a-f0-9]{64}$/;
@@ -20,7 +55,7 @@ const observedSources = new WeakMap();
 
 export class ObsoleteVerificationSource extends Error {}
 
-export async function captureVerificationFreshness(scope, { delivery, renames, collection = false } = {}) {
+export async function captureVerificationFreshness(scope, { delivery, renames, collection = false, goModules } = {}) {
   const source = delivery && capturedDeliverySource(delivery);
   if (delivery && !source) throw new Error("The delivery scope has no captured source identity");
 
@@ -37,6 +72,7 @@ export async function captureVerificationFreshness(scope, { delivery, renames, c
   const inputs = {
     version: VERSION,
     paths: [...paths].sort(),
+    ...(goModules?.length && { goModules: [...goModules].sort() }),
     ...(collection && { collection: true }),
     ...(baseRef === undefined ? {} : { baseRef }),
   };
@@ -84,7 +120,10 @@ export async function revalidateVerificationResults(results) {
   return current;
 }
 
-function validateInputs({ repositoryRoot, headCommit, baseCommit }, { version, paths, baseRef, collection }) {
+function validateInputs(
+  { repositoryRoot, headCommit, baseCommit },
+  { version, paths, baseRef, collection, goModules },
+) {
   // Collection paths already fit the tracked inventory and never become Git arguments.
   const inventory =
     collection === true && headCommit === undefined && baseCommit === undefined && baseRef === undefined;
@@ -97,14 +136,19 @@ function validateInputs({ repositoryRoot, headCommit, baseCommit }, { version, p
   ) {
     throw new Error("Invalid selected verification inputs");
   }
-  let argumentBytes = 0;
-  for (const path of paths) {
-    if (!validRelativePath(path))
-      throw new Error("Verification freshness requires exact checkout-relative source paths");
-
-    if (inventory) continue;
-    argumentBytes += Buffer.byteLength(path) + 1;
-    if (argumentBytes > MAX_PATH_BYTES) throw new Error("Verification freshness exceeds its selected-path limit");
+  validatePaths(paths, inventory);
+  if (
+    goModules !== undefined &&
+    (collection ||
+      headCommit !== undefined ||
+      baseCommit !== undefined ||
+      baseRef !== undefined ||
+      !Array.isArray(goModules) ||
+      goModules.length === 0 ||
+      goModules.length > MAX_PATHS ||
+      !goModules.every((path) => path === "." || validRelativePath(path)))
+  ) {
+    throw new Error("Invalid selected Go modules");
   }
   if (headCommit !== undefined || baseCommit !== undefined || baseRef !== undefined) {
     if (
@@ -117,6 +161,72 @@ function validateInputs({ repositoryRoot, headCommit, baseCommit }, { version, p
       throw new Error("Invalid selected delivery revisions");
     }
   }
+}
+
+function validatePaths(paths, inventory = false) {
+  let argumentBytes = 0;
+  for (const path of paths) {
+    if (!validRelativePath(path)) {
+      throw new Error("Verification freshness requires exact checkout-relative source paths");
+    }
+    if (inventory) continue;
+
+    argumentBytes += Buffer.byteLength(path) + 1;
+    if (argumentBytes > MAX_PATH_BYTES) throw new Error("Verification freshness exceeds its selected-path limit");
+  }
+}
+
+async function goModuleInputPaths(repositoryRoot, selectedPaths, modules) {
+  const paths = new Set(selectedPaths);
+  function addPath(path) {
+    paths.add(path);
+    if (paths.size > MAX_PATHS) throw new Error("Go module lint freshness exceeds its source-path limit");
+  }
+
+  for (const moduleRoot of modules) {
+    for (let directory = moduleRoot; ; directory = dirname(directory)) {
+      for (const name of GO_CONFIGURATION_FILES) addPath(join(directory, name));
+      if (directory === ".") break;
+    }
+
+    const command = await goModuleBinding(repositoryRoot, moduleRoot);
+    if (!command) throw new ObsoleteVerificationSource(`Go module lint binding changed: ${moduleRoot}`);
+
+    if (command[0].includes("/")) {
+      const executable = relative(repositoryRoot, resolve(repositoryRoot, moduleRoot, command[0]));
+      if (validRelativePath(executable)) addPath(executable);
+    }
+  }
+
+  // Git-only inventories miss ignored and untracked inputs that Go can load.
+  const pending = [...modules];
+  const visited = new Set();
+  let remainingEntries = MAX_GO_MODULE_ENTRIES;
+  while (pending.length) {
+    const directory = pending.pop();
+    if (visited.has(directory)) continue;
+    visited.add(directory);
+
+    const absolute = join(repositoryRoot, directory);
+    if ((await realpath(absolute)) !== absolute) {
+      throw new Error(`Go module lint freshness cannot follow a symbolic directory: ${directory}`);
+    }
+
+    for await (const entry of await opendir(absolute)) {
+      if (--remainingEntries < 0) throw new Error("Go module lint freshness exceeds its directory-entry limit");
+      if (entry.name.toLowerCase() === ".git") continue;
+
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) {
+        pending.push(path);
+      } else if (GO_CONFIGURATION_FILES.has(entry.name) || GO_SOURCE_EXTENSIONS.has(extname(entry.name))) {
+        addPath(path);
+      }
+    }
+  }
+
+  validatePaths(paths);
+  return [...paths].sort();
 }
 
 async function snapshotSources(scope, inputs, { baseline, previous } = {}) {
@@ -135,7 +245,13 @@ async function snapshotSources(scope, inputs, { baseline, previous } = {}) {
   };
   const sources = previous ?? new Map();
 
-  for (const path of inputs.paths) {
+  let paths = inputs.paths;
+  if (inputs.goModules) {
+    paths = await goModuleInputPaths(repositoryRoot, paths, inputs.goModules);
+    digest.update(JSON.stringify(inputs.goModules));
+  }
+
+  for (const path of paths) {
     const expected = baseline?.get(path);
     const observed = await sourceFile(repositoryRoot, path, { algorithm, baseline: expected, reserveBytes, previous });
     if (

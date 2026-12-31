@@ -9,6 +9,14 @@ function shellWord(value) {
   return `'${escaped}'`;
 }
 
+export function goScopeRemedy(path) {
+  const argument = path.startsWith("-") ? `./${path}` : path;
+  if (argument.length > 512 || /\p{Cc}/u.test(argument)) {
+    return "Run the project's Go lint command separately for package-level analysis, not a file-only PASS.";
+  }
+  return `For wider package-level analysis from the repository root, run omp-verifier lint --budget-ms 60000 ${shellWord(argument)}. This is not a file-only PASS.`;
+}
+
 function bindingRemedy(tool) {
   const direct = `Bind direct ${tool} (appendPaths: true, no fixed targets)`;
   if (tool === "eslint") {
@@ -84,6 +92,7 @@ export function lintVerdictRows(outcome, label, { canIncreaseBudget }) {
     rows.push("Next: fix the reported violations, then rerun the same scope.");
   } else {
     rows.push(`BLOCKED — lint did not complete · ${label}`, `Reason: ${outcome.summary}`);
+    if (outcome.moduleWide) rows.push(`Command: ${outcome.command}`);
     if (outcome.executionReason) {
       rows.push(`Execution: ${outcome.executionReason}`);
     }

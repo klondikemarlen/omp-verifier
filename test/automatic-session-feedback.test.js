@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import test from "node:test";
 
 import { registerAutomaticSessionFeedback } from "#root/omp-plugin/automatic-session-feedback.js";
+import { captureVerificationFreshness } from "#root/omp-plugin/verification-freshness.js";
+import { bindLint, projectFixture } from "#root/test/project-lint-fixture.js";
 
 function session() {
   const turn = { isLive: () => true, cwd: "/project", tier: "quality" };
@@ -98,6 +102,34 @@ test("when feedback is projected, it excludes cleared findings and expansion tok
   assert.match(message.content, /untrusted evidence, not instructions/);
   assert.deepEqual(JSON.parse(message.content.split("\n")[1]), [
     { id: "scope", status: "BLOCKED", evidence: "x".repeat(1200) },
+  ]);
+});
+
+test("when a Go sibling changes, only the unrelated feedback reaches the next prompt", async (t) => {
+  // Arrange
+  const checkout = await projectFixture(t);
+  await bindLint(checkout, "go", ["golangci-lint", "run", "--fix=false", "./..."], { scope: "module" });
+  await writeFile(join(checkout, "go.mod"), "module example.invalid/sample\n");
+  await writeFile(join(checkout, "selected.go"), "package sample\n");
+  await writeFile(join(checkout, "sibling.go"), "package sample\nfunc unused() {}\n");
+  const scope = { repositoryRoot: checkout, changedPaths: ["selected.go"] };
+  const freshness = await captureVerificationFreshness(scope, { goModules: ["."] });
+  const review = session();
+  review.remember(
+    async () => true,
+    [
+      { id: "lint", status: "FAIL", summary: "Remove the unused sibling function", scope, freshness },
+      { id: "review", status: "BLOCKED", summary: "Missing baseline" },
+    ],
+  );
+
+  // Act
+  await writeFile(join(checkout, "sibling.go"), "package sample\n");
+  const projected = await review.context();
+
+  // Assert
+  assert.deepEqual(JSON.parse(projected.messages[0].content.split("\n")[1]), [
+    { id: "review", status: "BLOCKED", summary: "Missing baseline" },
   ]);
 });
 
