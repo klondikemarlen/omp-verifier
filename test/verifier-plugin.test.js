@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { ChildProcess, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -752,6 +752,28 @@ await test("when no interactive session can host a background run, the command o
   assert.equal(registrations.messages.length, before);
 });
 
+await test("when a legacy coordinator returns one report, displays it outside model context", async (t) => {
+  // Arrange
+  const agentDir = await mkdtemp(join(tmpdir(), "verifier-legacy-"));
+  t.after(() => rm(agentDir, { recursive: true, force: true }));
+  await mkdir(join(agentDir, "verifier"));
+  await writeFile(
+    join(agentDir, "verifier", "omp-verifier.mjs"),
+    `console.log(JSON.stringify({ text: "FAIL fixture:legacy", styles: [] }));`,
+  );
+  const before = registrations.messages.length;
+  const notice = Promise.withResolvers();
+  const ui = { setWidget() {}, notify: notice.resolve };
+
+  // Act
+  await verifier.handler("run --background", { agentDir, ui, hasUI: true, mode: "tui" });
+  const text = await notice.promise;
+
+  // Assert
+  assert.equal(text, "FAIL fixture:legacy");
+  assert.equal(registrations.messages.length, before);
+});
+
 const backgroundRun = "run --background --repo";
 const backgroundTestOptions = { timeout: 5000 };
 
@@ -850,6 +872,7 @@ await test(
   async (t) => {
     // Arrange
     const run = await setupControlledRun(t);
+    const launches = t.mock.method(ChildProcess.prototype, "spawn");
     const child = run.nextChild();
 
     // Act
@@ -866,6 +889,7 @@ await test(
     assert.match(run.widgets[0].lines.join("\n"), /running checks.*\/verifier cancel/i);
     assert.match(run.notices().at(-1).message, /already in progress/i);
     assert.deepEqual(pending, []);
+    assert.equal(launches.mock.callCount(), 1);
     assert.equal(reports.length, 1);
     // Without the optional TUI the single transcript message carries the full verdict.
     assert.equal(reports[0].message.content, "PASS fixture:controlled");

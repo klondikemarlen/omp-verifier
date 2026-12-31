@@ -54,6 +54,23 @@ test("when a model review passes, its explanation appears once alongside the evi
   assert.match(expanded.text, /PASS publisher:review[\s\S]*Evidence: The loop visits every index\./);
 });
 
+test("when a foreground review passes, check details retain the explanation once", () => {
+  // Arrange
+  const result = {
+    id: "publisher:review",
+    status: "PASS",
+    summary: "The total includes the last item.",
+    evaluation: { mode: "agentic" },
+  };
+
+  // Act
+  const { text } = formatOnDemandReport([result], { labels: new Map(), durationMs: 20 });
+
+  // Assert
+  assert.match(text, /Check details[\s\S]*PASS publisher:review/);
+  assert.deepEqual(text.match(/The total includes the last item\./g), [result.summary]);
+});
+
 test("when a lint binding blocks a Bash run, the panel gives one explanation and remedy", () => {
   // Arrange
   const result = {

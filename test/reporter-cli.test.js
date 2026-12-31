@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -95,21 +96,11 @@ function commitFixtureFiles(root, ...paths) {
   return git("rev-parse", "HEAD");
 }
 
-async function backgroundDelivery(t) {
-  const { root, run } = await reporterFixture(t, { executionScope: "changed-lines" });
+async function openPullRequest(root, base, head) {
   const pullRequest = "https://github.com/example/project/pull/7";
   const fixtureBin = join(root, "plugins");
   const live = join(fixtureBin, "live.json");
-  const closed = join(fixtureBin, "closed");
-  const git = (...args) => execFileSync("git", args, { cwd: root });
-  git("remote", "add", "origin", "https://github.com/example/project.git");
-  await writeFile(join(root, "README.md"), "Base\n");
-  const base = commitFixtureFiles(root, "README.md");
-  await writeFile(join(root, "older.test.ts"), "export const older = 1;\n");
-  commitFixtureFiles(root, "older.test.ts");
-  await writeFile(join(root, "latest.test.ts"), "export const latest = 2;\n");
-  const head = commitFixtureFiles(root, "latest.test.ts");
-  await writeFile(join(root, "draft.test.ts"), "export const draft = 3;\n");
+  execFileSync("git", ["remote", "add", "origin", "https://github.com/example/project.git"], { cwd: root });
 
   await writeFile(
     live,
@@ -129,20 +120,6 @@ cat "$FIXTURE_LIVE"
 `,
     { mode: 0o755 },
   );
-  await writeFile(
-    join(fixtureBin, "node_modules", "publisher", "alignment.mjs"),
-    `
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-if (existsSync(process.env.FIXTURE_CLOSED)) {
-  const path = process.env.FIXTURE_LIVE;
-  const live = JSON.parse(readFileSync(path, "utf8"));
-  writeFileSync(path, JSON.stringify({ ...live, state: "closed" }));
-}
-const files = JSON.parse(process.env.OMP_VERIFIER_CHANGED_PATHS).sort().join(", ");
-process.stdout.write(JSON.stringify({ status: "FAIL", summary: files }));
-process.exitCode = 1;
-`,
-  );
   const args = [
     "automatic",
     "--final-review",
@@ -158,7 +135,6 @@ process.exitCode = 1;
   const env = {
     PATH: `${fixtureBin}:${process.env.PATH}`,
     FIXTURE_LIVE: live,
-    FIXTURE_CLOSED: closed,
     OMP_VERIFIER_BACKGROUND: "1",
     OMP_VERIFIER_NATIVE_REPORT: "1",
     OMP_VERIFIER_COLLECTION_PROGRESS: "1",
@@ -166,12 +142,28 @@ process.exitCode = 1;
     PI_TOOL_CALL_ID: "fixture",
   };
 
-  return { run, args, env, closed, base, head };
+  return { args, env };
 }
 
 test("when final review runs in the background, reports only the cumulative committed paths", async (t) => {
   // Arrange
-  const { run, args, env, base, head } = await backgroundDelivery(t);
+  const { root, run } = await reporterFixture(t, { executionScope: "changed-lines" });
+  await writeFile(join(root, "README.md"), "Base\n");
+  const base = commitFixtureFiles(root, "README.md");
+  await writeFile(join(root, "older.test.ts"), "export const older = 1;\n");
+  commitFixtureFiles(root, "older.test.ts");
+  await writeFile(join(root, "latest.test.ts"), "export const latest = 2;\n");
+  const head = commitFixtureFiles(root, "latest.test.ts");
+  await writeFile(join(root, "draft.test.ts"), "export const draft = 3;\n");
+  const { args, env } = await openPullRequest(root, base, head);
+  await writeFile(
+    join(root, "plugins", "node_modules", "publisher", "alignment.mjs"),
+    `
+const files = JSON.parse(process.env.OMP_VERIFIER_CHANGED_PATHS).sort().join(", ");
+process.stdout.write(JSON.stringify({ status: "FAIL", summary: files }));
+process.exitCode = 1;
+`,
+  );
 
   // Act
   const first = run(args, env);
@@ -184,13 +176,29 @@ test("when final review runs in the background, reports only the cumulative comm
   assert.match(expanded.text, /latest\.test\.ts, older\.test\.ts/);
   assert.doesNotMatch(expanded.text, /draft\.test\.ts/);
   assert.match(first.stderr, /^omp-verifier-progress .*Automatic verification started/m);
+  assert.match(first.stderr, /"type":"collection"[\s\S]*"type":"advance"[\s\S]*Check publisher:alignment returned/);
   assert.doesNotMatch(first.stderr, /findings capture/);
 });
 
 test("when the PR closes during a background check, its finding is withdrawn", async (t) => {
   // Arrange
-  const { run, args, env, closed } = await backgroundDelivery(t);
-  await writeFile(closed, "");
+  const { root, run } = await reporterFixture(t, { executionScope: "changed-lines" });
+  await writeFile(join(root, "README.md"), "Base\n");
+  const base = commitFixtureFiles(root, "README.md");
+  await writeFile(join(root, "latest.test.ts"), "export const latest = 2;\n");
+  const head = commitFixtureFiles(root, "latest.test.ts");
+  const { args, env } = await openPullRequest(root, base, head);
+  await writeFile(
+    join(root, "plugins", "node_modules", "publisher", "alignment.mjs"),
+    `
+import { readFileSync, writeFileSync } from "node:fs";
+const path = process.env.FIXTURE_LIVE;
+const live = JSON.parse(readFileSync(path, "utf8"));
+writeFileSync(path, JSON.stringify({ ...live, state: "closed" }));
+process.stdout.write(JSON.stringify({ status: "FAIL", summary: "Stale finding" }));
+process.exitCode = 1;
+`,
+  );
 
   // Act
   const result = run(args, env);
@@ -205,7 +213,17 @@ test("when the PR closes during a background check, its finding is withdrawn", a
 
 test("when background final review lacks a live target, no verification runs", async (t) => {
   // Arrange
-  const { run, base, env } = await backgroundDelivery(t);
+  const { root, run } = await reporterFixture(t, { executionScope: "changed-lines" });
+  await writeFile(join(root, "README.md"), "Base\n");
+  const base = commitFixtureFiles(root, "README.md");
+  await writeFile(join(root, "latest.test.ts"), "export const latest = 2;\n");
+  commitFixtureFiles(root, "latest.test.ts");
+  const marker = join(root, "plugins", "invoked");
+  const env = { OMP_VERIFIER_BACKGROUND: "1", OMP_VERIFIER_NATIVE_REPORT: "1", MARKER: marker };
+  await writeFile(
+    join(root, "plugins", "node_modules", "publisher", "alignment.mjs"),
+    `import { writeFileSync } from "node:fs"; writeFileSync(process.env.MARKER, "invoked");`,
+  );
 
   // Act
   const missingTarget = run(["automatic", "--final-review", "--base", base], env);
@@ -214,6 +232,7 @@ test("when background final review lacks a live target, no verification runs", a
   assert.equal(missingTarget.status, 2);
   assert.match(missingTarget.stderr, /requires --final-review, --base, --pull-request, and --target-branch/);
   assert.equal(missingTarget.stdout, "");
+  assert.equal(existsSync(marker), false);
 });
 
 test("when verifying the latest commit without a PR, excludes earlier commits and unrelated draft files", async (t) => {

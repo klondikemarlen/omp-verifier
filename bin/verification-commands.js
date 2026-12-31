@@ -443,6 +443,7 @@ function finalReviewBlocker(error) {
 
 function createAutomaticProgress(model, relay) {
   const started = performance.now();
+  const activity = relay && collectionObserver();
   const stderr = process.stderr;
   const mutable = !relay && stderr.isTTY;
   let findingLine;
@@ -491,9 +492,13 @@ function createAutomaticProgress(model, relay) {
 
   return {
     started() {
+      if (relay) {
+        announceCollection();
+      }
       write("Automatic verification started.");
     },
     checkStarted(check, elapsedMs) {
+      activity?.step(check);
       let details = `${elapsedMs} ms run elapsed`;
       if (check.timeoutMs !== undefined) {
         details += `; enforced timeout: ${check.timeoutMs} ms`;
@@ -502,9 +507,11 @@ function createAutomaticProgress(model, relay) {
       write(`Check ${check.id} started (${details}).`);
     },
     checkReturned(check) {
+      activity?.result(check);
       write(`Check ${check.id} returned ${check.status} (${check.durationMs} ms check elapsed).`);
     },
     checkRestored(check) {
+      activity?.result(check);
       write(`Check ${check.id} restored ${check.status} from the interrupted run.`);
     },
     findingChanged(finding, { stale = false } = {}) {
@@ -558,6 +565,9 @@ function createAutomaticProgress(model, relay) {
         if (!active.has(id)) return;
         const phase = reviewPhase(snapshot);
         const now = performance.now();
+        if (phase !== review.phase) {
+          activity?.step(id);
+        }
         if (mutable || phase !== review.phase || now - review.lastShown >= 15000) {
           review.phase = phase;
           review.lastShown = now;
@@ -574,6 +584,7 @@ function createAutomaticProgress(model, relay) {
       let result;
       try {
         result = await run((readProgress) => {
+          activity?.step(id);
           review.started = performance.now();
           review.lastShown = review.started;
           active.set(id, review);
@@ -590,6 +601,7 @@ function createAutomaticProgress(model, relay) {
 
       const duration =
         review.started === undefined ? "" : `${Math.round(performance.now() - review.started)} ms review; `;
+      activity?.result(result);
       const status = recheck && result.status === "PASS" ? "Provisional PASS" : result.status;
       write(`${status} ${id} (${duration}${elapsed()})${formatReviewAdvice(result)}`);
       return result;

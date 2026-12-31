@@ -185,7 +185,7 @@ function createRunSession() {
       const job = new AbortController();
       background = job;
       const signal = AbortSignal.any([controller.signal, job.signal]);
-      void executeRun(signal)
+      executeRun(signal)
         .catch((error) => {
           if (!signal.aborted) {
             ctx.ui.notify(`Background verification failed: ${error.message}`, "error");
@@ -267,9 +267,11 @@ async function executeChecks(args, { cwd, agentDir, ctx, pi, session, signal, ba
   // Help, inline review pages and older pinned runtimes return plain text.
   if (result.hasResult && result.output.startsWith("{")) {
     const report = JSON.parse(result.output);
-    // An older active generation can still return a single plain report.
-    if (background && report.preview) {
-      if (!pi.sendMessage) return ctx.ui.notify(report.expanded.text, result.level);
+    if (background) {
+      // A legacy single report must not be attributed to the user or enter model context.
+      if (!report.preview || !pi.sendMessage) {
+        return ctx.ui.notify(report.expanded?.text ?? report.text, result.level);
+      }
       return showReport(pi, report.preview, report.expanded);
     }
     if (!ctx.hasUI || !pi.sendMessage) return ctx.ui.notify(report.text, result.level);
