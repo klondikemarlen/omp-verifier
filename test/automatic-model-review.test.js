@@ -575,8 +575,15 @@ test("when a fixture starts dirty, review cites the starting draft without shari
     project.agentDir,
   );
 
+  const branch = [
+    { type: "message", message: { role: "user", content: "Private user request." } },
+    { type: "message", message: { role: "assistant", content: "Private assistant proposal." } },
+  ];
+
   // Act
-  await project.edit("createFixture('changed');", "Private conversation.");
+  await project.startTurn("Private conversation.", branch);
+  await writeFile(project.file, "createFixture('changed');\n");
+  project.endTurn();
   const report = await until(() => project.details[0], project.widgets);
   const packet = await project.packet();
 
@@ -584,7 +591,7 @@ test("when a fixture starts dirty, review cites the starting draft without shari
   assert.match(report, /FAIL marlens-rules:test-fixture-api-alignment/);
   assert.match(report, /test\/dirty\.test\.cts:1 \(deleted\): "createFixture\('draft'\);"/);
   assert.equal(packet.context.editComparison.history, undefined);
-  assert.doesNotMatch(JSON.stringify(packet), /Private conversation/);
+  assert.doesNotMatch(JSON.stringify(packet), /Private user request|Private assistant proposal|Private conversation/);
 });
 
 test("when a fixture is new, review receives absence evidence without requiring intent", async (t) => {
