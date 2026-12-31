@@ -148,10 +148,10 @@ export function registerAutomaticBudget(pi, agentDir) {
     widgetUi = undefined;
   }
 
-  function publishAutomaticError(error, job, nextCheck) {
+  function publishAutomaticError(error, { tier, paths }, nextCheck) {
     showAutomaticReport(pi, [{ id: "verifier:automatic", status: "BLOCKED", summary: error.message, nextCheck }], {
-      tier: job.tier,
-      changedPaths: job.paths,
+      tier,
+      changedPaths: paths,
       durationMs: 0,
     });
   }
@@ -382,7 +382,7 @@ export function registerAutomaticBudget(pi, agentDir) {
       if (before.overflow) {
         publishAutomaticError(
           new Error(`${before.overflow} dirty paths exceed the ${MAX_PATHS}-path limit. Missing pre-edit snapshot.`),
-          tier,
+          current,
           "Reduce the number of dirty paths before starting a new edit, or review explicitly.",
         );
         return;
@@ -404,7 +404,7 @@ export function registerAutomaticBudget(pi, agentDir) {
       const session = promptHistory ? ctx.sessionManager : undefined;
       current.baseline = await editBaseline(projectRoot, before, event, current.configurationPathLimit, tier, session);
     } catch (error) {
-      if (turn === current) publishAutomaticError(error, current.tier);
+      if (turn === current) publishAutomaticError(error, current);
     }
   });
 
@@ -457,7 +457,7 @@ export function registerAutomaticBudget(pi, agentDir) {
     current.ended = true;
     const task = settle(current)
       .catch((error) => {
-        if (turn === current) publishAutomaticError(error, current.tier);
+        if (turn === current) publishAutomaticError(error, current);
       })
       .finally(() => {
         if (observation === task) observation = undefined;

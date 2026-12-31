@@ -358,6 +358,7 @@ test("when more than 2000 dirty paths prevent a pre-edit snapshot, cannot expand
   const report = (await until(() => project.reports[0])).join("\n");
 
   // Assert
+  assert.match(report, /^BLOCKED Verifier · Automatic edit · Budget\n/);
   assert.match(report, /2001 dirty paths exceed the 2000-path limit\. Missing pre-edit snapshot\./);
   assert.match(report, /Reduce the number of dirty paths before starting a new edit/);
   assert.doesNotMatch(report, /\/verifier expand/);
