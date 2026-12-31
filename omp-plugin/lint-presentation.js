@@ -92,7 +92,9 @@ export function lintVerdictRows(outcome, label, { canIncreaseBudget }) {
     rows.push("Next: fix the reported violations, then rerun the same scope.");
   } else {
     rows.push(`BLOCKED — lint did not complete · ${label}`, `Reason: ${outcome.summary}`);
-    if (outcome.moduleWide) rows.push(`Command: ${outcome.command}`);
+    if (outcome.moduleWide) {
+      rows.push(`Command: ${outcome.command}`);
+    }
     if (outcome.executionReason) {
       rows.push(`Execution: ${outcome.executionReason}`);
     }
@@ -101,7 +103,9 @@ export function lintVerdictRows(outcome, label, { canIncreaseBudget }) {
     } else {
       rows.push("No source violation established for this package.");
     }
-    if (outcome.remedy) {
+    if (outcome.blockedReason === "go-package-scope") {
+      rows.push(`Next: ${goScopeRemedy(outcome.selectedPath)}`);
+    } else if (outcome.remedy) {
       rows.push(`Next: ${outcome.remedy}`);
     } else if (outcome.blockedReason === "unsupported-binding") {
       rows.push(`Next: ${bindingRemedy(outcome.tool)}`);

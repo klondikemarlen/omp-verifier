@@ -5,7 +5,6 @@ import { delimiter, dirname, extname, isAbsolute, join, relative, resolve } from
 import { promisify } from "node:util";
 
 import { LINTER_CATALOG } from "#root/omp-plugin/lint-catalog.js";
-import { goScopeRemedy } from "#root/omp-plugin/lint-presentation.js";
 import {
   assertPrLintDefaults,
   changedLintPaths,
@@ -370,7 +369,9 @@ export async function selectedGoModules(repositoryRoot, changedPaths) {
     if (!root || checked.has(root)) continue;
     checked.add(root);
     const moduleRoot = relative(repositoryRoot, root) || ".";
-    if (await goModuleBinding(repositoryRoot, moduleRoot)) modules.push(moduleRoot);
+    if (await goModuleBinding(repositoryRoot, moduleRoot)) {
+      modules.push(moduleRoot);
+    }
   }
   return modules;
 }
@@ -386,14 +387,15 @@ async function lintPlan(group, repositoryRoot, env) {
       "The supported Go linter runs package-level analysis. No Go command ran.",
     );
     result.blockedReason = "go-package-scope";
-    result.remedy = goScopeRemedy(paths[0]);
+    result.selectedPath = paths[0];
     return { result };
   }
   const wholeProject = wholeProjectTrigger !== undefined;
   const supportedTools = family.tools.map((tool) => tool.id).join(", ");
   const binding = await projectBinding(root, repositoryRoot, family);
   if (moduleWide && (binding?.directory !== root || !moduleBinding(binding.binding))) {
-    return { result: blocked(family.id, root, "The module lint binding changed before execution") };
+    const result = blocked(family.id, root, "The module lint binding changed before execution");
+    return { result };
   }
   if (binding) {
     const { tool, command, appendPaths } = binding.binding ?? {};
@@ -762,7 +764,9 @@ export async function discoverProjectLinters({
         }
         const moduleWide = moduleRoot && goModules.includes(relative(repositoryRoot, moduleRoot) || ".");
         let root = moduleRoot;
-        if (!moduleWide) root = await owningProject(repositoryRoot, absolute, family);
+        if (!moduleWide) {
+          root = await owningProject(repositoryRoot, absolute, family);
+        }
         const key = `${family.id}\0${root}`;
         if (!groups.has(key)) {
           groups.set(key, {

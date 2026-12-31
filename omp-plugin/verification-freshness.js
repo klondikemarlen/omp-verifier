@@ -35,10 +35,12 @@ export async function captureVerificationFreshness(scope, { delivery, renames, c
   }
 
   const baseRef = source?.baseRef;
+  const sortedPaths = [...paths].sort();
+  const moduleRoots = goModules?.length ? [...goModules].sort() : undefined;
   const inputs = {
     version: VERSION,
-    paths: [...paths].sort(),
-    ...(goModules?.length && { goModules: [...goModules].sort() }),
+    paths: sortedPaths,
+    ...(moduleRoots && { goModules: moduleRoots }),
     ...(collection && { collection: true }),
     ...(baseRef === undefined ? {} : { baseRef }),
   };
@@ -154,7 +156,8 @@ async function moduleSources(repositoryRoot, selectedPaths, modules, digest) {
   for (const path of auxiliaryPaths) {
     if (paths.has(path)) continue;
     const stat = await lstat(join(repositoryRoot, path), { bigint: true });
-    digest.update(JSON.stringify([path, fileGeneration(stat)]));
+    const generation = fileGeneration(stat);
+    digest.update(JSON.stringify([path, generation]));
   }
   return [...paths].sort();
 }

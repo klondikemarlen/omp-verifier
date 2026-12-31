@@ -48,7 +48,9 @@ export function registerAutomaticSessionFeedback(pi, supportsAutomaticChecks) {
 
     const rows = [];
     for (const result of checked) {
-      if (feedback.results.get(result.id) === result) rows.push(feedbackRow(result));
+      if (feedback.results.get(result.id) === result) {
+        rows.push(feedbackRow(result));
+      }
     }
     pendingFeedback = undefined;
     if (!rows.length) return;

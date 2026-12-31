@@ -510,22 +510,24 @@ async function runAutomaticEditCheck(check, repositoryRoot, paths, signal) {
   } catch (error) {
     signal?.throwIfAborted();
     if (error instanceof ObsoleteVerificationSource) return obsoleteVerificationResult(check.id);
-    return {
-      ...blocked(check.id, "Could not snapshot selected verification inputs", error.message),
-      label: check.label,
-      scope: verificationScope(repositoryRoot, paths, undefined, "provider-owned"),
-    };
+    const failure = blocked(check.id, "Could not snapshot selected verification inputs", error.message);
+    const scope = verificationScope(repositoryRoot, paths, undefined, "provider-owned");
+    return { ...failure, label: check.label, scope };
   }
 
   const environment = verificationEnvironment(paths, undefined, undefined, executableScope?.freshness);
-  if (lint) environment.OMP_VERIFIER_LINT_CHANGED_FILES_ONLY = "1";
+  if (lint) {
+    environment.OMP_VERIFIER_LINT_CHANGED_FILES_ONLY = "1";
+  }
   const result = await executeVerificationCheck(check, repositoryRoot, environment, check.timeoutMs, {
     hardTimeout: !lint,
     signal,
     executableScope,
   });
   const current = await settleExecutableResult(result, executableScope);
-  if (current) current.label = check.label;
+  if (current) {
+    current.label = check.label;
+  }
   return current;
 }
 

@@ -46,10 +46,14 @@ export async function goLintInputs(repositoryRoot, modules, addSource) {
 
     if (command[0].includes("/")) {
       const executable = relative(repositoryRoot, resolve(repositoryRoot, moduleRoot, command[0]));
-      if (validRelativePath(executable)) addSource(executable);
+      if (validRelativePath(executable)) {
+        addSource(executable);
+      }
     }
     for (let directory = moduleRoot; ; directory = dirname(directory)) {
-      for (const name of CONFIGURATION) addSource(join(directory, name));
+      for (const name of CONFIGURATION) {
+        addSource(join(directory, name));
+      }
       if (directory === ".") break;
     }
   }

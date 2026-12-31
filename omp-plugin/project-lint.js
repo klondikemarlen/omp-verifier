@@ -9,6 +9,7 @@ import { stripVTControlCharacters } from "node:util";
 
 import { discoverProjectLinters, insideLintCheckout } from "#root/omp-plugin/project-lint-discovery.js";
 import {
+  goScopeRemedy,
   lintEvidenceDetail,
   lintVerdictRows,
   unsupportedBindingNextCheck,
@@ -154,7 +155,9 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
       const labels = modules
         .slice(0, 3)
         .map((result) => `${lintGroupLabel(result, repositoryRoot, 72)}: ${result.command}`);
-      if (modules.length > labels.length) labels.push(`+${modules.length - labels.length} more Go modules`);
+      if (modules.length > labels.length) {
+        labels.push(`+${modules.length - labels.length} more Go modules`);
+      }
       summary += ` — ${labels.join("; ")}`;
     }
   }
@@ -184,8 +187,9 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
     }
   }
 
-  const goRemedy = applicable.find((result) => result.blockedReason === "go-package-scope")?.remedy;
-  if (goRemedy) {
+  const goRefusal = applicable.find((result) => result.blockedReason === "go-package-scope");
+  if (goRefusal) {
+    const goRemedy = goScopeRemedy(goRefusal.selectedPath);
     const otherProblems = applicable.some(
       (result) => result.status !== "PASS" && result.blockedReason !== "go-package-scope",
     );
@@ -227,7 +231,7 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
       status: "BLOCKED",
       summary: "Project lint outcomes exceed the bounded result transport",
       evidence,
-      ...(bindingNextCheck || goRemedy ? { nextCheck } : {}),
+      ...(bindingNextCheck || goRefusal ? { nextCheck } : {}),
     };
   }
   const perOutcome = Math.max(0, Math.floor((MAX_EVIDENCE - headerLength - outcomes.length * 3) / outcomes.length));
@@ -803,7 +807,9 @@ export async function verifyProjectLint({
     cancellationSignal?.throwIfAborted();
 
     let command;
-    if (plan.moduleWide) command = lintCommandPreview(plan);
+    if (plan.moduleWide) {
+      command = lintCommandPreview(plan);
+    }
     const group = {
       language: plan.language,
       root: plan.root,

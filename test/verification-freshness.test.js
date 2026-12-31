@@ -232,15 +232,15 @@ echo '${GO_DIAGNOSTIC}' > '${join(markers, "go-read")}'`,
     });
 
   await withVerificationRestart({ cwd, packageDirectory, command: "run", scope: { target: GO_FILE } }, async () => {
-    const [first] = await run();
-    assert.equal(first.status, "PASS", JSON.stringify(first));
     const marker = join(markers, "go-read");
-    await rm(marker);
 
     // Act
+    const [first] = await run();
+    await rm(marker);
     const [repeated] = await run();
 
     // Assert
+    assert.equal(first.status, "PASS", JSON.stringify(first));
     assert.equal(repeated.status, "PASS");
     assert.equal((await readFile(marker, "utf8")).trim(), GO_DIAGNOSTIC);
   });
@@ -286,10 +286,22 @@ async function savedModuleFinding(cwd) {
   const scope = { repositoryRoot: cwd, changedPaths: [GO_FILE] };
   const freshness = await captureVerificationFreshness(scope, { goModules: ["module"] });
   const result = { id: PROJECT_LINT, status: "FAIL", evidence: GO_DIAGNOSTIC, scope, freshness };
-  const saved = JSON.parse(JSON.stringify(result));
-  assert.equal((await revalidateVerificationResult(saved)).evidence, GO_DIAGNOSTIC);
-  return saved;
+  return JSON.parse(JSON.stringify(result));
 }
+
+test("when the Go module is unchanged, the saved sibling finding remains available", async (t) => {
+  // Arrange
+  const { cwd, moduleRoot } = await goFixture(t);
+  await bindLint(moduleRoot, "go", ["golangci-lint", "run", "--fix=false", "./..."], { scope: "module" });
+  const saved = await savedModuleFinding(cwd);
+
+  // Act
+  const result = await revalidateVerificationResult(saved);
+
+  // Assert
+  assert.equal(result.status, "FAIL");
+  assert.equal(result.evidence, GO_DIAGNOSTIC);
+});
 
 test("when a Go file is added, the saved module finding expires", async (t) => {
   // Arrange
