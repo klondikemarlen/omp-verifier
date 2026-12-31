@@ -120,6 +120,20 @@ cat "$FIXTURE_LIVE"
 `,
     { mode: 0o755 },
   );
+  return { pullRequest, PATH: `${fixtureBin}:${process.env.PATH}`, FIXTURE_LIVE: live };
+}
+
+test("when final review runs in the background, reports only the cumulative committed paths", async (t) => {
+  // Arrange
+  const { root, run } = await reporterFixture(t, { executionScope: "changed-lines" });
+  await writeFile(join(root, "README.md"), "Base\n");
+  const base = commitFixtureFiles(root, "README.md");
+  await writeFile(join(root, "older.test.ts"), "export const older = 1;\n");
+  commitFixtureFiles(root, "older.test.ts");
+  await writeFile(join(root, "latest.test.ts"), "export const latest = 2;\n");
+  const head = commitFixtureFiles(root, "latest.test.ts");
+  await writeFile(join(root, "draft.test.ts"), "export const draft = 3;\n");
+  const { pullRequest, PATH, FIXTURE_LIVE } = await openPullRequest(root, base, head);
   const args = [
     "automatic",
     "--final-review",
@@ -133,33 +147,18 @@ cat "$FIXTURE_LIVE"
     "text",
   ];
   const env = {
-    PATH: `${fixtureBin}:${process.env.PATH}`,
-    FIXTURE_LIVE: live,
+    PATH,
+    FIXTURE_LIVE,
     OMP_VERIFIER_BACKGROUND: "1",
     OMP_VERIFIER_NATIVE_REPORT: "1",
     OMP_VERIFIER_COLLECTION_PROGRESS: "1",
     OMP_VERIFIER_RETAIN_FINDINGS: "1",
     PI_TOOL_CALL_ID: "fixture",
   };
-
-  return { args, env };
-}
-
-test("when final review runs in the background, reports only the cumulative committed paths", async (t) => {
-  // Arrange
-  const { root, run } = await reporterFixture(t, { executionScope: "changed-lines" });
-  await writeFile(join(root, "README.md"), "Base\n");
-  const base = commitFixtureFiles(root, "README.md");
-  await writeFile(join(root, "older.test.ts"), "export const older = 1;\n");
-  commitFixtureFiles(root, "older.test.ts");
-  await writeFile(join(root, "latest.test.ts"), "export const latest = 2;\n");
-  const head = commitFixtureFiles(root, "latest.test.ts");
-  await writeFile(join(root, "draft.test.ts"), "export const draft = 3;\n");
-  const { args, env } = await openPullRequest(root, base, head);
   await writeFile(
     join(root, "plugins", "node_modules", "publisher", "alignment.mjs"),
     `
-const files = JSON.parse(process.env.OMP_VERIFIER_CHANGED_PATHS).sort().join(", ");
+const files = JSON.stringify(JSON.parse(process.env.OMP_VERIFIER_CHANGED_PATHS).sort());
 process.stdout.write(JSON.stringify({ status: "FAIL", summary: files }));
 process.exitCode = 1;
 `,
@@ -173,7 +172,7 @@ process.exitCode = 1;
   const { preview, expanded } = JSON.parse(first.stdout);
   assert.ok(preview.text.includes(`Final review   ${base.slice(0, 12)}..${head.slice(0, 12)}`));
   assert.match(preview.text, /1 failed/, expanded.text);
-  assert.match(expanded.text, /latest\.test\.ts, older\.test\.ts/);
+  assert.ok(expanded.text.includes('["latest.test.ts","older.test.ts"]'), expanded.text);
   assert.doesNotMatch(expanded.text, /draft\.test\.ts/);
   assert.match(first.stderr, /^omp-verifier-progress .*Automatic verification started/m);
   assert.match(first.stderr, /"type":"collection"[\s\S]*"type":"advance"[\s\S]*Check publisher:alignment returned/);
@@ -187,7 +186,28 @@ test("when the PR closes during a background check, its finding is withdrawn", a
   const base = commitFixtureFiles(root, "README.md");
   await writeFile(join(root, "latest.test.ts"), "export const latest = 2;\n");
   const head = commitFixtureFiles(root, "latest.test.ts");
-  const { args, env } = await openPullRequest(root, base, head);
+  const { pullRequest, PATH, FIXTURE_LIVE } = await openPullRequest(root, base, head);
+  const args = [
+    "automatic",
+    "--final-review",
+    "--base",
+    base,
+    "--pull-request",
+    pullRequest,
+    "--target-branch",
+    "main",
+    "--reporter",
+    "text",
+  ];
+  const env = {
+    PATH,
+    FIXTURE_LIVE,
+    OMP_VERIFIER_BACKGROUND: "1",
+    OMP_VERIFIER_NATIVE_REPORT: "1",
+    OMP_VERIFIER_COLLECTION_PROGRESS: "1",
+    OMP_VERIFIER_RETAIN_FINDINGS: "1",
+    PI_TOOL_CALL_ID: "fixture",
+  };
   await writeFile(
     join(root, "plugins", "node_modules", "publisher", "alignment.mjs"),
     `

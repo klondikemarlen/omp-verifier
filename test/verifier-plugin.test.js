@@ -889,11 +889,15 @@ await test(
     assert.match(run.widgets[0].lines.join("\n"), /running checks.*\/verifier cancel/i);
     assert.match(run.notices().at(-1).message, /already in progress/i);
     assert.deepEqual(pending, []);
-    assert.equal(launches.mock.callCount(), 1);
+    const coordinator = join(run.runCtx.agentDir, "verifier", "omp-verifier.mjs");
+    const launchedCommands = launches.mock.calls.map((call) => call.arguments[0].args);
+    assert.equal(launchedCommands.filter((args) => args.includes(coordinator)).length, 1);
     assert.equal(reports.length, 1);
     // Without the optional TUI the single transcript message carries the full verdict.
     assert.equal(reports[0].message.content, "PASS fixture:controlled");
     assert.equal(reports[0].message.excludeFromContext, true);
+    assert.equal(reports[0].message.display, true);
+    assert.equal(reports[0].options.deliverAs, undefined);
     assert.equal(reports[0].options.triggerTurn, false);
     assert.deepEqual(run.widgets.at(-1), { key: "verifier-run-progress", lines: undefined });
   },

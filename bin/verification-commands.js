@@ -368,13 +368,16 @@ async function verifyAutomatic(paths, options) {
   const tipTargetBranch = githubPr ? options.targetBranch : undefined;
 
   const cwd = process.cwd();
-  const relay = backgroundReport ? collectionRelay() : undefined;
   let progress;
-  if (relay || options.progress || (process.stdout.isTTY && process.stderr.isTTY)) {
-    progress = createAutomaticProgress(options.model, relay);
+  if (backgroundReport) {
+    progress = createAutomaticProgress(options.model, collectionRelay());
+  } else if (options.progress || (process.stdout.isTTY && process.stderr.isTTY)) {
+    progress = createAutomaticProgress(options.model);
   }
-  const publishResult =
-    !backgroundReport && (progress || process.env.PI_TOOL_CALL_ID) ? publishVerificationFinding : undefined;
+  let publishResult;
+  if (!backgroundReport && (progress || process.env.PI_TOOL_CALL_ID)) {
+    publishResult = publishVerificationFinding;
+  }
 
   let review;
   if (backgroundReport) {
