@@ -61,7 +61,7 @@ test("when a selected Go path needs package analysis, both remedies offer a sepa
     assert.match(message, /wider package-level analysis.*omp-verifier lint --budget-ms 60000 '\.\/-new file\.go'/);
     assert.doesNotMatch(message, /retry the same scope/);
   }
-  await assert.rejects(access(join(root, "invocations.log")));
+  await assert.rejects(access(join(root, "invocations.log")), { code: "ENOENT" });
 });
 
 test("when two files select one Go module, the report names the single wider invocation", async (t) => {
@@ -104,7 +104,7 @@ test("when a module opts in locally, a pinned delivery still refuses its wider c
   // Assert
   assert.equal(result.status, "BLOCKED");
   assert.match(result.lintVerdicts, /Go lint cannot be confined/);
-  await assert.rejects(access(join(root, "invocations.log")));
+  await assert.rejects(access(join(root, "invocations.log")), { code: "ENOENT" });
 });
 
 test("when Go needs wider scope, a failed ShellCheck process keeps its own recovery step", async (t) => {
