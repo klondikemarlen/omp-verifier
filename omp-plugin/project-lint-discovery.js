@@ -466,7 +466,7 @@ async function lintPlan(group, repositoryRoot, env) {
         configuration: "project binding",
         // The Docker launcher identity cannot establish the running container's tool identity.
         restartDisabled: moduleWide || disposable || command[0] === "docker",
-        requiresDiagnostics: ["eslint", "oxlint", "pyflakes"].includes(tool),
+        requiresDiagnostics: true,
         restartArguments,
       },
     };

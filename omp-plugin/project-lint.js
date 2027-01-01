@@ -447,6 +447,7 @@ function hasTextLintDiagnostic(tool, text) {
     if (/^[ \t]+\d+:\d+[ \t]+(?:error|warning)[ \t]+\S.+$/m.test(text)) return true;
   }
   if (tool === "pyflakes") return /^[^\r\n]+\.pyi?:\d+:\d+: \S.+$/m.test(text);
+  if (tool === "golangci-lint") return /^[^\r\n]+\.go:\d+:\d+: \S.+$/m.test(text);
   return tool === "oxlint" && /^[^\r\n]+:\d+:\d+: (?:warning|error) [\w/-]+(?:\([^)]+\))?: \S.+$/m.test(text);
 }
 

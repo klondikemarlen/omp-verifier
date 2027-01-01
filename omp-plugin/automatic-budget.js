@@ -13,6 +13,7 @@ import {
   captureVerificationFreshness,
   revalidateVerificationResult,
   revalidateVerificationResults,
+  VerificationFreshnessPrerequisite,
 } from "#root/omp-plugin/verification-freshness.js";
 import { readVerifierMode } from "#root/omp-plugin/verifier-mode.js";
 import { runAutomaticEditChecks } from "#root/omp-plugin/verifications.js";

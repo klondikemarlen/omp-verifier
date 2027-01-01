@@ -144,7 +144,8 @@ function validatePaths(paths, inventory = false) {
     if (inventory) continue;
 
     argumentBytes += Buffer.byteLength(path) + 1;
-    if (argumentBytes > MAX_PATH_BYTES) throw new Error("Verification freshness exceeds its selected-path limit");
+    if (argumentBytes > MAX_PATH_BYTES)
+      throw new VerificationFreshnessPrerequisite("Verification freshness exceeds its selected-path limit");
   }
 }
 
