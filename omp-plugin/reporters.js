@@ -358,6 +358,7 @@ export function formatAgentRunReport(results, options) {
   const target = runTarget(results, options);
   const report = formatRunPanel(results, options, AGENT_CHECKS, target);
   if (!report) return;
+
   return { ...report, target, tier: options.tier };
 }
 

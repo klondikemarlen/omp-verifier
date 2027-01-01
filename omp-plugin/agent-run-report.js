@@ -80,9 +80,15 @@ function validUpdate(update) {
     return false;
   }
   if (update.report === null) return true;
+
   const { target, tier, preview, expanded } = update.report ?? {};
-  if (tier !== undefined && !verifierTiers.includes(tier)) return false;
-  if (target !== undefined && (typeof target?.key !== "string" || typeof target.label !== "string")) return false;
+  if (tier !== undefined && !verifierTiers.includes(tier)) {
+    return false;
+  }
+  if (target !== undefined && (typeof target?.key !== "string" || typeof target.label !== "string")) {
+    return false;
+  }
+
   return validReport(preview) && validReport(expanded);
 }
 
