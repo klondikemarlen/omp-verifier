@@ -24,7 +24,7 @@ function sourceFor(index, bytes) {
   return declaration + padding.repeat(Math.ceil((bytes - declaration.length) / padding.length));
 }
 
-async function createFixture({ count = 2, bytes = 140_000, guidance = GUIDE, untrackedLast = false } = {}) {
+async function prepareFixture({ count = 2, bytes = 140_000, guidance = GUIDE, untrackedLast = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), "omp-verifier-continuation-"));
   const packageDirectory = join(root, "plugins");
   const provider = join(packageDirectory, "publisher");
@@ -83,12 +83,18 @@ async function createFixture({ count = 2, bytes = 140_000, guidance = GUIDE, unt
     await rm(root, { recursive: true, force: true });
     throw new Error(`Fixture preparation failed: ${JSON.stringify(initial)}`);
   }
+  return { root, provider, initial, changedPaths, check };
+}
+
+async function createFixture(options) {
+  const fixture = await prepareFixture(options);
+  const { root, initial } = fixture;
   const continued = await readSemanticEvaluation({
     cwd: root,
     requestPath: initial.reviewRequest.path,
     continuation: true,
   });
-  return { root, provider, initial, continued, changedPaths, check };
+  return { ...fixture, continued };
 }
 
 function assessmentFor(review, status = "PASS") {
@@ -283,9 +289,14 @@ test("when checkpoints remain unassessed, early final PASS leaves the continuati
 
 test("when a batch cannot execute, ERROR terminates the whole request without a checkpoint and preparation retries it", async (t) => {
   // Arrange
-  const fixture = await createFixture();
+  const fixture = await prepareFixture({ count: 2, bytes: 140_000 });
   t.after(() => rm(fixture.root, { recursive: true, force: true }));
-  const { path: requestPath, requestId } = fixture.continued.reviewRequest;
+  const continued = await readSemanticEvaluation({
+    cwd: fixture.root,
+    requestPath: fixture.initial.reviewRequest.path,
+    continuation: true,
+  });
+  const { path: requestPath, requestId } = continued.reviewRequest;
   const cwd = fixture.root;
 
   // Act

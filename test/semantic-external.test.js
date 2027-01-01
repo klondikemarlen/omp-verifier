@@ -469,84 +469,136 @@ async function selectorFixture(t) {
   };
 }
 
-for (const outcome of ["PASS", "FAIL", "stale"]) {
-  test(`when thirty-one mixed selectors are explicitly admitted, complete review preserves ${outcome}`, async (t) => {
-    // Arrange
-    const { root, prepared, contextPaths, sourceURL } = await selectorFixture(t);
-    const recovered = await readSemanticEvaluation({
-      cwd: root,
-      requestPath: prepared.reviewRequest.path,
-      contextPaths,
-      externalContextPaths: [`${sourceURL}#L2-L3`],
-      maxContextPaths: 31,
-    });
-    const review = recovered.reviewRequest;
-    const firstPage = buildSemanticReviewPage(recovered);
-    for (let index = 0; index < firstPage.count; index += 1) {
-      const page = buildSemanticReviewPage(recovered, index);
-      await recordSemanticReviewPage({
-        cwd: root,
-        page,
-      });
-    }
-    const result = {
-      requestId: review.requestId,
-      status: outcome === "FAIL" ? "FAIL" : "PASS",
-      summary: "The selected document was assessed against the captured contracts.",
-      rationale:
-        "All selected dependency contracts require approval, and the changed document describes that requirement.",
-      citations: [
-        {
-          path: "README.md",
-          line: 2,
-          quote: "Restricted paths always require approval.",
-        },
-        {
-          path: sourceURL,
-          line: 2,
-          quote: "Always ask for restricted paths.",
-        },
-      ],
-    };
-    if (outcome === "FAIL") {
-      result.summary = "The selected document omits the headless restriction.";
-      result.rationale =
-        "The captured upstream contract refuses headless requests, but the changed integration document describes only approval.";
-      result.findings = [
-        {
-          path: "README.md",
-          summary: "Document the headless restriction from the captured contract.",
-        },
-      ];
-    }
-    if (outcome === "stale") {
-      await writeFile(join(root, contextPaths[0]), "Dependency policy changed after capture.\n");
-    }
-
-    // Act
-    const completed = await completeSemanticEvaluation({
-      cwd: root,
-      requestPath: review.path,
-      assessment: result,
-    });
-
-    // Assert
-    assert.equal(recovered.status, "PENDING");
-    assert.deepEqual(review.scope.changedPaths, ["README.md"]);
-    assert.deepEqual(review.missingContext, []);
-    assert.equal(review.scope.maxContextPaths, 31);
-    assert.deepEqual(
-      review.context.targetedContext.map((record) => record.path),
-      contextPaths,
-    );
-    assert.equal(
-      review.context.externalContext[0].content,
-      "Always ask for restricted paths.\nHeadless requests are refused.",
-    );
-    assert.equal(completed.status, outcome === "stale" ? "BLOCKED" : outcome);
-    if (outcome === "stale") assert.match(completed.evidence, /context changed/);
+async function admittedSelectors(t) {
+  const { root, prepared, contextPaths, sourceURL } = await selectorFixture(t);
+  const recovered = await readSemanticEvaluation({
+    cwd: root,
+    requestPath: prepared.reviewRequest.path,
+    contextPaths,
+    externalContextPaths: [`${sourceURL}#L2-L3`],
+    maxContextPaths: 31,
   });
+  const review = recovered.reviewRequest;
+  const firstPage = buildSemanticReviewPage(recovered);
+  for (let index = 0; index < firstPage.count; index += 1) {
+    const page = buildSemanticReviewPage(recovered, index);
+    await recordSemanticReviewPage({
+      cwd: root,
+      page,
+    });
+  }
+  const result = {
+    requestId: review.requestId,
+    status: "PASS",
+    summary: "The selected document was assessed against the captured contracts.",
+    rationale:
+      "All selected dependency contracts require approval, and the changed document describes that requirement.",
+    citations: [
+      {
+        path: "README.md",
+        line: 2,
+        quote: "Restricted paths always require approval.",
+      },
+      {
+        path: sourceURL,
+        line: 2,
+        quote: "Always ask for restricted paths.",
+      },
+    ],
+  };
+  return { root, contextPaths, recovered, review, result };
 }
+
+test("when thirty-one mixed selectors are admitted, a complete assessment passes", async (t) => {
+  // Arrange
+  const { root, contextPaths, recovered, review, result } = await admittedSelectors(t);
+
+  // Act
+  const completed = await completeSemanticEvaluation({
+    cwd: root,
+    requestPath: review.path,
+    assessment: result,
+  });
+
+  // Assert
+  assert.equal(recovered.status, "PENDING");
+  assert.deepEqual(review.scope.changedPaths, ["README.md"]);
+  assert.deepEqual(review.missingContext, []);
+  assert.equal(review.scope.maxContextPaths, 31);
+  assert.deepEqual(
+    review.context.targetedContext.map((record) => record.path),
+    contextPaths,
+  );
+  assert.equal(
+    review.context.externalContext[0].content,
+    "Always ask for restricted paths.\nHeadless requests are refused.",
+  );
+  assert.equal(completed.status, "PASS");
+});
+
+test("when thirty-one mixed selectors are admitted, a supported finding fails review", async (t) => {
+  // Arrange
+  const { root, contextPaths, recovered, review, result } = await admittedSelectors(t);
+  result.status = "FAIL";
+  result.summary = "The selected document omits the headless restriction.";
+  result.rationale =
+    "The captured upstream contract refuses headless requests, but the changed integration document describes only approval.";
+  result.findings = [
+    {
+      path: "README.md",
+      summary: "Document the headless restriction from the captured contract.",
+    },
+  ];
+  // Act
+  const completed = await completeSemanticEvaluation({
+    cwd: root,
+    requestPath: review.path,
+    assessment: result,
+  });
+
+  // Assert
+  assert.equal(recovered.status, "PENDING");
+  assert.deepEqual(review.scope.changedPaths, ["README.md"]);
+  assert.deepEqual(review.missingContext, []);
+  assert.equal(review.scope.maxContextPaths, 31);
+  assert.deepEqual(
+    review.context.targetedContext.map((record) => record.path),
+    contextPaths,
+  );
+  assert.equal(
+    review.context.externalContext[0].content,
+    "Always ask for restricted paths.\nHeadless requests are refused.",
+  );
+  assert.equal(completed.status, "FAIL");
+});
+
+test("when thirty-one mixed selectors are admitted, a subsequent policy edit invalidates the assessment", async (t) => {
+  // Arrange
+  const { root, contextPaths, recovered, review, result } = await admittedSelectors(t);
+  await writeFile(join(root, contextPaths[0]), "Dependency policy changed after capture.\n");
+  // Act
+  const completed = await completeSemanticEvaluation({
+    cwd: root,
+    requestPath: review.path,
+    assessment: result,
+  });
+
+  // Assert
+  assert.equal(recovered.status, "PENDING");
+  assert.deepEqual(review.scope.changedPaths, ["README.md"]);
+  assert.deepEqual(review.missingContext, []);
+  assert.equal(review.scope.maxContextPaths, 31);
+  assert.deepEqual(
+    review.context.targetedContext.map((record) => record.path),
+    contextPaths,
+  );
+  assert.equal(
+    review.context.externalContext[0].content,
+    "Always ask for restricted paths.\nHeadless requests are refused.",
+  );
+  assert.equal(completed.status, "BLOCKED");
+  assert.match(completed.evidence, /context changed/);
+});
 
 test("when selector recovery exceeds its allowance, the pending request remains recoverable with an explicit larger bound", async (t) => {
   // Arrange
