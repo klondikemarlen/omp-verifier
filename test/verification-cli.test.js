@@ -411,7 +411,12 @@ test("when a provider reports ERROR, preserves its recovery instructions without
   const root = await collectionFixture(
     t,
     `
-    console.log(JSON.stringify({ status: "ERROR", summary: "Capture failed", nextCheck: "Retry the reader" }));
+    console.log(JSON.stringify({
+      status: "ERROR",
+      summary: "Capture failed",
+      nextCheck: "Retry the reader",
+      findings: [{ path: "lib/a.js", line: 1, summary: "Unverified source violation" }],
+    }));
     process.exitCode = 1;
   `,
   );

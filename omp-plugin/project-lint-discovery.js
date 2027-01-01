@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { access, readFile, realpath, stat } from "node:fs/promises";
-import { basename, delimiter, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { delimiter, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 
 import { LINTER_CATALOG } from "#root/omp-plugin/lint-catalog.js";
@@ -413,7 +413,7 @@ async function lintPlan(group, repositoryRoot, env) {
         configuration: "project binding",
         // The Docker launcher identity cannot establish the running container's tool identity.
         restartDisabled: disposable || command[0] === "docker",
-        requiresDiagnostics: basename(command[0]) !== tool || ["eslint", "oxlint", "pyflakes"].includes(tool),
+        requiresDiagnostics: true,
         restartArguments,
       },
     };

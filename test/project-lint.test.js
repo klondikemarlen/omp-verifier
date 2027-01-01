@@ -551,8 +551,8 @@ test("when a ShellCheck wrapper exits silently before linting, it reports an exe
   // Arrange
   const root = await projectFixture(t);
   await writeProjectFile(root, "check.sh", "#!/bin/sh\nexit 0\n");
-  await writeProjectFile(root, "wrapper.mjs", "process.exitCode = 1;\n");
-  await bindLint(root, "shell", [process.execPath, "wrapper.mjs"], { tool: "shellcheck", appendPaths: true });
+  await makeTool(root, "shellcheck", { exitCode: 1, stderr: "" });
+  await bindLint(root, "shell", ["./tools/shellcheck"], { tool: "shellcheck", appendPaths: true });
 
   // Act
   const result = await verifyProjectLint({ cwd: root, changedPaths: ["check.sh"] });
