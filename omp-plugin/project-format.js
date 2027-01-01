@@ -11,6 +11,8 @@ const MAX_SOURCE_BYTES = 8 * MAX_FILE_BYTES;
 const MAX_CONTROL_BYTES = 262_144;
 const MAX_EVIDENCE = 3_900;
 
+class FormatInputPrerequisite extends Error {}
+
 // Only used when we cannot ask an installed, declared Prettier to resolve config.
 const PRETTIER_CONFIG_NAMES = [
   ".prettierrc",
@@ -93,9 +95,28 @@ export async function checkProjectFormat(root, paths) {
       }
       if (!parser) continue;
 
-      const contents = await readBoundedFile(source, Math.min(MAX_FILE_BYTES, remainingBytes));
-      remainingBytes -= contents.length;
-      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(contents);
+      let text;
+      try {
+        const contents = await readBoundedFile(source, Math.min(MAX_FILE_BYTES, remainingBytes));
+        remainingBytes -= contents.length;
+        text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(contents);
+      } catch (error) {
+        const path = JSON.stringify(relative(root, source));
+        if (error instanceof FormatInputPrerequisite || ["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code)) {
+          return {
+            status: "BLOCKED",
+            summary: "The selected formatter input is unavailable or outside the check limits",
+            evidence: path,
+            nextCheck: "Select a regular file within the format check limits and retry.",
+          };
+        }
+        return {
+          status: "ERROR",
+          summary: "Could not read the selected formatter input as UTF-8",
+          evidence: path,
+          nextCheck: "Check file access and encoding, then rerun the formatter on the same source.",
+        };
+      }
       let formatted;
       try {
         formatted = await prettier.check(text, { ...config, filepath: source, parser });
@@ -194,8 +215,9 @@ async function readBoundedFile(path, limit) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const status = await file.stat();
-    if (!status.isFile()) throw new Error(`Expected a regular file: ${path}`);
-    if (status.size > limit) throw new Error(`File exceeds the remaining ${limit}-byte format check limit: ${path}`);
+    if (!status.isFile()) throw new FormatInputPrerequisite(`Expected a regular file: ${path}`);
+    if (status.size > limit)
+      throw new FormatInputPrerequisite(`File exceeds the remaining ${limit}-byte format check limit: ${path}`);
 
     const buffer = Buffer.allocUnsafe(status.size + 1);
     let length = 0;

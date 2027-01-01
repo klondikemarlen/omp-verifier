@@ -388,7 +388,10 @@ test("when an executable crashes, failures-only retains the safe execution error
   assert.equal(report.status, 0, report.stderr);
   assert.match(report.stdout, /ERROR publisher:alignment/);
   assert.match(report.stdout, /Next check:/);
-  assert.doesNotMatch(`${verification.stdout}\n${report.stdout}`, /private-check-exception/);
+  for (const command of [verification, composed, report]) {
+    assert.doesNotMatch(command.stdout, /private-check-exception/);
+    assert.doesNotMatch(command.stderr, /private-check-exception/);
+  }
 });
 
 test("when one unavailable check has two diagnostics, the note counts one check", async (t) => {

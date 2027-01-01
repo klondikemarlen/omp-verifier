@@ -182,6 +182,8 @@ The next prompt includes automatic findings that are ready when OMP builds the m
 
 To start a new single-file Quality review yourself, use `/verifier run --tier quality --model advisor src/example.js`. This uses the configured reviewer for applicable model checks and leaves your saved tier alone. Outside the interactive session, use the CLI output. If the session disconnects or the report is too large for the native card, the original tool output remains the source of results.
 
+Check the installed version with `/verifier status --details`. The fourth verdict (`ERROR`) applies to Verifier 1.98.0 and later only. Earlier versions can report execution failures as `BLOCKED`.
+
 JSON remains the default reporter; `--reporter json` selects it explicitly. `checks` writes `{ "checks": [...], "blockedResults": [...] }`; discovery never executes entries. `run`, `automatic`, and `evaluate` write result arrays and support `--reporter text` and `--failures-only`. Failure-only output retains `PENDING` and `SUPERSEDED` results needed for recovery, as well as final `FAIL`/`BLOCKED`/`ERROR`; successful results are omitted.
 
 Final `FAIL`/`BLOCKED`/`ERROR` results exit `1`. A scoped executable result invalidated by a source change also exits `1`: `SUPERSEDED` means rerun, not a current defect. Invocation errors exit `2`. Otherwise successful execution exits `0`, including semantic preparation, retrieval, and missing-page recovery. Exit `0` alone is not PASS. `evaluate --assessment -` reads literal JSON from stdin. Named verification shares its runner with `/verifier run`; the generated prompt uses the installed CLI's absolute path rather than requiring it on `PATH`.
@@ -251,6 +253,8 @@ An installed OMP plugin can opt in through `package.json`:
   }
 }
 ```
+
+For compatibility with Verifier before 1.98.0, emit only `PASS`, `FAIL` and `BLOCKED` as verdicts. The following four-verdict contract requires 1.98.0 or later.
 
 Without `mode`, an entry is a package-relative `.mjs` module that writes one JSON result with `PASS`, `FAIL`, `BLOCKED`, or `ERROR`. Valid `FAIL`, `BLOCKED`, and `ERROR` results may exit nonzero when stderr is empty; the verifier preserves their summary, evidence, and next check. A `PASS` paired with a nonzero exit is `ERROR`, not successful verification. Targeted `run` and automatic checks receive `OMP_VERIFIER_CHANGED_PATHS` as a JSON array of matching project-relative paths. The package must expose an `omp.extensions` or `pi.extensions` entry; executable checks run without a shell in the active project directory. `pathTriggers` is an optional non-empty array of project-relative glob patterns. Invalid manifests, traversal, duplicate IDs and missing entries prevent execution (`BLOCKED`). If stdout or stderr exceeds the output cap, reduce the output and retry (`BLOCKED`). Timeouts, malformed output and other unsuccessful exits without a valid verdict are `ERROR`. Model-supplied executable paths are never accepted.
 
