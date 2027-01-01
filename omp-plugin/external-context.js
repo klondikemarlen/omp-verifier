@@ -33,9 +33,11 @@ export async function readExternalText(source, range) {
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       });
       if (!response.ok) {
-        return {
-          error: `external source returned HTTP ${response.status}`,
-        };
+        const error = `external source returned HTTP ${response.status}`;
+        if (response.status >= 500 || response.status === 408 || response.status === 429) {
+          return { error, captureFailed: true };
+        }
+        return { error };
       }
       if (!response.body) {
         return {
@@ -85,6 +87,7 @@ export async function readExternalText(source, range) {
     };
   } catch (error) {
     if (readingBody) return { error: "external source stream could not be read", captureFailed: true };
+    if (!source.repositoryRoot) return { error: "external source retrieval failed", captureFailed: true };
     return { error: `external source capture failed: ${error.message}` };
   } finally {
     if (response?.body && !response.body.locked) await response.body.cancel().catch(() => {});

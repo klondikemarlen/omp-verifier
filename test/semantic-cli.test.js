@@ -592,6 +592,9 @@ exec "${git}" "$@"
   const [pending] = JSON.parse(retried.stdout);
   assert.equal(pending.status, "PENDING", pending.summary);
   assert.ok(pending.reviewRequest.scope.changedPaths.includes(selectedPolicy));
+  assert.deepEqual(pending.reviewRequest.missingContext, []);
+  const policy = pending.reviewRequest.context.changedCode.find((record) => record.path === selectedPolicy);
+  assert.equal(policy.content, policySource.trim());
 });
 
 async function multipleReviewProject(t, names) {
