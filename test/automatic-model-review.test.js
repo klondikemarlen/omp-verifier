@@ -62,6 +62,25 @@ test("when an indexed file changes before a lookup, the reviewer receives no rep
   await assert.rejects(lookup, /changed: controller.js/);
 });
 
+test("when an indexed source disappears before lookup, the missing file blocks draft review", async (t) => {
+  // Arrange
+  const root = await projectFixture(t);
+  const path = "controller.js";
+  await writeFile(join(root, path), "accept();");
+  const { sha256 } = await readDeliveryProjectText(root, path);
+  const review = draftInvestigation(root, { files: [{ path, sha256 }] }, {}, t.signal);
+  await unlink(join(root, path));
+
+  // Act
+  const lookup = review.respond({ toolName: "read_draft", arguments: { path } });
+
+  // Assert
+  await assert.rejects(lookup, {
+    status: "BLOCKED",
+    message: "Draft source unavailable: controller.js. File missing.",
+  });
+});
+
 test("when opening an indexed source fails, draft review reports a safe project-relative error", async (t) => {
   const root = await projectFixture(t);
   const path = "controller.js";

@@ -397,7 +397,25 @@ test("when the analytics database is unavailable, the verdict still settles and 
   assert.deepEqual(await assessSemanticRequest(options, () => assert.fail("verdict was redispatched")), result);
 });
 
-test("when a reviewer exits without a verdict or is interrupted, the same request stays pending until a successful retry", async (t) => {
+test("when a reviewer exits without a verdict, the same request can be retried", async (t) => {
+  // Arrange
+  const fixture = await makeFixture(t);
+  const request = await prepareRequest(fixture);
+  const options = assessOptions(fixture.cwd, request);
+
+  // Act
+  const empty = await assessSemanticRequest(options, () => {});
+  const current = await readSemanticDiagnostics(options);
+  const retry = await assessSemanticRequest(options, (dispatch) => submitVerdict(dispatch, request.requestId));
+
+  // Assert
+  assert.equal(empty.status, "ERROR");
+  assert.match(empty.summary, /exited without settling/);
+  assert.equal(current.status, "PENDING");
+  assert.equal(retry.status, "PASS");
+});
+
+test("when a reviewer is interrupted after staging a pass, only a successful retry settles the request", async (t) => {
   // Arrange
   const fixture = await makeFixture(t);
   const request = await prepareRequest(fixture);
@@ -406,7 +424,6 @@ test("when a reviewer exits without a verdict or is interrupted, the same reques
   let staged;
 
   // Act
-  const empty = await assessSemanticRequest(options, () => {});
   const interrupted = await assessSemanticRequest(options, (dispatch) => {
     staged = submitVerdict(dispatch, request.requestId);
     throw new Error("reviewer cancelled mid-run");
@@ -417,8 +434,6 @@ test("when a reviewer exits without a verdict or is interrupted, the same reques
   });
 
   // Assert
-  assert.equal(empty.status, "ERROR");
-  assert.match(empty.summary, /exited without settling/);
   assert.equal(staged.status, "PASS");
   assert.equal(interrupted.status, "ERROR");
   assert.equal(interrupted.evidence, undefined);

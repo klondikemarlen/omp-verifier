@@ -3,7 +3,7 @@ import { InvalidArgumentError, Option } from "commander";
 import { writeResults } from "#root/bin/cli-output.js";
 import { assessSemanticRequest } from "#root/omp-plugin/manual-assessment.js";
 import { isOneShotModelSelector } from "#root/omp-plugin/one-shot-reviewer-process.js";
-import { semanticExecutionError } from "#root/omp-plugin/semantic-request-errors.js";
+import { requestBlock } from "#root/omp-plugin/semantic-request-errors.js";
 import { selectedRequestPath } from "#root/omp-plugin/semantic-request-store.js";
 
 export function addAssessmentOptions(command, { required = false } = {}) {
@@ -61,26 +61,24 @@ export async function reportSelectedChecks(results, options, progress) {
     interrupted = signal;
   }
 
+  async function assessSelected(result, assessmentOptions, onDispatch) {
+    let path = result.reviewRequest?.path;
+    if (!path) {
+      try {
+        path = await selectedRequestPath(cwd, result.id, result.evaluation.requestId);
+      } catch (error) {
+        return { ...requestBlock(result.id, error), evaluation: result.evaluation };
+      }
+    }
+    return assessRequest(path, assessmentOptions, onDispatch);
+  }
+
   async function worker() {
     while (!interrupted && next < queue.length) {
       const index = queue[next++];
       const result = results[index];
       const run = async (observe) => {
-        let path = result.reviewRequest?.path;
-        if (!path) {
-          try {
-            path = await selectedRequestPath(cwd, result.id, result.evaluation.requestId);
-          } catch {
-            return semanticExecutionError(
-              result.id,
-              "Could not locate the retained semantic request",
-              "Restore access to the private request cache, then prepare fresh verification with the same scope.",
-              result.evaluation.requestId,
-            );
-          }
-        }
-
-        return assessRequest(path, options, (readProgress) => {
+        return assessSelected(result, options, (readProgress) => {
           if (interrupted) throw new Error(`Review cancelled by ${interrupted}`);
           observe?.(readProgress);
         });
@@ -106,8 +104,7 @@ export async function reportSelectedChecks(results, options, progress) {
         for (const index of queue) {
           const result = results[index];
           if (result.status !== "PASS") continue;
-          const path = await selectedRequestPath(cwd, result.id, result.evaluation.requestId);
-          const current = await assessRequest(path, { ...options, retainedOnly: true });
+          const current = await assessSelected(result, { ...options, retainedOnly: true });
           if (current.status !== "PASS") {
             results[index] = current;
             progress?.withdrawPass(result.id, current);

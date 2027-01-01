@@ -15,11 +15,17 @@ function draftInvestigation(root, inventory, context, signal) {
     signal.throwIfAborted();
     if (!sources.has(file.path)) {
       const record = await readDeliveryProjectText(root, file.path, MAX_INVENTORY_FILE_BYTES);
-      if (record.sha256 !== file.sha256) {
-        throw (
-          captureReadFailure(file.path, record) ??
-          new AutomaticReviewIssue(`Draft source unavailable or changed: ${file.path}`)
+      if (record.captureFailed) {
+        throw captureReadFailure(file.path, record);
+      }
+      if (record.missing || record.error) {
+        throw new AutomaticReviewIssue(
+          `Draft source unavailable: ${file.path}. ${record.error ?? "File missing."}`,
+          "BLOCKED",
         );
+      }
+      if (record.sha256 !== file.sha256) {
+        throw new AutomaticReviewIssue(`Draft source changed: ${file.path}`);
       }
       sources.set(file.path, record.content.split(/\r?\n/));
     }

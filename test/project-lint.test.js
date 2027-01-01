@@ -547,6 +547,12 @@ for (const termination of [
     evidence: /Lint command exited with code 1/,
   },
   {
+    description: "exits unexpectedly without findings",
+    status: "ERROR",
+    script: "process.exitCode = 42;\n",
+    evidence: /Lint command exited with code 42/,
+  },
+  {
     description: "is killed by SIGTERM",
     status: "ERROR",
     script: 'process.kill(process.pid, "SIGTERM");\n',

@@ -73,7 +73,7 @@ test("when an available external response cannot be read, capture reports ERROR 
       controller.error(new Error("PRIVATE_STREAM_FAILURE"));
     },
   });
-  const fetch = t.mock.method(globalThis, "fetch", async () => new Response(stream));
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => new Response(stream));
   const prepared = await prepareSemanticEvaluation({ cwd, check, changedPaths: ["README.md"] });
   const { path: requestPath, requestId } = prepared.reviewRequest;
   const renewal = { cwd, requestPath, externalContextPaths: [URL] };
@@ -81,7 +81,7 @@ test("when an available external response cannot be read, capture reports ERROR 
   // Act
   const failed = await readSemanticEvaluation(renewal);
   const current = await readSemanticEvaluation({ cwd, requestPath });
-  fetch.mock.mockImplementation(async () => new Response(SOURCE));
+  fetchMock.mock.mockImplementation(async () => new Response(SOURCE));
   const retried = await readSemanticEvaluation(renewal);
 
   // Assert

@@ -244,14 +244,14 @@ export async function selectedRequestPath(cwd, checkId, requestId, repositoryFil
   if (!REQUEST_ID.test(requestId)) return ordinaryPath;
   const ordinaryRequest = await lstat(ordinaryPath).catch((error) => {
     if (error?.code === "ENOENT") return undefined;
-    throw error;
+    throw new SemanticStateError("Could not inspect the retained semantic request", { cause: error });
   });
   if (ordinaryRequest) return ordinaryPath;
 
   const requestsDirectory = dirname(ordinaryPath);
   const entries = await readdir(requestsDirectory, { withFileTypes: true }).catch((error) => {
     if (error?.code === "ENOENT") return [];
-    throw error;
+    throw new SemanticStateError("Could not inspect the retained request directory", { cause: error });
   });
   let selectedPath;
   for (const entry of entries) {
