@@ -591,10 +591,19 @@ exec "${git}" "$@"
   assert.doesNotMatch(failed.stdout + failed.stderr, /PRIVATE_GIT_FAILURE/);
   const [pending] = JSON.parse(retried.stdout);
   assert.equal(pending.status, "PENDING", pending.summary);
-  assert.ok(pending.reviewRequest.scope.changedPaths.includes(selectedPolicy));
+  assert.deepEqual(
+    new Set(pending.reviewRequest.scope.changedPaths),
+    new Set(["src/first.js", selectedPolicy, "src/second.js"]),
+  );
   assert.deepEqual(pending.reviewRequest.missingContext, []);
-  const policy = pending.reviewRequest.context.changedCode.find((record) => record.path === selectedPolicy);
-  assert.equal(policy.content, policySource.trim());
+  const sources = Object.fromEntries(
+    pending.reviewRequest.context.changedCode.map(({ path, content }) => [path, content]),
+  );
+  assert.deepEqual(sources, {
+    "src/first.js": "export const first = true;",
+    [selectedPolicy]: policySource.trim(),
+    "src/second.js": "export const second = true;",
+  });
 });
 
 async function multipleReviewProject(t, names) {

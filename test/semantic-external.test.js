@@ -198,18 +198,22 @@ test("when local source changes after external admission, pinned evidence does n
 test("when the upstream server returns 503, renewal reports ERROR and leaves the request retryable", async (t) => {
   // Arrange
   const { root: cwd, check } = await fixture(t);
-  t.mock.method(globalThis, "fetch", async () => new Response("Unavailable", { status: 503 }));
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => new Response("Unavailable", { status: 503 }));
   const prepared = await prepareSemanticEvaluation({ cwd, check, changedPaths: ["README.md"] });
   const { path: requestPath, requestId } = prepared.reviewRequest;
+  const renewal = { cwd, requestPath, externalContextPaths: [URL] };
 
   // Act
-  const failed = await readSemanticEvaluation({ cwd, requestPath, externalContextPaths: [URL] });
+  const failed = await readSemanticEvaluation(renewal);
   const current = await readSemanticEvaluation({ cwd, requestPath });
+  fetchMock.mock.mockImplementation(async () => new Response(SOURCE));
+  const retried = await readSemanticEvaluation(renewal);
 
   // Assert
   assert.equal(failed.status, "ERROR");
   assert.match(failed.nextCheck, /retry with the same complete scope/);
   assert.equal(current.reviewRequest.requestId, requestId);
+  assert.equal(retried.reviewRequest.context.externalContext[0].content, SOURCE);
 });
 
 test("when upstream evidence is unavailable, a source verdict is blocked and explicit recovery retains the full scope", async (t) => {

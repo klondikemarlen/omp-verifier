@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { pinnedLocalGitSource, readLocalGitBytes } from "#root/omp-plugin/local-git-context.js";
+import { LocalGitPrerequisite, pinnedLocalGitSource, readLocalGitBytes } from "#root/omp-plugin/local-git-context.js";
 
 const MAX_EXTERNAL_SOURCE_BYTES = 256_000;
 const MAX_EXCERPT_BYTES = 16_000;
@@ -88,7 +88,8 @@ export async function readExternalText(source, range) {
   } catch (error) {
     if (readingBody) return { error: "external source stream could not be read", captureFailed: true };
     if (!source.repositoryRoot) return { error: "external source retrieval failed", captureFailed: true };
-    return { error: `external source capture failed: ${error.message}` };
+    if (error instanceof LocalGitPrerequisite) return { error: error.message };
+    return { error: "local Git evidence could not be read", captureFailed: true };
   } finally {
     if (response?.body && !response.body.locked) await response.body.cancel().catch(() => {});
   }

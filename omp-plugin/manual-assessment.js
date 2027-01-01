@@ -142,9 +142,9 @@ export async function assessSemanticRequest(
     }
     const reviewers = new Set();
     let dispatchFailure;
+    onDispatch?.(readProgress);
     const dispatchStart = performance.now();
     try {
-      onDispatch?.(readProgress);
       await dispatch({
         cwd: repositoryRoot,
         requestPath: absoluteRequestPath,
