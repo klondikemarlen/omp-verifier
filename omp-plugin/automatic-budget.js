@@ -280,10 +280,10 @@ export function registerAutomaticBudget(pi, agentDir) {
         // Local checks finished before model dispatch. A mode change withdraws
         // model feedback but does not invalidate those local findings.
         if (await sourceIsCurrent()) {
-          if ((await automaticTier()) !== tier) {
-            results.length = localCount;
-          }
           const current = await revalidateVerificationResults(results);
+          if ((await automaticTier()) !== tier) {
+            current.length = localCount;
+          }
           if (!outdated()) {
             const durationMs = Math.round(performance.now() - started);
             showAutomaticReport(pi, current, { tier, durationMs });
