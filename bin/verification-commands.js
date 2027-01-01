@@ -303,7 +303,11 @@ async function runChecks(selectors, options, command) {
         fresh: options.fresh,
       }),
     );
-    await reportSelectedChecks(results, { ...options, onDemandReport, cwd });
+    await reportSelectedChecks(results, {
+      ...options,
+      onDemandReport: { ...onDemandReport, selectedTarget: resolvedTarget },
+      cwd,
+    });
   }
 
   return withRunTarget(process.cwd(), target, execute);

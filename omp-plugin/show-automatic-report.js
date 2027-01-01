@@ -1,15 +1,15 @@
 import { registerAgentReports } from "#root/omp-plugin/agent-run-report.js";
-import { formatAutomaticEditReport } from "#root/omp-plugin/reporters.js";
+import { formatAgentBatchReport, formatAutomaticEditReport } from "#root/omp-plugin/reporters.js";
 import { createInlineReportRenderer } from "#root/omp-plugin/tern-report.js";
 
 const REPORT_TYPE = "verifier-automatic";
 const transcriptOnly = new WeakSet();
 
-export function showAutomaticReport(pi, results, { tier, durationMs }) {
-  const preview = formatAutomaticEditReport(results, { tier, durationMs });
+export function showAutomaticReport(pi, results, options) {
+  const preview = formatAutomaticEditReport(results, options);
   if (!preview) return;
 
-  const expanded = formatAutomaticEditReport(results, { tier, durationMs, expanded: true });
+  const expanded = formatAutomaticEditReport(results, { ...options, expanded: true });
   showReport(pi, preview, expanded, REPORT_TYPE);
 }
 
@@ -38,21 +38,7 @@ function showAgentRunPanel(pi, reports) {
     return;
   }
 
-  const heading = "Verifier · On demand";
-  const preview = { text: `${heading}\n${reports.length} check scopes need attention`, styles: [] };
-  let text = "";
-  const styles = [];
-  for (const { expanded } of reports) {
-    if (text) {
-      text += "\n\n";
-    }
-    const offset = text.length;
-    for (const { start, end, color } of expanded.styles) {
-      styles.push({ start: offset + start, end: offset + end, color });
-    }
-    text += expanded.text;
-  }
-  const expanded = { text, styles };
+  const { preview, expanded } = formatAgentBatchReport(reports);
   showReport(pi, preview, expanded);
 }
 

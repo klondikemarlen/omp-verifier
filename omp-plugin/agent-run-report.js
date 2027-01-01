@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import { privateDirectory } from "#root/bin/runtime/private-directory.mjs";
 import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
+import { verifierTiers } from "#root/omp-plugin/verifier-mode.js";
 
 // OMP stamps each Bash invocation with the owning session and process, including background jobs.
 function endpoint(root, tag) {
@@ -78,7 +79,17 @@ function validUpdate(update) {
   if (typeof update?.key !== "string" || !/^[a-f0-9]{64}$/.test(update.key)) {
     return false;
   }
-  return update.report === null || (validReport(update.report?.preview) && validReport(update.report?.expanded));
+  if (update.report === null) return true;
+
+  const { target, tier, preview, expanded } = update.report ?? {};
+  if (tier !== undefined && !verifierTiers.includes(tier)) {
+    return false;
+  }
+  if (target !== undefined && (typeof target?.key !== "string" || typeof target.label !== "string")) {
+    return false;
+  }
+
+  return validReport(preview) && validReport(expanded);
 }
 
 function receive(socket, deliver) {

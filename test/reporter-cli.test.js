@@ -78,13 +78,20 @@ process.exitCode = 1;
   );
   execFileSync("git", ["init", "--quiet"], { cwd: root });
   await writeFile(join(root, ".git", "info", "exclude"), "/plugins/\n/agent/\n");
+  const agentDir = join(root, "agent");
   return {
     root,
     run: (args, env) =>
       spawnSync(process.execPath, [cliPath, ...args], {
         cwd: root,
         encoding: "utf8",
-        env: { ...process.env, PI_CODING_AGENT_DIR: join(root, "agent"), ...env },
+        env: {
+          ...process.env,
+          PI_CODING_AGENT_DIR: agentDir,
+          OMP_BASH_SESSION: undefined,
+          PI_TOOL_CALL_ID: undefined,
+          ...env,
+        },
       }),
   };
 }
@@ -170,7 +177,9 @@ process.exitCode = 1;
   // Assert
   assert.equal(first.status, 1, first.stderr);
   const { preview, expanded } = JSON.parse(first.stdout);
-  assert.ok(preview.text.includes(`Final review   ${base.slice(0, 12)}..${head.slice(0, 12)}`));
+  const heading = `Verifier · Manual run\nFinal review   ${base.slice(0, 12)}..${head.slice(0, 12)}`;
+  assert.ok(preview.text.startsWith(heading), preview.text);
+  assert.ok(expanded.text.startsWith(heading), expanded.text);
   assert.match(preview.text, /1 failed/, expanded.text);
   assert.ok(expanded.text.includes('["latest.test.ts","older.test.ts"]'), expanded.text);
   assert.doesNotMatch(expanded.text, /draft\.test\.ts/);
@@ -545,7 +554,7 @@ test("when a manual run has mixed outcomes, lists checks before evidence and cou
 
   // Assert
   assert.equal(full.status, 1);
-  assert.match(full.stdout, /^Verifier · On demand · Quality/m);
+  assert.match(full.stdout, /^Verifier · Manual run · Quality\nFile +draft\.test\.ts\n/);
   assert.doesNotMatch(full.stdout, /Generation:/);
   assert.match(
     full.stdout,
@@ -603,8 +612,28 @@ test("when a named check is unavailable, text reports BLOCKED instead of success
 
   // Assert
   assert.equal(result.status, 1);
-  assert.match(result.stdout, /^Verifier · On demand · Balanced\n\n! BLOCKED publisher:missing\n/);
+  assert.match(
+    result.stdout,
+    /^Verifier · Manual run · Balanced\nFile +draft\.test\.ts\n\n! BLOCKED publisher:missing\n/,
+  );
   assert.match(result.stdout, /Verification check is not installed\n\n {3}Shown {2}1 blocked \(1\)/);
+});
+
+test("when discovery blocks a historical manual run, the report still identifies the selected commit", async (t) => {
+  // Arrange
+  const { root, run } = await reporterFixture(t);
+  await writeFile(join(root, "older.test.ts"), "export const older = 1;\n");
+  const older = commitFixtureFiles(root, "older.test.ts");
+  await writeFile(join(root, "latest.test.ts"), "export const latest = 2;\n");
+  commitFixtureFiles(root, "latest.test.ts");
+
+  // Act
+  const result = run(["run", older, "--rule", "publisher:missing", "--reporter", "text"]);
+
+  // Assert
+  assert.equal(result.status, 1, result.stderr);
+  assert.ok(result.stdout.includes(`Commit   ${older.slice(0, 12)}\n\n! BLOCKED publisher:missing`), result.stdout);
+  assert.match(result.stdout, /Verification check is not installed/);
 });
 
 test("when a reporter is misspelled, the CLI rejects it instead of silently using JSON", async (t) => {

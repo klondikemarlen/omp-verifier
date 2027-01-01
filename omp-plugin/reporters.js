@@ -191,10 +191,27 @@ function createReport() {
       append(value, color);
     }
     append(` (${results.length})\nDuration  ${formatDuration(durationMs)}`);
+    return build();
+  }
+
+  function appendReport(report) {
+    const offset = text.length;
+    for (const { start, end, color } of report.styles) {
+      styles.push({ start: offset + start, end: offset + end, color });
+    }
+    append(report.text);
+  }
+
+  function snapshot() {
+    const savedStyles = styles.slice();
+    return { text, styles: savedStyles };
+  }
+
+  function build() {
     return { text, styles };
   }
 
-  return { append, row, detail, finish };
+  return { append, appendReport, row, detail, finish, snapshot, build };
 }
 
 export function isFailureReportResult({ status }) {
@@ -219,11 +236,14 @@ function collectionResultLabel({ id, collection, scope }) {
   return id;
 }
 
-function formatCollectionReport(results, { tier, labels, durationMs, failuresOnly, collection, transcript }) {
+function formatCollectionReport(
+  results,
+  { tier, labels, durationMs, failuresOnly, collection, transcript },
+  origin,
+  target,
+) {
   const report = createReport();
-  const heading = tier ? ` · ${tier[0].toUpperCase()}${tier.slice(1)}` : "";
-  report.append("Verifier", "accent");
-  report.append(`${heading} · ${checkLabel(collection.target)}`);
+  appendRunHeading(report, origin, tier, target?.label);
 
   const groups = new Map();
   for (const result of results) {
@@ -267,44 +287,143 @@ function formatCollectionReport(results, { tier, labels, durationMs, failuresOnl
   return report.finish(failuresOnly ? details : results, durationMs, failuresOnly);
 }
 
-function appendRunHeading(report, results, tier) {
-  const heading = tier ? `On demand · ${tier[0].toUpperCase()}${tier.slice(1)}` : "On demand";
-  const commit = results.find(({ scope }) => scope?.reviewScope === "commit")?.scope.headCommit;
-  report.append("Verifier", "accent");
-  report.append(` · ${heading}`);
-  const final = results.find(({ scope }) => scope?.reviewScope === "final")?.scope;
-  if (final) {
-    report.append(`\nFinal review   ${final.baseCommit.slice(0, 12)}..${final.headCommit.slice(0, 12)}`);
-  } else if (commit) {
-    report.append(`\nCommit   ${commit.slice(0, 12)}`);
-  } else {
-    const paths = new Set(results.flatMap(({ scope }) => scope?.changedPaths ?? []));
-    if (paths.size === 1) report.append(`\nFile     ${stripVTControlCharacters([...paths][0])}`);
-    if (paths.size > 1) report.append(`\nFiles    ${paths.size} in the working tree`);
+function fileTarget(paths) {
+  if (paths.size === 1) {
+    const path = paths.values().next().value;
+    return `File     ${checkLabel(path)}`;
+  }
+  if (paths.size > 1) {
+    return `Files    ${paths.size} in the working tree`;
   }
 }
 
+function runTarget(results, { collection, selectedTarget, targetDirectory }) {
+  if (collection) {
+    const key = JSON.stringify([targetDirectory, "collection", collection.repo, collection.target]);
+    const label = `Target   ${checkLabel(collection.target)}`;
+    return { key, label };
+  }
+
+  const final = results.find(({ scope }) => scope?.reviewScope === "final")?.scope;
+  if (final) {
+    const key = JSON.stringify(["final", final.baseCommit, final.headCommit]);
+    const label = `Final review   ${final.baseCommit.slice(0, 12)}..${final.headCommit.slice(0, 12)}`;
+    return { key, label };
+  }
+
+  const commit =
+    selectedTarget?.commit ?? results.find(({ scope }) => scope?.reviewScope === "commit")?.scope.headCommit;
+  if (commit) {
+    const label = `Commit   ${commit.slice(0, 12)}`;
+    return { key: `commit:${commit}`, label };
+  }
+
+  const paths = new Set();
+  if (typeof selectedTarget === "string") {
+    paths.add(selectedTarget);
+  } else {
+    for (const { scope } of results) {
+      for (const path of scope?.changedPaths ?? []) {
+        paths.add(path);
+      }
+    }
+  }
+  const label = fileTarget(paths);
+  if (label) {
+    const sortedPaths = [...paths].sort();
+    const key = JSON.stringify([targetDirectory, "files", sortedPaths]);
+    return { key, label };
+  }
+}
+
+function appendReportHeading(report, origin, tier) {
+  report.append(` · ${origin}`);
+  if (tier) {
+    report.append(` · ${tier[0].toUpperCase()}${tier.slice(1)}`);
+  }
+}
+
+function appendRunHeading(report, origin, tier, target) {
+  report.append("Verifier", "accent");
+  appendReportHeading(report, origin, tier);
+  if (target) {
+    report.append(`\n${target}`);
+  }
+}
+
+const AGENT_CHECKS = "Agent checks";
+const MANUAL_RUN = "Manual run";
+
 export function formatAgentRunReport(results, options) {
+  const target = runTarget(results, options);
+  const report = formatRunPanel(results, options, AGENT_CHECKS, target);
+  if (!report) return;
+
+  return { ...report, target, tier: options.tier };
+}
+
+export function formatManualRunPanel(results, options) {
+  const target = runTarget(results, options);
+  return formatRunPanel(results, options, MANUAL_RUN, target);
+}
+
+function formatRunPanel(results, options, origin, target) {
   const { tier, durationMs, failuresOnly, collection } = options;
   const visible = failuresOnly ? results.filter(isFailureReportResult) : results;
   if (!visible.length) return;
 
   const report = createReport();
-  appendRunHeading(report, collection ? [] : visible, tier);
-  if (collection) report.append(`\nTarget   ${checkLabel(collection.target)}`);
-
+  appendRunHeading(report, origin, tier, target?.label);
   const preview = report.finish(visible, durationMs, failuresOnly);
-  const expanded = formatOnDemandReport(collection ? results : visible, { ...options, transcript: true });
+  const expanded = formatRunDetails(collection ? results : visible, { ...options, transcript: true }, origin, target);
+  return { preview, expanded };
+}
+
+export function formatAgentBatchReport(reports) {
+  let commonTier = reports[0]?.tier;
+  const targets = new Map();
+  for (const { target, tier } of reports) {
+    if (tier !== commonTier) {
+      commonTier = undefined;
+    }
+    if (target) {
+      targets.set(target.key, target.label);
+    }
+  }
+  let target;
+  if (targets.size === 1) {
+    target = targets.values().next().value;
+  } else if (targets.size > 1) {
+    target = `${targets.size} targets`;
+  }
+
+  const heading = createReport();
+  appendRunHeading(heading, AGENT_CHECKS, commonTier, target);
+  heading.append(`\n${reports.length} check scopes need attention`);
+  const preview = heading.snapshot();
+  for (const { expanded } of reports) {
+    heading.append("\n\n");
+    heading.appendReport(expanded);
+  }
+  const expanded = heading.build();
   return { preview, expanded };
 }
 
 export function formatOnDemandReport(results, options) {
+  const origin = options.agentRun ? AGENT_CHECKS : MANUAL_RUN;
+  const target = runTarget(results, options);
+  return formatRunDetails(results, options, origin, target);
+}
+
+function formatRunDetails(results, options, origin, target) {
   const { tier, labels, durationMs, failuresOnly, collection, transcript = false } = options;
-  if (collection) return formatCollectionReport(results, options);
+  if (collection) {
+    return formatCollectionReport(results, options, origin, target);
+  }
   if (!results.length) return;
 
   const report = createReport();
-  appendRunHeading(report, results, tier);
+  appendRunHeading(report, origin, tier, target?.label);
   report.append("\n");
   for (const result of results) {
     const label = labels.get(result.id);
@@ -379,18 +498,26 @@ function blockerSections(blocked) {
   });
 }
 
-export function formatAutomaticEditReport(results, { tier, durationMs, expanded = false }) {
+export function formatAutomaticEditReport(results, { tier, durationMs, changedPaths, expanded = false }) {
   const failed = results.filter(({ status }) => status === "FAIL");
   const blocked = results.filter(({ status }) => status === "BLOCKED");
   const attention = failed.length + blocked.length;
   if (!attention) return;
 
   const verdict = failed.length ? "FAIL" : "BLOCKED";
-  const heading = tier ? `${tier[0].toUpperCase()}${tier.slice(1)}` : "Automatic";
   const report = createReport();
   report.append(verdict, checkStatuses.get(verdict).color);
   report.append(" Verifier", "strong");
-  report.append(` · ${heading}`);
+  appendReportHeading(report, "Automatic edit", tier);
+  let target;
+  if (changedPaths) {
+    target = fileTarget(changedPaths);
+  } else {
+    target = runTarget(results, {})?.label;
+  }
+  if (target) {
+    report.append(`\n${target}`);
+  }
   let visibleFailures = failed;
   let visibleBlockers = blockerSections(blocked);
   if (!expanded) {

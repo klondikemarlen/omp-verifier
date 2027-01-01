@@ -8,6 +8,7 @@ import { publishAgentReport } from "#root/omp-plugin/agent-run-report.js";
 import {
   formatOnDemandReport,
   formatAgentRunReport,
+  formatManualRunPanel,
   formatVerificationResults,
   isFailureReportResult,
 } from "#root/omp-plugin/reporters.js";
@@ -40,13 +41,22 @@ async function directBashOutput() {
   return false;
 }
 
-function panelIdentity(directory, { id, scope }, collection) {
+function panelIdentity(directory, { id, scope }, { collection, selectedTarget }) {
   // Frozen runs may execute in a disposable checkout. Identify the caller's
   // selection, not that temporary directory or the check's current verdict.
   if (collection) {
     return JSON.stringify([directory, id, "collection", collection.repo, collection.target]);
   }
-  return JSON.stringify([directory, id, scope?.reviewScope, scope?.headCommit, scope?.baseCommit, scope?.changedPaths]);
+  let reviewScope = scope?.reviewScope;
+  if (reviewScope == null && selectedTarget?.commit) {
+    reviewScope = "commit";
+  }
+  const headCommit = scope?.headCommit ?? selectedTarget?.commit;
+  let changedPaths = scope?.changedPaths;
+  if (changedPaths == null && typeof selectedTarget === "string") {
+    changedPaths = [selectedTarget];
+  }
+  return JSON.stringify([directory, id, reviewScope, headCommit, scope?.baseCommit, changedPaths]);
 }
 
 function panelUpdates(results, presentation, reporter) {
@@ -54,7 +64,7 @@ function panelUpdates(results, presentation, reporter) {
   // Keep passing files for collection coverage even when only failures are displayed.
   const groups = new Map();
   for (const result of results) {
-    const identity = panelIdentity(directory, result, presentation.collection);
+    const identity = panelIdentity(directory, result, presentation);
     const group = groups.get(identity);
     if (group) {
       group.push(result);
@@ -72,7 +82,7 @@ function panelUpdates(results, presentation, reporter) {
     if (quiet) {
       updates.push({ key, report: null });
     } else if (group.some((result) => result.stale || isFailureReportResult(result))) {
-      const report = formatAgentRunReport(group, presentation);
+      const report = formatAgentRunReport(group, { ...presentation, targetDirectory: directory });
       if (report) {
         updates.push({ key, report });
       }
@@ -132,18 +142,20 @@ export async function writeFinalResults(
     reported = results.filter(isFailureReportResult);
   }
 
-  const agentRun = onDemandReport && !nativeReport && process.env.OMP_BASH_SESSION && process.env.PI_TOOL_CALL_ID;
-  const presentation = onDemandReport && {
-    ...onDemandReport,
-    durationMs: Math.round(performance.now() - onDemandReport.startedAt),
-    failuresOnly,
-  };
+  const agentRun = Boolean(
+    onDemandReport && !nativeReport && process.env.OMP_BASH_SESSION && process.env.PI_TOOL_CALL_ID,
+  );
+  let presentation;
+  if (onDemandReport) {
+    const durationMs = Math.round(performance.now() - onDemandReport.startedAt);
+    presentation = { ...onDemandReport, durationMs, failuresOnly, agentRun };
+  }
   const rows = onDemandReport?.collection ? results : reported;
 
   let output;
   let reviewPage;
   if (backgroundReport && presentation) {
-    const report = formatAgentRunReport(results, presentation);
+    const report = formatManualRunPanel(results, presentation);
     if (report) {
       output = JSON.stringify(report);
     } else {

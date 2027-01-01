@@ -84,14 +84,14 @@ test("when the optional TUI module is absent, the transcript retains the manual 
 
   // Act
   await registerReportRenderers(pi);
-  showReport(pi, { text: "Verifier · On demand\nPASS fixture:lint", styles: [] });
+  showReport(pi, { text: "Verifier · Manual run\nPASS fixture:lint", styles: [] });
 
   // Assert
   assert.equal(attempted(), true);
   assert.equal(renderers.size, 0);
   assert.deepEqual(
     sent.map(({ message }) => message.content),
-    ["Verifier · On demand\nPASS fixture:lint"],
+    ["Verifier · Manual run\nPASS fixture:lint"],
   );
 });
 
@@ -169,9 +169,10 @@ test("when automatic details open, the registered card reveals both verdicts", a
     { id: "fixture:lint", status: "FAIL", summary: "Lint failed" },
     { id: "fixture:review", status: "BLOCKED", summary: "Review blocked" },
   ];
+  const changedPaths = new Set(["test/answer.test.js"]);
 
   // Act
-  showAutomaticReport(pi, results, { tier: "quality", durationMs: 250 });
+  showAutomaticReport(pi, results, { tier: "quality", durationMs: 250, changedPaths });
   const [{ message }] = sent;
   const card = renderers.get(message.customType)(message, { expanded: false });
   const [preview, details] = card.props.children;
@@ -181,7 +182,7 @@ test("when automatic details open, the registered card reveals both verdicts", a
   assert.equal(details.props.collapsed(), true);
   assert.equal(
     text(preview()),
-    "FAIL Verifier · Quality\n\n× FAIL fixture:lint\n  Lint failed\n\n! BLOCKED fixture:review\n  Review blocked\n\n  Checks  1 failed | 1 blocked (2)\nDuration  250 ms",
+    "FAIL Verifier · Automatic edit · Quality\nFile     test/answer.test.js\n\n× FAIL fixture:lint\n  Lint failed\n\n! BLOCKED fixture:review\n  Review blocked\n\n  Checks  1 failed | 1 blocked (2)\nDuration  250 ms",
   );
 
   // Act
@@ -192,7 +193,7 @@ test("when automatic details open, the registered card reveals both verdicts", a
   assert.equal(details.props.collapsed(), false);
   assert.equal(
     text(details.props.children),
-    "FAIL Verifier · Quality\n\nFAIL fixture:lint\n  Lint failed\n\nBLOCKED fixture:review\n  Review blocked\n\n  Checks  1 failed | 1 blocked (2)\nDuration  250 ms",
+    "FAIL Verifier · Automatic edit · Quality\nFile     test/answer.test.js\n\nFAIL fixture:lint\n  Lint failed\n\nBLOCKED fixture:review\n  Review blocked\n\n  Checks  1 failed | 1 blocked (2)\nDuration  250 ms",
   );
 });
 
@@ -202,14 +203,14 @@ test("when a manual report has details, one display message carries the verdict"
   await registerInlineHost(t, pi);
 
   // Act
-  showReport(pi, { text: "Verifier · On demand", styles: [] }, { text: "FAIL fixture:lint", styles: [] });
+  showReport(pi, { text: "Verifier · Manual run", styles: [] }, { text: "FAIL fixture:lint", styles: [] });
 
   // Assert
   assert.equal(sent.length, 1);
   const [{ message }] = sent;
   assert.equal(message.customType, "verifier-run");
   assert.equal(message.display, true);
-  assert.equal(message.content, "Verifier · On demand");
+  assert.equal(message.content, "Verifier · Manual run");
   assert.equal(message.excludeFromContext, true);
   assert.equal(message.details.expanded, "FAIL fixture:lint");
 });
@@ -220,14 +221,14 @@ test("when a manual result has details, one registered card reveals its verdict"
   await registerInlineHost(t, pi);
 
   // Act
-  showReport(pi, { text: "Verifier · On demand", styles: [] }, { text: "FAIL fixture:lint", styles: [] });
+  showReport(pi, { text: "Verifier · Manual run", styles: [] }, { text: "FAIL fixture:lint", styles: [] });
   const [{ message }] = sent;
   const card = renderers.get(message.customType)(message, { expanded: false });
   const [preview, details] = card.props.children;
 
   // Assert
   assert.equal(card.kind, "card");
-  assert.equal(text(preview()), "Verifier · On demand");
+  assert.equal(text(preview()), "Verifier · Manual run");
   assert.equal(details.props.collapsed(), true);
 
   // Act
