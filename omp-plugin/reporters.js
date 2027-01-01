@@ -288,8 +288,13 @@ function formatCollectionReport(
 }
 
 function fileTarget(paths) {
-  if (paths.size === 1) return `File     ${checkLabel(paths.values().next().value)}`;
-  if (paths.size > 1) return `Files    ${paths.size} in the working tree`;
+  if (paths.size === 1) {
+    const path = paths.values().next().value;
+    return `File     ${checkLabel(path)}`;
+  }
+  if (paths.size > 1) {
+    return `Files    ${paths.size} in the working tree`;
+  }
 }
 
 function runTarget(results, { collection, selectedTarget, targetDirectory }) {
@@ -352,7 +357,8 @@ const MANUAL_RUN = "Manual run";
 export function formatAgentRunReport(results, options) {
   const target = runTarget(results, options);
   const report = formatRunPanel(results, options, AGENT_CHECKS, target);
-  if (report) return { ...report, target, tier: options.tier };
+  if (!report) return;
+  return { ...report, target, tier: options.tier };
 }
 
 export function formatManualRunPanel(results, options) {
@@ -410,7 +416,9 @@ export function formatOnDemandReport(results, options) {
 
 function formatRunDetails(results, options, origin, target) {
   const { tier, labels, durationMs, failuresOnly, collection, transcript = false } = options;
-  if (collection) return formatCollectionReport(results, options, origin, target);
+  if (collection) {
+    return formatCollectionReport(results, options, origin, target);
+  }
   if (!results.length) return;
 
   const report = createReport();
