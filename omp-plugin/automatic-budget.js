@@ -12,7 +12,7 @@ import { showAutomaticReport } from "#root/omp-plugin/show-automatic-report.js";
 import {
   captureVerificationFreshness,
   revalidateVerificationResult,
-  VerificationFreshnessPrerequisite,
+  revalidateVerificationResults,
 } from "#root/omp-plugin/verification-freshness.js";
 import { readVerifierMode } from "#root/omp-plugin/verifier-mode.js";
 import { runAutomaticEditChecks } from "#root/omp-plugin/verifications.js";
@@ -297,12 +297,13 @@ export function registerAutomaticBudget(pi, agentDir) {
         // Local checks finished before model dispatch. A mode change withdraws
         // model feedback but does not invalidate those local findings.
         if (await sourceIsCurrent()) {
+          const current = await revalidateVerificationResults(results);
           if ((await automaticTier()) !== tier) {
-            results.length = localCount;
+            current.length = localCount;
           }
           if (!outdated()) {
             const durationMs = Math.round(performance.now() - started);
-            showAutomaticReport(pi, results, { tier, durationMs });
+            showAutomaticReport(pi, current, { tier, durationMs });
           }
         }
         if (!outdated()) clear();

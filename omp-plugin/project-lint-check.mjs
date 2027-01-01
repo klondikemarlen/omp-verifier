@@ -19,6 +19,8 @@ try {
   const prScope =
     process.env.OMP_VERIFIER_PR_SCOPE === undefined ? undefined : JSON.parse(process.env.OMP_VERIFIER_PR_SCOPE);
   const cwd = process.cwd();
+  const goModules = JSON.parse(process.env.OMP_VERIFIER_LINT_GO_MODULES ?? "[]");
+  delete process.env.OMP_VERIFIER_LINT_GO_MODULES;
   const restartDirectory = process.env.OMP_VERIFIER_LINT_RESTART_DIRECTORY;
   const restartScope = process.env.OMP_VERIFIER_LINT_RESTART_SCOPE;
   delete process.env.OMP_VERIFIER_LINT_RESTART_DIRECTORY;
@@ -32,6 +34,7 @@ try {
     changedPaths,
     prScope,
     changedFilesOnly: process.env.OMP_VERIFIER_LINT_CHANGED_FILES_ONLY === "1",
+    goModules,
     budgetMs,
     restart,
     restartScope,

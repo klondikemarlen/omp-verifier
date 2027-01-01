@@ -1,8 +1,8 @@
 # Changelog
 
-## 1.98.0 - 2026-12-31
+## 1.96.0 - 2026-12-31
 
-- Reports now distinguish `ERROR` (a check, reviewer or evidence capture failed) from `BLOCKED` (a prerequisite is missing or a policy limit was reached). Neither is a source violation or a pass. JSON consumers should handle `ERROR` alongside the existing verdicts.
+- Set `scope: "module"` on an existing Go lint binding to check the whole module for working files and automatic edits. Findings in sibling files count. Without this opt-in, the file-only blocker now explains how to run a separate wider check.
 
 ## 1.95.0 - 2026-12-31
 

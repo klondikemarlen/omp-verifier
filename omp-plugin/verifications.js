@@ -35,6 +35,7 @@ import {
   revalidateVerificationResults,
 } from "#root/omp-plugin/verification-freshness.js";
 import { currentVerificationRestart } from "#root/omp-plugin/verification-restart.js";
+import { selectedGoModules } from "#root/omp-plugin/project-lint-discovery.js";
 
 const execFileAsync = promisify(execFile);
 const MAX_OUTPUT_BYTES = 64_000;
@@ -206,6 +207,10 @@ function verificationEnvironment(changedPaths, delivery, lintRestartDirectory, f
   delete environment.OMP_VERIFIER_LINT_RESTART_DIRECTORY;
   delete environment.OMP_VERIFIER_LINT_RESTART_SCOPE;
   delete environment.OMP_VERIFIER_LINT_CHANGED_FILES_ONLY;
+  delete environment.OMP_VERIFIER_LINT_GO_MODULES;
+  if (freshness?.goModules) {
+    environment.OMP_VERIFIER_LINT_GO_MODULES = JSON.stringify(freshness.goModules);
+  }
   if (lintRestartDirectory) {
     environment.OMP_VERIFIER_LINT_RESTART_DIRECTORY = lintRestartDirectory;
     if (freshness) environment.OMP_VERIFIER_LINT_RESTART_SCOPE = freshness.digest;
@@ -305,6 +310,7 @@ async function executeVerificationCheck(
     reportNotApplicable,
     hardTimeout = false,
     signal = verificationCancellationSignal(),
+    executableScope,
   } = {},
 ) {
   const args = [entryPath];
@@ -314,6 +320,12 @@ async function executeVerificationCheck(
 
   try {
     signal?.throwIfAborted();
+    if (executableScope?.freshness.goModules) {
+      const current = await settleExecutableResult({ id: check.id }, executableScope);
+      signal?.throwIfAborted();
+      if (current.stale) return current;
+    }
+
     const { stdout, stderr } = await execFileAsync(NODE_RUNTIME, args, {
       cwd,
       env: environment,
@@ -424,6 +436,7 @@ async function runVerificationCheckWithRoot(check, cwd, changedPaths, repository
         reportNotApplicable: options.reportNotApplicable,
         // Project lint uses SIGTERM to clean up its own linter process group.
         hardTimeout: hardTimeout && !isProjectLint,
+        executableScope,
       });
       const current = await settleExecutableResult(result, executableScope);
       if (restartKey && current?.status === "PASS") {
@@ -499,19 +512,47 @@ export async function runAutomaticEditChecks(repositoryRoot, changedPaths, { tie
       reviews.push(selection);
       continue;
     }
-    const environment = verificationEnvironment(matches.map(({ path }) => path));
-    const lint = check.id === "verifier:project-lint";
-    if (lint) environment.OMP_VERIFIER_LINT_CHANGED_FILES_ONLY = "1";
-    runs.push(runAutomaticEditCheck(check, repositoryRoot, environment, { hardTimeout: !lint, signal }));
+    const paths = matches.map(({ path }) => path);
+    runs.push(runAutomaticEditCheck(check, repositoryRoot, paths, signal));
   }
   const completed = await Promise.all(runs);
   return { results: [...results, ...completed.filter(Boolean)], selections: reviews };
 }
 
-async function runAutomaticEditCheck(check, repositoryRoot, environment, options) {
-  const result = await executeVerificationCheck(check, repositoryRoot, environment, check.timeoutMs, options);
-  if (result) result.label = check.label;
-  return result;
+async function runAutomaticEditCheck(check, repositoryRoot, paths, signal) {
+  const lint = check.id === "verifier:project-lint" && check.entryPath === BUNDLED_LINT_ENTRY_PATH;
+  let executableScope;
+  try {
+    if (lint) {
+      const goModules = await selectedGoModules(repositoryRoot, paths);
+      if (goModules.length) {
+        const scope = verificationScope(repositoryRoot, paths, undefined, "provider-owned");
+        const freshness = await captureVerificationFreshness(scope, { goModules });
+        executableScope = { scope, freshness };
+      }
+    }
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (error instanceof ObsoleteVerificationSource) return obsoleteVerificationResult(check.id);
+    const failure = blocked(check.id, "Could not snapshot selected verification inputs", error.message);
+    const scope = verificationScope(repositoryRoot, paths, undefined, "provider-owned");
+    return { ...failure, label: check.label, scope };
+  }
+
+  const environment = verificationEnvironment(paths, undefined, undefined, executableScope?.freshness);
+  if (lint) {
+    environment.OMP_VERIFIER_LINT_CHANGED_FILES_ONLY = "1";
+  }
+  const result = await executeVerificationCheck(check, repositoryRoot, environment, check.timeoutMs, {
+    hardTimeout: !lint,
+    signal,
+    executableScope,
+  });
+  const current = await settleExecutableResult(result, executableScope);
+  if (current) {
+    current.label = check.label;
+  }
+  return current;
 }
 
 async function resolveRunScope(cwd, target) {
@@ -555,6 +596,7 @@ export async function runInstalledVerificationChecks({
   }
   const { repositoryRoot, changedPaths, delivery, renames } = source;
   const { deletedPaths = [], headCommit } = delivery ?? {};
+  const installedPackages = resolve(defaultPackageDirectory());
   const {
     selections,
     results: discoveryResults,
@@ -607,10 +649,15 @@ export async function runInstalledVerificationChecks({
         ];
       }
       try {
-        const executableScope =
-          check.mode === "agentic"
-            ? undefined
-            : { scope, freshness: await captureVerificationFreshness(scope, { delivery, renames }) };
+        let executableScope;
+        if (check.mode !== "agentic") {
+          let goModules;
+          if (!delivery && isInstalledProjectLint(check, installedPackages)) {
+            goModules = await selectedGoModules(repositoryRoot, paths);
+          }
+          const freshness = await captureVerificationFreshness(scope, { delivery, renames, goModules });
+          executableScope = { scope, freshness };
+        }
         const result = await runVerificationCheckWithRoot(
           check,
           repositoryRoot,

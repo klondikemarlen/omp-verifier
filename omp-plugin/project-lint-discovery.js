@@ -328,22 +328,75 @@ function nativeArguments(tool, paths) {
   }
 }
 
+function moduleBinding(binding) {
+  if (binding?.scope !== "module" || binding.tool !== "golangci-lint") return false;
+  if (binding.appendPaths !== undefined && binding.appendPaths !== false) return false;
+
+  const { command } = binding;
+  if (!Array.isArray(command) || !command.length || unsafeLintArguments(binding.tool, command)) return false;
+  if (command.some((arg) => arg.startsWith("--fix") && arg !== "--fix=false")) return false;
+
+  // A wrapper attests to its own scope. For a direct invocation require the whole non-fixing module.
+  if (command[0].split(/[\\/]/).at(-1) !== "golangci-lint") return true;
+  return command.length === 4 && command[1] === "run" && command[2] === "--fix=false" && command[3] === "./...";
+}
+
+async function goModuleRoot(repositoryRoot, absolute) {
+  for (const directory of ancestorDirectories(dirname(absolute), repositoryRoot)) {
+    if (await fileExists(join(directory, "go.mod"))) return directory;
+  }
+}
+
+export async function goModuleBinding(repositoryRoot, moduleRoot) {
+  const directory = resolve(repositoryRoot, moduleRoot);
+  if (!insideLintCheckout(repositoryRoot, directory)) return undefined;
+  const config = await readJson(join(directory, ".omp-verifier.json"));
+  const binding = config?.lint?.commands?.go;
+  if (moduleBinding(binding)) return binding.command;
+}
+
+// Only hand the coordinator roots whose wider inputs it must capture before lint starts.
+export async function selectedGoModules(repositoryRoot, changedPaths) {
+  const modules = [];
+  const checked = new Set();
+  for (const path of changedPaths) {
+    if (extname(path) !== ".go") continue;
+    const absolute = resolve(repositoryRoot, path);
+    if (!insideLintCheckout(repositoryRoot, absolute) || !(await fileExists(absolute))) continue;
+    if ((await realpath(absolute)) !== absolute) continue;
+
+    const root = await goModuleRoot(repositoryRoot, absolute);
+    if (!root || checked.has(root)) continue;
+    checked.add(root);
+    const moduleRoot = relative(repositoryRoot, root) || ".";
+    if (await goModuleBinding(repositoryRoot, moduleRoot)) {
+      modules.push(moduleRoot);
+    }
+  }
+  return modules;
+}
+
 async function lintPlan(group, repositoryRoot, env) {
-  const { family, root, prScoped, wholeProjectTrigger } = group;
+  const { family, root, prScoped, wholeProjectTrigger, moduleWide } = group;
   let { paths } = group;
-  if (prScoped && family.id === "go") {
-    return {
-      result: blocked(
-        family.id,
-        root,
-        "Go lint cannot be confined to changed files",
-        "The supported Go linter runs package-level analysis. Run the documented Go lint command explicitly to check that wider scope.",
-      ),
-    };
+  if (prScoped && family.id === "go" && !moduleWide) {
+    const result = blocked(
+      family.id,
+      root,
+      "Go lint cannot be confined to changed files",
+      "The supported Go linter runs package-level analysis. No Go command ran.",
+    );
+    result.blockedReason = "go-package-scope";
+    result.selectedPath = paths[0];
+    return { result };
   }
   const wholeProject = wholeProjectTrigger !== undefined;
   const supportedTools = family.tools.map((tool) => tool.id).join(", ");
   const binding = await projectBinding(root, repositoryRoot, family);
+  if (moduleWide && (binding?.directory !== root || !moduleBinding(binding.binding))) {
+    const result = blocked(family.id, root, "The module lint binding changed before execution");
+    return { result };
+  }
   if (binding) {
     const { tool, command, appendPaths } = binding.binding ?? {};
     if (
@@ -364,7 +417,7 @@ async function lintPlan(group, repositoryRoot, env) {
     }
     let scopedArguments;
     let disposable = false;
-    if (prScoped) {
+    if (prScoped && !moduleWide) {
       if (!appendPaths) {
         return {
           result: blocked(
@@ -412,8 +465,8 @@ async function lintPlan(group, repositoryRoot, env) {
         prScoped,
         configuration: "project binding",
         // The Docker launcher identity cannot establish the running container's tool identity.
-        restartDisabled: disposable || command[0] === "docker",
-        requiresDiagnostics: true,
+        restartDisabled: moduleWide || disposable || command[0] === "docker",
+        requiresDiagnostics: ["eslint", "oxlint", "pyflakes"].includes(tool),
         restartArguments,
       },
     };
@@ -638,6 +691,7 @@ export async function discoverProjectLinters({
   changedPaths,
   prScope,
   changedFilesOnly = false,
+  goModules = [],
   env = process.env,
 }) {
   let repositoryRoot = resolve(cwd);
@@ -704,7 +758,15 @@ export async function discoverProjectLinters({
         const verifierConfig =
           lintConfig?.commands?.[family.id] !== undefined || lintConfig?.executionWrapper !== undefined;
         if (!source && !configuration && !verifierConfig) continue;
-        const root = await owningProject(repositoryRoot, absolute, family);
+        let moduleRoot;
+        if (family.id === "go" && changedFilesOnly && !prScope && goModules.length) {
+          moduleRoot = await goModuleRoot(repositoryRoot, absolute);
+        }
+        const moduleWide = moduleRoot && goModules.includes(relative(repositoryRoot, moduleRoot) || ".");
+        let root = moduleRoot;
+        if (!moduleWide) {
+          root = await owningProject(repositoryRoot, absolute, family);
+        }
         const key = `${family.id}\0${root}`;
         if (!groups.has(key)) {
           groups.set(key, {
@@ -712,6 +774,7 @@ export async function discoverProjectLinters({
             root,
             paths: [],
             prScoped,
+            moduleWide,
           });
         }
         const group = groups.get(key);
@@ -741,6 +804,7 @@ export async function discoverProjectLinters({
           plans.push({
             ...discovered.plan,
             root,
+            moduleWide: group.moduleWide,
             wholeProjectTrigger,
           });
         } else if (discovered.result) {

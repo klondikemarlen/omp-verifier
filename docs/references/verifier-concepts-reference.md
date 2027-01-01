@@ -376,6 +376,30 @@ Bindings are argv arrays owned by the repository; they execute from the declarin
 
 Pyflakes needs explicit selection because it has no project configuration file. For an existing Python environment, declare `lint.commands.python` as `{ "tool": "pyflakes", "command": ["python3", "-m", "pyflakes"], "appendPaths": true }`. A project using Debian's `pyflakes3` executable or an existing container wrapper declares that actual argv instead. Verifier neither installs Pyflakes nor creates a wrapper. Oxlint projects may keep a simple script such as `"lint": "oxlint --deny-warnings ."`; it executes through the project's package manager without replacing Oxlint, changing warning policy, or narrowing the full-project command.
 
+### Go Module Lint for Working Files
+
+Go analyzes packages, so checking a single file without its siblings can report missing definitions. By default a file-only check stays BLOCKED. To check a wider scope separately, run `omp-verifier lint --budget-ms 60000 path/to/file.go` from the repository root. If the command isn't on `PATH`, substitute `node ~/.omp/agent/verifier/omp-verifier.mjs` for `omp-verifier` in the default profile. That result does not clear a file-only blocker.
+
+To use the whole module for working-file selections and automatic edits, put this binding in `.omp-verifier.json` beside that module's `go.mod`:
+
+```json
+{
+  "lint": {
+    "commands": {
+      "go": {
+        "tool": "golangci-lint",
+        "command": ["./bin/dev", "lint", "go"],
+        "scope": "module"
+      }
+    }
+  }
+}
+```
+
+Use your existing non-fixing module wrapper or `["golangci-lint", "run", "--fix=false", "./..."]`. Do not append paths. Each selected module runs once, and findings in unselected siblings count. A successful interactive report shows the first three modules with command previews and counts any others. Nested modules need their own binding. This permission does not widen commit, collection or PR checks.
+
+Keep wrapper inputs inside the module and write logs or caches outside it. Changes to other module files, including ignored files, can invalidate a result. For auxiliary files, Verifier checks metadata without reading their contents or following symlinks. Use a regular file for `.omp-verifier.json`: reading the binding can follow a symlink. Verifier does not track external dependencies, symlink targets outside the module or Git internals. If the bounded inventory cannot be captured, the check stops rather than reporting a pass.
+
 ### Selected Paths Through Existing Bindings
 
 Opt a trusted binding into path forwarding with `appendPaths: true`. For example, an API package's `.omp-verifier.json` can declare:

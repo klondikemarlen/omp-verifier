@@ -1,6 +1,6 @@
 {
   "name": "omp-verifier",
-  "version": "1.98.0",
+  "version": "1.96.0",
   "description": "Run declared checks on demand or opt into bounded automatic verification in OMP.",
   "type": "module",
   "license": "MIT",
