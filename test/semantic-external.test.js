@@ -258,36 +258,103 @@ test("when a URL is supplied as local context, the diagnostic distinguishes exte
     captureSemanticContext({ repositoryRoot: root, changedPaths: ["README.md"], contextPaths: [URL] }),
     /external evidence, not a project file/,
   );
+});
+
+test("when local context escapes the checkout, capture rejects the path", async (t) => {
+  // Arrange
+  const { root } = await fixture(t);
+
+  // Act / Assert
   await assert.rejects(
     captureSemanticContext({ repositoryRoot: root, changedPaths: ["README.md"], contextPaths: ["../outside.md"] }),
     /stay inside the project/,
   );
 });
 
-for (const [description, body, selector, reason] of [
-  ["oversized source", "x".repeat(256_001), `${URL}#L1`, /retrieval limit/],
-  ["oversized excerpt", "x".repeat(16_001), URL, /evidence limit/],
-  ["binary source", "hello\0world", URL, /not text/],
-  ["invalid UTF-8", new Uint8Array([255]), URL, /capture failed/],
-  ["absent range", SOURCE, `${URL}#L10-L11`, /beyond end/],
-]) {
-  test(`when external evidence has ${description}, capture cannot establish completeness`, async (t) => {
-    // Arrange
-    const { root } = await fixture(t);
-    t.mock.method(globalThis, "fetch", async () => new Response(body));
+test(`when external evidence has oversized source, capture cannot establish completeness`, async (t) => {
+  // Arrange
+  const { root } = await fixture(t);
+  t.mock.method(globalThis, "fetch", async () => new Response("x".repeat(256_001)));
 
-    // Act
-    const captured = await captureSemanticContext({
-      repositoryRoot: root,
-      changedPaths: ["README.md"],
-      externalContextPaths: [selector],
-    });
-
-    // Assert
-    assert.equal(captured.context.externalContext[0].state, "unavailable");
-    assert.match(semanticContextMissing(["changed-code"], captured).join("\n"), reason);
+  // Act
+  const captured = await captureSemanticContext({
+    repositoryRoot: root,
+    changedPaths: ["README.md"],
+    externalContextPaths: [`${URL}#L1`],
   });
-}
+
+  // Assert
+  assert.equal(captured.context.externalContext[0].state, "unavailable");
+  assert.match(semanticContextMissing(["changed-code"], captured).join("\n"), /retrieval limit/);
+});
+
+test(`when external evidence has oversized excerpt, capture cannot establish completeness`, async (t) => {
+  // Arrange
+  const { root } = await fixture(t);
+  t.mock.method(globalThis, "fetch", async () => new Response("x".repeat(16_001)));
+
+  // Act
+  const captured = await captureSemanticContext({
+    repositoryRoot: root,
+    changedPaths: ["README.md"],
+    externalContextPaths: [URL],
+  });
+
+  // Assert
+  assert.equal(captured.context.externalContext[0].state, "unavailable");
+  assert.match(semanticContextMissing(["changed-code"], captured).join("\n"), /evidence limit/);
+});
+
+test(`when external evidence has binary source, capture cannot establish completeness`, async (t) => {
+  // Arrange
+  const { root } = await fixture(t);
+  t.mock.method(globalThis, "fetch", async () => new Response("hello\0world"));
+
+  // Act
+  const captured = await captureSemanticContext({
+    repositoryRoot: root,
+    changedPaths: ["README.md"],
+    externalContextPaths: [URL],
+  });
+
+  // Assert
+  assert.equal(captured.context.externalContext[0].state, "unavailable");
+  assert.match(semanticContextMissing(["changed-code"], captured).join("\n"), /not text/);
+});
+
+test(`when external evidence has invalid UTF-8, capture cannot establish completeness`, async (t) => {
+  // Arrange
+  const { root } = await fixture(t);
+  t.mock.method(globalThis, "fetch", async () => new Response(new Uint8Array([255])));
+
+  // Act
+  const captured = await captureSemanticContext({
+    repositoryRoot: root,
+    changedPaths: ["README.md"],
+    externalContextPaths: [URL],
+  });
+
+  // Assert
+  assert.equal(captured.context.externalContext[0].state, "unavailable");
+  assert.match(semanticContextMissing(["changed-code"], captured).join("\n"), /capture failed/);
+});
+
+test(`when external evidence has absent range, capture cannot establish completeness`, async (t) => {
+  // Arrange
+  const { root } = await fixture(t);
+  t.mock.method(globalThis, "fetch", async () => new Response(SOURCE));
+
+  // Act
+  const captured = await captureSemanticContext({
+    repositoryRoot: root,
+    changedPaths: ["README.md"],
+    externalContextPaths: [`${URL}#L10-L11`],
+  });
+
+  // Assert
+  assert.equal(captured.context.externalContext[0].state, "unavailable");
+  assert.match(semanticContextMissing(["changed-code"], captured).join("\n"), /beyond end/);
+});
 
 async function localGitFixture(t) {
   const repositoryRoot = await mkdtemp(join(tmpdir(), "omp-verifier-private-"));
