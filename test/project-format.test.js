@@ -145,7 +145,8 @@ test("when a configured Prettier plugin is unavailable, reports a blocker instea
 
   // Assert
   assert.equal(result.status, "BLOCKED", result.evidence);
-  assert.match(result.evidence, /missing-formatter\.mjs/);
+  assert.equal(result.evidence, '"value.js"');
+  assert.match(result.nextCheck, /plugins/);
 });
 
 test("when Prettier discovers a config above the checkout, does not load it", async (t) => {

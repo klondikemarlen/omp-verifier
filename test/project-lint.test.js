@@ -539,53 +539,76 @@ export default [{
   assert.deepEqual(expandedArgv.slice(eslintCommand.length).sort(), expectedExpandedPaths.sort());
 });
 
-for (const termination of [
-  {
-    description: "exits 1 without a recognizable finding",
-    status: "BLOCKED",
-    script: "process.exitCode = 1;\n",
-    evidence: /Lint command exited with code 1/,
-  },
-  {
-    description: "exits unexpectedly without findings",
-    status: "ERROR",
-    script: "process.exitCode = 42;\n",
-    evidence: /Lint command exited with code 42/,
-  },
-  {
-    description: "is killed by SIGTERM",
-    status: "ERROR",
-    script: 'process.kill(process.pid, "SIGTERM");\n',
-    evidence: /Lint command terminated by SIGTERM/,
-  },
-]) {
-  test(`when a noisy lint invocation ${termination.description}, the completion cause comes before clipped output`, async (t) => {
-    // Arrange
-    const root = await projectFixture(t);
-    await writeProjectFile(root, "source.js", "export const selected = true;\n");
-    await writeProjectFile(root, "terminate-lint.mjs", termination.script);
-    await bindVerboseLint(root, root, [process.execPath, "terminate-lint.mjs"]);
-
-    // Act
-    const result = await verifyProjectLint({
-      cwd: root,
-      changedPaths: ["source.js"],
-    });
-
-    // Assert
-    assert.equal(result.status, termination.status, result.evidence);
-    const [, cause, truncation] = result.evidence.split("\n");
-    assert.match(cause, termination.evidence);
-    assert.match(truncation, /output truncated.*64000-byte retention limit/);
-    assert.doesNotMatch(result.evidence, /overall time budget|reported lint violations/);
-    assert.ok(result.lintVerdicts.includes(`${termination.status} — lint did not complete · javascript (.)`));
-    assert.match(result.lintVerdicts, termination.evidence);
-    assert.match(result.lintVerdicts, /No source violation established/);
-    assert.match(result.lintVerdicts, /Next: resolve the execution problem/);
-    assert.doesNotMatch(result.lintVerdicts, /source\.js|Command:|wrapper chatter/);
-    assert.ok(result.evidence.length <= 3_900);
-  });
+async function noisyLintProject(t, script) {
+  const root = await projectFixture(t);
+  await writeProjectFile(root, "source.js", "export const selected = true;\n");
+  await writeProjectFile(root, "terminate-lint.mjs", script);
+  await bindVerboseLint(root, root, [process.execPath, "terminate-lint.mjs"]);
+  return root;
 }
+
+test("when noisy lint exits 1 without a recognizable finding, the cause precedes clipped output", async (t) => {
+  // Arrange
+  const root = await noisyLintProject(t, "process.exitCode = 1;\n");
+
+  // Act
+  const result = await verifyProjectLint({ cwd: root, changedPaths: ["source.js"] });
+
+  // Assert
+  assert.equal(result.status, "BLOCKED", result.evidence);
+  assert.match(result.lintVerdicts, /BLOCKED — lint did not complete · javascript \(\.\)/);
+  assert.match(result.lintVerdicts, /Lint command exited with code 1/);
+  const [, cause, truncation] = result.evidence.split("\n");
+  assert.match(cause, /Lint command exited with code 1/);
+  assert.match(truncation, /output truncated.*64000-byte retention limit/);
+  assert.doesNotMatch(result.evidence, /overall time budget|reported lint violations/);
+  assert.match(result.lintVerdicts, /No source violation established/);
+  assert.match(result.lintVerdicts, /Next: resolve the execution problem/);
+  assert.doesNotMatch(result.lintVerdicts, /source\.js|Command:|wrapper chatter/);
+  assert.ok(result.evidence.length <= 3_900);
+});
+
+test("when noisy lint exits unexpectedly, the cause precedes clipped output", async (t) => {
+  // Arrange
+  const root = await noisyLintProject(t, "process.exitCode = 42;\n");
+
+  // Act
+  const result = await verifyProjectLint({ cwd: root, changedPaths: ["source.js"] });
+
+  // Assert
+  assert.equal(result.status, "ERROR", result.evidence);
+  assert.match(result.lintVerdicts, /ERROR — lint did not complete · javascript \(\.\)/);
+  assert.match(result.lintVerdicts, /Lint command exited with code 42/);
+  const [, cause, truncation] = result.evidence.split("\n");
+  assert.match(cause, /Lint command exited with code 42/);
+  assert.match(truncation, /output truncated.*64000-byte retention limit/);
+  assert.doesNotMatch(result.evidence, /overall time budget|reported lint violations/);
+  assert.match(result.lintVerdicts, /No source violation established/);
+  assert.match(result.lintVerdicts, /Next: resolve the execution problem/);
+  assert.doesNotMatch(result.lintVerdicts, /source\.js|Command:|wrapper chatter/);
+  assert.ok(result.evidence.length <= 3_900);
+});
+
+test("when noisy lint is interrupted by SIGTERM, the cause precedes clipped output", async (t) => {
+  // Arrange
+  const root = await noisyLintProject(t, 'process.kill(process.pid, "SIGTERM");\n');
+
+  // Act
+  const result = await verifyProjectLint({ cwd: root, changedPaths: ["source.js"] });
+
+  // Assert
+  assert.equal(result.status, "ERROR", result.evidence);
+  assert.match(result.lintVerdicts, /ERROR — lint did not complete · javascript \(\.\)/);
+  assert.match(result.lintVerdicts, /Lint command terminated by SIGTERM/);
+  const [, cause, truncation] = result.evidence.split("\n");
+  assert.match(cause, /Lint command terminated by SIGTERM/);
+  assert.match(truncation, /output truncated.*64000-byte retention limit/);
+  assert.doesNotMatch(result.evidence, /overall time budget|reported lint violations/);
+  assert.match(result.lintVerdicts, /No source violation established/);
+  assert.match(result.lintVerdicts, /Next: resolve the execution problem/);
+  assert.doesNotMatch(result.lintVerdicts, /source\.js|Command:|wrapper chatter/);
+  assert.ok(result.evidence.length <= 3_900);
+});
 
 test("when a selected binding path escapes the checkout, verification blocks rather than invoking the wrapper", async (t) => {
   // Arrange

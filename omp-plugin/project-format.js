@@ -26,6 +26,13 @@ const PRETTIER_CONFIG_NAMES = [
 export async function checkProjectFormat(root, paths) {
   let source;
   try {
+    if (paths.length > MAX_PATHS) {
+      return {
+        status: "BLOCKED",
+        summary: `Format check is limited to ${MAX_PATHS} selected paths`,
+        nextCheck: "Check smaller groups of files within the format path limit.",
+      };
+    }
     const sources = await selectedSources(root, paths);
     if (sources.length === 0) return notApplicable("No selected regular files to format check");
 
@@ -121,7 +128,14 @@ export async function checkProjectFormat(root, paths) {
       try {
         formatted = await prettier.check(text, { ...config, filepath: source, parser });
       } catch (error) {
-        if (error.code === "ERR_MODULE_NOT_FOUND" || error.code === "MODULE_NOT_FOUND") throw error;
+        if (error?.code === "ERR_MODULE_NOT_FOUND" || error?.code === "MODULE_NOT_FOUND") {
+          return {
+            status: "BLOCKED",
+            summary: "A required Prettier dependency is unavailable",
+            evidence: JSON.stringify(relative(root, source)),
+            nextCheck: "Restore the checkout's declared Prettier plugins and dependencies, then retry.",
+          };
+        }
         return {
           status: "ERROR",
           summary: "Prettier could not check the selected source",
@@ -144,12 +158,12 @@ export async function checkProjectFormat(root, paths) {
     }
     if (checked === 0) return notApplicable("No selected files are supported and unignored by Prettier");
     return { status: "PASS", summary: `Prettier checked ${checked} selected files without formatting differences` };
-  } catch (error) {
-    const path = source === undefined ? "" : `${JSON.stringify(relative(root, source))}: `;
+  } catch {
     return {
       status: "BLOCKED",
-      summary: "Project format check could not complete",
-      evidence: boundedEvidence(path + String(error?.message ?? error).split("\n", 1)[0]),
+      summary: "Project format check could not load its inputs or configuration",
+      ...(source ? { evidence: JSON.stringify(relative(root, source)) } : {}),
+      nextCheck: "Check the selected paths, local Prettier configuration and installed plugins, then retry.",
     };
   }
 }
@@ -169,8 +183,6 @@ function inside(root, absolute) {
 }
 
 async function selectedSources(root, paths) {
-  if (paths.length > MAX_PATHS) throw new Error(`Format check is limited to ${MAX_PATHS} selected paths`);
-
   const sources = new Set();
   const directories = new Map([[root, true]]);
   for (const path of paths) {
