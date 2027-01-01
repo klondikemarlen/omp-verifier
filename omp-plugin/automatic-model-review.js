@@ -77,12 +77,11 @@ async function assessEdit({
     if (error instanceof AutomaticReviewIssue && error.status === "BLOCKED") {
       return blocked(error.message, "Restore the prerequisite or run the named check explicitly.");
     }
-    return {
-      ...result("ERROR", summary, "Run the named check explicitly to investigate."),
-      ...(error instanceof AutomaticReviewIssue || error instanceof SemanticCaptureError
-        ? { evidence: error.message }
-        : {}),
-    };
+    const failure = result("ERROR", summary, "Run the named check explicitly to investigate.");
+    if (error instanceof AutomaticReviewIssue || error instanceof SemanticCaptureError) {
+      failure.evidence = error.message;
+    }
+    return failure;
   }
 
   try {

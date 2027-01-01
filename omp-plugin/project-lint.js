@@ -143,9 +143,13 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
       summary: "No supported changed source requires linting under the detected project configuration",
     };
   let status = "PASS";
-  if (applicable.some((result) => result.status === "BLOCKED")) status = "BLOCKED";
-  if (applicable.some((result) => result.status === "ERROR")) status = "ERROR";
-  if (applicable.some((result) => result.status === "FAIL")) status = "FAIL";
+  if (applicable.some((result) => result.status === "FAIL")) {
+    status = "FAIL";
+  } else if (applicable.some((result) => result.status === "ERROR")) {
+    status = "ERROR";
+  } else if (applicable.some((result) => result.status === "BLOCKED")) {
+    status = "BLOCKED";
+  }
 
   let summary = `Lint execution for ${applicable.length} applicable project/language group(s)`;
   let nextCheck =

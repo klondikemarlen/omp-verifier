@@ -136,10 +136,11 @@ export async function checkProjectFormat(root, paths) {
             nextCheck: "Restore the checkout's declared Prettier plugins and dependencies, then retry.",
           };
         }
+        const evidence = boundedEvidence(JSON.stringify(relative(root, source)));
         return {
           status: "ERROR",
           summary: "Prettier could not check the selected source",
-          evidence: boundedEvidence(JSON.stringify(relative(root, source))),
+          evidence,
           nextCheck: "Run the project formatter in check mode on this file and retry after resolving the error.",
         };
       }
