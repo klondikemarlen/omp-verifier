@@ -75,7 +75,10 @@ export async function goLintInputs(repositoryRoot, modules, addSource) {
     }
 
     for await (const entry of await opendir(absolute)) {
-      if (--remaining < 0) throw new Error("Go module lint freshness exceeds its directory-entry limit");
+      remaining -= 1;
+      if (remaining < 0) {
+        throw new Error("Go module lint freshness exceeds its directory-entry limit");
+      }
       if (entry.name.toLowerCase() === ".git") continue;
 
       const path = join(directory, entry.name);

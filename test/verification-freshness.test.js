@@ -145,7 +145,8 @@ async function goFixture(t) {
     writeProjectFile(cwd, GO_SIBLING, "package sample\nfunc unused() {}\n"),
     writeProjectFile(cwd, "module/go.mod", "module example.invalid/sample\n\ngo 1.26\n"),
   ]);
-  return { cwd, markers, moduleRoot: join(cwd, "module") };
+  const moduleRoot = join(cwd, "module");
+  return { cwd, markers, moduleRoot };
 }
 
 async function writeGoWrapper(moduleRoot, script) {
@@ -157,8 +158,11 @@ function setEnvironment(t, name, value) {
   const previous = process.env[name];
   process.env[name] = value;
   t.after(() => {
-    if (previous === undefined) delete process.env[name];
-    else process.env[name] = previous;
+    if (previous === undefined) {
+      delete process.env[name];
+    } else {
+      process.env[name] = previous;
+    }
   });
 }
 
@@ -280,6 +284,7 @@ exit 1`,
   // Assert
   assertSuperseded(late, PROJECT_LINT);
   assert.equal(late.evidence, undefined);
+  assert.equal(JSON.stringify(late).includes(GO_DIAGNOSTIC), false);
 });
 
 async function savedModuleFinding(cwd) {
@@ -316,6 +321,7 @@ test("when a Go file is added, the saved module finding expires", async (t) => {
   const result = await revalidateVerificationResult(saved);
   assertSuperseded(result, PROJECT_LINT);
   assert.equal(result.evidence, undefined);
+  assert.equal(JSON.stringify(result).includes(GO_DIAGNOSTIC), false);
 });
 
 test("when a Go sibling is deleted, the saved module finding expires", async (t) => {
@@ -331,6 +337,7 @@ test("when a Go sibling is deleted, the saved module finding expires", async (t)
   const result = await revalidateVerificationResult(saved);
   assertSuperseded(result, PROJECT_LINT);
   assert.equal(result.evidence, undefined);
+  assert.equal(JSON.stringify(result).includes(GO_DIAGNOSTIC), false);
 });
 
 test("when a parent linter config appears, the saved module finding expires", async (t) => {
@@ -346,6 +353,7 @@ test("when a parent linter config appears, the saved module finding expires", as
   const result = await revalidateVerificationResult(saved);
   assertSuperseded(result, PROJECT_LINT);
   assert.equal(result.evidence, undefined);
+  assert.equal(JSON.stringify(result).includes(GO_DIAGNOSTIC), false);
 });
 
 test("when the workspace checksum appears, the saved module finding expires", async (t) => {
@@ -361,6 +369,7 @@ test("when the workspace checksum appears, the saved module finding expires", as
   const result = await revalidateVerificationResult(saved);
   assertSuperseded(result, PROJECT_LINT);
   assert.equal(result.evidence, undefined);
+  assert.equal(JSON.stringify(result).includes(GO_DIAGNOSTIC), false);
 });
 
 test("when the bound wrapper changes, the saved module finding expires", async (t) => {
@@ -377,6 +386,7 @@ test("when the bound wrapper changes, the saved module finding expires", async (
   const result = await revalidateVerificationResult(saved);
   assertSuperseded(result, PROJECT_LINT);
   assert.equal(result.evidence, undefined);
+  assert.equal(JSON.stringify(result).includes(GO_DIAGNOSTIC), false);
 });
 
 test("when only a wrapper's policy file changes, the saved module finding expires", async (t) => {
@@ -394,6 +404,7 @@ test("when only a wrapper's policy file changes, the saved module finding expire
   const result = await revalidateVerificationResult(saved);
   assertSuperseded(result, PROJECT_LINT);
   assert.equal(result.evidence, undefined);
+  assert.equal(JSON.stringify(result).includes(GO_DIAGNOSTIC), false);
 });
 
 test("when module authorization is withdrawn, the saved module finding expires", async (t) => {
@@ -410,6 +421,7 @@ test("when module authorization is withdrawn, the saved module finding expires",
   const result = await revalidateVerificationResult(saved);
   assertSuperseded(result, PROJECT_LINT);
   assert.equal(result.evidence, undefined);
+  assert.equal(JSON.stringify(result).includes(GO_DIAGNOSTIC), false);
 });
 
 test("when a Go sibling exceeds the capture limit, automatic lint blocks before invoking the wrapper", async (t) => {

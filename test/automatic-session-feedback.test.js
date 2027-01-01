@@ -164,6 +164,35 @@ test("when a job streams another finding during validation, the next prompt rece
   assert.equal(third, undefined);
 });
 
+test("when a job replaces a finding during validation, only the replacement reaches a later prompt", async () => {
+  // Arrange
+  const review = session();
+  const isCurrent = async () => true;
+  const replacement = { id: "lint", status: "FAIL", summary: "Unused variable" };
+  const initial = {
+    id: "lint",
+    status: "FAIL",
+    summary: "Unused import",
+    get freshness() {
+      review.remember(isCurrent, [replacement]);
+      return undefined;
+    },
+  };
+  review.remember(isCurrent, [initial]);
+
+  // Act
+  const first = await review.context();
+  review.armNextTurn();
+  const second = await review.context();
+  review.armNextTurn();
+  const third = await review.context();
+
+  // Assert
+  assert.equal(first, undefined);
+  assert.deepEqual(JSON.parse(second.messages[0].content.split("\n")[1]), [replacement]);
+  assert.equal(third, undefined);
+});
+
 test("when reset interrupts freshness validation, pending feedback is discarded", async () => {
   // Arrange
   const review = session();
