@@ -118,7 +118,9 @@ export function formatReviewAdvice(result) {
   const summary = oneLine(result.findings?.[0]?.summary ?? result.summary, MAX_SUMMARY);
   const action = result.status === "ERROR" ? oneLine(result.nextCheck, MAX_ACTION) : undefined;
   let advice = summary ? ` · ${summary}` : "";
-  if (action) advice += ` · Next: ${action}`;
+  if (action) {
+    advice += ` · Next: ${action}`;
+  }
   return advice;
 }
 

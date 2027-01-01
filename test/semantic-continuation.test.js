@@ -24,7 +24,13 @@ function sourceFor(index, bytes) {
   return declaration + padding.repeat(Math.ceil((bytes - declaration.length) / padding.length));
 }
 
-async function prepareFixture({ count = 2, bytes = 140_000, guidance = GUIDE, untrackedLast = false } = {}) {
+async function prepareFixture({
+  count = 2,
+  bytes = 140_000,
+  maxSourceBytes = 256_000,
+  guidance = GUIDE,
+  untrackedLast = false,
+} = {}) {
   const root = await mkdtemp(join(tmpdir(), "omp-verifier-continuation-"));
   const packageDirectory = join(root, "plugins");
   const provider = join(packageDirectory, "publisher");
@@ -78,7 +84,7 @@ async function prepareFixture({ count = 2, bytes = 140_000, guidance = GUIDE, un
   );
   const { checks } = await discoverVerificationChecks({ packageDirectory });
   const check = checks.find((entry) => entry.id === CHECK_ID);
-  const initial = await prepareSemanticEvaluation({ check, cwd: root, changedPaths, maxSourceBytes: 256_000 });
+  const initial = await prepareSemanticEvaluation({ check, cwd: root, changedPaths, maxSourceBytes });
   if (!initial.reviewRequest) {
     await rm(root, { recursive: true, force: true });
     throw new Error(`Fixture preparation failed: ${JSON.stringify(initial)}`);
@@ -289,7 +295,8 @@ test("when checkpoints remain unassessed, early final PASS leaves the continuati
 
 test("when a batch cannot execute, ERROR terminates the whole request without a checkpoint and preparation retries it", async (t) => {
   // Arrange
-  const fixture = await prepareFixture({ count: 2, bytes: 140_000 });
+  const maxSourceBytes = 256_000;
+  const fixture = await prepareFixture({ count: 2, bytes: 140_000, maxSourceBytes });
   t.after(() => rm(fixture.root, { recursive: true, force: true }));
   const continued = await readSemanticEvaluation({
     cwd: fixture.root,
@@ -316,7 +323,7 @@ test("when a batch cannot execute, ERROR terminates the whole request without a 
     cwd,
     check: fixture.check,
     changedPaths: fixture.changedPaths,
-    maxSourceBytes: 256_000,
+    maxSourceBytes,
     allowReuse: true,
   });
 

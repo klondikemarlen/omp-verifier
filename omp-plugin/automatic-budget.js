@@ -312,7 +312,9 @@ export function registerAutomaticBudget(pi, agentDir) {
         if (!outdated()) {
           clear();
           const currentTier = await automaticTier().catch(() => undefined);
-          if (currentTier === tier && !outdated()) publishAutomaticIssue(error, tier);
+          if (currentTier === tier && !outdated()) {
+            publishAutomaticIssue(error, tier);
+          }
         }
       } finally {
         active = undefined;
@@ -428,7 +430,9 @@ export function registerAutomaticBudget(pi, agentDir) {
       const session = promptHistory ? ctx.sessionManager : undefined;
       current.baseline = await editBaseline(projectRoot, before, event, current.configurationPathLimit, tier, session);
     } catch (error) {
-      if (turn === current) publishAutomaticIssue(error, current.tier);
+      if (turn === current) {
+        publishAutomaticIssue(error, current.tier);
+      }
     }
   });
 
@@ -482,7 +486,9 @@ export function registerAutomaticBudget(pi, agentDir) {
     current.ended = true;
     const task = settle(current)
       .catch((error) => {
-        if (turn === current) publishAutomaticIssue(error, current.tier);
+        if (turn === current) {
+          publishAutomaticIssue(error, current.tier);
+        }
       })
       .finally(() => {
         if (observation === task) observation = undefined;

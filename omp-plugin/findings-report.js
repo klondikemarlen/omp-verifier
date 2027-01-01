@@ -28,7 +28,9 @@ export async function retainFindingsResults(results) {
       kind: "check",
       result,
     });
-    if ((await revalidateVerificationResult(result)) === result) references.push({ id, checkId: result.id });
+    if ((await revalidateVerificationResult(result)) === result) {
+      references.push({ id, checkId: result.id });
+    }
   }
   return references;
 }
@@ -213,7 +215,9 @@ function formatFindingsSummary(groups) {
     for (const location of locations) findingCount += location.findings.length;
     for (const { result } of checks) {
       checkIds.add(result.id);
-      if (result.status === "ERROR") errorIds.add(result.id);
+      if (result.status === "ERROR") {
+        errorIds.add(result.id);
+      }
       if (result.status === "FAIL" && !result.findings?.length) {
         unattributedFailures.add(result.id);
       }
@@ -226,7 +230,9 @@ function formatFindingsSummary(groups) {
   const checkLabel = checkCount === 1 ? "check" : "checks";
   const findingLabel = findingCount === 1 ? "attributed finding" : "attributed findings";
   let counts = `Verifier · ${checkCount} ${checkLabel} · ${findingCount} ${findingLabel}`;
-  if (errorCount) counts += ` · ${errorCount} ${errorCount === 1 ? "execution error" : "execution errors"}`;
+  if (errorCount) {
+    counts += ` · ${errorCount} ${errorCount === 1 ? "execution error" : "execution errors"}`;
+  }
   if (opaqueCount === 1) {
     counts += " · 1 failed check without a structured location";
   } else if (opaqueCount > 1) {

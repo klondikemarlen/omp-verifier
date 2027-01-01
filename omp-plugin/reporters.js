@@ -92,9 +92,9 @@ function formatVerificationResult(result, { compact = false, transcript = false,
     if (!transcript) {
       addLine(`  ${LINT_VERDICTS}`, `  ${LINT_VERDICTS}`, "strong");
     }
-    for (const verdict of result.lintVerdicts.split("\n")) {
-      const status = /^(ERROR|FAIL|BLOCKED) —/.exec(verdict)?.[1];
-      if (status) {
+    for (const [index, verdict] of result.lintVerdicts.split("\n").entries()) {
+      const status = result.lintStatuses?.[index];
+      if (checkStatuses.has(status)) {
         addLine(`  ${verdict}`, `  ${status}`, checkStatuses.get(status).color);
       } else {
         const label = /^(Finding:|Reason:|Next:)/.exec(verdict)?.[1];

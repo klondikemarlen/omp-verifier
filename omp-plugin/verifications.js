@@ -155,6 +155,7 @@ function resultFromOutput(check, output, { reportNotApplicable = false, executed
       ...(lintVerdicts
         ? {
             lintVerdicts,
+            lintStatuses: result.lintStatuses,
           }
         : {}),
       ...(lintBudgetExhaustedMs !== undefined
@@ -883,8 +884,11 @@ export async function runAutomaticVerification({
       result.freshness = await captureVerificationFreshness(scope, { delivery, renames });
       results.push(result);
     } catch (error) {
-      if (error instanceof ObsoleteVerificationSource) results.push(obsoleteVerificationResult(id));
-      else results.push({ ...selectedInputFailure(id, "Could not snapshot final review inputs", error), scope });
+      if (error instanceof ObsoleteVerificationSource) {
+        results.push(obsoleteVerificationResult(id));
+      } else {
+        results.push({ ...selectedInputFailure(id, "Could not snapshot final review inputs", error), scope });
+      }
     }
   }
   return revalidateVerificationResults(results);
