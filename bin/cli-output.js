@@ -47,14 +47,16 @@ function panelIdentity(directory, { id, scope }, { collection, selectedTarget })
   if (collection) {
     return JSON.stringify([directory, id, "collection", collection.repo, collection.target]);
   }
-  return JSON.stringify([
-    directory,
-    id,
-    scope?.reviewScope ?? (selectedTarget?.commit ? "commit" : undefined),
-    scope?.headCommit ?? selectedTarget?.commit,
-    scope?.baseCommit,
-    scope?.changedPaths ?? (typeof selectedTarget === "string" ? [selectedTarget] : undefined),
-  ]);
+  let reviewScope = scope?.reviewScope;
+  if (reviewScope == null && selectedTarget?.commit) {
+    reviewScope = "commit";
+  }
+  const headCommit = scope?.headCommit ?? selectedTarget?.commit;
+  let changedPaths = scope?.changedPaths;
+  if (changedPaths == null && typeof selectedTarget === "string") {
+    changedPaths = [selectedTarget];
+  }
+  return JSON.stringify([directory, id, reviewScope, headCommit, scope?.baseCommit, changedPaths]);
 }
 
 function panelUpdates(results, presentation, reporter) {

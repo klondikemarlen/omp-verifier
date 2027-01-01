@@ -126,6 +126,7 @@ test("when a rerun exceeds the socket limit, Bash keeps the result and the panel
     const lint = { id: "project:lint", status: "FAIL", summary: "Old finding" };
     const other = { id: "project:format", status: "BLOCKED", summary: "Other check" };
     await writeFinalResults([lint, other], options);
+    process.stdout.write("\\nRerun:\\n");
     const evidence = "x".repeat(1100000) + "\\nEnd of updated evidence";
     await writeFinalResults([{ ...lint, summary: "New finding", evidence }], options);
   `;
@@ -139,10 +140,11 @@ test("when a rerun exceeds the socket limit, Bash keeps the result and the panel
 
   // Assert
   assert.equal(execution.code, 1);
-  assert.match(execution.stdout, /Old finding/);
-  assert.match(execution.stdout, /Verifier · Agent checks · Quality[\s\S]*New finding/);
+  const [initial, rerun] = execution.stdout.split("\nRerun:\n");
+  assert.match(initial, /Old finding/);
+  assert.match(rerun, /^Verifier · Agent checks · Quality[\s\S]*New finding/);
   assert.doesNotMatch(execution.stdout, /Verifier · Manual run/);
-  assert.match(execution.stdout, /End of updated evidence/);
+  assert.match(rerun, /End of updated evidence/);
   assert.equal(panels.length, 1);
   assert.equal(panels[0].length, 1);
   assert.match(panels[0][0], /Other check/);
