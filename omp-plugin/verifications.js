@@ -155,7 +155,6 @@ function resultFromOutput(check, output, { reportNotApplicable = false, executed
       ...(lintVerdicts
         ? {
             lintVerdicts,
-            lintStatuses: result.lintStatuses,
           }
         : {}),
       ...(lintBudgetExhaustedMs !== undefined

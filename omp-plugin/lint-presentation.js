@@ -3,6 +3,15 @@ import { stripVTControlCharacters } from "node:util";
 export const LINT_VERDICTS = "Lint verdicts:";
 export const LINT_EVIDENCE = "Retained execution evidence:";
 
+// Decorate the existing bounded display field only. Never derive a check result from a label.
+export function* lintDisplayRows(verdicts) {
+  for (const text of verdicts.split("\n")) {
+    const status = /^(ERROR|FAIL|BLOCKED) —/.exec(text)?.[1];
+    const label = /^(Finding:|Reason:|Next:)/.exec(text)?.[1];
+    yield { text, status, label };
+  }
+}
+
 function shellWord(value) {
   if (/^[a-zA-Z0-9_./-]+$/.test(value)) return value;
   const escaped = value.replaceAll("'", "'\\''");

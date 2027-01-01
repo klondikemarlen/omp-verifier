@@ -150,14 +150,25 @@ test("when pinned upstream evidence is admitted, review pages and final assessme
     },
   ]);
   assert.equal(completed.status, "PASS");
-  assert.throws(
-    () =>
-      validateSemanticCitations(
-        [{ path: URL, line: 1, quote: "Always ask for restricted paths." }],
-        recovered.reviewRequest.context,
-      ),
-    /does not match/,
-  );
+});
+
+test("when only upstream lines 2–3 are admitted, a citation to line 1 is rejected", async (t) => {
+  // Arrange
+  const { root, check } = await fixture(t);
+  t.mock.method(globalThis, "fetch", async () => new Response(SOURCE));
+  const prepared = await prepareSemanticEvaluation({ cwd: root, check, changedPaths: ["README.md"] });
+  const recovered = await readSemanticEvaluation({
+    cwd: root,
+    requestPath: prepared.reviewRequest.path,
+    externalContextPaths: [`${URL}#L2-L3`],
+  });
+
+  // Act
+  const validate = () =>
+    validateSemanticCitations([{ path: URL, line: 1, quote: "# Approval Contract" }], recovered.reviewRequest.context);
+
+  // Assert
+  assert.throws(validate, /does not match/);
 });
 
 test("when local source changes after external admission, pinned evidence does not bypass freshness", async (t) => {
@@ -447,11 +458,11 @@ test("when a private selector escapes its Git tree or uses a mutable ref, captur
   }
 });
 
-async function selectorFixture(t) {
+async function selectorFixture(t, localCount) {
   const { root, check } = await fixture(t);
   const { sourceURL } = await localGitFixture(t);
   const contextPaths = [];
-  for (let index = 0; index < 30; index += 1) {
+  for (let index = 0; index < localCount; index += 1) {
     const path = `dependency-${index}.md`;
     await writeFile(join(root, path), `Dependency ${index} requires approval.\n`);
     contextPaths.push(path);
@@ -482,7 +493,7 @@ async function recordSelectorPages(root, recovered) {
 
 test("when thirty-one mixed selectors are admitted, a complete assessment passes", async (t) => {
   // Arrange
-  const { root, prepared, contextPaths, sourceURL } = await selectorFixture(t);
+  const { root, prepared, contextPaths, sourceURL } = await selectorFixture(t, 30);
   const recovered = await readSemanticEvaluation({
     cwd: root,
     requestPath: prepared.reviewRequest.path,
@@ -537,7 +548,7 @@ test("when thirty-one mixed selectors are admitted, a complete assessment passes
 
 test("when thirty-one mixed selectors are admitted, a supported finding fails review", async (t) => {
   // Arrange
-  const { root, prepared, contextPaths, sourceURL } = await selectorFixture(t);
+  const { root, prepared, contextPaths, sourceURL } = await selectorFixture(t, 30);
   const recovered = await readSemanticEvaluation({
     cwd: root,
     requestPath: prepared.reviewRequest.path,
@@ -600,7 +611,7 @@ test("when thirty-one mixed selectors are admitted, a supported finding fails re
 
 test("when thirty-one mixed selectors are admitted, a subsequent policy edit invalidates the assessment", async (t) => {
   // Arrange
-  const { root, prepared, contextPaths, sourceURL } = await selectorFixture(t);
+  const { root, prepared, contextPaths, sourceURL } = await selectorFixture(t, 30);
   const recovered = await readSemanticEvaluation({
     cwd: root,
     requestPath: prepared.reviewRequest.path,
@@ -656,7 +667,7 @@ test("when thirty-one mixed selectors are admitted, a subsequent policy edit inv
 
 test("when selector recovery exceeds its allowance, the pending request remains recoverable with an explicit larger bound", async (t) => {
   // Arrange
-  const { root, prepared, contextPaths, sourceURL } = await selectorFixture(t);
+  const { root, prepared, contextPaths, sourceURL } = await selectorFixture(t, 30);
   const options = {
     cwd: root,
     requestPath: prepared.reviewRequest.path,

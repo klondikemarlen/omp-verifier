@@ -1,6 +1,6 @@
 import { stripVTControlCharacters } from "node:util";
 
-import { LINT_EVIDENCE, LINT_VERDICTS } from "#root/omp-plugin/lint-presentation.js";
+import { LINT_EVIDENCE, LINT_VERDICTS, lintDisplayRows } from "#root/omp-plugin/lint-presentation.js";
 import { resumeReviewCommand, shortReviewRequestId } from "#root/omp-plugin/semantic-review-pages.js";
 
 function indented(value) {
@@ -92,13 +92,11 @@ function formatVerificationResult(result, { compact = false, transcript = false,
     if (!transcript) {
       addLine(`  ${LINT_VERDICTS}`, `  ${LINT_VERDICTS}`, "strong");
     }
-    for (const [index, verdict] of result.lintVerdicts.split("\n").entries()) {
-      const status = result.lintStatuses?.[index];
-      if (checkStatuses.has(status)) {
-        addLine(`  ${verdict}`, `  ${status}`, checkStatuses.get(status).color);
+    for (const { text, status, label } of lintDisplayRows(result.lintVerdicts)) {
+      if (status) {
+        addLine(`  ${text}`, `  ${status}`, checkStatuses.get(status).color);
       } else {
-        const label = /^(Finding:|Reason:|Next:)/.exec(verdict)?.[1];
-        addLine(`  ${verdict}`, label && `  ${label}`, label === "Next:" ? "accent" : "strong");
+        addLine(`  ${text}`, label && `  ${label}`, label === "Next:" ? "accent" : "strong");
       }
     }
     if (!briefLint) {

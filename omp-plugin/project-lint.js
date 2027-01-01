@@ -121,14 +121,12 @@ function lintTimeoutSummary(outcomes, repositoryRoot, budgetMs) {
 
 function lintVerdictSummary(outcomes, repositoryRoot, exhaustedBudgetMs) {
   const rows = [];
-  const lintStatuses = {};
   const canIncreaseBudget = exhaustedBudgetMs < MAX_PROJECT_LINT_BUDGET_MS;
   for (const status of ["FAIL", "ERROR", "BLOCKED"]) {
     for (const outcome of outcomes) {
       if (outcome.status !== status) continue;
 
       const label = lintGroupLabel(outcome, repositoryRoot);
-      lintStatuses[rows.length] = status;
       rows.push(
         ...lintVerdictRows(outcome, label, {
           canIncreaseBudget,
@@ -136,7 +134,7 @@ function lintVerdictSummary(outcomes, repositoryRoot, exhaustedBudgetMs) {
       );
     }
   }
-  return { lintVerdicts: rows.join("\n"), lintStatuses };
+  return rows.join("\n");
 }
 
 function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped } = {}) {
@@ -208,14 +206,14 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
     }
   }
 
-  let presentation;
+  let lintVerdicts;
   if (status !== "PASS") {
     const verdicts = lintVerdictSummary(applicable, repositoryRoot, exhaustedBudgetMs);
-    if (verdicts.lintVerdicts.length <= MAX_EVIDENCE) {
-      presentation = verdicts;
+    if (verdicts.length <= MAX_EVIDENCE) {
+      lintVerdicts = verdicts;
     }
   }
-  const hasVerdicts = Boolean(presentation);
+  const hasVerdicts = Boolean(lintVerdicts);
   const headers = outcomes.map((result) => {
     const label = lintGroupLabel(result, repositoryRoot);
     let header = `${label}: ${result.status}`;
@@ -257,7 +255,7 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
     status,
     summary,
     evidence,
-    ...presentation,
+    ...(lintVerdicts ? { lintVerdicts } : {}),
     ...(status === "PASS"
       ? {}
       : {

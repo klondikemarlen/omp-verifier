@@ -80,9 +80,13 @@ export async function captureChangedSource(
     const recoverWholeSource = recovery && !selectedRanges.length;
     const changedSourceLimit = recoverWholeSource ? recovery.maxSourceBytes : sourceByteLimit;
     const deleted = deletedPaths.has(path);
-    const result = deleted
-      ? { missing: true }
-      : requireSourceCapture(await readText(root, path, changedSourceLimit), "selected changed source");
+    let result;
+    if (deleted) {
+      result = { missing: true };
+    } else {
+      const source = await readText(root, path, changedSourceLimit);
+      result = requireSourceCapture(source, "selected changed source");
+    }
     if (result.missing) {
       // Manual evidence can use a prior request; a delivery deletion needs a merge-base blob.
       if (delivery && !deleted && !renamedSources.has(path)) {
