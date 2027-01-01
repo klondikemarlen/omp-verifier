@@ -59,23 +59,27 @@ test("when an agent checks two historical revisions, the batch numbers targets a
   const { preview, expanded } = formatAgentBatchReport([first, second]);
 
   // Assert
-  assert.equal(preview.text, "Verifier · Agent checks\n2 targets\n2 check scopes need attention");
+  assert.equal(preview.text, "Verifier · Agent checks · Quality\n2 targets\n2 check scopes need attention");
   assert.ok(expanded.text.startsWith(preview.text));
-  assert.match(expanded.text, /Commit +111111111111[\s\S]*First provider was unavailable/);
-  assert.match(expanded.text, /Commit +222222222222[\s\S]*Second provider was unavailable/);
+  const sections = expanded.text.split("\n\nVerifier · Agent checks · Quality\n");
+  assert.equal(sections.length, 3);
+  assert.match(sections[1], /^Commit +111111111111[\s\S]*First provider was unavailable/);
+  assert.doesNotMatch(sections[1], /Second provider/);
+  assert.match(sections[2], /^Commit +222222222222[\s\S]*Second provider was unavailable/);
+  assert.doesNotMatch(sections[2], /First provider/);
 });
 
-test("when multiple agent checks share a historical revision, the batch shows that revision instead of a target count", () => {
+test("when different tiers check one revision, the batch names the revision and keeps tiers on individual checks", () => {
   // Arrange
   const commit = "3".repeat(40);
   const options = { labels: new Map(), durationMs: 20 };
   const first = formatAgentRunReport(
     [{ id: "publisher:first", status: "BLOCKED", summary: "First provider was unavailable" }],
-    { ...options, selectedTarget: { commit } },
+    { ...options, tier: "budget", selectedTarget: { commit } },
   );
   const second = formatAgentRunReport(
     [{ id: "publisher:second", status: "BLOCKED", summary: "Second provider was unavailable" }],
-    { ...options, selectedTarget: { commit } },
+    { ...options, tier: "quality", selectedTarget: { commit } },
   );
 
   // Act
@@ -84,6 +88,8 @@ test("when multiple agent checks share a historical revision, the batch shows th
   // Assert
   assert.equal(preview.text, "Verifier · Agent checks\nCommit   333333333333\n2 check scopes need attention");
   assert.ok(expanded.text.startsWith(preview.text));
+  assert.match(expanded.text, /Agent checks · Budget\nCommit +333333333333/);
+  assert.match(expanded.text, /Agent checks · Quality\nCommit +333333333333/);
 });
 
 test("when a model review passes, its explanation appears once alongside the evidence", () => {

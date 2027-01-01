@@ -352,7 +352,7 @@ const MANUAL_RUN = "Manual run";
 export function formatAgentRunReport(results, options) {
   const target = runTarget(results, options);
   const report = formatRunPanel(results, options, AGENT_CHECKS, target);
-  if (report) return { ...report, target };
+  if (report) return { ...report, target, tier: options.tier };
 }
 
 export function formatManualRunPanel(results, options) {
@@ -373,8 +373,12 @@ function formatRunPanel(results, options, origin, target) {
 }
 
 export function formatAgentBatchReport(reports) {
+  let commonTier = reports[0]?.tier;
   const targets = new Map();
-  for (const { target } of reports) {
+  for (const { target, tier } of reports) {
+    if (tier !== commonTier) {
+      commonTier = undefined;
+    }
     if (target) {
       targets.set(target.key, target.label);
     }
@@ -387,7 +391,7 @@ export function formatAgentBatchReport(reports) {
   }
 
   const heading = createReport();
-  appendRunHeading(heading, AGENT_CHECKS, undefined, target);
+  appendRunHeading(heading, AGENT_CHECKS, commonTier, target);
   heading.append(`\n${reports.length} check scopes need attention`);
   const preview = heading.snapshot();
   for (const { expanded } of reports) {
@@ -496,7 +500,12 @@ export function formatAutomaticEditReport(results, { tier, durationMs, changedPa
   report.append(verdict, checkStatuses.get(verdict).color);
   report.append(" Verifier", "strong");
   appendReportHeading(report, "Automatic edit", tier);
-  const target = changedPaths ? fileTarget(changedPaths) : runTarget(results, {})?.label;
+  let target;
+  if (changedPaths) {
+    target = fileTarget(changedPaths);
+  } else {
+    target = runTarget(results, {})?.label;
+  }
   if (target) {
     report.append(`\n${target}`);
   }
