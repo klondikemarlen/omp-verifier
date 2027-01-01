@@ -398,7 +398,7 @@ To use the whole module for working-file selections and automatic edits, put thi
 
 Use your existing non-fixing module wrapper or `["golangci-lint", "run", "--fix=false", "./..."]`. Do not append paths. Each selected module runs once, and findings in unselected siblings count. A successful interactive report shows the first three modules with command previews and counts any others. Nested modules need their own binding. This permission does not widen commit, collection or PR checks.
 
-Keep wrapper inputs inside the module and write logs or caches outside it. Changes to other module files, including ignored files, can invalidate a result. Verifier checks file metadata without reading arbitrary wrapper inputs or following symlinks. It does not track external dependencies, symlink targets outside the module or Git internals. If the bounded inventory cannot be captured, the check stops rather than reporting a pass.
+Keep wrapper inputs inside the module and write logs or caches outside it. Changes to other module files, including ignored files, can invalidate a result. For auxiliary files, Verifier checks metadata without reading their contents or following symlinks. Use a regular file for `.omp-verifier.json`: reading the binding can follow a symlink. Verifier does not track external dependencies, symlink targets outside the module or Git internals. If the bounded inventory cannot be captured, the check stops rather than reporting a pass.
 
 ### Selected Paths Through Existing Bindings
 
