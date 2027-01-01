@@ -169,7 +169,9 @@ export async function checkProjectFormat(root, paths) {
       summary: "Project format check could not load its inputs or configuration",
       nextCheck: "Check the selected paths, local Prettier configuration and installed plugins, then retry.",
     };
-    if (source) {
+    if (error instanceof FormatInputPrerequisite) {
+      failure.evidence = boundedEvidence(error.message.replace(`${root}/`, ""));
+    } else if (source) {
       failure.evidence = boundedEvidence(JSON.stringify(relative(root, source)));
     }
     return failure;

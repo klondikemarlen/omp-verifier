@@ -513,12 +513,13 @@ async function readTreeBatch(root, revision, batch, blobs) {
       } catch (revisionError) {
         unavailableRevision = revisionError.code === 1;
       }
-      blobs.set(
-        path,
-        unavailableRevision
-          ? new Error("required pinned Git tree is unavailable")
-          : new SemanticCaptureError("Could not capture pinned Git tree entries", { cause: error }),
-      );
+      let failure;
+      if (unavailableRevision) {
+        failure = new Error("required pinned Git tree is unavailable");
+      } else {
+        failure = new SemanticCaptureError("Could not capture pinned Git tree entries", { cause: error });
+      }
+      blobs.set(path, failure);
       return;
     }
 

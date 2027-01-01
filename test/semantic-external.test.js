@@ -639,8 +639,8 @@ test("when thirty-one mixed selectors are admitted, a supported finding fails re
       },
       {
         path: sourceURL,
-        line: 2,
-        quote: "Always ask for restricted paths.",
+        line: 3,
+        quote: "Headless requests are refused.",
       },
     ],
   };

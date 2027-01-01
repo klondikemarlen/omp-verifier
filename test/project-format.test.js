@@ -17,6 +17,20 @@ async function checkoutFixture(t) {
   return root;
 }
 
+test("when the root manifest is malformed, formatting identifies the prerequisite without exposing its contents", async (t) => {
+  // Arrange
+  const root = await checkoutFixture(t);
+  await writeFile(join(root, "package.json"), "private-invalid-content");
+  await writeFile(join(root, "value.js"), "export default 1;\n");
+
+  // Act
+  const result = await checkProjectFormat(root, ["value.js"]);
+
+  // Assert
+  assert.equal(result.status, "BLOCKED");
+  assert.equal(result.evidence, "Expected valid JSON configuration in package.json");
+});
+
 async function declarePrettier(root) {
   await writeFile(
     join(root, "package.json"),
