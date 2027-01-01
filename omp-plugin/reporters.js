@@ -500,7 +500,7 @@ function blockerSections(blocked) {
   });
 }
 
-export function formatAutomaticEditReport(results, { tier, durationMs, expanded = false }) {
+export function formatAutomaticEditReport(results, { tier, durationMs, changedPaths, expanded = false }) {
   const errors = results.filter(({ status }) => status === "ERROR");
   const failures = results.filter(({ status }) => status === "FAIL");
   const blocked = results.filter(({ status }) => status === "BLOCKED");
@@ -513,11 +513,20 @@ export function formatAutomaticEditReport(results, { tier, durationMs, expanded 
   } else if (failures.length) {
     verdict = "FAIL";
   }
-  const heading = tier ? `${tier[0].toUpperCase()}${tier.slice(1)}` : "Automatic";
+
   const report = createReport();
   report.append(verdict, checkStatuses.get(verdict).color);
   report.append(" Verifier", "strong");
-  report.append(` · ${heading}`);
+  appendReportHeading(report, "Automatic edit", tier);
+  let target;
+  if (changedPaths) {
+    target = fileTarget(changedPaths);
+  } else {
+    target = runTarget(results, {})?.label;
+  }
+  if (target) {
+    report.append(`\n${target}`);
+  }
   let visibleIssues = [...errors, ...failures];
   let visibleBlockers = blockerSections(blocked);
   if (!expanded) {

@@ -165,7 +165,7 @@ test("when automatic checks error, fail or are blocked, one display-only message
   assert.equal(message.display, true);
   assert.equal(message.customType, "verifier-automatic");
   assert.equal(message.excludeFromContext, true);
-  assert.match(message.content, /^ERROR Verifier · Quality/);
+  assert.match(message.content, /^ERROR Verifier · Automatic edit · Quality/);
   assert.match(message.content, /ERROR fixture:capture/);
   assert.match(message.content, /Recapture the evidence before reviewing\./);
   assert.match(message.content, /FAIL fixture:lint[\s\S]*BLOCKED fixture:review/);

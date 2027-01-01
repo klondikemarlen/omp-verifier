@@ -150,7 +150,7 @@ export function registerAutomaticBudget(pi, agentDir) {
     widgetUi = undefined;
   }
 
-  function publishAutomaticIssue(error, tier, nextCheck) {
+  function publishAutomaticIssue(error, { tier, paths }, nextCheck) {
     let row;
     if (error instanceof VerificationFreshnessPrerequisite) {
       row = {
@@ -235,7 +235,7 @@ export function registerAutomaticBudget(pi, agentDir) {
           });
           publishAutomaticIssue(
             new AutomaticReviewIssue(`${count} paths exceed ${job.pathLimit}.`, "BLOCKED"),
-            tier,
+            job,
             `${command} — check this edit once; more files may be read and sent to models.`,
           );
           continue;
@@ -314,7 +314,7 @@ export function registerAutomaticBudget(pi, agentDir) {
           clear();
           const currentTier = await automaticTier().catch(() => undefined);
           if (currentTier === tier && !outdated()) {
-            publishAutomaticIssue(error, tier);
+            publishAutomaticIssue(error, job);
           }
         }
       } finally {
@@ -411,7 +411,7 @@ export function registerAutomaticBudget(pi, agentDir) {
             `${before.overflow} dirty paths exceed the ${MAX_PATHS}-path limit. Missing pre-edit snapshot.`,
             "BLOCKED",
           ),
-          tier,
+          current,
           "Reduce the number of dirty paths before starting a new edit, or review explicitly.",
         );
         return;
@@ -434,7 +434,7 @@ export function registerAutomaticBudget(pi, agentDir) {
       current.baseline = await editBaseline(projectRoot, before, event, current.configurationPathLimit, tier, session);
     } catch (error) {
       if (turn === current) {
-        publishAutomaticIssue(error, current.tier);
+        publishAutomaticIssue(error, current);
       }
     }
   });
@@ -490,7 +490,7 @@ export function registerAutomaticBudget(pi, agentDir) {
     const task = settle(current)
       .catch((error) => {
         if (turn === current) {
-          publishAutomaticIssue(error, current.tier);
+          publishAutomaticIssue(error, current);
         }
       })
       .finally(() => {
