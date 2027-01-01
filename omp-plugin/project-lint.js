@@ -9,6 +9,7 @@ import { stripVTControlCharacters } from "node:util";
 
 import { discoverProjectLinters, insideLintCheckout } from "#root/omp-plugin/project-lint-discovery.js";
 import {
+  goScopeRemedy,
   lintEvidenceDetail,
   lintVerdictRows,
   unsupportedBindingNextCheck,
@@ -72,7 +73,8 @@ function lintGroupLabel(result, repositoryRoot, maxRootLength = Infinity) {
     root = `${root.slice(0, maxRootLength - endLength - 3)}...${root.slice(-endLength)}`;
   }
 
-  return `${result.language} (${root})`;
+  const scope = result.moduleWide ? " · whole module" : "";
+  return `${result.language} (${root})${scope}`;
 }
 
 function lintTimeoutSummary(outcomes, repositoryRoot, budgetMs) {
@@ -146,6 +148,19 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
   if (applicable.some((result) => result.status === "FAIL")) status = "FAIL";
 
   let summary = `Lint execution for ${applicable.length} applicable project/language group(s)`;
+  if (status === "PASS") {
+    const modules = applicable.filter((result) => result.moduleWide);
+    if (modules.length) {
+      // Successful interactive reports show only the summary, not retained evidence.
+      const labels = modules
+        .slice(0, 3)
+        .map((result) => `${lintGroupLabel(result, repositoryRoot, 72)}: ${result.command}`);
+      if (modules.length > labels.length) {
+        labels.push(`+${modules.length - labels.length} more Go modules`);
+      }
+      summary += ` — ${labels.join("; ")}`;
+    }
+  }
   let nextCheck =
     "Resolve each reported violation or unavailable project/tooling prerequisite, then rerun verifier:project-lint.";
   const bindingNextCheck = unsupportedBindingNextCheck(applicable);
@@ -169,6 +184,19 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
       nextCheck = bindingNextCheck;
     } else {
       nextCheck = `${bindingNextCheck} ${nextCheck}`;
+    }
+  }
+
+  const goRefusal = applicable.find((result) => result.blockedReason === "go-package-scope");
+  if (goRefusal) {
+    const goRemedy = goScopeRemedy(goRefusal.selectedPath);
+    const otherProblems = applicable.some(
+      (result) => result.status !== "PASS" && result.blockedReason !== "go-package-scope",
+    );
+    if (otherProblems) {
+      nextCheck = `${goRemedy} Other checks: ${nextCheck}`;
+    } else {
+      nextCheck = goRemedy;
     }
   }
 
@@ -207,7 +235,7 @@ function combinedResult(outcomes, repositoryRoot, { exhaustedBudgetMs, prScoped 
       status: "BLOCKED",
       summary: "Project lint outcomes exceed the bounded result transport",
       evidence,
-      ...(bindingNextCheck ? { nextCheck } : {}),
+      ...(bindingNextCheck || goRefusal ? { nextCheck } : {}),
     };
   }
   const perOutcome = Math.max(0, Math.floor((MAX_EVIDENCE - headerLength - outcomes.length * 3) / outcomes.length));
@@ -548,7 +576,7 @@ function displayArgument(argument, limit) {
   return abbreviateLintText(JSON.stringify(sample).slice(1, -1), limit);
 }
 
-function lintCommandSummary(plan) {
+function lintCommandPreview(plan) {
   let command = "";
   let argumentsShown = 0;
   for (const argument of plan.command) {
@@ -563,7 +591,7 @@ function lintCommandSummary(plan) {
   }
   // The display is a preview, never the argv passed to spawn.
   if (argumentsShown === plan.command.length) {
-    return `Inputs (not findings):\nCommand: ${command}`;
+    return command;
   }
   const invocation = plan.command
     .slice(0, 2)
@@ -573,7 +601,11 @@ function lintCommandSummary(plan) {
     .slice(0, 2)
     .map((path) => displayArgument(path, 80))
     .join(", ");
-  return `Inputs (not findings):\nCommand: ${invocation} (${plan.paths.length} selected paths; sample: ${sample})`;
+  return `${invocation} (${plan.paths.length} selected paths; sample: ${sample})`;
+}
+
+function lintCommandSummary(plan) {
+  return `Inputs (not findings):\nCommand: ${lintCommandPreview(plan)}`;
 }
 
 function lintExecutionReason({ code, signal, failure }) {
@@ -758,6 +790,7 @@ export async function verifyProjectLint({
   changedPaths,
   prScope,
   changedFilesOnly,
+  goModules,
   env = process.env,
   budgetMs = DEFAULT_PROJECT_LINT_BUDGET_MS,
   restart = currentVerificationRestart(),
@@ -769,7 +802,7 @@ export async function verifyProjectLint({
   cancellationSignal?.throwIfAborted();
 
   const deadline = Date.now() + budgetMs;
-  const discovery = await discoverProjectLinters({ cwd, changedPaths, prScope, changedFilesOnly, env });
+  const discovery = await discoverProjectLinters({ cwd, changedPaths, prScope, changedFilesOnly, goModules, env });
   cancellationSignal?.throwIfAborted();
 
   const outcomes = [...discovery.results];
@@ -777,10 +810,16 @@ export async function verifyProjectLint({
   for (const plan of discovery.plans) {
     cancellationSignal?.throwIfAborted();
 
+    let command;
+    if (plan.moduleWide) {
+      command = lintCommandPreview(plan);
+    }
     const group = {
       language: plan.language,
       root: plan.root,
       tool: plan.tool,
+      moduleWide: plan.moduleWide,
+      command,
       wholeProjectTrigger: plan.wholeProjectTrigger,
     };
     if (budgetExhausted || Date.now() >= deadline) {

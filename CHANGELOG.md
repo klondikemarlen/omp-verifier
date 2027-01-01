@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.96.0 - 2026-12-31
+
+- Set `scope: "module"` on an existing Go lint binding to check the whole module for working files and automatic edits. Findings in sibling files count. Without this opt-in, the file-only blocker now explains how to run a separate wider check.
+
 ## 1.95.0 - 2026-12-31
 
 - Use `/verifier run` directly. Interactive checks always run in the background; remove `--background` from saved commands.

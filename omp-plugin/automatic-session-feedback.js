@@ -1,27 +1,33 @@
+import { revalidateVerificationResults } from "#root/omp-plugin/verification-freshness.js";
+
+function feedbackRow(result) {
+  const { id, status, summary, findings, nextCheck } = result;
+  const evidence = (result.lintVerdicts ?? result.evidence)?.slice(0, 1200);
+  const row = { id, status, summary, findings, evidence };
+  if (!nextCheck?.startsWith("/verifier expand ")) {
+    row.nextCheck = nextCheck;
+  }
+  return row;
+}
+
 export function registerAutomaticSessionFeedback(pi, supportsAutomaticChecks) {
   let pendingFeedback;
   let eligibleTurn;
 
-  function remember(job, isCurrent, results) {
-    for (const result of results) {
+  function remember(job, isCurrent, findings) {
+    for (const result of findings) {
       if (result.status !== "FAIL" && result.status !== "BLOCKED") {
         if (pendingFeedback?.job === job) {
-          pendingFeedback.rows.delete(result.id);
+          pendingFeedback.results.delete(result.id);
         }
         continue;
       }
       if (pendingFeedback?.job !== job) {
-        const rows = new Map();
-        pendingFeedback = { job, isCurrent, rows };
+        const results = new Map();
+        pendingFeedback = { job, isCurrent, results };
       }
 
-      const { id, status, summary, findings, nextCheck } = result;
-      const evidence = (result.lintVerdicts ?? result.evidence)?.slice(0, 1200);
-      const row = { id, status, summary, findings, evidence };
-      if (!nextCheck?.startsWith("/verifier expand ")) {
-        row.nextCheck = nextCheck;
-      }
-      pendingFeedback.rows.set(id, row);
+      pendingFeedback.results.set(result.id, result);
     }
   }
 
@@ -35,16 +41,33 @@ export function registerAutomaticSessionFeedback(pi, supportsAutomaticChecks) {
     }
 
     const feedback = pendingFeedback;
-    if (!feedback?.rows.size || feedback.job.tier !== current.tier) return;
+    if (!feedback?.results.size || feedback.job.tier !== current.tier) return;
     if (!(await feedback.isCurrent().catch(() => false))) return;
-    if (eligibleTurn !== current || !current.isLive() || pendingFeedback !== feedback || !feedback.rows.size) {
+
+    const snapshot = [...feedback.results.values()];
+    const checked = await revalidateVerificationResults(snapshot);
+    if (eligibleTurn !== current || !current.isLive() || pendingFeedback !== feedback) {
       return;
     }
 
-    pendingFeedback = undefined;
+    // The same job can stream more findings while validation reads the checkout.
+    const rows = [];
+    for (const [index, result] of snapshot.entries()) {
+      if (feedback.results.get(result.id) !== result) continue;
+
+      feedback.results.delete(result.id);
+      if (checked[index] === result) {
+        rows.push(feedbackRow(result));
+      }
+    }
+    if (!feedback.results.size) {
+      pendingFeedback = undefined;
+    }
+    if (!rows.length) return;
+
     eligibleTurn = undefined;
     const timestamp = Date.now();
-    const evidence = JSON.stringify([...feedback.rows.values()]);
+    const evidence = JSON.stringify(rows);
     const message = {
       role: "custom",
       customType: "verifier-feedback",

@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { validRelativePath } from "#root/omp-plugin/checkout-path.js";
 import { changedEntries, deliveryGit } from "#root/omp-plugin/delivery-git.js";
 import { capturedDeliverySource } from "#root/omp-plugin/delivery-scope.js";
+import { goLintInputs } from "#root/omp-plugin/go-lint-inputs.js";
 
 const VERSION = 1;
 const MAX_PATHS = 2_000;
@@ -20,7 +21,7 @@ const observedSources = new WeakMap();
 
 export class ObsoleteVerificationSource extends Error {}
 
-export async function captureVerificationFreshness(scope, { delivery, renames, collection = false } = {}) {
+export async function captureVerificationFreshness(scope, { delivery, renames, collection = false, goModules } = {}) {
   const source = delivery && capturedDeliverySource(delivery);
   if (delivery && !source) throw new Error("The delivery scope has no captured source identity");
 
@@ -34,9 +35,15 @@ export async function captureVerificationFreshness(scope, { delivery, renames, c
   }
 
   const baseRef = source?.baseRef;
+  const sortedPaths = [...paths].sort();
+  let moduleRoots;
+  if (goModules?.length) {
+    moduleRoots = [...goModules].sort();
+  }
   const inputs = {
     version: VERSION,
-    paths: [...paths].sort(),
+    paths: sortedPaths,
+    ...(moduleRoots && { goModules: moduleRoots }),
     ...(collection && { collection: true }),
     ...(baseRef === undefined ? {} : { baseRef }),
   };
@@ -84,7 +91,10 @@ export async function revalidateVerificationResults(results) {
   return current;
 }
 
-function validateInputs({ repositoryRoot, headCommit, baseCommit }, { version, paths, baseRef, collection }) {
+function validateInputs(
+  { repositoryRoot, headCommit, baseCommit },
+  { version, paths, baseRef, collection, goModules },
+) {
   // Collection paths already fit the tracked inventory and never become Git arguments.
   const inventory =
     collection === true && headCommit === undefined && baseCommit === undefined && baseRef === undefined;
@@ -97,14 +107,19 @@ function validateInputs({ repositoryRoot, headCommit, baseCommit }, { version, p
   ) {
     throw new Error("Invalid selected verification inputs");
   }
-  let argumentBytes = 0;
-  for (const path of paths) {
-    if (!validRelativePath(path))
-      throw new Error("Verification freshness requires exact checkout-relative source paths");
-
-    if (inventory) continue;
-    argumentBytes += Buffer.byteLength(path) + 1;
-    if (argumentBytes > MAX_PATH_BYTES) throw new Error("Verification freshness exceeds its selected-path limit");
+  validatePaths(paths, inventory);
+  if (
+    goModules !== undefined &&
+    (collection ||
+      headCommit !== undefined ||
+      baseCommit !== undefined ||
+      baseRef !== undefined ||
+      !Array.isArray(goModules) ||
+      goModules.length === 0 ||
+      goModules.length > MAX_PATHS ||
+      !goModules.every((path) => path === "." || validRelativePath(path)))
+  ) {
+    throw new Error("Invalid selected Go modules");
   }
   if (headCommit !== undefined || baseCommit !== undefined || baseRef !== undefined) {
     if (
@@ -117,6 +132,37 @@ function validateInputs({ repositoryRoot, headCommit, baseCommit }, { version, p
       throw new Error("Invalid selected delivery revisions");
     }
   }
+}
+
+function validatePaths(paths, inventory = false) {
+  let argumentBytes = 0;
+  for (const path of paths) {
+    if (!validRelativePath(path)) {
+      throw new Error("Verification freshness requires exact checkout-relative source paths");
+    }
+    if (inventory) continue;
+
+    argumentBytes += Buffer.byteLength(path) + 1;
+    if (argumentBytes > MAX_PATH_BYTES) throw new Error("Verification freshness exceeds its selected-path limit");
+  }
+}
+
+async function moduleSources(repositoryRoot, selectedPaths, modules, digest) {
+  const paths = new Set(selectedPaths);
+  const auxiliaryPaths = await goLintInputs(repositoryRoot, modules, (path) => {
+    paths.add(path);
+    if (paths.size > MAX_PATHS) throw new Error("Go module lint freshness exceeds its source-path limit");
+  });
+  if (!auxiliaryPaths) throw new ObsoleteVerificationSource("Go module lint binding changed");
+
+  validatePaths(paths);
+  for (const path of auxiliaryPaths) {
+    if (paths.has(path)) continue;
+    const stat = await lstat(join(repositoryRoot, path), { bigint: true });
+    const generation = fileGeneration(stat);
+    digest.update(JSON.stringify([path, generation]));
+  }
+  return [...paths].sort();
 }
 
 async function snapshotSources(scope, inputs, { baseline, previous } = {}) {
@@ -135,7 +181,13 @@ async function snapshotSources(scope, inputs, { baseline, previous } = {}) {
   };
   const sources = previous ?? new Map();
 
-  for (const path of inputs.paths) {
+  let paths = inputs.paths;
+  if (inputs.goModules) {
+    paths = await moduleSources(repositoryRoot, paths, inputs.goModules, digest);
+    digest.update(JSON.stringify(inputs.goModules));
+  }
+
+  for (const path of paths) {
     const expected = baseline?.get(path);
     const observed = await sourceFile(repositoryRoot, path, { algorithm, baseline: expected, reserveBytes, previous });
     if (
