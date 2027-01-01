@@ -15,6 +15,7 @@ const ALIGNMENT_EVIDENCE = `${SOURCE_PATH}:1: 10 direct expect calls; expected e
 async function reportFixture(
   t,
   {
+    verifications,
     focusMode = "agentic",
     sourceLine = SOURCE_LINE,
     question = "Do assertions protect the stale-edit and rescue sequence?",
@@ -42,7 +43,7 @@ async function reportFixture(
       version: "1.0.0",
       omp: {
         extensions: ["./index.js"],
-        verifications: [
+        verifications: verifications ?? [
           {
             id: "publisher:alignment",
             label: "Fixture Test Alignment",
@@ -372,21 +373,29 @@ test("when findings storage is not private, check output remains available but r
 
 test("when an executable crashes, failures-only retains the safe execution error in the findings report", async (t) => {
   // Arrange
-  const { run, root, target } = await reportFixture(t);
-  const entry = join(root, "plugins", "node_modules", "publisher", "alignment.mjs");
+  const check = {
+    id: "publisher:crash",
+    label: "Crashing check",
+    description: "Fails before returning a verdict",
+    entry: "./crash.mjs",
+    executionScope: "changed-lines",
+    pathTriggers: [SOURCE_PATH],
+  };
+  const { run, root, target } = await reportFixture(t, { verifications: [check] });
+  const entry = join(root, "plugins", "node_modules", "publisher", check.entry);
   await writeFile(entry, `throw new Error("private-check-exception");\n`);
 
   // Act
   const verification = run(["automatic", "--base", target.baseCommit, "--full", "--failures-only"]);
-  const capture = captureId(verification, "publisher:alignment");
+  const capture = captureId(verification, check.id);
   const composed = composeReport(run, [{ target, captures: [capture] }]);
   const report = run(["report", "show", reportId(composed), "--reporter", "text"]);
 
   // Assert
-  assert.equal(JSON.parse(verification.stdout).find(({ id }) => id === "publisher:alignment").status, "ERROR");
+  assert.equal(JSON.parse(verification.stdout).find(({ id }) => id === check.id).status, "ERROR");
   assert.match(composed.stdout, /^Verifier · 1 check · 0 attributed findings · 1 execution error\n/);
   assert.equal(report.status, 0, report.stderr);
-  assert.match(report.stdout, /ERROR publisher:alignment/);
+  assert.match(report.stdout, /ERROR publisher:crash/);
   assert.match(report.stdout, /Next check:/);
   for (const command of [verification, composed, report]) {
     assert.doesNotMatch(command.stdout, /private-check-exception/);

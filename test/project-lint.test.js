@@ -547,6 +547,22 @@ async function noisyLintProject(t, script) {
   return root;
 }
 
+test("when a ShellCheck wrapper exits silently before linting, it reports an execution error", async (t) => {
+  // Arrange
+  const root = await projectFixture(t);
+  await writeProjectFile(root, "check.sh", "#!/bin/sh\nexit 0\n");
+  await writeProjectFile(root, "wrapper.mjs", "process.exitCode = 1;\n");
+  await bindLint(root, "shell", [process.execPath, "wrapper.mjs"], { tool: "shellcheck", appendPaths: true });
+
+  // Act
+  const result = await verifyProjectLint({ cwd: root, changedPaths: ["check.sh"] });
+
+  // Assert
+  assert.equal(result.status, "ERROR");
+  assert.match(result.evidence, /Lint command exited with code 1/);
+  assert.match(result.lintVerdicts, /No source violation established/);
+});
+
 test("when noisy lint exits 1 without a recognizable finding, the cause precedes clipped output", async (t) => {
   // Arrange
   const root = await noisyLintProject(t, "process.exitCode = 1;\n");
