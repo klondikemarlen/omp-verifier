@@ -193,6 +193,7 @@ test("when selecting a nested Go file, lint reports the sibling violation from t
     moduleRoot,
     `test "$#" -eq 0 && test -f sibling.go || exit 2
 echo '${GO_DIAGNOSTIC}'
+awk 'BEGIN { for (i = 0; i < 12000; i++) print "noise" }'
 exit 1`,
   );
   const packageDirectory = await installedVerifier(t, markers);

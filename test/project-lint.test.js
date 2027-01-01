@@ -547,6 +547,23 @@ async function noisyLintProject(t, script) {
   return root;
 }
 
+test("when a ShellCheck binding reports a violation before noisy output, the finding survives clipping", async (t) => {
+  // Arrange
+  const root = await projectFixture(t);
+  await writeProjectFile(root, "check.sh", "#!/bin/sh\necho $name\n");
+  const diagnostic = "check.sh:2:6: note: Double quote to prevent globbing. [SC2086]";
+  await makeTool(root, "shellcheck", { exitCode: 1, stderr: `${diagnostic}\n${"noise\n".repeat(12_000)}` });
+  await bindLint(root, "shell", ["./tools/shellcheck"], { tool: "shellcheck", appendPaths: true });
+
+  // Act
+  const result = await verifyProjectLint({ cwd: root, changedPaths: ["check.sh"] });
+
+  // Assert
+  assert.equal(result.status, "FAIL");
+  assert.ok(result.evidence.includes(diagnostic));
+  assert.match(result.evidence, /output truncated/);
+});
+
 test("when a ShellCheck wrapper exits silently before linting, it reports an execution error", async (t) => {
   // Arrange
   const root = await projectFixture(t);

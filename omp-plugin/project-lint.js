@@ -278,7 +278,6 @@ function captureLintStream(stream, tool, onError) {
   let eslintDiagnostic;
   let line = "";
   const decoder = new StringDecoder("utf8");
-  const recognizeLines = ["eslint", "oxlint", "pyflakes"].includes(tool);
 
   function observeLines(text, endOfStream = false) {
     let start = 0;
@@ -330,14 +329,14 @@ function captureLintStream(stream, tool, onError) {
       offset = (offset + chunk.length) % MAX_LINT_STREAM_BYTES;
       length = Math.min(length + chunk.length, MAX_LINT_STREAM_BYTES);
     }
-    if (recognizeLines && !finding) {
+    if (!finding) {
       observeLines(decoder.write(chunk));
     }
   });
   stream.once("error", onError);
 
   return () => {
-    if (recognizeLines && !finding) {
+    if (!finding) {
       observeLines(decoder.end(), true);
     }
     let retained = tail.subarray(0, length);
@@ -448,6 +447,13 @@ function hasTextLintDiagnostic(tool, text) {
   }
   if (tool === "pyflakes") return /^[^\r\n]+\.pyi?:\d+:\d+: \S.+$/m.test(text);
   if (tool === "golangci-lint") return /^[^\r\n]+\.go:\d+:\d+: \S.+$/m.test(text);
+  if (tool === "shellcheck") {
+    return /^(?:[^\r\n]+:\d+:\d+: (?:warning|error|note|style): \S.+|[ \t^=-]+SC\d{4} \((?:error|warning|info|style)\): \S.+)$/m.test(
+      text,
+    );
+  }
+  if (tool === "rubocop") return /^[^\r\n]+:\d+:\d+: [RCWEF]: \S.+$/m.test(text);
+  if (tool === "ruff") return /^(?:[^\r\n]+:\d+:\d+: )?[A-Z]{1,4}\d{3,4} \S.+$/m.test(text);
   return tool === "oxlint" && /^[^\r\n]+:\d+:\d+: (?:warning|error) [\w/-]+(?:\([^)]+\))?: \S.+$/m.test(text);
 }
 

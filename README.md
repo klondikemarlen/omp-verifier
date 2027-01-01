@@ -182,8 +182,6 @@ The next prompt includes automatic findings that are ready when OMP builds the m
 
 To start a new single-file Quality review yourself, use `/verifier run --tier quality --model advisor src/example.js`. This uses the configured reviewer for applicable model checks and leaves your saved tier alone. Outside the interactive session, use the CLI output. If the session disconnects or the report is too large for the native card, the original tool output remains the source of results.
 
-Check the installed version with `/verifier status --details` and consult its [verdict reference](docs/references/verifier-concepts-reference.md#manifest-contract).
-
 JSON remains the default reporter; `--reporter json` selects it explicitly. `checks` writes `{ "checks": [...], "blockedResults": [...] }`; discovery never executes entries. `run`, `automatic`, and `evaluate` write result arrays and support `--reporter text` and `--failures-only`. Failure-only output retains `PENDING` and `SUPERSEDED` results needed for recovery, as well as unsuccessful final results; successful results are omitted.
 
 Unsuccessful final results exit `1`. A scoped executable result invalidated by a source change also exits `1`: `SUPERSEDED` means rerun, not a current defect. Invocation errors exit `2`. Otherwise successful execution exits `0`, including semantic preparation, retrieval, and missing-page recovery. Exit `0` alone is not PASS. `evaluate --assessment -` reads literal JSON from stdin. Named verification shares its runner with `/verifier run`; the generated prompt uses the installed CLI's absolute path rather than requiring it on `PATH`.

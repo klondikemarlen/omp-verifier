@@ -593,6 +593,9 @@ test("when thirty-one mixed selectors are admitted, a supported finding fails re
     "Always ask for restricted paths.\nHeadless requests are refused.",
   );
   assert.equal(completed.status, "FAIL");
+  assert.deepEqual(completed.findings, [
+    { path: "README.md", summary: "Document the headless restriction from the captured contract." },
+  ]);
 });
 
 test("when thirty-one mixed selectors are admitted, a subsequent policy edit invalidates the assessment", async (t) => {
