@@ -56,17 +56,25 @@ export async function readLocalGitBytes(source, maxBytes) {
   env.GIT_TERMINAL_PROMPT = "0";
 
   async function git(args, maxBuffer = 4096) {
-    const { stdout } = await execFileAsync(
-      "git",
-      ["--no-replace-objects", "-c", "protocol.allow=never", "-c", "core.fsmonitor=false", "-C", root, ...args],
-      {
-        env,
-        encoding: "buffer",
-        timeout: 5000,
-        maxBuffer,
-      },
-    );
-    return stdout;
+    const command = [
+      "--no-replace-objects",
+      "-c",
+      "protocol.allow=never",
+      "-c",
+      "core.fsmonitor=false",
+      "-C",
+      root,
+      ...args,
+    ];
+    try {
+      const { stdout } = await execFileAsync("git", command, { env, encoding: "buffer", timeout: 5000, maxBuffer });
+      return stdout;
+    } catch (error) {
+      if (error.code === "ENOENT" || error.code === "EACCES") {
+        throw new LocalGitPrerequisite("Git must be installed and executable on PATH", { cause: error });
+      }
+      throw error;
+    }
   }
 
   const topLevel = await git(["rev-parse", "--show-toplevel"]);

@@ -90,6 +90,7 @@ test("when an available external response cannot be read, capture reports ERROR 
   assert.doesNotMatch(JSON.stringify(failed), /PRIVATE_STREAM_FAILURE/);
   assert.equal(current.reviewRequest.requestId, requestId);
   assert.equal(retried.reviewRequest.context.externalContext[0].state, "present");
+  assert.equal(retried.reviewRequest.context.externalContext[0].content, SOURCE);
 });
 
 function assessment(requestId) {

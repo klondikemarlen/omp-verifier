@@ -560,7 +560,12 @@ test("when a local commit needs a reviewer, it reaches model selection without a
 
 test("when Git cannot read a committed blob that exists, capture reports a safe error and a new run retries", async (t) => {
   // Arrange
-  const { root, run } = await createSemanticCliProject(t);
+  const files = {
+    "src/first.js": "export const first = true;\n",
+    [selectedPolicy]: policySource,
+    "src/second.js": "export const second = true;\n",
+  };
+  const { root, run } = await createSemanticCliProject(t, { files });
   const git = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
   const tools = join(root, ".git", "tools");
   await mkdir(tools);
