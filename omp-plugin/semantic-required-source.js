@@ -7,9 +7,8 @@ import {
   MAX_INVENTORY_FILE_BYTES,
   readDeliveryProjectText,
   readProjectText,
-  requireSourceCapture,
 } from "#root/omp-plugin/semantic-project-source.js";
-import { SemanticCaptureError } from "#root/omp-plugin/semantic-capture-error.js";
+import { requireSourceCapture, SemanticCaptureError } from "#root/omp-plugin/semantic-capture-error.js";
 
 export const MAX_TARGETED_RANGE_BYTES = 8_000_000;
 

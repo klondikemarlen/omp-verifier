@@ -391,8 +391,11 @@ export function formatAutomaticEditReport(results, { tier, durationMs, expanded 
   if (!attention) return;
 
   let verdict = "BLOCKED";
-  if (errors.length) verdict = "ERROR";
-  else if (failures.length) verdict = "FAIL";
+  if (errors.length) {
+    verdict = "ERROR";
+  } else if (failures.length) {
+    verdict = "FAIL";
+  }
   const heading = tier ? `${tier[0].toUpperCase()}${tier.slice(1)}` : "Automatic";
   const report = createReport();
   report.append(verdict, checkStatuses.get(verdict).color);

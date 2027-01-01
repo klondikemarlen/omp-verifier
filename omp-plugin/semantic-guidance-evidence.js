@@ -4,9 +4,9 @@ import {
   MAX_FILE_EVIDENCE_BYTES,
   readDeliveryProjectText,
   readProjectText,
-  requireSourceCapture,
   ROOT_REVIEW_CONFIG,
 } from "#root/omp-plugin/semantic-project-source.js";
+import { requireSourceCapture } from "#root/omp-plugin/semantic-capture-error.js";
 import { recoverCompleteSource } from "#root/omp-plugin/semantic-required-source.js";
 import { relevantGuidance } from "#root/omp-plugin/semantic-source-inventory.js";
 

@@ -129,10 +129,11 @@ export async function checkProjectFormat(root, paths) {
         formatted = await prettier.check(text, { ...config, filepath: source, parser });
       } catch (error) {
         if (error?.code === "ERR_MODULE_NOT_FOUND" || error?.code === "MODULE_NOT_FOUND") {
+          const evidence = boundedEvidence(JSON.stringify(relative(root, source)));
           return {
             status: "BLOCKED",
             summary: "A required Prettier dependency is unavailable",
-            evidence: JSON.stringify(relative(root, source)),
+            evidence,
             nextCheck: "Restore the checkout's declared Prettier plugins and dependencies, then retry.",
           };
         }

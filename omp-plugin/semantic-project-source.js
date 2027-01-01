@@ -5,7 +5,6 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 
-import { SemanticCaptureError } from "#root/omp-plugin/semantic-capture-error.js";
 import { readSourceRange } from "#root/omp-plugin/source-range.js";
 
 const execFileAsync = promisify(execFile);
@@ -179,11 +178,6 @@ async function readProjectText(
 function projectTextReadFailure(error) {
   if (error.code === "ENOENT" || error.code === "ENOTDIR") return { missing: true };
   return { error: "project text could not be read", captureFailed: true };
-}
-
-export function requireSourceCapture(result, source) {
-  if (result.captureFailed) throw new SemanticCaptureError(`Could not capture ${source}`);
-  return result;
 }
 
 export { deletedProjectSource, insideRoot, normalizedProjectPath, readDeliveryProjectText, readProjectText };

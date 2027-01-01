@@ -9,7 +9,11 @@ export async function configurationBaseline(root, before, tracked, maxPaths) {
     if (files.size === maxPaths) return { unavailable: true, maxPaths };
 
     const file = await readDeliveryProjectText(root, path, MAX_FILE_EVIDENCE_BYTES);
-    files.set(path, file.missing ? null : (captureReadFailure(path, file) ?? file.content));
+    let baseline = null;
+    if (!file.missing) {
+      baseline = captureReadFailure(path, file) ?? file.content;
+    }
+    files.set(path, baseline);
   }
   return { files };
 }

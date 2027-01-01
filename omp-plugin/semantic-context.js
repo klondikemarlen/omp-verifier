@@ -3,7 +3,7 @@ import { realpath } from "node:fs/promises";
 
 import { pinnedExternalSource, readExternalText } from "#root/omp-plugin/external-context.js";
 import { deliveryFindingEligibility } from "#root/omp-plugin/finding-scope.js";
-import { SemanticCaptureError } from "#root/omp-plugin/semantic-capture-error.js";
+import { requireSourceCapture, SemanticCaptureError } from "#root/omp-plugin/semantic-capture-error.js";
 import {
   fileSupportHeadCommit,
   hasExactGitPathSegments,
@@ -19,7 +19,6 @@ import {
   normalizedProjectPath,
   readDeliveryProjectText,
   readProjectText,
-  requireSourceCapture,
 } from "#root/omp-plugin/semantic-project-source.js";
 import {
   MisplacedContextRanges,

@@ -469,7 +469,19 @@ async function selectorFixture(t) {
   };
 }
 
-async function admittedSelectors(t) {
+async function recordSelectorPages(root, recovered) {
+  const firstPage = buildSemanticReviewPage(recovered);
+  for (let index = 0; index < firstPage.count; index += 1) {
+    const page = buildSemanticReviewPage(recovered, index);
+    await recordSemanticReviewPage({
+      cwd: root,
+      page,
+    });
+  }
+}
+
+test("when thirty-one mixed selectors are admitted, a complete assessment passes", async (t) => {
+  // Arrange
   const { root, prepared, contextPaths, sourceURL } = await selectorFixture(t);
   const recovered = await readSemanticEvaluation({
     cwd: root,
@@ -479,14 +491,7 @@ async function admittedSelectors(t) {
     maxContextPaths: 31,
   });
   const review = recovered.reviewRequest;
-  const firstPage = buildSemanticReviewPage(recovered);
-  for (let index = 0; index < firstPage.count; index += 1) {
-    const page = buildSemanticReviewPage(recovered, index);
-    await recordSemanticReviewPage({
-      cwd: root,
-      page,
-    });
-  }
+  await recordSelectorPages(root, recovered);
   const result = {
     requestId: review.requestId,
     status: "PASS",
@@ -506,12 +511,6 @@ async function admittedSelectors(t) {
       },
     ],
   };
-  return { root, contextPaths, recovered, review, result };
-}
-
-test("when thirty-one mixed selectors are admitted, a complete assessment passes", async (t) => {
-  // Arrange
-  const { root, contextPaths, recovered, review, result } = await admittedSelectors(t);
 
   // Act
   const completed = await completeSemanticEvaluation({
@@ -538,11 +537,35 @@ test("when thirty-one mixed selectors are admitted, a complete assessment passes
 
 test("when thirty-one mixed selectors are admitted, a supported finding fails review", async (t) => {
   // Arrange
-  const { root, contextPaths, recovered, review, result } = await admittedSelectors(t);
-  result.status = "FAIL";
-  result.summary = "The selected document omits the headless restriction.";
-  result.rationale =
-    "The captured upstream contract refuses headless requests, but the changed integration document describes only approval.";
+  const { root, prepared, contextPaths, sourceURL } = await selectorFixture(t);
+  const recovered = await readSemanticEvaluation({
+    cwd: root,
+    requestPath: prepared.reviewRequest.path,
+    contextPaths,
+    externalContextPaths: [`${sourceURL}#L2-L3`],
+    maxContextPaths: 31,
+  });
+  const review = recovered.reviewRequest;
+  await recordSelectorPages(root, recovered);
+  const result = {
+    requestId: review.requestId,
+    status: "FAIL",
+    summary: "The selected document omits the headless restriction.",
+    rationale:
+      "The captured upstream contract refuses headless requests, but the changed integration document describes only approval.",
+    citations: [
+      {
+        path: "README.md",
+        line: 2,
+        quote: "Restricted paths always require approval.",
+      },
+      {
+        path: sourceURL,
+        line: 2,
+        quote: "Always ask for restricted paths.",
+      },
+    ],
+  };
   result.findings = [
     {
       path: "README.md",
@@ -574,7 +597,35 @@ test("when thirty-one mixed selectors are admitted, a supported finding fails re
 
 test("when thirty-one mixed selectors are admitted, a subsequent policy edit invalidates the assessment", async (t) => {
   // Arrange
-  const { root, contextPaths, recovered, review, result } = await admittedSelectors(t);
+  const { root, prepared, contextPaths, sourceURL } = await selectorFixture(t);
+  const recovered = await readSemanticEvaluation({
+    cwd: root,
+    requestPath: prepared.reviewRequest.path,
+    contextPaths,
+    externalContextPaths: [`${sourceURL}#L2-L3`],
+    maxContextPaths: 31,
+  });
+  const review = recovered.reviewRequest;
+  await recordSelectorPages(root, recovered);
+  const result = {
+    requestId: review.requestId,
+    status: "PASS",
+    summary: "The selected document was assessed against the captured contracts.",
+    rationale:
+      "All selected dependency contracts require approval, and the changed document describes that requirement.",
+    citations: [
+      {
+        path: "README.md",
+        line: 2,
+        quote: "Restricted paths always require approval.",
+      },
+      {
+        path: sourceURL,
+        line: 2,
+        quote: "Always ask for restricted paths.",
+      },
+    ],
+  };
   await writeFile(join(root, contextPaths[0]), "Dependency policy changed after capture.\n");
   // Act
   const completed = await completeSemanticEvaluation({
