@@ -888,11 +888,9 @@ export async function verifyProjectLint({
 
       const completedWithExit = !failure && !signal && code !== null;
       const unprovenFailure = completedWithExit && plan.requiresDiagnostics && !reportedFindings;
-      let status = "BLOCKED";
-      // Exit 2 is a setup/usage refusal; shells use 126/127 for unavailable commands.
-      const unexpectedExit = completedWithExit && ![1, 2, 126, 127].includes(code);
-      if (unexpectedExit || signal || (failure && !["ENOENT", "EACCES"].includes(failure.code))) {
-        status = "ERROR";
+      let status = "ERROR";
+      if (failure && ["ENOENT", "EACCES"].includes(failure.code)) {
+        status = "BLOCKED";
       } else if (completedWithExit && code === 1 && !unprovenFailure) {
         status = "FAIL";
       }

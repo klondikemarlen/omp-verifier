@@ -339,7 +339,7 @@ test("when a Compose service is down, PR lint reports the runtime error rather t
   const result = executePrLint(root, delivery);
 
   // Assert
-  assert.equal(result.status, "BLOCKED");
+  assert.equal(result.status, "ERROR");
   assert.equal(result.exitCode, 1);
   assert.match(result.evidence, /service api is not running/);
 });

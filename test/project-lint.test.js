@@ -302,7 +302,7 @@ for (const binding of ["commands", "executionWrapper"]) {
       const result = await verifyProjectLint({ cwd: root, changedPaths: ["source.js"] });
 
       // Assert
-      assert.equal(result.status, "BLOCKED");
+      assert.equal(result.status, "ERROR");
       if (diagnostic) assert.ok(result.evidence.includes(diagnostic));
       assert.match(result.evidence, /wrapper\.mjs/);
       assert.doesNotMatch(result.evidence, /reported lint violations/);
@@ -555,8 +555,8 @@ test("when noisy lint exits 1 without a recognizable finding, the cause precedes
   const result = await verifyProjectLint({ cwd: root, changedPaths: ["source.js"] });
 
   // Assert
-  assert.equal(result.status, "BLOCKED", result.evidence);
-  assert.match(result.lintVerdicts, /BLOCKED — lint did not complete · javascript \(\.\)/);
+  assert.equal(result.status, "ERROR", result.evidence);
+  assert.match(result.lintVerdicts, /ERROR — lint did not complete · javascript \(\.\)/);
   assert.match(result.lintVerdicts, /Lint command exited with code 1/);
   const [, cause, truncation] = result.evidence.split("\n");
   assert.match(cause, /Lint command exited with code 1/);
@@ -674,7 +674,7 @@ test("when wrapper configuration changes, the npm script retains its broader pro
   assert.match(result.evidence, /no-unused-vars/);
 });
 
-test("when the delegated linter cannot load its configuration, verification stays BLOCKED", async (t) => {
+test("when the delegated linter cannot load its configuration, the failed wrapper reports ERROR", async (t) => {
   // Arrange
   const root = await wrappedNpmProjects(t);
   await writeProjectFile(root, "api/eslint.config.js", "throw new Error('missing container lint prerequisite');\n");
@@ -683,7 +683,7 @@ test("when the delegated linter cannot load its configuration, verification stay
   const result = await verifyProjectLint({ cwd: root, changedPaths: ["api/src/selected file.js"] });
 
   // Assert
-  assert.equal(result.status, "BLOCKED");
+  assert.equal(result.status, "ERROR");
   assert.match(result.evidence, /missing container lint prerequisite/);
 });
 
@@ -987,7 +987,7 @@ test("when recovery finds a violation outside selected files, full-project lint 
   assert.match(result.stdout, /eqeqeq/);
 });
 
-test("when recovery cannot start the declared wrapper, it remains blocked instead of using host lint", async (t) => {
+test("when the wrapper process cannot load its script, recovery reports ERROR instead of using host lint", async (t) => {
   // Arrange
   const root = await wrappedNpmProjects(t);
   await rm(join(root, "tools/lint wrapper.mjs"));
@@ -997,9 +997,9 @@ test("when recovery cannot start the declared wrapper, it remains blocked instea
 
   // Assert
   assert.equal(result.status, 1);
-  const [blocked] = JSON.parse(result.stdout);
-  assert.equal(blocked.status, "BLOCKED");
-  assert.match(blocked.evidence, /Cannot find module/);
+  const [failure] = JSON.parse(result.stdout);
+  assert.equal(failure.status, "ERROR");
+  assert.match(failure.evidence, /Cannot find module/);
 });
 
 test("when a recovery budget is invalid or scope is absent, the CLI rejects it before lint execution", async (t) => {
@@ -1024,7 +1024,7 @@ for (const [language, tool, source] of [
   ["python", "pyflakes", "task.py"],
   ["javascript", "oxlint", "source.ts"],
 ]) {
-  test(`when a ${tool} wrapper fails before linting, the failure remains BLOCKED`, async (t) => {
+  test(`when a ${tool} wrapper fails before linting, the started process reports ERROR`, async (t) => {
     // Arrange
     const root = await projectFixture(t);
     await writeProjectFile(root, source, language === "python" ? "value = 1\n" : "export const value = 1;\n");
@@ -1034,7 +1034,7 @@ for (const [language, tool, source] of [
     const result = await verifyProjectLint({ cwd: root, changedPaths: [source] });
 
     // Assert
-    assert.equal(result.status, "BLOCKED");
+    assert.equal(result.status, "ERROR");
     assert.match(result.evidence, /MODULE_NOT_FOUND/);
     assert.doesNotMatch(result.evidence, /reported lint violations/);
   });
