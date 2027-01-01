@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { realpath } from "node:fs/promises";
-import { isAbsolute } from "node:path";
+import { realpath, stat } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -44,6 +44,7 @@ export async function readLocalGitBytes(source, maxBytes) {
   let root;
   try {
     root = await realpath(source.repositoryRoot);
+    await stat(join(root, ".git"));
   } catch (error) {
     if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
     throw new LocalGitPrerequisite("local Git repository is unavailable", { cause: error });

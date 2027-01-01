@@ -499,6 +499,25 @@ test("when captured private evidence is altered, the saved review cannot be reus
   assert.match(result.evidence, /integrity|tamper|signature/i);
 });
 
+test("when a pinned directory has no Git checkout, capture identifies the missing repository", async (t) => {
+  // Arrange
+  const { root } = await fixture(t);
+  const directory = await mkdtemp(join(tmpdir(), "verifier-no-git-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const selector = `git+${pathToFileURL(directory)}?revision=${"a".repeat(40)}&path=contract.md`;
+
+  // Act
+  const captured = await captureSemanticContext({
+    repositoryRoot: root,
+    changedPaths: ["README.md"],
+    externalContextPaths: [selector],
+  });
+
+  // Assert
+  assert.equal(captured.context.externalContext[0].state, "unavailable");
+  assert.match(semanticContextMissing(["changed-code"], captured).join("\n"), /local Git repository is unavailable/);
+});
+
 test("when a selected Git path is a symlink or missing, capture retains an explicit evidence prerequisite", async (t) => {
   // Arrange
   const { root } = await fixture(t);

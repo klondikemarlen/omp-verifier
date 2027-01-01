@@ -295,14 +295,14 @@ test("when model lookup returns invalid configuration output, dispatch reports a
   const options = { cwd: fixture.cwd, requestPath: request.path, model: "advisor" };
   const settingsPath = await configureRoles(t, fixture.cwd, {});
   await writeFile(settingsPath, "PRIVATE_CONFIG_OUTPUT");
-  const dispatch = t.mock.fn();
+  const mockReviewerDispatch = t.mock.fn();
 
   // Act
-  const result = await assessSemanticRequest(options, dispatch);
+  const result = await assessSemanticRequest(options, mockReviewerDispatch);
 
   // Assert
   assert.equal(result.status, "ERROR");
-  assert.equal(dispatch.mock.callCount(), 0);
+  assert.equal(mockReviewerDispatch.mock.callCount(), 0);
   assert.doesNotMatch(JSON.stringify(result), /PRIVATE_CONFIG_OUTPUT/);
   assert.match(result.nextCheck, /retry the same request/);
 });
@@ -456,7 +456,7 @@ test("when the reviewer submits ERROR and exits normally, the exact request reta
     rationale: "The capture command stopped before returning available source.",
   };
 
-  const redispatch = t.mock.fn();
+  const mockReviewerRedispatch = t.mock.fn();
   let candidate;
 
   // Act
@@ -467,13 +467,13 @@ test("when the reviewer submits ERROR and exits normally, the exact request reta
       { cwd, encoding: "utf8", env: { ...process.env, OMP_VERIFIER_ASSESSMENT_OWNER: leaseOwner } },
     );
   });
-  const retained = await assessSemanticRequest(options, redispatch);
+  const retained = await assessSemanticRequest(options, mockReviewerRedispatch);
   const diagnostics = await readSemanticDiagnostics(options);
 
   // Assert
   assert.equal(candidate.status, 1, candidate.stderr);
   assert.equal(JSON.parse(candidate.stdout)[0].status, "ERROR");
-  assert.equal(redispatch.mock.callCount(), 0);
+  assert.equal(mockReviewerRedispatch.mock.callCount(), 0);
   assert.equal(result.status, "ERROR");
   assert.equal(result.summary, assessment.summary);
   assert.deepEqual(retained, result);
