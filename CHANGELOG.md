@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.97.1 - 2026-12-31
+
+- Whole-module Go lint now checks up to 50,000 directory entries instead of 20,000, so more checkouts with existing build output can run without cleanup. Source file and byte limits still apply.
+
 ## 1.97.0 - 2026-12-31
 
 - Distinguish **Agent checks**, **Automatic edit** and **Manual run** before expanding a report. Separate historical checks keep their revision labels in one agent panel.
