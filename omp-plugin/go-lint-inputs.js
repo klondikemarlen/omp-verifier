@@ -4,7 +4,7 @@ import { dirname, extname, join, relative, resolve } from "node:path";
 import { validRelativePath } from "#root/omp-plugin/checkout-path.js";
 import { goModuleBinding } from "#root/omp-plugin/project-lint-discovery.js";
 
-const MAX_ENTRIES = 20_000;
+const MAX_ENTRIES = 50_000;
 const CONFIGURATION = new Set([
   ".omp-verifier.json",
   ".golangci.yml",
