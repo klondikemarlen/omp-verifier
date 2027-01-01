@@ -166,6 +166,7 @@ export function registerAutomaticBudget(pi, agentDir) {
     const recommendation = nextCheck ?? row.nextCheck ?? "Run verification explicitly against the affected paths.";
     showAutomaticReport(pi, [{ id: "verifier:automatic", ...row, nextCheck: recommendation }], {
       tier,
+      changedPaths: paths,
       durationMs: 0,
     });
   }
@@ -304,7 +305,7 @@ export function registerAutomaticBudget(pi, agentDir) {
           }
           if (!outdated()) {
             const durationMs = Math.round(performance.now() - started);
-            showAutomaticReport(pi, current, { tier, durationMs });
+            showAutomaticReport(pi, current, { tier, durationMs, changedPaths: paths });
           }
         }
         if (!outdated()) clear();
@@ -332,6 +333,7 @@ export function registerAutomaticBudget(pi, agentDir) {
       else
         showAutomaticReport(pi, [{ ...result, label: finding.label }], {
           tier: job.tier,
+          changedPaths: job.paths,
           durationMs: Math.round(performance.now() - started),
         });
     } catch {
@@ -345,6 +347,7 @@ export function registerAutomaticBudget(pi, agentDir) {
         feedback.remember(job, isCurrent, [result]);
         showAutomaticReport(pi, [{ ...result, label: finding.label }], {
           tier: job.tier,
+          changedPaths: job.paths,
           durationMs: Math.round(performance.now() - started),
         });
       }

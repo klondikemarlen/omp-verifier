@@ -72,7 +72,7 @@ test("when previewing reports, switches between automatic and on-demand samples 
 
           // Assert
           assert.match(title.spans()[0].t, /Automatic · Sample only/);
-          assert.match(report(), /FAIL Verifier · Balanced[\s\S]+test\/project-format.test.js:41/);
+          assert.match(report(), /FAIL Verifier · Automatic edit · Balanced[\s\S]+test\/project-format.test.js:41/);
           assert.match(report(), /BLOCKED Project formatting[\s\S]+Restore project dependencies/);
           assert.doesNotMatch(report(), /PASS Project lint/);
           assert.match(
