@@ -7,6 +7,7 @@ import { addAssessmentOptions, assessRequest, reportOneShotResults } from "#root
 import { formatSemanticDiagnostics } from "#root/omp-plugin/format-semantic-diagnostics.js";
 import { validateContextPathLimit } from "#root/omp-plugin/semantic-context.js";
 import { readSemanticDiagnostics } from "#root/omp-plugin/semantic-diagnostics.js";
+import { SemanticStateError } from "#root/omp-plugin/semantic-request-errors.js";
 import {
   completeSemanticEvaluation,
   InvalidSemanticRequestFilename,
@@ -205,7 +206,7 @@ async function showDiagnostics(requestPath, options) {
 
     // Routine telemetry must not echo private paths or source-bearing errors.
     diagnostics = {
-      status: "BLOCKED",
+      status: error instanceof SemanticStateError ? "ERROR" : "BLOCKED",
       reason: "diagnostics-unavailable",
     };
     process.exitCode = 1;

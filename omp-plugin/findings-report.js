@@ -5,25 +5,32 @@ import { openFindingsReportStore } from "#root/omp-plugin/findings-report-store.
 import { revalidateVerificationResult } from "#root/omp-plugin/verification-freshness.js";
 
 const COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
-const TARGET_URL = /^https:\/\/([a-zA-Z0-9][a-zA-Z0-9.-]*)\/((?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*\/)+)(pull|-\/merge_requests)\/([1-9][0-9]*)\/?$/;
+const TARGET_URL =
+  /^https:\/\/([a-zA-Z0-9][a-zA-Z0-9.-]*)\/((?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*\/)+)(pull|-\/merge_requests)\/([1-9][0-9]*)\/?$/;
 const MAX_REPORT_CHECKS = 64;
 
 export async function retainFindingsResults(results) {
-  const blockers = results.filter(result => ["FAIL", "BLOCKED"].includes(result.status) && !result.reviewRequest
-    && !lacksExecutableFreshness(result));
-  if (blockers.length === 0) return [];
+  const issues = results.filter(
+    (result) =>
+      (result.status === "ERROR" || result.status === "FAIL" || result.status === "BLOCKED") &&
+      !result.reviewRequest &&
+      !lacksExecutableFreshness(result),
+  );
+  if (issues.length === 0) return [];
 
   const store = await openFindingsReportStore({ create: true });
   const references = [];
-  for (const result of blockers) {
-    if (await revalidateVerificationResult(result) !== result) continue;
+  for (const result of issues) {
+    if ((await revalidateVerificationResult(result)) !== result) continue;
 
     const id = await store.write({
       version: 1,
       kind: "check",
       result,
     });
-    if (await revalidateVerificationResult(result) === result) references.push({ id, checkId: result.id });
+    if ((await revalidateVerificationResult(result)) === result) {
+      references.push({ id, checkId: result.id });
+    }
   }
   return references;
 }
@@ -48,7 +55,8 @@ export async function composeFindingsReport(specification) {
       if (previouslyGrouped.has(capture)) throw new Error("A captured check cannot belong to two findings groups");
 
       previouslyGrouped.add(capture);
-      if (previouslyGrouped.size > MAX_REPORT_CHECKS) throw new Error("A findings report supports at most 64 captured checks");
+      if (previouslyGrouped.size > MAX_REPORT_CHECKS)
+        throw new Error("A findings report supports at most 64 captured checks");
 
       const { result } = await store.read(capture, "check");
       checks.push({ capture, result });
@@ -63,7 +71,8 @@ export async function composeFindingsReport(specification) {
     });
   }
 
-  const coordinator = process.env.OMP_VERIFIER_COORDINATOR ?? fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
+  const coordinator =
+    process.env.OMP_VERIFIER_COORDINATOR ?? fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
   const report = {
     version: 1,
     kind: "report",
@@ -96,9 +105,11 @@ function findingsReportWithNote(id, report) {
 async function requireCurrentFindings(checks) {
   for (const { capture, result } of checks) {
     if (lacksExecutableFreshness(result)) {
-      throw new Error(`Findings capture ${capture} cannot prove current executable evidence; rerun the check before composing advice`);
+      throw new Error(
+        `Findings capture ${capture} cannot prove current executable evidence; rerun the check before composing advice`,
+      );
     }
-    if (await revalidateVerificationResult(result) !== result) {
+    if ((await revalidateVerificationResult(result)) !== result) {
       throw new Error(`Findings capture ${capture} is stale; rerun the check before composing advice`);
     }
   }
@@ -118,16 +129,30 @@ function validateTarget(target, checks) {
 
   const { url, targetBranch, baseCommit, headCommit, repositoryRoot } = target ?? {};
   const parsed = typeof url === "string" && TARGET_URL.exec(url);
-  if (!parsed || typeof targetBranch !== "string" || !targetBranch.trim() || /\s/.test(targetBranch)
-    || typeof baseCommit !== "string" || !COMMIT.test(baseCommit)
-    || typeof headCommit !== "string" || !COMMIT.test(headCommit)
-    || typeof repositoryRoot !== "string" || !repositoryRoot) {
-    throw new Error("A findings target needs an HTTPS PR/MR URL, targetBranch, full baseCommit and headCommit, and repositoryRoot");
+  if (
+    !parsed ||
+    typeof targetBranch !== "string" ||
+    !targetBranch.trim() ||
+    /\s/.test(targetBranch) ||
+    typeof baseCommit !== "string" ||
+    !COMMIT.test(baseCommit) ||
+    typeof headCommit !== "string" ||
+    !COMMIT.test(headCommit) ||
+    typeof repositoryRoot !== "string" ||
+    !repositoryRoot
+  ) {
+    throw new Error(
+      "A findings target needs an HTTPS PR/MR URL, targetBranch, full baseCommit and headCommit, and repositoryRoot",
+    );
   }
 
   for (const { result } of checks) {
     const scope = result.scope;
-    if (scope?.repositoryRoot !== repositoryRoot || scope?.baseCommit !== baseCommit || scope?.headCommit !== headCommit) {
+    if (
+      scope?.repositoryRoot !== repositoryRoot ||
+      scope?.baseCommit !== baseCommit ||
+      scope?.headCommit !== headCommit
+    ) {
       throw new Error("A captured check does not match the declared PR/MR checkout and revisions");
     }
   }
@@ -182,30 +207,39 @@ function formatFindingsSummary(groups) {
   let checkCount = 0;
   let findingCount = 0;
   let opaqueCount = 0;
+  let errorCount = 0;
   for (const { checks, locations } of groups) {
     const checkIds = new Set();
     const unattributedFailures = new Set();
+    const errorIds = new Set();
     for (const location of locations) findingCount += location.findings.length;
     for (const { result } of checks) {
       checkIds.add(result.id);
+      if (result.status === "ERROR") {
+        errorIds.add(result.id);
+      }
       if (result.status === "FAIL" && !result.findings?.length) {
         unattributedFailures.add(result.id);
       }
     }
     checkCount += checkIds.size;
     opaqueCount += unattributedFailures.size;
+    errorCount += errorIds.size;
   }
 
   const checkLabel = checkCount === 1 ? "check" : "checks";
   const findingLabel = findingCount === 1 ? "attributed finding" : "attributed findings";
   let counts = `Verifier · ${checkCount} ${checkLabel} · ${findingCount} ${findingLabel}`;
+  if (errorCount) {
+    counts += ` · ${errorCount} ${errorCount === 1 ? "execution error" : "execution errors"}`;
+  }
   if (opaqueCount === 1) {
     counts += " · 1 failed check without a structured location";
   } else if (opaqueCount > 1) {
     counts += ` · ${opaqueCount} failed checks without structured locations`;
   }
 
-  const sections = groups.map(group => formatFindingsGroup(group));
+  const sections = groups.map((group) => formatFindingsGroup(group));
   return [counts, ...sections].join("\n\n");
 }
 

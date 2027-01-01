@@ -83,11 +83,11 @@ export function collectionProgress() {
 
   function result(result) {
     completed++;
-    if (result.status === "FAIL" || result.status === "BLOCKED") {
+    if (result.status === "ERROR" || result.status === "FAIL" || result.status === "BLOCKED") {
       const path = result.collection?.paths?.[0];
       let scope = "";
       if (path && result.collection.paths.length === 1) scope = ` · ${oneLine(path)}`;
-      const statusColor = result.status === "FAIL" ? "red" : "yellow";
+      const statusColor = result.status === "BLOCKED" ? "yellow" : "red";
       let status = result.status;
       if (terminal && !process.env.NO_COLOR) status = styleText(statusColor, status, { stream: process.stderr });
       const [summary] = result.summary.split(/\r?\n/, 1);

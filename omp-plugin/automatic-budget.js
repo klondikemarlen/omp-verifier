@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { editBaseline } from "#root/omp-plugin/automatic-edit-evidence.js";
 import { runAutomaticModelReview } from "#root/omp-plugin/automatic-model-review.js";
+import { AutomaticReviewIssue } from "#root/omp-plugin/automatic-review-issue.js";
 import { registerAutomaticSessionFeedback } from "#root/omp-plugin/automatic-session-feedback.js";
 import { deliveryGit, gitFields } from "#root/omp-plugin/delivery-git.js";
 import { runtimePaths } from "#root/omp-plugin/runtime-generations.js";
@@ -12,6 +13,7 @@ import {
   captureVerificationFreshness,
   revalidateVerificationResult,
   revalidateVerificationResults,
+  VerificationFreshnessPrerequisite,
 } from "#root/omp-plugin/verification-freshness.js";
 import { readVerifierMode } from "#root/omp-plugin/verifier-mode.js";
 import { runAutomaticEditChecks } from "#root/omp-plugin/verifications.js";
@@ -148,8 +150,21 @@ export function registerAutomaticBudget(pi, agentDir) {
     widgetUi = undefined;
   }
 
-  function publishAutomaticError(error, { tier, paths }, nextCheck) {
-    showAutomaticReport(pi, [{ id: "verifier:automatic", status: "BLOCKED", summary: error.message, nextCheck }], {
+  function publishAutomaticIssue(error, { tier, paths }, nextCheck) {
+    let row;
+    if (error instanceof VerificationFreshnessPrerequisite) {
+      row = {
+        status: "BLOCKED",
+        summary: error.message,
+        nextCheck: "Use a bounded set of regular checkout files or review explicitly.",
+      };
+    } else if (error instanceof AutomaticReviewIssue) {
+      row = { status: error.status, summary: error.message };
+    } else {
+      row = { status: "ERROR", summary: "Automatic verification could not capture or check the edit." };
+    }
+    const recommendation = nextCheck ?? row.nextCheck ?? "Run verification explicitly against the affected paths.";
+    showAutomaticReport(pi, [{ id: "verifier:automatic", ...row, nextCheck: recommendation }], {
       tier,
       changedPaths: paths,
       durationMs: 0,
@@ -178,7 +193,10 @@ export function registerAutomaticBudget(pi, agentDir) {
 
         const count = paths.size;
         if (count > MAX_PATHS) {
-          throw new Error(`${count} paths exceed the ${MAX_PATHS}-path freshness limit. Split the edit.`);
+          throw new AutomaticReviewIssue(
+            `${count} paths exceed the ${MAX_PATHS}-path freshness limit. Split the edit.`,
+            "BLOCKED",
+          );
         }
         const changedPaths = [...paths];
         const scope = { repositoryRoot: projectRoot, changedPaths };
@@ -215,8 +233,8 @@ export function registerAutomaticBudget(pi, agentDir) {
             void drain();
             return "Checking the expanded edit.";
           });
-          publishAutomaticError(
-            new Error(`${count} paths exceed ${job.pathLimit}.`),
+          publishAutomaticIssue(
+            new AutomaticReviewIssue(`${count} paths exceed ${job.pathLimit}.`, "BLOCKED"),
             job,
             `${command} — check this edit once; more files may be read and sent to models.`,
           );
@@ -248,7 +266,7 @@ export function registerAutomaticBudget(pi, agentDir) {
           async canShareEvidence(includesHistory) {
             const settings = await readVerifierMode(agentDir);
             if (includesHistory && !settings.promptHistory) {
-              throw new Error("Prompt history sharing was disabled before review completed.");
+              throw new AutomaticReviewIssue("Prompt history sharing was disabled before review completed.", "BLOCKED");
             }
             return settings.investigate === investigate && isCurrent();
           },
@@ -296,7 +314,7 @@ export function registerAutomaticBudget(pi, agentDir) {
           clear();
           const currentTier = await automaticTier().catch(() => undefined);
           if (currentTier === tier && !outdated()) {
-            publishAutomaticError(error, job);
+            publishAutomaticIssue(error, job);
           }
         }
       } finally {
@@ -318,10 +336,16 @@ export function registerAutomaticBudget(pi, agentDir) {
           changedPaths: job.paths,
           durationMs: Math.round(performance.now() - started),
         });
-    } catch (error) {
+    } catch {
       if (job.owner === turn && (await isCurrent().catch(() => false))) {
-        feedback.remember(job, isCurrent, [{ id: finding.id, status: "BLOCKED", summary: error.message }]);
-        showAutomaticReport(pi, [{ id: finding.id, status: "BLOCKED", summary: error.message }], {
+        const result = {
+          id: finding.id,
+          status: "ERROR",
+          summary: "Automatic verification could not complete the expansion.",
+          nextCheck: "Run the named check explicitly to investigate.",
+        };
+        feedback.remember(job, isCurrent, [result]);
+        showAutomaticReport(pi, [{ ...result, label: finding.label }], {
           tier: job.tier,
           changedPaths: job.paths,
           durationMs: Math.round(performance.now() - started),
@@ -382,8 +406,11 @@ export function registerAutomaticBudget(pi, agentDir) {
       const before = await checkoutSnapshot(projectRoot);
       if (turn !== current) return;
       if (before.overflow) {
-        publishAutomaticError(
-          new Error(`${before.overflow} dirty paths exceed the ${MAX_PATHS}-path limit. Missing pre-edit snapshot.`),
+        publishAutomaticIssue(
+          new AutomaticReviewIssue(
+            `${before.overflow} dirty paths exceed the ${MAX_PATHS}-path limit. Missing pre-edit snapshot.`,
+            "BLOCKED",
+          ),
           current,
           "Reduce the number of dirty paths before starting a new edit, or review explicitly.",
         );
@@ -407,7 +434,7 @@ export function registerAutomaticBudget(pi, agentDir) {
       current.baseline = await editBaseline(projectRoot, before, event, current.configurationPathLimit, tier, session);
     } catch (error) {
       if (turn === current) {
-        publishAutomaticError(error, current);
+        publishAutomaticIssue(error, current);
       }
     }
   });
@@ -423,8 +450,9 @@ export function registerAutomaticBudget(pi, agentDir) {
 
     const after = await checkoutSnapshot(projectRoot);
     if (after.overflow) {
-      throw new Error(
+      throw new AutomaticReviewIssue(
         `${after.overflow} dirty paths exceed the ${MAX_PATHS}-path limit. Missing post-edit snapshot. Split the edit or review explicitly.`,
+        "BLOCKED",
       );
     }
     const paths = await changedSince(projectRoot, current.before, after);
@@ -462,7 +490,7 @@ export function registerAutomaticBudget(pi, agentDir) {
     const task = settle(current)
       .catch((error) => {
         if (turn === current) {
-          publishAutomaticError(error, current);
+          publishAutomaticIssue(error, current);
         }
       })
       .finally(() => {

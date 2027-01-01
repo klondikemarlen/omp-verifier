@@ -18,7 +18,7 @@ import {
 import { promisify } from "node:util";
 
 import { claimOperationLock, hasActiveRequestLease } from "#root/omp-plugin/file-lease.js";
-import { MissingSemanticRequestState } from "#root/omp-plugin/semantic-request-errors.js";
+import { MissingSemanticRequestState, SemanticStateError } from "#root/omp-plugin/semantic-request-errors.js";
 import { saveTimingAssessment } from "#root/omp-plugin/timing-history.js";
 
 const execFileAsync = promisify(execFile);
@@ -244,14 +244,14 @@ export async function selectedRequestPath(cwd, checkId, requestId, repositoryFil
   if (!REQUEST_ID.test(requestId)) return ordinaryPath;
   const ordinaryRequest = await lstat(ordinaryPath).catch((error) => {
     if (error?.code === "ENOENT") return undefined;
-    throw error;
+    throw new SemanticStateError("Could not inspect the retained semantic request", { cause: error });
   });
   if (ordinaryRequest) return ordinaryPath;
 
   const requestsDirectory = dirname(ordinaryPath);
   const entries = await readdir(requestsDirectory, { withFileTypes: true }).catch((error) => {
     if (error?.code === "ENOENT") return [];
-    throw error;
+    throw new SemanticStateError("Could not inspect the retained request directory", { cause: error });
   });
   let selectedPath;
   for (const entry of entries) {
@@ -318,7 +318,7 @@ export async function readCurrentState(cacheDirectory, stateKey) {
     return JSON.parse(await readFile(statePath(cacheDirectory, stateKey), "utf8"));
   } catch (error) {
     if (error?.code === "ENOENT") return undefined;
-    throw new Error(`could not read semantic request state: ${error.message}`, { cause: error });
+    throw new SemanticStateError("Could not read semantic request state", { cause: error });
   }
 }
 
@@ -348,7 +348,10 @@ export async function readStoredRequest(
   try {
     contents = await readFile(requestPath);
   } catch (error) {
-    throw new Error(`semantic request file is unavailable: ${error.message}`, { cause: error });
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") {
+      throw new Error("semantic request file is unavailable", { cause: error });
+    }
+    throw new SemanticStateError("Could not read semantic request file", { cause: error });
   }
   const stored = decodeReview(contents, currentState, checkId, requestId, stateKey);
   return { requestPath, currentState, stored };

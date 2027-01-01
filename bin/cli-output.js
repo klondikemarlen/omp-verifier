@@ -136,7 +136,9 @@ export async function writeFinalResults(
     }));
   }
 
-  const hasFailures = results.some((result) => result.stale || result.status === "FAIL" || result.status === "BLOCKED");
+  const hasFailures = results.some(
+    ({ stale, status }) => stale || status === "ERROR" || status === "FAIL" || status === "BLOCKED",
+  );
   let reported = results;
   if (failuresOnly) {
     reported = results.filter(isFailureReportResult);
@@ -163,7 +165,13 @@ export async function writeFinalResults(
       const completion = { text, styles: [] };
       output = JSON.stringify({ preview: completion, expanded: completion });
     }
-  } else if (inlineReviewPage && reporter === "text" && reported.length === 1 && reported[0]?.reviewRequest) {
+  } else if (
+    inlineReviewPage &&
+    reporter === "text" &&
+    reported.length === 1 &&
+    reported[0].reviewRequest &&
+    reported[0].status !== "ERROR"
+  ) {
     const result = reported[0];
     let currentPageIndex = pageIndex;
     if (result.evaluation?.supersededBy) currentPageIndex = 0;

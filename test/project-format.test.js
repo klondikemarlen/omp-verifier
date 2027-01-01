@@ -17,6 +17,20 @@ async function checkoutFixture(t) {
   return root;
 }
 
+test("when the root manifest is malformed, formatting identifies the prerequisite without exposing its contents", async (t) => {
+  // Arrange
+  const root = await checkoutFixture(t);
+  await writeFile(join(root, "package.json"), "private-invalid-content");
+  await writeFile(join(root, "value.js"), "export default 1;\n");
+
+  // Act
+  const result = await checkProjectFormat(root, ["value.js"]);
+
+  // Assert
+  assert.equal(result.status, "BLOCKED");
+  assert.equal(result.evidence, "Expected valid JSON configuration in package.json");
+});
+
 async function declarePrettier(root) {
   await writeFile(
     join(root, "package.json"),
@@ -120,6 +134,20 @@ test("when YAML selects a plugin for an override, checks files supported by that
   assert.equal(await readFile(join(root, "value.custom"), "utf8"), "  example\n");
 });
 
+test("when Prettier cannot parse selected source, reports an execution error rather than a formatting violation", async (t) => {
+  // Arrange
+  const root = await checkoutWithPrettier(t);
+  await writeFile(join(root, "broken.js"), "export const privateValue = ;\n");
+
+  // Act
+  const result = await checkProjectFormat(root, ["broken.js"]);
+
+  // Assert
+  assert.equal(result.status, "ERROR");
+  assert.equal(result.evidence, '"broken.js"');
+  assert.match(result.nextCheck, /formatter in check mode/);
+});
+
 test("when a configured Prettier plugin is unavailable, reports a blocker instead of using defaults", async (t) => {
   // Arrange
   const root = await checkoutWithPrettier(t);
@@ -131,7 +159,8 @@ test("when a configured Prettier plugin is unavailable, reports a blocker instea
 
   // Assert
   assert.equal(result.status, "BLOCKED", result.evidence);
-  assert.match(result.evidence, /missing-formatter\.mjs/);
+  assert.equal(result.evidence, '"value.js"');
+  assert.match(result.nextCheck, /plugins/);
 });
 
 test("when Prettier discovers a config above the checkout, does not load it", async (t) => {

@@ -8,6 +8,8 @@ import {
   runReviewerProcess,
 } from "#root/omp-plugin/reviewer-process.js";
 
+import { AutomaticReviewIssue } from "#root/omp-plugin/automatic-review-issue.js";
+
 const CONFIG_PATH = fileURLToPath(new URL("./one-shot-reviewer.omp.yml", import.meta.url));
 const AUTOMATIC_CONFIG_PATH = fileURLToPath(new URL("./automatic-review.omp.yml", import.meta.url));
 
@@ -60,18 +62,18 @@ export async function runAutomaticReviewWorker({
         send({ type, id: type, ...fields });
         const frame = await readReviewerFrame(frames, (event) => {
           if (event.type === "host_tool_call") {
-            if (!queuedLookups) throw new Error("Unexpected draft tool request");
+            if (!queuedLookups) throw new AutomaticReviewIssue("Unexpected draft tool request");
             queuedLookups.push(event);
           }
           return event.type === "response" && event.id === type;
         });
-        if (!frame.success) throw new Error(`OMP could not complete ${type}`);
+        if (!frame.success) throw new AutomaticReviewIssue(`OMP could not complete ${type}`);
         return frame.data;
       }
 
       async function sendLookupResult(call, evidence) {
         if (!(await authorizeEvidence())) {
-          throw new Error("Draft review permission changed");
+          throw new AutomaticReviewIssue("Draft review permission changed", "BLOCKED");
         }
         signal.throwIfAborted();
         const text = JSON.stringify(evidence);
@@ -90,7 +92,7 @@ export async function runAutomaticReviewWorker({
       }
 
       async function handleLookup(call) {
-        if (!investigate) throw new Error("Unexpected draft tool request");
+        if (!investigate) throw new AutomaticReviewIssue("Unexpected draft tool request");
 
         const evidence = await investigate.respond(call);
         if (lookupToolsActive && evidence.remainingLookups === 0) {
@@ -117,24 +119,24 @@ export async function runAutomaticReviewWorker({
         const result = await readReviewerPromptOutcome(frames, id, onLookup);
         requireCompletedReview(result);
         const data = await request("get_last_assistant_text");
-        if (typeof data?.text !== "string") throw new Error("Automatic model review returned no text");
+        if (typeof data?.text !== "string") throw new AutomaticReviewIssue("Automatic model review returned no text");
         return data.text;
       }
       try {
         const state = await request("get_state");
         if (state.dumpTools?.length !== 0) {
-          throw new Error("OMP could not confirm a tool-free automatic review worker");
+          throw new AutomaticReviewIssue("OMP could not confirm a tool-free automatic review worker");
         }
         if (`${state.model?.provider}/${state.model?.id}` !== selector) {
-          throw new Error(`OMP could not confirm the selected model ${selector}`);
+          throw new AutomaticReviewIssue("OMP could not confirm the selected automatic review model");
         }
         if (state.configuredThinkingLevel !== effort) {
-          throw new Error(`OMP could not confirm thinking level ${effort} for ${selector}`);
+          throw new AutomaticReviewIssue(`OMP could not confirm thinking level ${effort}`);
         }
 
         const thinking = state.model.thinking;
         if (state.model.transport !== "pi-native" && (thinking?.unverified || thinking?.dialectUnverified)) {
-          throw new Error(`${selector} needs a configured thinking dialect before it can run without probes`);
+          throw new AutomaticReviewIssue("The selected model needs a configured thinking dialect", "BLOCKED");
         }
         await request("set_event_filter", { events: [] });
         if (investigate) {
@@ -168,26 +170,26 @@ function requireCompletedReview(result) {
   const completed = isResult && result.status === "completed";
 
   if (isResponse && result.success === false) {
-    throw new Error("OMP rejected the automatic review prompt");
+    throw new AutomaticReviewIssue("OMP rejected the automatic review prompt");
   } else if (isResponse && result.success === true && result.data?.agentInvoked === false) {
-    throw new Error("OMP handled the review prompt without invoking an agent");
+    throw new AutomaticReviewIssue("OMP handled the review prompt without invoking an agent");
   } else if (isResult && result.status === "aborted") {
-    throw new Error("OMP aborted the automatic review prompt");
+    throw new AutomaticReviewIssue("OMP aborted the automatic review prompt");
   } else if (isResult && result.status === "error" && result.error?.httpStatus === 429) {
-    throw new Error("OMP reported an automatic review error (HTTP 429)");
+    throw new AutomaticReviewIssue("OMP reported an automatic review error (HTTP 429)");
   } else if (isResult && result.status === "error") {
-    throw new Error("OMP reported an automatic review error");
+    throw new AutomaticReviewIssue("OMP reported an automatic review error");
   } else if (completed && result.agentInvoked === false) {
-    throw new Error("OMP completed the review prompt without invoking an agent");
+    throw new AutomaticReviewIssue("OMP completed the review prompt without invoking an agent");
   } else if (completed && result.agentInvoked === true && result.sessionSettled === true) {
     return;
   } else if (completed && result.agentInvoked === true) {
-    throw new Error("The review agent completed but OMP did not confirm session settlement");
+    throw new AutomaticReviewIssue("The review agent completed but OMP did not confirm session settlement");
   } else {
-    throw new Error("Automatic review prompt outcome is unknown");
+    throw new AutomaticReviewIssue("Automatic review prompt outcome is unknown");
   }
 }
 
 function rejectLookup() {
-  throw new Error("Unexpected draft tool request");
+  throw new AutomaticReviewIssue("Unexpected draft tool request");
 }

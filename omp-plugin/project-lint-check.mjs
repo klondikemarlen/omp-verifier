@@ -40,7 +40,7 @@ try {
     restartScope,
   });
   process.stdout.write(`${JSON.stringify(result)}\n`);
-  process.exitCode = result.status === "FAIL" || result.status === "BLOCKED" ? 1 : 0;
+  process.exitCode = ["FAIL", "BLOCKED", "ERROR"].includes(result.status) ? 1 : 0;
 } catch (error) {
   process.stdout.write(
     `${JSON.stringify({

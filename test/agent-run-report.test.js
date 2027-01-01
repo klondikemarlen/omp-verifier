@@ -203,6 +203,49 @@ test("when a failures-only rerun passes, the panel keeps only the unrelated chec
   assert.match(panels[1][1], /Formatting error/);
 });
 
+test("when a Bash check errors, failures-only shows its recovery in the panel and exits non-success", async (t) => {
+  // Arrange
+  const { agentDir, events, context, panels } = await terminal(t);
+  const call = { toolName: "bash", toolCallId: "errored-check" };
+  const script = `
+    import { writeFinalResults } from "./bin/cli-output.js";
+    await writeFinalResults([
+      { id: "fixture:clean", status: "PASS", summary: "No finding" },
+      {
+        id: "fixture:crash",
+        status: "ERROR",
+        summary: "The check process exited unexpectedly.",
+        nextCheck: "Fix the check and verify again.",
+      },
+    ], {
+      failuresOnly: true,
+      reporter: "json",
+      onDemandReport: { startedAt: performance.now(), labels: new Map() },
+    });
+  `;
+
+  // Act
+  await events.get("tool_call")(call, context);
+  const execution = await runInTerminal(agentDir, call.toolCallId, script).catch((error) => error);
+  events.get("tool_execution_end")(call);
+  events.get("agent_end")({}, context);
+  await waitForImmediate();
+
+  // Assert
+  assert.equal(execution.code, 1);
+  assert.deepEqual(
+    JSON.parse(execution.stdout).map(({ status }) => status),
+    ["ERROR"],
+  );
+  assert.equal(panels.length, 1);
+  assert.equal(panels[0].length, 1);
+  const [report] = panels[0];
+  assert.match(report, /ERROR fixture:crash/);
+  assert.match(report, /Fix the check and verify again\./);
+  assert.match(report, /Shown {2}1 error \(1\)/);
+  assert.doesNotMatch(report, /fixture:clean/);
+});
+
 test("when a collection has one failure, its failures-only panel includes both files in coverage", async (t) => {
   // Arrange
   const { agentDir, events, context, panels } = await terminal(t);

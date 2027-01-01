@@ -239,5 +239,5 @@ test("when a guide changes after capture, it cannot supply evidence", async (t) 
   const stale = draft.respond({ toolName: "read_draft", arguments: { path: linked } });
 
   // Assert
-  await assert.rejects(stale, /Draft source unavailable or changed: docs\/references\/linked.md/);
+  await assert.rejects(stale, { status: "ERROR", message: `Draft source changed: ${linked}` });
 });

@@ -1,3 +1,4 @@
+import { captureReadFailure } from "#root/omp-plugin/automatic-review-issue.js";
 import { deliveryGit } from "#root/omp-plugin/delivery-git.js";
 import { codeFile } from "#root/omp-plugin/semantic-source-candidates.js";
 import {
@@ -21,12 +22,12 @@ export async function sourceBaseline(root, before) {
     }
 
     const file = await readDeliveryProjectText(root, path, remaining);
-    drafts.set(path, file.content);
+    drafts.set(path, captureReadFailure(path, file) ?? file.content);
     remaining -= file.size ?? 0;
   }
   const snapshot = { root, drafts, head: before.head };
   return {
-    draft: (path) => drafts.get(path),
+    draft: (path) => readDraft(drafts, path),
     startingSource: (path) => startingSource(snapshot, path),
   };
 }
@@ -61,10 +62,16 @@ export function sourceComparison(baseline, kind) {
   };
 }
 
+function readDraft(drafts, path) {
+  const draft = drafts.get(path);
+  if (draft instanceof Error) throw draft;
+  return draft;
+}
+
 async function startingSource({ root, drafts, head }, path) {
   // A failed draft read must never fall back to an older committed version.
   if (drafts.has(path)) {
-    return drafts.get(path);
+    return readDraft(drafts, path);
   }
   if (!head) {
     return null;

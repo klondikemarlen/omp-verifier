@@ -43,10 +43,6 @@ export async function captureEditReview(check, repositoryRoot, changedPaths, bas
     sourceInventory: captured.context.sourceInventory,
     verifyFreshness,
     assessCaptured,
-    async assess(assessment, context) {
-      await verifyFreshness();
-      return assessCaptured(assessment, context);
-    },
   };
 }
 

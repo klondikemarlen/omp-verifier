@@ -259,7 +259,7 @@ test("when a supporting quote mismatches, one tool-free correction uses the same
   assert.match(correction.message, /rejected a citation/);
 });
 
-test("when the corrected quote still mismatches, the verdict is blocked", async (t) => {
+test("when the corrected quote still mismatches, the review reports an error", async (t) => {
   // Arrange
   const changed = { path: "answer.js", line: 1, quote: "accept();" };
   const review = await reviewCitationFixture(t, {
@@ -282,8 +282,8 @@ test("when the corrected quote still mismatches, the verdict is blocked", async 
   const verdict = await review.verdict();
 
   // Assert
-  assert.equal(verdict.status, "BLOCKED");
-  assert.match(verdict.evidence, /sibling\.js:1 does not match the captured source excerpt/);
+  assert.equal(verdict.status, "ERROR");
+  assert.match(verdict.evidence, /citation at citations\[1\] did not validate/);
   assert.deepEqual(await review.calls(), ["automatic-review", "automatic-review-correction"]);
   const [initial, page, correction] = await review.exchange();
   assert.deepEqual(initial.tools, ["search_draft", "read_draft"]);
@@ -292,7 +292,7 @@ test("when the corrected quote still mismatches, the verdict is blocked", async 
   assert.match(correction.message, /rejected a citation/);
 });
 
-test("when a single-call citation is invalid, review blocks without correction", async (t) => {
+test("when a single-call citation is invalid, review reports an error without correction", async (t) => {
   // Arrange
   const review = await reviewCitationFixture(t, {
     declaration: {
@@ -316,8 +316,8 @@ test("when a single-call citation is invalid, review blocks without correction",
   const verdict = await review.verdict();
 
   // Assert
-  assert.equal(verdict.status, "BLOCKED");
-  assert.match(verdict.evidence, /sibling\.js:1 is not in the captured evidence/);
+  assert.equal(verdict.status, "ERROR");
+  assert.match(verdict.evidence, /citation at citations\[1\] did not validate/);
   assert.deepEqual(await review.calls(), ["automatic-review"]);
 });
 
@@ -350,5 +350,5 @@ test("when only supporting evidence is cited, a correction can supply the change
   assert.deepEqual(initial.tools, ["search_draft", "read_draft"]);
   assert.deepEqual(page.lines, ["1|support();"]);
   assert.deepEqual(correction.tools, []);
-  assert.match(correction.message, /citations must include a path in the current changed scope/);
+  assert.match(correction.message, /Cite changed source for PASS or FAIL/);
 });

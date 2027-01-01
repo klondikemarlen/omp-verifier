@@ -435,8 +435,8 @@ assert.deepEqual(
   [
     {
       id: "publisher-invalid:check",
-      status: "BLOCKED",
-      evidence: "STATUS",
+      status: "ERROR",
+      evidence: "Check stdout was not valid JSON.",
     },
   ],
 );
@@ -974,13 +974,13 @@ await verifier.handler(`run "${draftFile}" --tier quality`, scopedCtx);
 const verificationMessage = registrations.notices.at(-1).message;
 assert.match(verificationMessage, /✓ PASS [^\n]*\(publisher-pass:check\)/);
 assert.match(verificationMessage, /✓ PASS [^\n]*\(publisher-pi-only:check\)/);
-assert.match(verificationMessage, /Checks +1 failed \| 11 blocked \| 3 passed \(15\)/);
+assert.match(verificationMessage, /Checks +3 errors \| 1 failed \| 8 blocked \| 3 passed \(15\)/);
 assert.match(verificationMessage, /FAIL publisher-fail:check/);
 assert.match(verificationMessage, /BLOCKED publisher-missing-entry:check/);
-assert.match(verificationMessage, /BLOCKED publisher-nonzero:check/);
-assert.match(verificationMessage, /BLOCKED publisher-invalid:check/);
+assert.match(verificationMessage, /ERROR publisher-nonzero:check/);
+assert.match(verificationMessage, /ERROR publisher-invalid:check/);
 assert.match(verificationMessage, /BLOCKED publisher-symlink:check/);
-assert.match(verificationMessage, /BLOCKED publisher-timeout:check/);
+assert.match(verificationMessage, /ERROR publisher-timeout:check/);
 assert.match(verificationMessage, /BLOCKED publisher-duplicate:check/);
 
 const emptyVerificationPackageDirectory = await mkdtemp(join(tmpdir(), "omp-verifier-empty-packages-"));

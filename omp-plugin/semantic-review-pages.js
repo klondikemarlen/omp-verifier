@@ -12,7 +12,8 @@ const DISPLAY_WRAP_NOTE =
   "Display wraps at 600 UTF-8 bytes. Join backslash-newline continuations without adding a newline; original source line keys are unchanged.";
 const NUMERIC_HEADER_ALLOWANCE = 128;
 const REVIEW_PAGE_INSTRUCTION =
-  "You are the verifier: execute the next command with bash yourself. A standalone advise call ends this review; never use it for continuation or PENDING progress. Inspect every page, then assess the whole scope once and observe the accepted final result.";
+  "You are the verifier: execute the next command with bash yourself. A standalone advise call ends this review; never use it for continuation or PENDING progress. Inspect every page, then assess the whole scope once and observe the accepted final result. " +
+  "Report ERROR with a safe summary, rationale and recovery step if execution or capture of available evidence fails. If evidence is genuinely unavailable, name that prerequisite in BLOCKED.";
 const REVIEW_REQUEST_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const SOURCE_HASH_PATTERN = /^[0-9a-f]{64}$/;
 

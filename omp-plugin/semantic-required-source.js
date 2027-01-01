@@ -8,6 +8,7 @@ import {
   readDeliveryProjectText,
   readProjectText,
 } from "#root/omp-plugin/semantic-project-source.js";
+import { requireSourceCapture, SemanticCaptureError } from "#root/omp-plugin/semantic-capture-error.js";
 
 export const MAX_TARGETED_RANGE_BYTES = 8_000_000;
 
@@ -60,6 +61,7 @@ export async function captureChangedSource(
       try {
         records = await readHunks(path, sourceByteLimit);
       } catch (error) {
+        if (error instanceof SemanticCaptureError) throw error;
         markUnavailable(path, error.message);
         continue;
       }
@@ -78,7 +80,13 @@ export async function captureChangedSource(
     const recoverWholeSource = recovery && !selectedRanges.length;
     const changedSourceLimit = recoverWholeSource ? recovery.maxSourceBytes : sourceByteLimit;
     const deleted = deletedPaths.has(path);
-    const result = deleted ? { missing: true } : await readText(root, path, changedSourceLimit);
+    let result;
+    if (deleted) {
+      result = { missing: true };
+    } else {
+      const source = await readText(root, path, changedSourceLimit);
+      result = requireSourceCapture(source, "selected changed source");
+    }
     if (result.missing) {
       // Manual evidence can use a prior request; a delivery deletion needs a merge-base blob.
       if (delivery && !deleted && !renamedSources.has(path)) {
@@ -250,7 +258,10 @@ async function captureSelectedRanges(readText, root, path, selectors, changedCod
   // Establish one full-source identity before admitting any of the selected ranges.
   for (const [startLine, endLine] of disjointLineRanges(selectors)) {
     const range = { startLine, endLine };
-    const chunk = await readText(root, path, MAX_FILE_EVIDENCE_BYTES, range, MAX_TARGETED_RANGE_BYTES);
+    const chunk = requireSourceCapture(
+      await readText(root, path, MAX_FILE_EVIDENCE_BYTES, range, MAX_TARGETED_RANGE_BYTES),
+      "selected changed source range",
+    );
     if (chunk.error || chunk.missing) {
       return {
         coverage: incompleteCoverage(identity),

@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 
 import { deliveryGit, gitFields } from "#root/omp-plugin/delivery-git.js";
 import { MAX_FILE_EVIDENCE_BYTES, normalizedProjectPath } from "#root/omp-plugin/semantic-project-source.js";
+import { SemanticCaptureError } from "#root/omp-plugin/semantic-capture-error.js";
 
 const execFileAsync = promisify(execFile);
 const MAX_BLOB_SCAN_BYTES = 8_000_000;
@@ -59,8 +60,7 @@ export async function prepareFileSupportingRanges(root, selectors, headCommit) {
       }
       return readExactSupportingRange(selection, headCommit, blob, maxBytes);
     } catch (error) {
-      if (error instanceof InvalidSupportingRange) throw error;
-
+      if (error instanceof InvalidSupportingRange || error instanceof SemanticCaptureError) throw error;
       throw new InvalidSupportingRange(selector, `is unavailable: ${error.message}`);
     }
   };
@@ -507,7 +507,19 @@ async function readTreeBatch(root, revision, batch, blobs) {
     // without discarding metadata for unrelated paths in the same command.
     if (batch.size === 1) {
       const [path] = batch;
-      blobs.set(path, error);
+      let unavailableRevision = false;
+      try {
+        await deliveryGit(root, ["rev-parse", "--verify", "--quiet", `${revision}^{tree}`]);
+      } catch (revisionError) {
+        unavailableRevision = revisionError.code === 1;
+      }
+      let failure;
+      if (unavailableRevision) {
+        failure = new Error("required pinned Git tree is unavailable");
+      } else {
+        failure = new SemanticCaptureError("Could not capture pinned Git tree entries", { cause: error });
+      }
+      blobs.set(path, failure);
       return;
     }
 
@@ -554,20 +566,30 @@ function selectedBlob(blobs, path) {
 
 async function textBlob(root, object) {
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+  const options = {
+    cwd: root,
+    env: { ...inherited, GIT_TERMINAL_PROMPT: "0", GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1" },
+    encoding: "buffer",
+    maxBuffer: MAX_BLOB_SCAN_BYTES,
+    timeout: 5_000,
+  };
   let stdout;
   try {
-    ({ stdout } = await execFileAsync("git", ["cat-file", "blob", object], {
-      cwd: root,
-      env: { ...inherited, GIT_TERMINAL_PROMPT: "0", GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1" },
-      encoding: "buffer",
-      maxBuffer: MAX_BLOB_SCAN_BYTES,
-      timeout: 5_000,
-    }));
+    ({ stdout } = await execFileAsync("git", ["cat-file", "blob", object], options));
   } catch (error) {
     if (error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
       throw new Error(`committed source exceeds the ${MAX_BLOB_SCAN_BYTES}-byte hunk scan limit`, { cause: error });
     }
-    throw new Error("required committed source blob is unavailable", { cause: error });
+    if (typeof error?.code === "number") {
+      try {
+        await execFileAsync("git", ["cat-file", "-e", object], options);
+      } catch (existenceError) {
+        if (existenceError.code === 1) {
+          throw new Error("required committed source blob is unavailable", { cause: existenceError });
+        }
+      }
+    }
+    throw new SemanticCaptureError("Could not capture committed source blob", { cause: error });
   }
   if (stdout.includes(0) || !isUtf8(stdout)) {
     throw new Error("changed hunk source is binary or is not UTF-8 text");

@@ -62,6 +62,44 @@ test("when an indexed file changes before a lookup, the reviewer receives no rep
   await assert.rejects(lookup, /changed: controller.js/);
 });
 
+test("when an indexed source disappears before lookup, the missing file blocks draft review", async (t) => {
+  // Arrange
+  const root = await projectFixture(t);
+  const path = "controller.js";
+  await writeFile(join(root, path), "accept();");
+  const { sha256 } = await readDeliveryProjectText(root, path);
+  const review = draftInvestigation(root, { files: [{ path, sha256 }] }, {}, t.signal);
+  await unlink(join(root, path));
+
+  // Act
+  const lookup = review.respond({ toolName: "read_draft", arguments: { path } });
+
+  // Assert
+  await assert.rejects(lookup, {
+    status: "BLOCKED",
+    message: "Draft source unavailable: controller.js. File missing.",
+  });
+});
+
+test("when opening an indexed source fails, draft review reports a safe project-relative error", async (t) => {
+  const root = await projectFixture(t);
+  const path = "controller.js";
+  const absolutePath = join(root, path);
+  await writeFile(absolutePath, "accept();");
+  const { sha256 } = await readDeliveryProjectText(root, path);
+  const review = draftInvestigation(root, { files: [{ path, sha256 }] }, {}, t.signal);
+  await unlink(absolutePath);
+  await symlink(path, absolutePath);
+
+  const lookup = review.respond({ toolName: "read_draft", arguments: { path } });
+
+  await assert.rejects(lookup, {
+    status: "ERROR",
+    message: "Could not read captured project source: controller.js.",
+  });
+  assert.equal(review.initialContext.targetedContext, undefined);
+});
+
 async function automaticReviewFixture(
   t,
   {
@@ -72,6 +110,7 @@ async function automaticReviewFixture(
     draftCalls = [],
     extraCitations = [],
     replyBytes = 0,
+    replyText,
     fileFinding,
     models = {
       "@tiny": { provider: "fixture", id: "tiny", reasoning: false },
@@ -214,7 +253,10 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       console.log(JSON.stringify({ type: 'prompt_result', id, status: 'completed', agentInvoked: true, sessionSettled: true }));
     });
   }
-  if (type === 'get_last_assistant_text') reply({ text: JSON.stringify(assessment).padEnd(${replyBytes}) });
+  if (type === 'get_last_assistant_text') {
+    const text = ${JSON.stringify(replyText)} ?? JSON.stringify(assessment);
+    reply({ text: text.padEnd(${replyBytes}) });
+  }
 });
 `,
   );
@@ -399,7 +441,7 @@ test("when a rule needs only changed source, its packet excludes unrelated sibli
   assert.doesNotMatch(JSON.stringify(packet), /unrelated/);
 });
 
-test("when a worker cites an omitted sibling, the automatic verdict is blocked", async (t) => {
+test("when a worker cites an omitted sibling, the assessment fails validation", async (t) => {
   // Arrange
   const quote = "export const unrelated = true;";
   const project = await automaticReviewFixture(t, {
@@ -414,7 +456,7 @@ test("when a worker cites an omitted sibling, the automatic verdict is blocked",
   const report = await until(() => project.details[0], project.widgets);
 
   // Assert
-  assert.match(report, /BLOCKED[\s\S]*unrelated\.js:1 is not in the captured evidence/);
+  assert.match(report, /ERROR[\s\S]*citation at citations\[1\] did not validate/);
 });
 
 test("when a changed document exceeds the packet budget, approval sends the entire file", async (t) => {
@@ -544,8 +586,8 @@ test("when the worker times out, grants one longer attempt without another offer
   const retry = await until(() => project.reports[1], project.widgets);
 
   // Assert
-  assert.match(report, /timed out after 10 minutes[\s\S]*another model call with up to 20 minutes/);
-  assert.match(retry, /timed out after 20 minutes/);
+  assert.match(report, /ERROR[\s\S]*timed out after 10 minutes[\s\S]*another model call with up to 20 minutes/);
+  assert.match(retry, /ERROR[\s\S]*timed out after 20 minutes/);
   assert.doesNotMatch(retry, /\/verifier expand/);
   assert.deepEqual(deadlines, [600_000, 1_200_000]);
 });
@@ -1185,7 +1227,7 @@ test("when an unrelated provider is missing, Balanced still sends the matching i
   assert.equal(await project.calls(), "fixture/tiny:off Explain the value for publisher:quick.\n");
 });
 
-test("when one Quality review worker fails, reports the blocker and continues to the later rule", async (t) => {
+test("when one Quality review worker fails, reports the error and continues to the later rule", async (t) => {
   // Arrange
   const project = await automaticReviewFixture(t, {
     checks: [
@@ -1205,8 +1247,8 @@ test("when one Quality review worker fails, reports the blocker and continues to
 
   // Assert
   assert.equal(project.reports.length, 1);
-  assert.match(project.reports[0], /BLOCKED publisher:rejected[\s\S]*OMP rejected the automatic review prompt/);
-  assert.match(project.reports[0], /^FAIL[\s\S]*publisher:later[\s\S]*Captured answer/);
+  assert.match(project.reports[0], /ERROR publisher:rejected[\s\S]*OMP rejected the automatic review prompt/);
+  assert.match(project.reports[0], /FAIL[\s\S]*publisher:later[\s\S]*Captured answer/);
 });
 
 test("when three reviews lack the same model, one edit report explains the blocker once alongside local findings", async (t) => {
@@ -1318,7 +1360,7 @@ test("when a profile has the former submission history, automatic review still s
   assert.equal(await project.calls(), "fixture/tiny:off Explain the value for publisher:quick.\n");
 });
 
-test("when OMP rejects the review prompt before invoking the model, reports BLOCKED without waiting for a result event", async (t) => {
+test("when OMP rejects the review prompt before invoking the model, reports ERROR without waiting for a result event", async (t) => {
   // Arrange
   const project = await automaticReviewFixture(t, {
     checks: [{ id: "publisher:quick", cost: "low" }],
@@ -1329,7 +1371,7 @@ test("when OMP rejects the review prompt before invoking the model, reports BLOC
   // Act
   await project.edit("Captured answer");
   const report = await until(
-    () => project.reports.at(-1)?.startsWith("BLOCKED") && project.reports.at(-1),
+    () => project.reports.at(-1)?.startsWith("ERROR") && project.reports.at(-1),
     project.widgets,
   );
 
@@ -1339,6 +1381,25 @@ test("when OMP rejects the review prompt before invoking the model, reports BLOC
   assert.doesNotMatch(report, /private-path/);
 });
 
+test("when an expanded reviewer reply is not JSON, reports a safe error without another model call", async (t) => {
+  const project = await automaticReviewFixture(t, {
+    checks: [{ id: "publisher:quick", cost: "low" }],
+    replyText: "private-provider-payload",
+    replyBytes: 8001,
+  });
+  await project.activate("balanced");
+
+  await project.edit("Captured answer");
+  const offer = await until(() => project.reports[0], project.widgets);
+  await project.expand(offer.match(/\/verifier expand (\w+)/)[1]);
+  const report = await until(() => project.reports[1], project.widgets);
+
+  assert.match(report, /ERROR[\s\S]*did not return valid JSON/);
+  assert.match(report, /Run the named check explicitly/);
+  assert.doesNotMatch(report, /private-provider-payload/);
+  assert.deepEqual(await recordedPrompts(project), ["fixture/tiny:off Explain the value for publisher:quick."]);
+});
+
 async function recordedPrompts(project) {
   return (await project.calls())
     .trim()
@@ -1346,7 +1407,7 @@ async function recordedPrompts(project) {
     .filter((line) => line !== "cancelled");
 }
 
-test("when OMP handles the prompt locally, automatic review reports a safe blocker", async (t) => {
+test("when OMP handles the prompt locally, automatic review reports a safe error", async (t) => {
   // Arrange
   const project = await automaticReviewFixture(t, {
     checks: [{ id: "publisher:quick", cost: "low" }],
@@ -1365,13 +1426,13 @@ test("when OMP handles the prompt locally, automatic review reports a safe block
   const report = await until(() => project.reports.at(-1), project.widgets);
 
   // Assert
-  assert.match(report, /^BLOCKED/);
+  assert.match(report, /^ERROR/);
   assert.match(report, /handled the review prompt without invoking an agent/);
   assert.doesNotMatch(report, /private-path|Captured answer/);
   assert.deepEqual(await recordedPrompts(project), ["fixture/tiny:off Explain the value for publisher:quick."]);
 });
 
-test("when the prompt completes without an agent, automatic review reports a safe blocker", async (t) => {
+test("when the prompt completes without an agent, automatic review reports a safe error", async (t) => {
   // Arrange
   const project = await automaticReviewFixture(t, {
     checks: [{ id: "publisher:quick", cost: "low" }],
@@ -1390,13 +1451,13 @@ test("when the prompt completes without an agent, automatic review reports a saf
   const report = await until(() => project.reports.at(-1), project.widgets);
 
   // Assert
-  assert.match(report, /^BLOCKED/);
+  assert.match(report, /^ERROR/);
   assert.match(report, /completed the review prompt without invoking an agent/);
   assert.doesNotMatch(report, /private-path|Captured answer/);
   assert.deepEqual(await recordedPrompts(project), ["fixture/tiny:off Explain the value for publisher:quick."]);
 });
 
-test("when the review is aborted, automatic review reports a safe blocker", async (t) => {
+test("when the review is aborted, automatic review reports a safe error", async (t) => {
   // Arrange
   const project = await automaticReviewFixture(t, {
     checks: [{ id: "publisher:quick", cost: "low" }],
@@ -1415,13 +1476,13 @@ test("when the review is aborted, automatic review reports a safe blocker", asyn
   const report = await until(() => project.reports.at(-1), project.widgets);
 
   // Assert
-  assert.match(report, /^BLOCKED/);
+  assert.match(report, /^ERROR/);
   assert.match(report, /aborted the automatic review prompt/);
   assert.doesNotMatch(report, /private-path|Captured answer/);
   assert.deepEqual(await recordedPrompts(project), ["fixture/tiny:off Explain the value for publisher:quick."]);
 });
 
-test("when OMP reports a structured HTTP 429, automatic review reports a safe blocker", async (t) => {
+test("when OMP reports a structured HTTP 429, automatic review reports a safe error", async (t) => {
   // Arrange
   const project = await automaticReviewFixture(t, {
     checks: [{ id: "publisher:quick", cost: "low" }],
@@ -1441,13 +1502,13 @@ test("when OMP reports a structured HTTP 429, automatic review reports a safe bl
   const report = await until(() => project.reports.at(-1), project.widgets);
 
   // Assert
-  assert.match(report, /^BLOCKED/);
+  assert.match(report, /^ERROR/);
   assert.match(report, /automatic review error \(HTTP 429\)/);
   assert.doesNotMatch(report, /private-path|Captured answer/);
   assert.deepEqual(await recordedPrompts(project), ["fixture/tiny:off Explain the value for publisher:quick."]);
 });
 
-test("when only raw error text mentions a rate limit, automatic review reports a safe blocker", async (t) => {
+test("when only raw error text mentions a rate limit, automatic review reports a safe error", async (t) => {
   // Arrange
   const project = await automaticReviewFixture(t, {
     checks: [{ id: "publisher:quick", cost: "low" }],
@@ -1467,13 +1528,13 @@ test("when only raw error text mentions a rate limit, automatic review reports a
   const report = await until(() => project.reports.at(-1), project.widgets);
 
   // Assert
-  assert.match(report, /^BLOCKED/);
+  assert.match(report, /^ERROR/);
   assert.match(report, /reported an automatic review error(?! \(HTTP)/);
   assert.doesNotMatch(report, /private-path|Captured answer/);
   assert.deepEqual(await recordedPrompts(project), ["fixture/tiny:off Explain the value for publisher:quick."]);
 });
 
-test("when the agent completes without settlement, automatic review reports a safe blocker", async (t) => {
+test("when the agent completes without settlement, automatic review reports a safe error", async (t) => {
   // Arrange
   const project = await automaticReviewFixture(t, {
     checks: [{ id: "publisher:quick", cost: "low" }],
@@ -1492,13 +1553,13 @@ test("when the agent completes without settlement, automatic review reports a sa
   const report = await until(() => project.reports.at(-1), project.widgets);
 
   // Assert
-  assert.match(report, /^BLOCKED/);
+  assert.match(report, /^ERROR/);
   assert.match(report, /agent completed but OMP did not confirm session settlement/);
   assert.doesNotMatch(report, /private-path|Captured answer/);
   assert.deepEqual(await recordedPrompts(project), ["fixture/tiny:off Explain the value for publisher:quick."]);
 });
 
-test("when the prompt status is unrecognized, automatic review reports a safe blocker", async (t) => {
+test("when the prompt status is unrecognized, automatic review reports a safe error", async (t) => {
   // Arrange
   const project = await automaticReviewFixture(t, {
     checks: [{ id: "publisher:quick", cost: "low" }],
@@ -1517,7 +1578,7 @@ test("when the prompt status is unrecognized, automatic review reports a safe bl
   const report = await until(() => project.reports.at(-1), project.widgets);
 
   // Assert
-  assert.match(report, /^BLOCKED/);
+  assert.match(report, /^ERROR/);
   assert.match(report, /prompt outcome is unknown/);
   assert.doesNotMatch(report, /private-path|Captured answer/);
   assert.deepEqual(await recordedPrompts(project), ["fixture/tiny:off Explain the value for publisher:quick."]);

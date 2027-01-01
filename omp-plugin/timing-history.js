@@ -22,7 +22,7 @@ const ORPHAN_PROGRESS_AGE_MS = 60_000;
 const ASSESSMENT_NAME = new RegExp(`^\\d{${TIMESTAMP_WIDTH}}-(${UUID})\\.json$`);
 // Retained snapshots from older coordinators still use "verify".
 const COMMANDS = new Set(["run", "automatic", "handoff check", "lint", "verify"]);
-const TERMINAL_STATUSES = new Set(["PASS", "FAIL", "BLOCKED"]);
+const TERMINAL_STATUSES = new Set(["PASS", "FAIL", "BLOCKED", "ERROR"]);
 const CHECK_STATUSES = new Set([...TERMINAL_STATUSES, "STARTED", "PENDING", "SUPPRESSED", "SUPERSEDED", "N/A"]);
 const CHECK_ID = /^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
@@ -59,7 +59,7 @@ const RULE_ATTEMPT_SCHEMA = `
   ) STRICT;
 `;
 
-export const RULE_ATTEMPT_STATUSES = Object.freeze([...TERMINAL_STATUSES, "SUPERSEDED", "ERROR"]);
+export const RULE_ATTEMPT_STATUSES = Object.freeze(["PASS", "FAIL", "BLOCKED", "SUPERSEDED", "ERROR"]);
 
 function isUuid(value) {
   return typeof value === "string" && UUID_PATTERN.test(value);
@@ -87,7 +87,7 @@ function projectCheck({ id, status, durationMs, requestId, startedAt, timeoutMs,
     throw new Error("Invalid verifier check timeout budget");
   }
   const canReportTimeout =
-    (status === "BLOCKED" || status === "FAIL") && timeoutMs !== undefined && durationMs !== null;
+    (status === "ERROR" || status === "BLOCKED" || status === "FAIL") && timeoutMs !== undefined && durationMs !== null;
   if (timedOut !== undefined && (timedOut !== true || !canReportTimeout)) {
     throw new Error("Invalid verifier check timeout observation");
   }
@@ -114,7 +114,7 @@ function projectCheck({ id, status, durationMs, requestId, startedAt, timeoutMs,
   if (status === "PENDING" && isUuid(requestId)) {
     check.requestId = requestId;
   }
-  if (checkId === "verifier:final-review" && status === "BLOCKED" && finalReview) {
+  if (checkId === "verifier:final-review" && (status === "BLOCKED" || status === "ERROR") && finalReview) {
     const { headCommit, baseCommit, comparisonCommit } = finalReview;
     if (
       [headCommit, baseCommit, comparisonCommit].every(

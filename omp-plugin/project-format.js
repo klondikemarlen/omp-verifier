@@ -11,6 +11,8 @@ const MAX_SOURCE_BYTES = 8 * MAX_FILE_BYTES;
 const MAX_CONTROL_BYTES = 262_144;
 const MAX_EVIDENCE = 3_900;
 
+class FormatInputPrerequisite extends Error {}
+
 // Only used when we cannot ask an installed, declared Prettier to resolve config.
 const PRETTIER_CONFIG_NAMES = [
   ".prettierrc",
@@ -24,6 +26,13 @@ const PRETTIER_CONFIG_NAMES = [
 export async function checkProjectFormat(root, paths) {
   let source;
   try {
+    if (paths.length > MAX_PATHS) {
+      return {
+        status: "BLOCKED",
+        summary: `Format check is limited to ${MAX_PATHS} selected paths`,
+        nextCheck: "Check smaller groups of files within the format path limit.",
+      };
+    }
     const sources = await selectedSources(root, paths);
     if (sources.length === 0) return notApplicable("No selected regular files to format check");
 
@@ -93,10 +102,50 @@ export async function checkProjectFormat(root, paths) {
       }
       if (!parser) continue;
 
-      const contents = await readBoundedFile(source, Math.min(MAX_FILE_BYTES, remainingBytes));
-      remainingBytes -= contents.length;
-      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(contents);
-      if (!(await prettier.check(text, { ...config, filepath: source, parser }))) {
+      let text;
+      try {
+        const contents = await readBoundedFile(source, Math.min(MAX_FILE_BYTES, remainingBytes));
+        remainingBytes -= contents.length;
+        text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(contents);
+      } catch (error) {
+        const path = JSON.stringify(relative(root, source));
+        if (error instanceof FormatInputPrerequisite || ["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code)) {
+          return {
+            status: "BLOCKED",
+            summary: "The selected formatter input is unavailable or outside the check limits",
+            evidence: path,
+            nextCheck: "Select a regular file within the format check limits and retry.",
+          };
+        }
+        return {
+          status: "ERROR",
+          summary: "Could not read the selected formatter input as UTF-8",
+          evidence: path,
+          nextCheck: "Check file access and encoding, then rerun the formatter on the same source.",
+        };
+      }
+      let formatted;
+      try {
+        formatted = await prettier.check(text, { ...config, filepath: source, parser });
+      } catch (error) {
+        if (error?.code === "ERR_MODULE_NOT_FOUND" || error?.code === "MODULE_NOT_FOUND") {
+          const evidence = boundedEvidence(JSON.stringify(relative(root, source)));
+          return {
+            status: "BLOCKED",
+            summary: "A required Prettier dependency is unavailable",
+            evidence,
+            nextCheck: "Restore the checkout's declared Prettier plugins and dependencies, then retry.",
+          };
+        }
+        const evidence = boundedEvidence(JSON.stringify(relative(root, source)));
+        return {
+          status: "ERROR",
+          summary: "Prettier could not check the selected source",
+          evidence,
+          nextCheck: "Run the project formatter in check mode on this file and retry after resolving the error.",
+        };
+      }
+      if (!formatted) {
         mismatches.push(JSON.stringify(relative(root, source)));
       }
       checked++;
@@ -112,12 +161,20 @@ export async function checkProjectFormat(root, paths) {
     if (checked === 0) return notApplicable("No selected files are supported and unignored by Prettier");
     return { status: "PASS", summary: `Prettier checked ${checked} selected files without formatting differences` };
   } catch (error) {
-    const path = source === undefined ? "" : `${JSON.stringify(relative(root, source))}: `;
-    return {
-      status: "BLOCKED",
-      summary: "Project format check could not complete",
-      evidence: boundedEvidence(path + String(error?.message ?? error).split("\n", 1)[0]),
+    const unavailable =
+      error instanceof FormatInputPrerequisite ||
+      ["ENOENT", "ENOTDIR", "ELOOP", "ERR_MODULE_NOT_FOUND", "MODULE_NOT_FOUND"].includes(error?.code);
+    const failure = {
+      status: unavailable ? "BLOCKED" : "ERROR",
+      summary: "Project format check could not load its inputs or configuration",
+      nextCheck: "Check the selected paths, local Prettier configuration and installed plugins, then retry.",
     };
+    if (error instanceof FormatInputPrerequisite) {
+      failure.evidence = boundedEvidence(error.message.replace(`${root}/`, ""));
+    } else if (source) {
+      failure.evidence = boundedEvidence(JSON.stringify(relative(root, source)));
+    }
+    return failure;
   }
 }
 
@@ -136,18 +193,18 @@ function inside(root, absolute) {
 }
 
 async function selectedSources(root, paths) {
-  if (paths.length > MAX_PATHS) throw new Error(`Format check is limited to ${MAX_PATHS} selected paths`);
-
   const sources = new Set();
   const directories = new Map([[root, true]]);
   for (const path of paths) {
     const absolute = resolve(root, path);
     if (isAbsolute(path) || absolute === root || !inside(root, absolute)) {
-      throw new Error(`Selected path is not a checkout-relative file: ${JSON.stringify(path)}`);
+      throw new FormatInputPrerequisite(`Selected path is not a checkout-relative file: ${JSON.stringify(path)}`);
     }
     const parts = relative(root, absolute).split(sep);
     if (parts.length > MAX_PATH_DEPTH) {
-      throw new Error(`Selected path exceeds the ${MAX_PATH_DEPTH}-component limit: ${JSON.stringify(path)}`);
+      throw new FormatInputPrerequisite(
+        `Selected path exceeds the ${MAX_PATH_DEPTH}-component limit: ${JSON.stringify(path)}`,
+      );
     }
 
     let directory = root;
@@ -173,8 +230,9 @@ async function fileStatus(path) {
 async function controlFile(path) {
   const status = await fileStatus(path);
   if (!status) return false;
-  if (!status.isFile()) throw new Error(`Expected a regular configuration file: ${path}`);
-  if (status.size > MAX_CONTROL_BYTES) throw new Error(`Configuration exceeds ${MAX_CONTROL_BYTES} bytes: ${path}`);
+  if (!status.isFile()) throw new FormatInputPrerequisite(`Expected a regular configuration file: ${path}`);
+  if (status.size > MAX_CONTROL_BYTES)
+    throw new FormatInputPrerequisite(`Configuration exceeds ${MAX_CONTROL_BYTES} bytes: ${path}`);
   return true;
 }
 
@@ -182,8 +240,9 @@ async function readBoundedFile(path, limit) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const status = await file.stat();
-    if (!status.isFile()) throw new Error(`Expected a regular file: ${path}`);
-    if (status.size > limit) throw new Error(`File exceeds the remaining ${limit}-byte format check limit: ${path}`);
+    if (!status.isFile()) throw new FormatInputPrerequisite(`Expected a regular file: ${path}`);
+    if (status.size > limit)
+      throw new FormatInputPrerequisite(`File exceeds the remaining ${limit}-byte format check limit: ${path}`);
 
     const buffer = Buffer.allocUnsafe(status.size + 1);
     let length = 0;
@@ -204,7 +263,7 @@ async function readJson(path) {
   try {
     return JSON.parse(contents.toString("utf8").replace(/^\uFEFF/, ""));
   } catch {
-    throw new Error(`Expected valid JSON configuration in ${path}`);
+    throw new FormatInputPrerequisite(`Expected valid JSON configuration in ${path}`);
   }
 }
 
@@ -226,20 +285,21 @@ async function findPrettierSetupSignal(root, sources) {
 
 async function loadProjectPrettier(root, manifestPath, packageDirectory) {
   if (packageDirectory === root || !inside(root, packageDirectory)) {
-    throw new Error("The declared Prettier dependency resolves outside the checkout");
+    throw new FormatInputPrerequisite("The declared Prettier dependency resolves outside the checkout");
   }
 
   const packageManifest = join(packageDirectory, "package.json");
-  if (!(await controlFile(packageManifest))) throw new Error("The installed Prettier package has no package.json");
+  if (!(await controlFile(packageManifest)))
+    throw new FormatInputPrerequisite("The installed Prettier package has no package.json");
 
   const installed = await readJson(packageManifest);
   if (installed.name !== "prettier" || typeof installed.version !== "string" || !installed.version.startsWith("3.")) {
-    throw new Error("The checkout installation is not the supported Prettier 3 package");
+    throw new FormatInputPrerequisite("The checkout installation is not the supported Prettier 3 package");
   }
 
   const entry = await realpath(createRequire(manifestPath).resolve("prettier"));
   if (!inside(packageDirectory, entry) || !(await fileStatus(entry))?.isFile()) {
-    throw new Error("The Prettier API entry must be a regular file in the checkout installation");
+    throw new FormatInputPrerequisite("The Prettier API entry must be a regular file in the checkout installation");
   }
   const prettier = (await import(pathToFileURL(entry).href)).default;
   if (
@@ -249,7 +309,7 @@ async function loadProjectPrettier(root, manifestPath, packageDirectory) {
     typeof prettier.resolveConfig !== "function" ||
     typeof prettier.resolveConfigFile !== "function"
   ) {
-    throw new Error("The checkout installation does not expose the Prettier 3 API");
+    throw new FormatInputPrerequisite("The checkout installation does not expose the Prettier 3 API");
   }
   return prettier;
 }
@@ -257,7 +317,7 @@ async function loadProjectPrettier(root, manifestPath, packageDirectory) {
 async function findProjectConfig(prettier, root, source) {
   const path = await prettier.resolveConfigFile(source);
   if (!path || !inside(root, path)) return undefined;
-  if (!(await controlFile(path))) throw new Error(`Prettier configuration disappeared: ${path}`);
+  if (!(await controlFile(path))) throw new FormatInputPrerequisite(`Prettier configuration disappeared: ${path}`);
   return path;
 }
 
@@ -271,7 +331,7 @@ async function findEditorConfig(root, directory, directoryEditorConfigs) {
   if (hasLocalConfig && !hasParentConfig) {
     const marker = await fileStatus(join(root, ".git"));
     if (!marker?.isFile() && !marker?.isDirectory()) {
-      throw new Error("A checkout-local Git root is required to resolve .editorconfig");
+      throw new FormatInputPrerequisite("A checkout-local Git root is required to resolve .editorconfig");
     }
   }
   directoryEditorConfigs.set(directory, hasConfig);

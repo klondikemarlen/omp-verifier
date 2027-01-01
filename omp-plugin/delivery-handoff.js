@@ -376,12 +376,12 @@ function validateCheckResults(results, record, checkout) {
 function supersedesLintTimeout(retained, result) {
   return (
     retained.id === "verifier:project-lint" &&
-    retained.status === "BLOCKED" &&
+    ["BLOCKED", "ERROR"].includes(retained.status) &&
     Number.isSafeInteger(retained.lintBudgetExhaustedMs) &&
     result.lintBudgetMs !== undefined &&
     retained.lintBudgetExhaustedMs !== result.lintBudgetMs &&
     result.id === retained.id &&
-    ["PASS", "FAIL", "BLOCKED"].includes(result.status) &&
+    ["PASS", "FAIL", "BLOCKED", "ERROR"].includes(result.status) &&
     retained.scope !== undefined &&
     isDeepStrictEqual(retained.scope, result.scope)
   );

@@ -135,7 +135,9 @@ async function reusableResult({
 
     const result = state.finalResult;
     if (state.consumed && !matchesRetainedVerdict(result, check.id, state.requestId)) return undefined;
-    if (retryBlocked && state.consumed && result.status === "BLOCKED") return undefined;
+    if (state.consumed && (result.status === "ERROR" || (retryBlocked && result.status === "BLOCKED"))) {
+      return undefined;
+    }
 
     const { stored, requestPath } = await readStoredRequest(cacheDirectory, check.id, state.requestId, {
       requireCurrent: false,
@@ -769,13 +771,18 @@ export async function completeSemanticEvaluation({ cwd, requestPath, assessment 
       const batchIndex = assessment?.batchIndex;
       const presentation =
         batchIndex === undefined ? currentState.pagePresentation : currentState.batchPagePresentations?.[batchIndex];
-      if (currentState.requiresReviewDelivery && (!presentation || presentation.ownerHash !== owner?.ownerHash)) {
+      const reportsExecutionError = assessment?.status === "ERROR";
+      if (
+        !reportsExecutionError &&
+        currentState.requiresReviewDelivery &&
+        (!presentation || presentation.ownerHash !== owner?.ownerHash)
+      ) {
         const result = requestEnvelope(stored.payload, target.absoluteRequestPath, currentState, batchIndex);
         const reviewPage = owner ? ownedReviewView(result, owner).page(0) : buildSemanticReviewPage(result);
         return { ...result, reviewPage };
       }
 
-      const missingPages = missingReviewPages(presentation);
+      const missingPages = reportsExecutionError ? [] : missingReviewPages(presentation);
       if (missingPages.length > 0) {
         const result = requestEnvelope(stored.payload, target.absoluteRequestPath, currentState, batchIndex);
         return {
@@ -828,7 +835,7 @@ export async function completeSemanticEvaluation({ cwd, requestPath, assessment 
             "Read the current request with review, recover any missing context, and correct the assessment using its requestId and exact captured source lines. Resubmit with evaluate; this rejected assessment has not consumed the request.",
         };
       }
-      if (batchIndex !== undefined) {
+      if (batchIndex !== undefined && result.status !== "ERROR") {
         const checkpoint = { ...result, crossBatchNotes: assessment.crossBatchNotes };
         const nextState = {
           ...currentState,

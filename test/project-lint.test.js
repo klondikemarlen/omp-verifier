@@ -302,7 +302,7 @@ for (const binding of ["commands", "executionWrapper"]) {
       const result = await verifyProjectLint({ cwd: root, changedPaths: ["source.js"] });
 
       // Assert
-      assert.equal(result.status, "BLOCKED");
+      assert.equal(result.status, "ERROR");
       if (diagnostic) assert.ok(result.evidence.includes(diagnostic));
       assert.match(result.evidence, /wrapper\.mjs/);
       assert.doesNotMatch(result.evidence, /reported lint violations/);
@@ -539,45 +539,109 @@ export default [{
   assert.deepEqual(expandedArgv.slice(eslintCommand.length).sort(), expectedExpandedPaths.sort());
 });
 
-for (const termination of [
-  {
-    description: "exits 1 without a recognizable finding",
-    script: "process.exitCode = 1;\n",
-    evidence: /Lint command exited with code 1/,
-  },
-  {
-    description: "is killed by SIGTERM",
-    script: 'process.kill(process.pid, "SIGTERM");\n',
-    evidence: /Lint command terminated by SIGTERM/,
-  },
-]) {
-  test(`when a noisy lint invocation ${termination.description}, the completion cause comes before clipped output`, async (t) => {
-    // Arrange
-    const root = await projectFixture(t);
-    await writeProjectFile(root, "source.js", "export const selected = true;\n");
-    await writeProjectFile(root, "terminate-lint.mjs", termination.script);
-    await bindVerboseLint(root, root, [process.execPath, "terminate-lint.mjs"]);
-
-    // Act
-    const result = await verifyProjectLint({
-      cwd: root,
-      changedPaths: ["source.js"],
-    });
-
-    // Assert
-    assert.equal(result.status, "BLOCKED", result.evidence);
-    const [, cause, truncation] = result.evidence.split("\n");
-    assert.match(cause, termination.evidence);
-    assert.match(truncation, /output truncated.*64000-byte retention limit/);
-    assert.doesNotMatch(result.evidence, /overall time budget|reported lint violations/);
-    assert.match(result.lintVerdicts, /BLOCKED — lint did not complete · javascript \(\.\)/);
-    assert.match(result.lintVerdicts, termination.evidence);
-    assert.match(result.lintVerdicts, /No source violation established/);
-    assert.match(result.lintVerdicts, /Next: resolve the execution problem/);
-    assert.doesNotMatch(result.lintVerdicts, /source\.js|Command:|wrapper chatter/);
-    assert.ok(result.evidence.length <= 3_900);
-  });
+async function noisyLintProject(t, script) {
+  const root = await projectFixture(t);
+  await writeProjectFile(root, "source.js", "export const selected = true;\n");
+  await writeProjectFile(root, "terminate-lint.mjs", script);
+  await bindVerboseLint(root, root, [process.execPath, "terminate-lint.mjs"]);
+  return root;
 }
+
+test("when a ShellCheck binding reports a violation before noisy output, the finding survives clipping", async (t) => {
+  // Arrange
+  const root = await projectFixture(t);
+  await writeProjectFile(root, "check.sh", "#!/bin/sh\necho $name\n");
+  const diagnostic = "check.sh:2:6: note: Double quote to prevent globbing. [SC2086]";
+  await makeTool(root, "shellcheck", { exitCode: 1, stderr: `${diagnostic}\n${"noise\n".repeat(12_000)}` });
+  await bindLint(root, "shell", ["./tools/shellcheck"], { tool: "shellcheck", appendPaths: true });
+
+  // Act
+  const result = await verifyProjectLint({ cwd: root, changedPaths: ["check.sh"] });
+
+  // Assert
+  assert.equal(result.status, "FAIL");
+  assert.ok(result.evidence.includes(diagnostic));
+  assert.match(result.evidence, /output truncated/);
+});
+
+test("when a ShellCheck wrapper exits silently before linting, it reports an execution error", async (t) => {
+  // Arrange
+  const root = await projectFixture(t);
+  await writeProjectFile(root, "check.sh", "#!/bin/sh\nexit 0\n");
+  await makeTool(root, "shellcheck", { exitCode: 1, stderr: "" });
+  await bindLint(root, "shell", ["./tools/shellcheck"], { tool: "shellcheck", appendPaths: true });
+
+  // Act
+  const result = await verifyProjectLint({ cwd: root, changedPaths: ["check.sh"] });
+
+  // Assert
+  assert.equal(result.status, "ERROR");
+  assert.match(result.evidence, /Lint command exited with code 1/);
+  assert.match(result.lintVerdicts, /No source violation established/);
+});
+
+test("when noisy lint exits 1 without a recognizable finding, the cause precedes clipped output", async (t) => {
+  // Arrange
+  const root = await noisyLintProject(t, "process.exitCode = 1;\n");
+
+  // Act
+  const result = await verifyProjectLint({ cwd: root, changedPaths: ["source.js"] });
+
+  // Assert
+  assert.equal(result.status, "ERROR", result.evidence);
+  assert.match(result.lintVerdicts, /ERROR — lint did not complete · javascript \(\.\)/);
+  assert.match(result.lintVerdicts, /Lint command exited with code 1/);
+  const [, cause, truncation] = result.evidence.split("\n");
+  assert.match(cause, /Lint command exited with code 1/);
+  assert.match(truncation, /output truncated.*64000-byte retention limit/);
+  assert.doesNotMatch(result.evidence, /overall time budget|reported lint violations/);
+  assert.match(result.lintVerdicts, /No source violation established/);
+  assert.match(result.lintVerdicts, /Next: resolve the execution problem/);
+  assert.doesNotMatch(result.lintVerdicts, /source\.js|Command:|wrapper chatter/);
+  assert.ok(result.evidence.length <= 3_900);
+});
+
+test("when noisy lint exits unexpectedly, the cause precedes clipped output", async (t) => {
+  // Arrange
+  const root = await noisyLintProject(t, "process.exitCode = 42;\n");
+
+  // Act
+  const result = await verifyProjectLint({ cwd: root, changedPaths: ["source.js"] });
+
+  // Assert
+  assert.equal(result.status, "ERROR", result.evidence);
+  assert.match(result.lintVerdicts, /ERROR — lint did not complete · javascript \(\.\)/);
+  assert.match(result.lintVerdicts, /Lint command exited with code 42/);
+  const [, cause, truncation] = result.evidence.split("\n");
+  assert.match(cause, /Lint command exited with code 42/);
+  assert.match(truncation, /output truncated.*64000-byte retention limit/);
+  assert.doesNotMatch(result.evidence, /overall time budget|reported lint violations/);
+  assert.match(result.lintVerdicts, /No source violation established/);
+  assert.match(result.lintVerdicts, /Next: resolve the execution problem/);
+  assert.doesNotMatch(result.lintVerdicts, /source\.js|Command:|wrapper chatter/);
+  assert.ok(result.evidence.length <= 3_900);
+});
+
+test("when noisy lint is interrupted by SIGTERM, the cause precedes clipped output", async (t) => {
+  // Arrange
+  const root = await noisyLintProject(t, 'process.kill(process.pid, "SIGTERM");\n');
+
+  // Act
+  const result = await verifyProjectLint({ cwd: root, changedPaths: ["source.js"] });
+
+  // Assert
+  assert.equal(result.status, "ERROR", result.evidence);
+  assert.match(result.lintVerdicts, /ERROR — lint did not complete · javascript \(\.\)/);
+  assert.match(result.lintVerdicts, /Lint command terminated by SIGTERM/);
+  const [, cause, truncation] = result.evidence.split("\n");
+  assert.match(cause, /Lint command terminated by SIGTERM/);
+  assert.match(truncation, /output truncated.*64000-byte retention limit/);
+  assert.doesNotMatch(result.evidence, /overall time budget|reported lint violations/);
+  assert.match(result.lintVerdicts, /No source violation established/);
+  assert.match(result.lintVerdicts, /Next: resolve the execution problem/);
+  assert.doesNotMatch(result.lintVerdicts, /source\.js|Command:|wrapper chatter/);
+  assert.ok(result.evidence.length <= 3_900);
+});
 
 test("when a selected binding path escapes the checkout, verification blocks rather than invoking the wrapper", async (t) => {
   // Arrange
@@ -643,7 +707,7 @@ test("when wrapper configuration changes, the npm script retains its broader pro
   assert.match(result.evidence, /no-unused-vars/);
 });
 
-test("when the delegated linter cannot load its configuration, verification stays BLOCKED", async (t) => {
+test("when the delegated linter cannot load its configuration, the failed wrapper reports ERROR", async (t) => {
   // Arrange
   const root = await wrappedNpmProjects(t);
   await writeProjectFile(root, "api/eslint.config.js", "throw new Error('missing container lint prerequisite');\n");
@@ -652,7 +716,7 @@ test("when the delegated linter cannot load its configuration, verification stay
   const result = await verifyProjectLint({ cwd: root, changedPaths: ["api/src/selected file.js"] });
 
   // Assert
-  assert.equal(result.status, "BLOCKED");
+  assert.equal(result.status, "ERROR");
   assert.match(result.evidence, /missing container lint prerequisite/);
 });
 
@@ -829,7 +893,7 @@ test("when a later project's lint exceeds the shared budget, bounded recovery co
   // Assert
   assert.equal(timedOut.status, 1);
   const [blocked] = JSON.parse(timedOut.stdout);
-  assert.equal(blocked.status, "BLOCKED");
+  assert.equal(blocked.status, "ERROR");
   assert.match(blocked.summary, /Shared project lint budget of 2000 ms expired/);
   assert.match(blocked.summary, /Interrupted: javascript \(web\)/);
   assert.match(blocked.summary, /Finished PASS: javascript \(api\)/);
@@ -840,7 +904,7 @@ test("when a later project's lint exceeds the shared budget, bounded recovery co
   assert.match(blocked.summary, /No findings recognized in the interrupted output/);
   assert.match(blocked.nextCheck, /lint --budget-ms.*same lint-selected paths/);
   assert.match(blocked.evidence, /javascript \(api\): PASS/);
-  assert.match(blocked.evidence, /javascript \(web\): BLOCKED/);
+  assert.match(blocked.evidence, /javascript \(web\): ERROR/);
   assert.match(blocked.evidence, /web service npm run lint -- --no-fix/);
   assert.match(blocked.evidence, /overall time budget/);
   assert.equal(recovered.status, 0, recovered.stderr);
@@ -920,15 +984,15 @@ process.exitCode = lint.status ?? 2;
   assert.match(lint.summary, /Findings reported before interruption: javascript \(web\)/);
   assert.ok(!lint.summary.includes(root));
   assert.match(lint.lintVerdicts, /FAIL — ESLint reported violations · javascript \(api\)/);
-  assert.match(lint.lintVerdicts, /BLOCKED — lint did not complete · javascript \(web\)/);
+  assert.match(lint.lintVerdicts, /ERROR — lint did not complete · javascript \(web\)/);
   assert.match(lint.lintVerdicts, /Partial diagnostics do not establish a completed lint verdict/);
   assert.match(lint.lintVerdicts, /BLOCKED — lint did not complete · javascript \(worker\)/);
   assert.match(lint.evidence, /javascript \(api\): FAIL[^\n]*\n[\s\S]*apiUnused/);
   assert.match(
     lint.evidence,
-    /javascript \(web\): BLOCKED[^\n]*eslint reported findings before interruption[\s\S]*webUnused/,
+    /javascript \(web\): ERROR[^\n]*eslint reported findings before interruption[\s\S]*webUnused/,
   );
-  assert.match(lint.evidence, /javascript \(web\): BLOCKED[^\n]*overall time budget/);
+  assert.match(lint.evidence, /javascript \(web\): ERROR[^\n]*overall time budget/);
   assert.match(lint.evidence, /output truncated.*64000-byte retention limit/);
   assert.doesNotMatch(lint.evidence, /workerUnused/);
   assert.match(lint.nextCheck, /Resolve the reported lint violations.*lint --budget-ms/);
@@ -956,7 +1020,7 @@ test("when recovery finds a violation outside selected files, full-project lint 
   assert.match(result.stdout, /eqeqeq/);
 });
 
-test("when recovery cannot start the declared wrapper, it remains blocked instead of using host lint", async (t) => {
+test("when the wrapper process cannot load its script, recovery reports ERROR instead of using host lint", async (t) => {
   // Arrange
   const root = await wrappedNpmProjects(t);
   await rm(join(root, "tools/lint wrapper.mjs"));
@@ -966,9 +1030,9 @@ test("when recovery cannot start the declared wrapper, it remains blocked instea
 
   // Assert
   assert.equal(result.status, 1);
-  const [blocked] = JSON.parse(result.stdout);
-  assert.equal(blocked.status, "BLOCKED");
-  assert.match(blocked.evidence, /Cannot find module/);
+  const [failure] = JSON.parse(result.stdout);
+  assert.equal(failure.status, "ERROR");
+  assert.match(failure.evidence, /Cannot find module/);
 });
 
 test("when a recovery budget is invalid or scope is absent, the CLI rejects it before lint execution", async (t) => {
@@ -993,7 +1057,7 @@ for (const [language, tool, source] of [
   ["python", "pyflakes", "task.py"],
   ["javascript", "oxlint", "source.ts"],
 ]) {
-  test(`when a ${tool} wrapper fails before linting, the failure remains BLOCKED`, async (t) => {
+  test(`when a ${tool} wrapper fails before linting, the started process reports ERROR`, async (t) => {
     // Arrange
     const root = await projectFixture(t);
     await writeProjectFile(root, source, language === "python" ? "value = 1\n" : "export const value = 1;\n");
@@ -1003,7 +1067,7 @@ for (const [language, tool, source] of [
     const result = await verifyProjectLint({ cwd: root, changedPaths: [source] });
 
     // Assert
-    assert.equal(result.status, "BLOCKED");
+    assert.equal(result.status, "ERROR");
     assert.match(result.evidence, /MODULE_NOT_FOUND/);
     assert.doesNotMatch(result.evidence, /reported lint violations/);
   });

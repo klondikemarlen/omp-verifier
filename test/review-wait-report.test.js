@@ -166,6 +166,27 @@ test("when one invocation runs independent checks, the report counts it once", a
   assert.doesNotMatch(text, /renewed from|same handle reused/);
 });
 
+test("when a review ends in an execution error, the wait report keeps its terminal timing", async (t) => {
+  // Arrange
+  const { cwd, generation } = await waitFixture(t);
+  const runtime = await generation();
+  const request = await runtime.prepare({ status: "ERROR", createdAt: 1100, completedAt: 2500 });
+  await runtime.run(1000, 100, request);
+  await saveTimingAssessment({ requestId: request.requestId, status: "ERROR", completedAt: 2500 });
+
+  // Act
+  const report = await explainReviewWait(cwd, HEAD);
+  const text = formatReviewWait(report);
+
+  // Assert
+  const [observed] = report.checks[0].requests;
+  assert.equal(observed.requestId, request.requestId);
+  assert.equal(observed.status, "ERROR");
+  assert.equal(observed.pickup, null);
+  assert.equal(observed.elapsedToAssessmentMs, 1400);
+  assert.match(text, /recorded status ERROR/);
+});
+
 test(
   "when a reviewer holds a renewed request, a blocked check does not imply parent completion",
   {

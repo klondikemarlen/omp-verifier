@@ -7,7 +7,7 @@ import {
   validateContinuationAssessment,
 } from "#root/omp-plugin/semantic-continuation-review.js";
 
-const VERDICTS = new Set(["PASS", "FAIL", "BLOCKED"]);
+const VERDICTS = new Set(["PASS", "FAIL", "BLOCKED", "ERROR"]);
 const MAX_TEXT_LENGTH = 4_000;
 
 export function isSemanticVerdict(status) {
@@ -33,7 +33,7 @@ export function normalizeSemanticAssessment(assessment, request, state) {
   }
   if (assessment.requestId !== payload.requestId)
     throw new Error("assessment requestId does not match the current request");
-  if (!isSemanticVerdict(assessment.status)) throw new Error("assessment status must be PASS, FAIL, or BLOCKED");
+  if (!isSemanticVerdict(assessment.status)) throw new Error("assessment status must be PASS, FAIL, BLOCKED, or ERROR");
   const summary = validSemanticText(assessment.summary, "summary");
   const rationale = validSemanticText(assessment.rationale, "rationale");
   const nextCheck = validSemanticText(assessment.nextCheck, "nextCheck", {
@@ -85,11 +85,15 @@ export function normalizeSemanticAssessment(assessment, request, state) {
   }
   const validatedCitations = citations.length ? validateSemanticCitations(citations, payload.context) : [];
   validateFindings(assessment, payload.scope, validatedCitations);
+  let recovery = nextCheck;
+  if (assessment.status === "ERROR" && !nextCheck?.trim()) {
+    recovery = "Correct the reported execution failure, then prepare fresh verification with the same complete scope.";
+  }
   return {
     status: assessment.status,
     summary,
     rationale,
-    nextCheck,
+    nextCheck: recovery,
     citations: validatedCitations,
   };
 }
@@ -107,6 +111,8 @@ export function finalAssessmentResult(payload, assessment, state) {
     fingerprint: payload.continuation.fingerprint,
     batches,
   };
+  if (assessment.status === "ERROR") return finalResult;
+
   for (const batch of batches) {
     if (batch.status !== "FAIL" && batch.status !== "BLOCKED") continue;
     const checkpoint = resultFromAssessment(payload, state.batchAssessments[batch.index]);

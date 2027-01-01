@@ -9,7 +9,7 @@ export const cliPath = fileURLToPath(new URL("../bin/omp-verifier.js", import.me
 export const policySource =
   "export function positive(value) { if (value <= 0) throw new RangeError(); return value; }\n";
 
-export async function createSemanticCliProject(t, { source, cost, executableChecks = [] } = {}) {
+export async function createSemanticCliProject(t, { source, cost, executableChecks = [], files } = {}) {
   const root = await mkdtemp(join(tmpdir(), "omp-verifier-semantic-cli-"));
   t.after(() =>
     rm(root, {
@@ -23,9 +23,14 @@ export async function createSemanticCliProject(t, { source, cost, executableChec
     recursive: true,
   });
   await mkdir(join(root, "src"));
-  await writeFile(join(root, "src", "policy.js"), source ?? policySource);
-  await writeFile(join(root, "src", "first.js"), "export const first = true;\n");
-  await writeFile(join(root, "src", "second.js"), "export const second = true;\n");
+  const sources = files ?? {
+    "src/policy.js": source ?? policySource,
+    "src/first.js": "export const first = true;\n",
+    "src/second.js": "export const second = true;\n",
+  };
+  for (const [path, contents] of Object.entries(sources)) {
+    await writeFile(join(root, path), contents);
+  }
   await writeFile(join(provider, "standard.md"), "The positive function rejects non-positive inputs.\n");
   const contract = {
     version: 1,

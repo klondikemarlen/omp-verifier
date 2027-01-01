@@ -1,6 +1,6 @@
 import { stripVTControlCharacters } from "node:util";
 
-import { LINT_EVIDENCE, LINT_VERDICTS } from "#root/omp-plugin/lint-presentation.js";
+import { LINT_EVIDENCE, LINT_VERDICTS, lintDisplayRows } from "#root/omp-plugin/lint-presentation.js";
 import { resumeReviewCommand, shortReviewRequestId } from "#root/omp-plugin/semantic-review-pages.js";
 
 function indented(value) {
@@ -92,13 +92,11 @@ function formatVerificationResult(result, { compact = false, transcript = false,
     if (!transcript) {
       addLine(`  ${LINT_VERDICTS}`, `  ${LINT_VERDICTS}`, "strong");
     }
-    for (const verdict of result.lintVerdicts.split("\n")) {
-      const status = /^(FAIL|BLOCKED) —/.exec(verdict)?.[1];
+    for (const { text, status, label } of lintDisplayRows(result.lintVerdicts)) {
       if (status) {
-        addLine(`  ${verdict}`, `  ${status}`, checkStatuses.get(status).color);
+        addLine(`  ${text}`, `  ${status}`, checkStatuses.get(status).color);
       } else {
-        const label = /^(Finding:|Reason:|Next:)/.exec(verdict)?.[1];
-        addLine(`  ${verdict}`, label && `  ${label}`, label === "Next:" ? "accent" : "strong");
+        addLine(`  ${text}`, label && `  ${label}`, label === "Next:" ? "accent" : "strong");
       }
     }
     if (!briefLint) {
@@ -137,6 +135,7 @@ export function formatVerificationResults(results) {
 }
 
 const checkStatuses = new Map([
+  ["ERROR", { icon: "⚠", total: "errors", color: "error" }],
   ["FAIL", { icon: "×", total: "failed", color: "error" }],
   ["BLOCKED", { icon: "!", total: "blocked", color: "warning" }],
   ["PENDING", { icon: "❯", total: "pending" }],
@@ -158,7 +157,8 @@ function checkTotals(results) {
   for (const [status, { total, color }] of checkStatuses) {
     const count = counts.get(status);
     if (!count) continue;
-    totals.push({ value: `${count} ${total}`, color });
+    const label = status === "ERROR" && count === 1 ? "error" : total;
+    totals.push({ value: `${count} ${label}`, color });
     counts.delete(status);
   }
   for (const [status, count] of counts) totals.push({ value: `${count} ${status.toLowerCase()}` });
@@ -215,7 +215,9 @@ function createReport() {
 }
 
 export function isFailureReportResult({ status }) {
-  return status === "FAIL" || status === "BLOCKED" || status === "PENDING" || status === "SUPERSEDED";
+  return (
+    status === "ERROR" || status === "FAIL" || status === "BLOCKED" || status === "PENDING" || status === "SUPERSEDED"
+  );
 }
 
 function collectionCoverage(results) {
@@ -499,12 +501,19 @@ function blockerSections(blocked) {
 }
 
 export function formatAutomaticEditReport(results, { tier, durationMs, changedPaths, expanded = false }) {
-  const failed = results.filter(({ status }) => status === "FAIL");
+  const errors = results.filter(({ status }) => status === "ERROR");
+  const failures = results.filter(({ status }) => status === "FAIL");
   const blocked = results.filter(({ status }) => status === "BLOCKED");
-  const attention = failed.length + blocked.length;
+  const attention = errors.length + failures.length + blocked.length;
   if (!attention) return;
 
-  const verdict = failed.length ? "FAIL" : "BLOCKED";
+  let verdict = "BLOCKED";
+  if (errors.length) {
+    verdict = "ERROR";
+  } else if (failures.length) {
+    verdict = "FAIL";
+  }
+
   const report = createReport();
   report.append(verdict, checkStatuses.get(verdict).color);
   report.append(" Verifier", "strong");
@@ -518,14 +527,14 @@ export function formatAutomaticEditReport(results, { tier, durationMs, changedPa
   if (target) {
     report.append(`\n${target}`);
   }
-  let visibleFailures = failed;
+  let visibleIssues = [...errors, ...failures];
   let visibleBlockers = blockerSections(blocked);
   if (!expanded) {
-    const failureLimit = MAX_AUTOMATIC_SECTIONS - Number(blocked.length > 0);
-    visibleFailures = failed.slice(0, failureLimit);
-    visibleBlockers = visibleBlockers.slice(0, MAX_AUTOMATIC_SECTIONS - visibleFailures.length);
+    const issueLimit = MAX_AUTOMATIC_SECTIONS - Number(blocked.length > 0);
+    visibleIssues = visibleIssues.slice(0, issueLimit);
+    visibleBlockers = visibleBlockers.slice(0, MAX_AUTOMATIC_SECTIONS - visibleIssues.length);
   }
-  for (const result of [...visibleFailures, ...visibleBlockers]) {
+  for (const result of [...visibleIssues, ...visibleBlockers]) {
     report.append("\n\n");
     if (expanded) {
       report.detail(result, { compact: true, transcript: true });
@@ -543,7 +552,7 @@ export function formatAutomaticEditReport(results, { tier, durationMs, changedPa
     if (lines.length) report.append(`\n${lines.join("\n")}`);
   }
   const shownBlockers = visibleBlockers.reduce((total, section) => total + section.count, 0);
-  const hidden = attention - visibleFailures.length - shownBlockers;
+  const hidden = attention - visibleIssues.length - shownBlockers;
   if (hidden) report.append(`\n\n${hidden} more ${hidden === 1 ? "check needs" : "checks need"} attention`);
   return report.finish(results, durationMs);
 }

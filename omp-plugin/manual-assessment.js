@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
-import configuredReviewerModel from "#root/omp-plugin/configured-reviewer-model.js";
+import configuredReviewerModel, { ReviewerModelLookupError } from "#root/omp-plugin/configured-reviewer-model.js";
 import { automaticModelRole } from "#root/omp-plugin/verification-tier.js";
 import { hasActiveRequestLease, tryClaimRequestLease } from "#root/omp-plugin/file-lease.js";
 import { confirmFreshReviewerTarget } from "#root/omp-plugin/fresh-reviewer-target.js";
@@ -12,7 +12,8 @@ import {
   readOwnedSemanticAssessment,
   readSemanticEvaluation,
 } from "#root/omp-plugin/semantic-evaluations.js";
-import { blocked, requestBlock } from "#root/omp-plugin/semantic-request-errors.js";
+import { blocked, requestBlock, semanticExecutionError } from "#root/omp-plugin/semantic-request-errors.js";
+import { ReviewerTimeout } from "#root/omp-plugin/reviewer-process.js";
 import {
   InvalidSemanticRequestFilename,
   loadRequestForOperation,
@@ -111,6 +112,14 @@ export async function assessSemanticRequest(
         reviewerModel = await configuredReviewerModel(repositoryRoot, role);
         modelSource = `modelRoles.${role}`;
       } catch (error) {
+        if (error instanceof ReviewerModelLookupError) {
+          return semanticExecutionError(
+            checkId,
+            error.message,
+            "Restore OMP configuration access or pass an explicit --model, then retry the same request.",
+            requestId,
+          );
+        }
         return blocked(checkId, "Reviewer model could not be selected", error.message);
       }
     }
@@ -118,7 +127,6 @@ export async function assessSemanticRequest(
     const coordinator =
       process.env.OMP_VERIFIER_COORDINATOR ?? fileURLToPath(new URL("../bin/omp-verifier.js", import.meta.url));
     const reviewTarget = await claimed.confirmTarget();
-    let dispatchError;
     attempt = { attemptId: randomUUID(), requestId, checkId, startedAt: Date.now(), status: "ERROR", usage: null };
     async function readProgress() {
       const state = await readCurrentState(cacheDirectory, stateKey);
@@ -132,8 +140,9 @@ export async function assessSemanticRequest(
         submitted: Boolean(assessment.settlement),
       };
     }
-    onDispatch?.(readProgress);
     const reviewers = new Set();
+    let dispatchFailure;
+    onDispatch?.(readProgress);
     const dispatchStart = performance.now();
     try {
       await dispatch({
@@ -151,28 +160,44 @@ export async function assessSemanticRequest(
         },
       });
     } catch (error) {
-      dispatchError = error;
+      dispatchFailure =
+        error instanceof ReviewerTimeout ? "One-shot reviewer timed out" : "One-shot reviewer did not complete";
     } finally {
       attempt.durationMs = Math.round(performance.now() - dispatchStart);
     }
 
     return await withCheckLock(cacheDirectory, stateKey, async () => {
       const { result, currentState, stored } = await readOwnedSemanticAssessment(target, owner.ownerHash);
-      if (dispatchError) return blocked(checkId, "One-shot reviewer did not complete", dispatchError.message);
       if (result?.status === "SUPERSEDED") {
         attempt.status = result.status;
         return result;
       }
       const staged = currentState?.oneShotAssessment;
-      if (staged?.ownerHash !== owner.ownerHash) throw new Error("one-shot assessment lost ownership of its request");
+      if (staged?.ownerHash !== owner.ownerHash) {
+        return semanticExecutionError(
+          checkId,
+          "One-shot assessment lost ownership of its request",
+          "Review the current request before retrying.",
+          requestId,
+        );
+      }
       attempt.requestId = currentState.requestId;
+      // A staged verdict is provisional until the owning reviewer finishes successfully.
+      if (dispatchFailure) {
+        return semanticExecutionError(
+          checkId,
+          dispatchFailure,
+          "Check reviewer runtime and model availability, then retry the exact current request.",
+          currentState.requestId,
+        );
+      }
       if (!staged.settlement) {
-        return {
-          ...blocked(checkId, "One-shot reviewer exited without settling the request"),
-          evaluation: { mode: "agentic", requestId: currentState.requestId },
-          nextCheck:
-            "Inspect diagnostics for the exact request and restore any missing review prerequisites before retrying.",
-        };
+        return semanticExecutionError(
+          checkId,
+          "One-shot reviewer exited without settling the request",
+          "Inspect diagnostics for the exact request and retry the assessment.",
+          currentState.requestId,
+        );
       }
 
       const confirmTarget = deliveryConfirmation({ repositoryRoot, stored, currentState, pullRequest, targetBranch });

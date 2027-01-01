@@ -5,7 +5,7 @@ import { assessSemanticRequest } from "#root/omp-plugin/manual-assessment.js";
 import { verificationCancellationSignal } from "#root/omp-plugin/run-timings.js";
 import { confirmRepositoryReview, repositoryReviewIdentity } from "#root/omp-plugin/semantic-request-lifecycle.js";
 import { obsoleteVerificationResult, revalidateVerificationResult } from "#root/omp-plugin/verification-freshness.js";
-import { runCollectionUnit } from "#root/omp-plugin/verifications.js";
+import { runCollectionUnit, selectedInputFailure } from "#root/omp-plugin/verifications.js";
 
 async function checkUnit(unit, cwd, options) {
   try {
@@ -25,12 +25,7 @@ async function checkUnit(unit, cwd, options) {
     return { ...assessed, scope: result.scope };
   } catch (error) {
     verificationCancellationSignal()?.throwIfAborted();
-    return {
-      id: unit.check.id,
-      status: "BLOCKED",
-      summary: "Could not verify selected inputs",
-      evidence: error.message,
-    };
+    return selectedInputFailure(unit.check.id, "Could not verify selected inputs", error);
   }
 }
 
@@ -75,7 +70,8 @@ async function finalizeInventory(plan, selection, results) {
   if (isDeepStrictEqual(plan, current)) return true;
 
   for (const blocker of current?.results ?? []) {
-    if (blocker.status !== "BLOCKED" || plan.results.some((previous) => isDeepStrictEqual(previous, blocker))) continue;
+    if (blocker.status !== "BLOCKED" && blocker.status !== "ERROR") continue;
+    if (plan.results.some((previous) => isDeepStrictEqual(previous, blocker))) continue;
     results.push({
       ...blocker,
       nextCheck: blocker.nextCheck ?? "Restore the selected inputs and rerun the same command.",
@@ -87,7 +83,7 @@ async function finalizeInventory(plan, selection, results) {
 
 function withdrawResults(results) {
   return results.map((result) => {
-    if (result.status === "BLOCKED") return result;
+    if (result.status === "BLOCKED" || result.status === "ERROR") return result;
     return { ...obsoleteVerificationResult(result.id), collection: result.collection };
   });
 }

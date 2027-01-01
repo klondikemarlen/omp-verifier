@@ -425,7 +425,7 @@ console.log(JSON.stringify({ status: "PASS", summary: "Reported after the deadli
   // Assert
   assert.equal(result.status, 1, result.stderr);
   const check = JSON.parse(result.stdout).find(({ id }) => id === "publisher:deadline");
-  assert.equal(check.status, "BLOCKED");
+  assert.equal(check.status, "ERROR");
   assert.match(check.summary, /timed out/);
   await assert.rejects(readFile(join(project, "soft-timeout.txt")), { code: "ENOENT" });
 });

@@ -24,7 +24,13 @@ function sourceFor(index, bytes) {
   return declaration + padding.repeat(Math.ceil((bytes - declaration.length) / padding.length));
 }
 
-async function createFixture({ count = 2, bytes = 140_000, guidance = GUIDE, untrackedLast = false } = {}) {
+async function prepareFixture({
+  count = 2,
+  bytes = 140_000,
+  maxSourceBytes = 256_000,
+  guidance = GUIDE,
+  untrackedLast = false,
+} = {}) {
   const root = await mkdtemp(join(tmpdir(), "omp-verifier-continuation-"));
   const packageDirectory = join(root, "plugins");
   const provider = join(packageDirectory, "publisher");
@@ -78,17 +84,23 @@ async function createFixture({ count = 2, bytes = 140_000, guidance = GUIDE, unt
   );
   const { checks } = await discoverVerificationChecks({ packageDirectory });
   const check = checks.find((entry) => entry.id === CHECK_ID);
-  const initial = await prepareSemanticEvaluation({ check, cwd: root, changedPaths, maxSourceBytes: 256_000 });
+  const initial = await prepareSemanticEvaluation({ check, cwd: root, changedPaths, maxSourceBytes });
   if (!initial.reviewRequest) {
     await rm(root, { recursive: true, force: true });
     throw new Error(`Fixture preparation failed: ${JSON.stringify(initial)}`);
   }
+  return { root, provider, initial, changedPaths, check };
+}
+
+async function createFixture(options) {
+  const fixture = await prepareFixture(options);
+  const { root, initial } = fixture;
   const continued = await readSemanticEvaluation({
     cwd: root,
     requestPath: initial.reviewRequest.path,
     continuation: true,
   });
-  return { root, provider, initial, continued, changedPaths, check };
+  return { ...fixture, continued };
 }
 
 function assessmentFor(review, status = "PASS") {
@@ -279,6 +291,50 @@ test("when checkpoints remain unassessed, early final PASS leaves the continuati
   } finally {
     await rm(fixture.root, { recursive: true, force: true });
   }
+});
+
+test("when a batch cannot execute, ERROR terminates the whole request without a checkpoint and preparation retries it", async (t) => {
+  // Arrange
+  const maxSourceBytes = 256_000;
+  const fixture = await prepareFixture({ count: 2, bytes: 140_000, maxSourceBytes });
+  t.after(() => rm(fixture.root, { recursive: true, force: true }));
+  const continued = await readSemanticEvaluation({
+    cwd: fixture.root,
+    requestPath: fixture.initial.reviewRequest.path,
+    continuation: true,
+  });
+  const { path: requestPath, requestId } = continued.reviewRequest;
+  const cwd = fixture.root;
+
+  // Act
+  const failed = await completeSemanticEvaluation({
+    cwd,
+    requestPath,
+    assessment: {
+      requestId,
+      batchIndex: 0,
+      status: "ERROR",
+      summary: "The batch evidence runner exited unexpectedly.",
+      rationale: "The runner did not deliver the captured batch to the reviewer.",
+    },
+  });
+  const retained = await readSemanticEvaluation({ cwd, requestPath });
+  const retry = await prepareSemanticEvaluation({
+    cwd,
+    check: fixture.check,
+    changedPaths: fixture.changedPaths,
+    maxSourceBytes,
+    allowReuse: true,
+  });
+
+  // Assert
+  assert.equal(failed.status, "ERROR");
+  assert.match(failed.nextCheck, /prepare fresh verification/);
+  assert.equal(failed.evaluation.continuation.batches[0].status, "PENDING");
+  assert.deepEqual(retained, failed);
+  assert.equal(retry.status, "PENDING");
+  assert.notEqual(retry.reviewRequest.requestId, requestId);
+  assert.deepEqual(retry.reviewRequest.scope.changedPaths, fixture.changedPaths);
 });
 
 for (const status of ["FAIL", "BLOCKED"]) {

@@ -113,9 +113,15 @@ export function formatScopedFinding(finding) {
 }
 
 export function formatReviewAdvice(result) {
-  if (result.status !== "FAIL" && result.status !== "BLOCKED") return "";
+  if (result.status !== "ERROR" && result.status !== "FAIL" && result.status !== "BLOCKED") return "";
+
   const summary = oneLine(result.findings?.[0]?.summary ?? result.summary, MAX_SUMMARY);
-  return summary ? ` · ${summary}` : "";
+  const action = result.status === "ERROR" ? oneLine(result.nextCheck, MAX_ACTION) : undefined;
+  let advice = summary ? ` · ${summary}` : "";
+  if (action) {
+    advice += ` · Next: ${action}`;
+  }
+  return advice;
 }
 
 function oneLine(value, limit) {

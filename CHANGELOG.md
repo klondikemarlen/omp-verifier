@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.98.0 - 2026-12-31
+
+- Reports now distinguish `ERROR` (a check, reviewer or evidence capture failed) from `BLOCKED` (a prerequisite is missing or a policy limit was reached). Neither is a source violation or a pass. JSON consumers should handle `ERROR` alongside the existing verdicts.
+
 ## 1.97.1 - 2026-12-31
 
 - Whole-module Go lint now checks up to 50,000 directory entries instead of 20,000, so more checkouts with existing build output can run without cleanup. Source file and byte limits still apply.

@@ -16,7 +16,7 @@ export function registerAutomaticSessionFeedback(pi, supportsAutomaticChecks) {
 
   function remember(job, isCurrent, findings) {
     for (const result of findings) {
-      if (result.status !== "FAIL" && result.status !== "BLOCKED") {
+      if (result.status !== "FAIL" && result.status !== "BLOCKED" && result.status !== "ERROR") {
         if (pendingFeedback?.job === job) {
           pendingFeedback.results.delete(result.id);
         }

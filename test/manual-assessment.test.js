@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -288,6 +288,25 @@ test("when an advisor binding is added after a blocked dispatch, the same reques
   assert.equal((await readSemanticDiagnostics(options)).modelSource, "modelRoles.advisor");
 });
 
+test("when model lookup returns invalid configuration output, dispatch reports a safe execution error", async (t) => {
+  // Arrange
+  const fixture = await makeFixture(t);
+  const request = await prepareRequest(fixture);
+  const options = { cwd: fixture.cwd, requestPath: request.path, model: "advisor" };
+  const settingsPath = await configureRoles(t, fixture.cwd, {});
+  await writeFile(settingsPath, "PRIVATE_CONFIG_OUTPUT");
+  const mockReviewerDispatch = t.mock.fn();
+
+  // Act
+  const result = await assessSemanticRequest(options, mockReviewerDispatch);
+
+  // Assert
+  assert.equal(result.status, "ERROR");
+  assert.equal(mockReviewerDispatch.mock.callCount(), 0);
+  assert.doesNotMatch(JSON.stringify(result), /PRIVATE_CONFIG_OUTPUT/);
+  assert.match(result.nextCheck, /retry the same request/);
+});
+
 test("when the selected worker settles a request, diagnostics report the model source as explicit", async (t) => {
   // Arrange
   const fixture = await makeFixture(t);
@@ -378,7 +397,7 @@ test("when the analytics database is unavailable, the verdict still settles and 
   assert.deepEqual(await assessSemanticRequest(options, () => assert.fail("verdict was redispatched")), result);
 });
 
-test("when a reviewer exits without a verdict or is interrupted, the same request stays pending until a successful retry", async (t) => {
+test("when a reviewer exits without a verdict, the same request can be retried", async (t) => {
   // Arrange
   const fixture = await makeFixture(t);
   const request = await prepareRequest(fixture);
@@ -386,9 +405,27 @@ test("when a reviewer exits without a verdict or is interrupted, the same reques
 
   // Act
   const empty = await assessSemanticRequest(options, () => {});
+  const current = await readSemanticDiagnostics(options);
+  const retry = await assessSemanticRequest(options, (dispatch) => submitVerdict(dispatch, request.requestId));
+
+  // Assert
+  assert.equal(empty.status, "ERROR");
+  assert.match(empty.summary, /exited without settling/);
+  assert.equal(current.status, "PENDING");
+  assert.equal(retry.status, "PASS");
+});
+
+test("when a reviewer is interrupted after staging a pass, only a successful retry settles the request", async (t) => {
+  // Arrange
+  const fixture = await makeFixture(t);
+  const request = await prepareRequest(fixture);
+  const options = assessOptions(fixture.cwd, request);
+
+  let staged;
+
+  // Act
   const interrupted = await assessSemanticRequest(options, (dispatch) => {
-    const candidate = submitVerdict(dispatch, request.requestId);
-    assert.equal(candidate.status, "PASS");
+    staged = submitVerdict(dispatch, request.requestId);
     throw new Error("reviewer cancelled mid-run");
   });
   const current = await readSemanticDiagnostics(options);
@@ -397,14 +434,51 @@ test("when a reviewer exits without a verdict or is interrupted, the same reques
   });
 
   // Assert
-  assert.equal(empty.status, "BLOCKED");
-  assert.match(empty.summary, /exited without settling/);
-  assert.equal(interrupted.status, "BLOCKED");
-  assert.match(interrupted.evidence, /reviewer cancelled mid-run/);
+  assert.equal(staged.status, "PASS");
+  assert.equal(interrupted.status, "ERROR");
+  assert.equal(interrupted.evidence, undefined);
+  assert.match(interrupted.nextCheck, /retry the exact current request/);
   assert.equal(current.status, "PENDING");
   assert.equal(current.pickup, "unconfirmed");
   assert.equal(retry.status, "PASS");
   assert.equal(retry.summary, "The retry observed the value is two.");
+});
+
+test("when the reviewer submits ERROR and exits normally, the exact request retains that reported outcome", async (t) => {
+  // Arrange
+  const fixture = await makeFixture(t);
+  const request = await prepareRequest(fixture);
+  const options = assessOptions(fixture.cwd, request);
+  const assessment = {
+    requestId: request.requestId,
+    status: "ERROR",
+    summary: "Evidence capture could not finish.",
+    rationale: "The capture command stopped before returning available source.",
+  };
+
+  const mockReviewerRedispatch = t.mock.fn();
+  let candidate;
+
+  // Act
+  const result = await assessSemanticRequest(options, ({ cwd, leaseOwner, requestPath }) => {
+    candidate = spawnSync(
+      process.execPath,
+      [CLI, "evaluate", requestPath, "--assessment", JSON.stringify(assessment)],
+      { cwd, encoding: "utf8", env: { ...process.env, OMP_VERIFIER_ASSESSMENT_OWNER: leaseOwner } },
+    );
+  });
+  const retained = await assessSemanticRequest(options, mockReviewerRedispatch);
+  const diagnostics = await readSemanticDiagnostics(options);
+
+  // Assert
+  assert.equal(candidate.status, 1, candidate.stderr);
+  assert.equal(JSON.parse(candidate.stdout)[0].status, "ERROR");
+  assert.equal(mockReviewerRedispatch.mock.callCount(), 0);
+  assert.equal(result.status, "ERROR");
+  assert.equal(result.summary, assessment.summary);
+  assert.deepEqual(retained, result);
+  assert.equal(diagnostics.status, "ERROR");
+  assert.match(diagnostics.nextAction, /prepare fresh verification/);
 });
 
 test("when the checkout does not own the request or its captured source changes, dispatch is blocked", async (t) => {

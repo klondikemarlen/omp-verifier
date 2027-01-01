@@ -20,6 +20,7 @@ const DIGEST = /^[a-f0-9]{64}$/;
 const observedSources = new WeakMap();
 
 export class ObsoleteVerificationSource extends Error {}
+export class VerificationFreshnessPrerequisite extends Error {}
 
 export async function captureVerificationFreshness(scope, { delivery, renames, collection = false, goModules } = {}) {
   const source = delivery && capturedDeliverySource(delivery);
@@ -143,7 +144,8 @@ function validatePaths(paths, inventory = false) {
     if (inventory) continue;
 
     argumentBytes += Buffer.byteLength(path) + 1;
-    if (argumentBytes > MAX_PATH_BYTES) throw new Error("Verification freshness exceeds its selected-path limit");
+    if (argumentBytes > MAX_PATH_BYTES)
+      throw new VerificationFreshnessPrerequisite("Verification freshness exceeds its selected-path limit");
   }
 }
 
@@ -177,7 +179,8 @@ async function snapshotSources(scope, inputs, { baseline, previous } = {}) {
   let remainingBytes = MAX_SOURCE_BYTES;
   const reserveBytes = (bytes) => {
     remainingBytes -= bytes;
-    if (remainingBytes < 0) throw new Error("Verification freshness exceeds its selected-source byte limit");
+    if (remainingBytes < 0)
+      throw new VerificationFreshnessPrerequisite("Verification freshness exceeds its selected-source byte limit");
   };
   const sources = previous ?? new Map();
 
@@ -220,7 +223,7 @@ async function sourceFile(repositoryRoot, path, { algorithm, baseline, reserveBy
   let stat;
   try {
     if ((await realpath(parent)) !== parent)
-      throw new Error(`Verification freshness cannot follow a symbolic parent: ${path}`);
+      throw new VerificationFreshnessPrerequisite(`Verification freshness cannot follow a symbolic parent: ${path}`);
 
     stat = await lstat(target, { bigint: true });
   } catch (error) {
@@ -232,7 +235,9 @@ async function sourceFile(repositoryRoot, path, { algorithm, baseline, reserveBy
     throw error;
   }
   if (!stat.isFile() || stat.size > BigInt(MAX_FILE_BYTES)) {
-    throw new Error(`Verification freshness requires a bounded regular source file: ${path}`);
+    throw new VerificationFreshnessPrerequisite(
+      `Verification freshness requires a bounded regular source file: ${path}`,
+    );
   }
 
   const size = Number(stat.size);

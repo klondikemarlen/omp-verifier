@@ -119,13 +119,10 @@ test("when Go needs wider scope, a failed ShellCheck process keeps its own recov
   const result = executePrLint(root, delivery);
 
   // Assert
-  assert.equal(result.status, "BLOCKED");
+  assert.equal(result.status, "ERROR");
   assert.match(result.lintVerdicts, /wider package-level analysis/);
   assert.match(result.lintVerdicts, /shellcheck could not complete[\s\S]*resolve the execution problem/);
-  assert.match(
-    result.nextCheck,
-    /main\.go.*Other checks: Resolve each reported violation or unavailable project\/tooling prerequisite, then rerun verifier:project-lint\./,
-  );
+  assert.match(result.nextCheck, /main\.go.*Other checks: .*execution errors.*rerun verifier:project-lint/);
 });
 
 const disposableWrapper = `#!/bin/sh
@@ -423,7 +420,7 @@ test("when a Compose service is down, PR lint reports the runtime error rather t
   const result = executePrLint(root, delivery);
 
   // Assert
-  assert.equal(result.status, "BLOCKED");
+  assert.equal(result.status, "ERROR");
   assert.equal(result.exitCode, 1);
   assert.match(result.evidence, /service api is not running/);
 });
@@ -654,7 +651,7 @@ test("when PR lint times out, retry guidance preserves the original delivery sco
   const result = executePrLint(root, delivery, { budgetMs: 500 });
 
   // Assert
-  assert.equal(result.status, "BLOCKED");
+  assert.equal(result.status, "ERROR");
   assert.equal(result.exitCode, 1);
   assert.equal(result.lintBudgetExhaustedMs, 500);
   assert.match(result.nextCheck, /automatic --full.*same scope.*--lint-budget-ms/);
