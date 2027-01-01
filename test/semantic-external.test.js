@@ -322,21 +322,21 @@ test(`when external evidence has binary source, capture cannot establish complet
   assert.match(semanticContextMissing(["changed-code"], captured).join("\n"), /not text/);
 });
 
-test(`when external evidence has invalid UTF-8, capture cannot establish completeness`, async (t) => {
+test("when pinned evidence cannot be decoded, renewal reports ERROR and preserves the original request", async (t) => {
   // Arrange
-  const { root } = await fixture(t);
+  const { root: cwd, check } = await fixture(t);
   t.mock.method(globalThis, "fetch", async () => new Response(new Uint8Array([255])));
+  const prepared = await prepareSemanticEvaluation({ cwd, check, changedPaths: ["README.md"] });
+  const { path: requestPath, requestId } = prepared.reviewRequest;
 
   // Act
-  const captured = await captureSemanticContext({
-    repositoryRoot: root,
-    changedPaths: ["README.md"],
-    externalContextPaths: [URL],
-  });
+  const failed = await readSemanticEvaluation({ cwd, requestPath, externalContextPaths: [URL] });
+  const current = await readSemanticEvaluation({ cwd, requestPath });
 
   // Assert
-  assert.equal(captured.context.externalContext[0].state, "unavailable");
-  assert.match(semanticContextMissing(["changed-code"], captured).join("\n"), /capture failed/);
+  assert.equal(failed.status, "ERROR");
+  assert.match(failed.nextCheck, /retry with the same complete scope/);
+  assert.equal(current.reviewRequest.requestId, requestId);
 });
 
 test(`when external evidence has absent range, capture cannot establish completeness`, async (t) => {
@@ -534,17 +534,7 @@ async function selectorFixture(t, localCount) {
     await writeFile(join(root, path), `Dependency ${index} requires approval.\n`);
     contextPaths.push(path);
   }
-  const prepared = await prepareSemanticEvaluation({
-    cwd: root,
-    check,
-    changedPaths: ["README.md"],
-  });
-  return {
-    root,
-    prepared,
-    contextPaths,
-    sourceURL,
-  };
+  return { root, check, contextPaths, sourceURL };
 }
 
 async function recordSelectorPages(root, recovered) {
@@ -560,7 +550,8 @@ async function recordSelectorPages(root, recovered) {
 
 test("when thirty-one mixed selectors are admitted, a complete assessment passes", async (t) => {
   // Arrange
-  const { root, prepared, contextPaths, sourceURL } = await selectorFixture(t, 30);
+  const { root, check, contextPaths, sourceURL } = await selectorFixture(t, 30);
+  const prepared = await prepareSemanticEvaluation({ cwd: root, check, changedPaths: ["README.md"] });
   const recovered = await readSemanticEvaluation({
     cwd: root,
     requestPath: prepared.reviewRequest.path,
@@ -615,7 +606,8 @@ test("when thirty-one mixed selectors are admitted, a complete assessment passes
 
 test("when thirty-one mixed selectors are admitted, a supported finding fails review", async (t) => {
   // Arrange
-  const { root, prepared, contextPaths, sourceURL } = await selectorFixture(t, 30);
+  const { root, check, contextPaths, sourceURL } = await selectorFixture(t, 30);
+  const prepared = await prepareSemanticEvaluation({ cwd: root, check, changedPaths: ["README.md"] });
   const recovered = await readSemanticEvaluation({
     cwd: root,
     requestPath: prepared.reviewRequest.path,
@@ -678,7 +670,8 @@ test("when thirty-one mixed selectors are admitted, a supported finding fails re
 
 test("when thirty-one mixed selectors are admitted, a subsequent policy edit invalidates the assessment", async (t) => {
   // Arrange
-  const { root, prepared, contextPaths, sourceURL } = await selectorFixture(t, 30);
+  const { root, check, contextPaths, sourceURL } = await selectorFixture(t, 30);
+  const prepared = await prepareSemanticEvaluation({ cwd: root, check, changedPaths: ["README.md"] });
   const recovered = await readSemanticEvaluation({
     cwd: root,
     requestPath: prepared.reviewRequest.path,
@@ -734,7 +727,8 @@ test("when thirty-one mixed selectors are admitted, a subsequent policy edit inv
 
 test("when selector recovery exceeds its allowance, the pending request remains recoverable with an explicit larger bound", async (t) => {
   // Arrange
-  const { root, prepared, contextPaths, sourceURL } = await selectorFixture(t, 30);
+  const { root, check, contextPaths, sourceURL } = await selectorFixture(t, 30);
+  const prepared = await prepareSemanticEvaluation({ cwd: root, check, changedPaths: ["README.md"] });
   const options = {
     cwd: root,
     requestPath: prepared.reviewRequest.path,

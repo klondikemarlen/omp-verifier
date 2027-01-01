@@ -58,7 +58,12 @@ export async function readExternalText(source, range) {
       bytes = Buffer.concat(chunks, size);
     }
     if (bytes.includes(0)) return { error: "external source is not text" };
-    const fullContent = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    let fullContent;
+    try {
+      fullContent = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      return { error: "external source could not be decoded as UTF-8", captureFailed: true };
+    }
     const lines = fullContent.split(/\r?\n/);
     const startLine = range?.startLine ?? 1;
     const endLine = range?.endLine ?? lines.length;

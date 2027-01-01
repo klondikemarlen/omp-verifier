@@ -396,7 +396,7 @@ test("when an executable crashes, failures-only retains the safe execution error
   assert.match(composed.stdout, /^Verifier · 1 check · 0 attributed findings · 1 execution error\n/);
   assert.equal(report.status, 0, report.stderr);
   assert.match(report.stdout, /ERROR publisher:crash/);
-  assert.match(report.stdout, /Next check:/);
+  assert.match(report.stdout, /Next check: Inspect publisher:crash execution and rerun the same check\./);
   for (const command of [verification, composed, report]) {
     assert.doesNotMatch(command.stdout, /private-check-exception/);
     assert.doesNotMatch(command.stderr, /private-check-exception/);
